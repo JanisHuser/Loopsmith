@@ -35,6 +35,12 @@ FIELDS = {
     "OLLAMA_URL": ("Model host", "Ollama URL", "str", "", "e.g. http://gpu-pc:11434 — alternative to the model host"),
     "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
+    "BUILD_MODE": ("Loop", "Build mode", "select", "sprints",
+                   "sprints = architecture sprint for the whole system, then one sprint per feature; "
+                   "all_at_once = build every task, then verify everything. Applies to new plans.",
+                   ["sprints", "all_at_once"]),
+    "SPRINT_MAX_ITERATIONS": ("Loop", "Verification rounds per sprint", "int", 3,
+                              "after this many rounds a sprint's failing requirements are carried over"),
     "COMMAND_TIMEOUT": ("Loop", "Shell command timeout (s)", "int", 300, ""),
     "TOOL_OUTPUT_LIMIT": ("Loop", "Tool output limit (chars)", "int", 8000, "longer outputs are truncated"),
     "SANDBOX": ("Sandbox", "Command isolation", "str", "container",

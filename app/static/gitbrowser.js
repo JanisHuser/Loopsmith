@@ -20,7 +20,7 @@ async function loadGitBrowser() {
 
 function refBadge(r) {
   const name = r.replace(/^tag: /, "");
-  const cls = name === "development" ? "dev" : /^iteration-\d+$/.test(name) ? "it" : "";
+  const cls = name === "development" ? "dev" : /^iteration-\d+$/.test(name) ? "it" : /^sprint-\d+$/.test(name) ? "sp" : "";
   return `<span class="gref ${cls}">${esc(name)}</span>`;
 }
 

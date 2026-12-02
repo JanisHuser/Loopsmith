@@ -533,12 +533,25 @@ function renderLoop() {
       <div class="mono muted">test: ${esc(plan.test?.command || "—")}</div>
       <div class="mono muted">run: start ${esc(plan.run?.start || "—")} · ready ${esc(plan.run?.ready || "—")} · smoke ${esc(plan.run?.smoke || "—")}</div>
       <div class="mono muted">structure: ${esc(plan.structure?.preset || "—")}${plan.structure?.layout?.length ? ` · ${plan.structure.layout.length} planned paths` : ""}</div>
-      <ol>${plan.tasks.map((t) => `<li>${t.done ? "✅" : "⬜"} ${esc(t.title)} <span class="muted">(${esc(t.requirements.join(", "))})</span></li>`).join("")}</ol>
+      ${plan.sprints ? sprintList(plan) : `<ol>${plan.tasks.map(taskItem).join("")}</ol>`}
       <details><summary>Contract</summary><pre class="code">${esc(plan.contract)}</pre></details></div>`
     : `<p class="muted">No plan yet. It is created when you run the loop.</p>`;
   const added = plan && p.plan_reqs ? p.requirements.filter((r) => r.id && !p.plan_reqs.includes(r.id)) : [];
   $("#plan-stale").innerHTML = added.length ? `<p class="small" style="color:var(--warn)">${added.length} requirement(s) were added after
     planning (${added.map((r) => esc(r.id)).join(", ")}). The loop handles them; start over only if they change the architecture.</p>` : "";
+}
+const taskItem = (t) => `<li>${t.done ? "✅" : "⬜"} ${esc(t.title)} <span class="muted">(${esc(t.requirements.join(", ") || "—")})</span></li>`;
+const SPRINT_BADGE = { done: ["pass", "done"], carried: ["fail", "carried over"], active: ["building", "in progress"], todo: ["", "planned"] };
+function sprintList(plan) {
+  return `<div class="sprints">` + plan.sprints.map((sp) => {
+    const [cls, label] = SPRINT_BADGE[sp.status] || SPRINT_BADGE.todo;
+    const tasks = plan.tasks.filter((t) => t.sprint === sp.id);
+    return `<div class="sprint ${esc(sp.status)}"><div class="sprint-head"><b class="mono">${esc(sp.id)}</b> ${esc(sp.goal)}
+        <span class="badge ${cls}">${label}${sp.rounds ? ` · ${sp.rounds} round${sp.rounds > 1 ? "s" : ""}` : ""}</span></div>
+      ${sp.requirements.length ? `<div class="small muted mono">${esc(sp.requirements.join(", "))}</div>` : ""}
+      ${sp.carried?.length ? `<div class="small" style="color:var(--bad)">carried over: ${esc(sp.carried.join(", "))}</div>` : ""}
+      <ol>${tasks.map(taskItem).join("")}</ol></div>`;
+  }).join("") + `</div>`;
 }
 // Project-level gates under the requirements: TESTS · RUN · STRUCTURE · QUALITY.
 const GATE_LABEL = { tests: ["TESTS", "unit tests"], run: ["RUN", "start · ready · smoke"], structure: ["STRUCTURE", "layout rules"], quality: ["QUALITY", "quality goals"] };

@@ -41,12 +41,19 @@ function pipelineState(p, sessions) {
     spec: reqs.length ? `${reqs.length} requirements` : "empty",
     plan: p.plan ? ((p.plan.stack || "").length > 18 ? p.plan.stack.slice(0, 17) + "…" : p.plan.stack) : "—",
     checks: auto.length ? `${withCheck.length}/${auto.length} written` : "—",
-    build: tasks.length ? `${tasks.filter((t) => t.done).length}/${tasks.length} tasks` : "—",
+    build: sprintSub(p.plan) || (tasks.length ? `${tasks.filter((t) => t.done).length}/${tasks.length} tasks` : "—"),
     verify: p.history?.length ? `${passed}/${reqs.length} met` : "—",
     done: st === "done" ? "all verified ✓" : "",
     fix: p.iteration ? `iteration ${p.iteration}` : "fix failures",
   };
   return { active, mode, sub, order: STAGES.map((s) => s.id), iteration: p.iteration || 0 };
+}
+
+function sprintSub(plan) {
+  const sp = plan?.sprints; if (!sp) return "";
+  const finished = sp.filter((s) => s.status === "done" || s.status === "carried").length;
+  const cur = sp.find((s) => s.status === "active");
+  return cur ? `sprint ${cur.id} (${finished}/${sp.length})` : `${finished}/${sp.length} sprints`;
 }
 
 // usage phase -> pipeline stage

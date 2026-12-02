@@ -34,6 +34,19 @@ PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
         "tasks": [{"title": "Implement calc.py", "details": "add + sub + validation", "requirements": ["REQ-1", "REQ-2", "REQ-3"]},
                   {"title": "Write README", "details": "usage", "requirements": ["REQ-4"]}]}
 
+# Sprint mode ("WORK IN SPRINTS" in the planning prompt): skeleton first, then two feature sprints.
+SPRINT_PLAN = {**PLAN,
+               "sprints": [{"id": "S0", "goal": "Architecture: calc.py CLI entry point", "requirements": []},
+                           {"id": "S1", "goal": "Add and subtract", "requirements": ["REQ-1", "REQ-2"]},
+                           {"id": "S2", "goal": "Input validation and docs", "requirements": ["REQ-3", "REQ-4"]}],
+               "tasks": [{"title": "Create calc.py skeleton", "details": "argument parsing", "requirements": [],
+                          "sprint": "S0"},
+                         {"title": "Implement calc.py add and sub", "details": "", "requirements": ["REQ-1", "REQ-2"],
+                          "sprint": "S1"},
+                         {"title": "Implement calc.py validation", "details": "", "requirements": ["REQ-3"],
+                          "sprint": "S2"},
+                         {"title": "Write README", "details": "usage", "requirements": ["REQ-4"], "sprint": "S2"}]}
+
 CALC = '''import sys
 
 
@@ -97,7 +110,7 @@ async def chat(req: Request):
     if "Turn the user's idea" in system:
         return reply("```json\n" + json.dumps(REQS) + "\n```", prompt=prompt)
     if "implementation plan" in system:
-        return reply(json.dumps(PLAN), prompt=prompt)
+        return reply(json.dumps(SPRINT_PLAN if "WORK IN SPRINTS" in system else PLAN), prompt=prompt)
     if "independent QA engineer" in system:
         if rid not in TESTS:
             return reply("", [tc("finish", summary="review-only")], prompt) if steps == 0 else reply("done", prompt=prompt)

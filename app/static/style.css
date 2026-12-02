@@ -115,7 +115,8 @@ details.result pre { white-space: pre-wrap; max-height: 260px; overflow: auto; b
 .ev { padding: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev .t { color: var(--muted); margin-right: 6px; }
 .ev .r { color: var(--accent); margin-right: 6px; }
-.ev.phase, .ev.iteration { font-weight: 700; margin-top: 6px; }
+.ev.phase, .ev.iteration, .ev.sprint { font-weight: 700; margin-top: 6px; }
+.ev.sprint { color: var(--accent); }
 .ev.error, .ev.warn { color: var(--bad); }
 .ev.tool_result { color: var(--muted); max-height: 4.5em; overflow: hidden; }
 .ev.check.pass, .ev.verdict.pass { color: var(--ok); } .ev.check.fail, .ev.verdict.fail { color: var(--bad); }
@@ -480,3 +481,12 @@ tr.gate-row:hover td { background: var(--panel2); }
 .gdiff tr.hunk td { color: var(--accent); background: var(--panel2); }
 .gdiff .note { padding: 6px 10px; color: var(--muted); font-size: 12px; }
 @media (max-width: 900px) { .gitb { grid-template-columns: 1fr; height: auto; } .gitb-side .items { max-height: 260px; } }
+.gref.sp { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+
+/* sprint plan (Overview) */
+.sprints { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.sprint { border: 1px solid var(--border); border-left: 4px solid var(--border); border-radius: 6px; padding: 6px 10px; }
+.sprint.done { border-left-color: var(--ok); } .sprint.carried { border-left-color: var(--bad); }
+.sprint.active { border-left-color: var(--warn); }
+.sprint-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.sprint ol { margin: 4px 0 0; padding-left: 20px; }

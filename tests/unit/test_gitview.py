@@ -17,8 +17,11 @@ def test_branches_list_development_then_iterations_newest_first(ws):
     for n in (1, 2, 10):
         branches.start_iteration(ws, n)
         branches.finish_iteration(ws, n)
+    for n in (0, 1):
+        branches.start(ws, branches.sprint_branch(n))
+        branches.finish(ws, branches.sprint_branch(n))
     names = [b["name"] for b in gitview.branches(ws)]
-    assert names == ["development", "iteration-10", "iteration-2", "iteration-1", "main"]
+    assert names == ["development", "sprint-1", "sprint-0", "iteration-10", "iteration-2", "iteration-1", "main"]
     assert [b["name"] for b in gitview.branches(ws) if b["current"]] == ["development"]
 
 

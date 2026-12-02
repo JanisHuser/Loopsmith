@@ -29,8 +29,11 @@ def resolve(ws: Path, ref: str) -> str:
 
 
 def _branch_order(name: str) -> tuple:
-    m = re.fullmatch(r"iteration-(\d+)", name)
-    return (0, 0, "") if name == DEV_BRANCH else (1, -int(m.group(1)), "") if m else (2, 0, name)
+    """development, then sprint-<n> and iteration-<n> newest first, then everything else by name."""
+    if name == DEV_BRANCH:
+        return (0, 0, "")
+    m = re.fullmatch(r"(sprint|iteration)-(\d+)", name)
+    return (1 if m.group(1) == "sprint" else 2, -int(m.group(2)), "") if m else (3, 0, name)
 
 
 def branches(ws: Path) -> list[dict]:

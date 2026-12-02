@@ -11,7 +11,7 @@ import json
 import threading
 import traceback
 
-from . import branches, config, github, guidance, llm, phases, quality, store, structure
+from . import branches, config, github, guidance, llm, phases, quality, sprints, store, structure
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -190,7 +190,7 @@ The code runs inside a Linux container (Debian, python3, node/npm, git, build-es
 install more packages with pip/npm/apt-get in setup_command). Choose a stack that fits the requirements
 (prefer what the user asked for).
 
-Tasks are small, ordered steps (5-12 tasks). Each task lists the requirement ids it serves.
+Tasks are small, ordered steps (as many as the work needs). Each task lists the requirement ids it serves.
 setup_command installs all dependencies (including test frameworks, coverage and dev tools) idempotently; it is
 re-run before every verification round.
 
@@ -239,9 +239,11 @@ def _make_plan(pid, stop_ev):
             f"{store.knowledge_context(pid)}{guidance.prompt(p, 'planner')}")
     tree = ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", 3)
     user += f"\n\nExisting files in the repository (build on them if present):\n{tree}"
+    in_sprints = config.BUILD_MODE == "sprints"
+    system = PLAN_SYSTEM + (sprints.PLAN_PROMPT if in_sprints else "")
     plan, feedback = None, ""
     for attempt in range(3):
-        plan = llm.ask_json(PLAN_SYSTEM, user + feedback, _validate_plan, meter={"pid": pid, "role": "planning"})
+        plan = llm.ask_json(system, user + feedback, _validate_plan, meter={"pid": pid, "role": "planning"})
         violations = _plan_violations(p, plan)
         if not violations:
             break
@@ -250,8 +252,13 @@ def _make_plan(pid, stop_ev):
                                 f"{structure.format_findings(violations, 15)}")
         feedback = (f"\n\nYOUR PREVIOUS PLAN BROKE THESE STRUCTURE RULES. Produce the whole plan again and fix the "
                     f"layout and contract:\n{structure.format_findings(violations, 40)}")
+    if in_sprints:
+        sprints.normalize(plan, [r["id"] for r in p["requirements"]])
+    else:
+        plan.pop("sprints", None)
     store.update(pid, plan=plan, plan_reqs=[r["id"] for r in p["requirements"]])
-    store.emit(pid, "plan", f"Plan: {plan['stack']} — {len(plan['tasks'])} tasks")
+    store.emit(pid, "plan", f"Plan: {plan['stack']} — {len(plan['tasks'])} tasks"
+               + (f" in {len(plan['sprints'])} sprints:\n{sprints.summary(plan)}" if in_sprints else ""))
     store.git_commit(pid, "plan + contract")
 
 
@@ -315,9 +322,11 @@ def _write_check(pid, stop_ev, req, extra=""):
     return registered
 
 
-def _ensure_checks(pid, stop_ev):
+def _ensure_checks(pid, stop_ev, only: set[str] | None = None):
+    """Write the missing acceptance checks (only for the requirements in `only`, when given)."""
     p = store.load(pid)
-    todo = [r for r in p["requirements"] if r["verification"] == "automated" and not r.get("check")]
+    todo = [r for r in p["requirements"] if r["verification"] == "automated" and not r.get("check")
+            and (only is None or r["id"] in only)]
     if not todo:
         return
     _phase(pid, "testing", f"Writing locked acceptance checks for {len(todo)} requirement(s)")
@@ -345,7 +354,8 @@ BUILDER_SYSTEM = f"""You are a senior software engineer working autonomously in 
 
 Work method (follow strictly):
 1. Look before you change: list_files / read_file the relevant code.
-2. Make small, complete changes. Write real, working code: no placeholders, TODOs, or stubs.
+2. Make small, complete changes. Write real, working code: no placeholders, TODOs, or stubs (only an
+   architecture sprint may leave clearly marked "not implemented yet" stubs for features of later sprints).
 3. Follow the CONTRACT exactly (names, paths, signatures, commands). Acceptance tests depend on it.
 4. TEST and RUN are separate steps:
    - TEST: run_tests runs the project's own unit tests; run the relevant acceptance check command with
@@ -532,14 +542,16 @@ def _review(pid, stop_ev, req, check_out, round_info=""):
             "fix_instructions": "", "check_is_wrong": False}
 
 
-def _verify(pid, stop_ev) -> tuple[list[dict], dict]:
+def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], dict]:
     """One verification round, in separate phases:
          setup -> TEST (acceptance checks + unit tests) -> STATIC (structure + quality) -> RUN -> REVIEW
+    `scope` limits the round to those requirements (a sprint); the gates always cover the whole project.
     Returns (per-requirement results, project-level gates)."""
     p = store.load(pid)
+    reqs = [r for r in p["requirements"] if scope is None or r["id"] in scope]
     ws = store.workspace(pid)
     g = guidance.effective(p)
-    _phase(pid, "verifying", f"Iteration {p['iteration']}: verifying {len(p['requirements'])} requirements")
+    _phase(pid, "verifying", f"Iteration {p['iteration']}: verifying {len(reqs)} requirements")
     setup = p["plan"].get("setup_command")
     if setup:
         code, out = run_shell(setup, ws, 900)
@@ -548,7 +560,7 @@ def _verify(pid, stop_ev) -> tuple[list[dict], dict]:
 
     # ---- TEST: locked acceptance checks, then the project's own unit tests (+ coverage)
     checks: dict[str, dict] = {}
-    for req in p["requirements"]:
+    for req in reqs:
         if stop_ev.is_set():
             raise _Stopped()
         cmd = (req.get("check") or {}).get("command")
@@ -591,7 +603,7 @@ def _verify(pid, stop_ev) -> tuple[list[dict], dict]:
 
     # ---- REVIEW: per requirement
     results = []
-    for req in p["requirements"]:
+    for req in reqs:
         if stop_ev.is_set():
             raise _Stopped()
         store.update(pid, phase_detail=f"Iteration {p['iteration']}: reviewing {req['id']}")
@@ -699,6 +711,8 @@ def _write_report(pid):
         lines.append(f"| {r['id']} | {r['title']} | {chk_txt} | "
                      f"{'—' if not v else ('pass' if v.get('passed') else 'fail')} | "
                      f"{'✅' if res.get('passed') else ('❌' if res else '⏳')} |")
+    if (p.get("plan") or {}).get("sprints"):
+        lines += ["", "## Sprints", "", *[f"- {x}" for x in sprints.summary(p["plan"]).splitlines()]]
     gates = p.get("gates") or {}
     lines += ["", "## Gates", "", "| Gate | Result | Detail |", "|---|---|---|"]
     for k in GATES:
@@ -783,18 +797,24 @@ def replan(pid: str):
     store.save(p)
 
 
+def _to_development(pid):
+    """The loop works on development; anything committed on another branch first (plan, build, a stopped
+    iteration or sprint) is merged into it."""
+    store.git_commit(pid, "save before switching to development", push=False)
+    branches.ensure_dev(store.workspace(pid))
+
+
 def _pipeline(pid, stop_ev):
     p = store.load(pid)
     if not p.get("plan"):
         _make_plan(pid, stop_ev)
+    if store.load(pid)["plan"].get("sprints"):
+        _to_development(pid)
+        sprints.run(pid, stop_ev)  # architecture sprint, then feature by feature; the loop below hardens
     _ensure_checks(pid, stop_ev)
     if not store.load(pid).get("built"):
         _initial_build(pid, stop_ev)
-
-    # The loop verifies development; anything committed on another branch first (plan, build, a stopped
-    # iteration) is merged into it.
-    store.git_commit(pid, "save before switching to development", push=False)
-    branches.ensure_dev(store.workspace(pid))
+    _to_development(pid)
     best = -1
     no_progress = 0
     while True:
