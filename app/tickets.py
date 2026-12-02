@@ -98,6 +98,16 @@ def ready(p: dict, sid: str) -> list[dict]:
     return sorted(out, key=lambda t: (t["type"] != "bug", _num(t)))
 
 
+def requeue_orphans(p: dict, sid: str) -> list[str]:
+    """Tickets a stopped run left ASSIGNED or IN_PROGRESS have no worker any more: back to READY."""
+    out = []
+    for t in for_sprint(p, sid):
+        if t["status"] in ("assigned", "in_progress"):
+            set_status(p, t["id"], "ready", "scrum-master", "worker stopped; taken again")
+            out.append(t["id"])
+    return out
+
+
 def take(p: dict, sid: str, worker: str) -> dict | None:
     """Assign the next READY ticket to `worker`. Waiting dependencies never deadlock a sprint: when nothing is ready
     and nothing is being worked on, the oldest BACKLOG ticket is taken anyway."""

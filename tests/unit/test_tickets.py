@@ -125,3 +125,13 @@ def test_ticket_story_must_exist(p):
     p["stories"] = [{"id": "US-1"}]
     assert tickets.add(p, "S1", "a", story="US-1")["story"] == "US-1"
     assert tickets.add(p, "S1", "b", story="US-9")["story"] == ""
+
+
+def test_orphaned_tickets_go_back_to_ready(p):
+    a, b, c = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "b"), tickets.add(p, "S1", "c")
+    tickets.take(p, "S1", "w")                       # a: assigned
+    tickets.set_status(p, b["id"], "in_progress", "w")
+    tickets.set_status(p, c["id"], "done", "qa")
+    assert tickets.requeue_orphans(p, "S1") == [a["id"], b["id"]]
+    assert (a["status"], b["status"], c["status"]) == ("ready", "ready", "done")
+    assert b["history"][-1]["note"] == "worker stopped; taken again"

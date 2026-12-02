@@ -263,6 +263,7 @@ def _build(pid: str, stop_ev, sprint: dict, label: str) -> None:
     ws = store.workspace(pid)
     store.git_commit(pid, f"sprint {sid} planned", push=False)
     name = branches.start(ws, branches.sprint_branch(number(sprint)))
+    _mutate(pid, lambda p: tickets.requeue_orphans(p, sid))  # a resumed run: nobody works on those any more
     while (t := _mutate(pid, lambda p: tickets.take(p, sid, "worker-1"))) is not None:
         _work(pid, stop_ev, sprint, t, label)
     p = store.load(pid)
