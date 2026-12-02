@@ -265,13 +265,13 @@ function setHtml(el, html) {
   if (!el || el._html === html) return false;
   const all = (sel) => [...el.querySelectorAll(sel)];
   const SCROLLERS = "pre, .tk-desc, .scroll-x, .bl-body, .note-view, ol, ul";
-  const top = el.scrollTop, scrolls = all(SCROLLERS).map((x) => x.scrollTop), open = all("details").map((d) => d.open);
+  const top = el.scrollTop, scrolls = all(SCROLLERS).map((x) => [x.scrollTop, x.scrollLeft]), open = all("details").map((d) => d.open);
   const fields = all("input, textarea, select"), values = fields.map((x) => x.value);
   const focus = fields.indexOf(document.activeElement);
   const caret = focus >= 0 && "selectionStart" in fields[focus] ? [fields[focus].selectionStart, fields[focus].selectionEnd] : null;
   el.innerHTML = html; el._html = html;
   el.scrollTop = top;
-  all(SCROLLERS).forEach((x, i) => { if (scrolls[i]) x.scrollTop = scrolls[i]; });
+  all(SCROLLERS).forEach((x, i) => { if (scrolls[i]) [x.scrollTop, x.scrollLeft] = scrolls[i]; });
   all("details").forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
   all("input, textarea, select").forEach((x, i) => {
     if (values[i] !== undefined && values[i] !== "" && x.type !== "checkbox" && x.type !== "radio") x.value = values[i];
@@ -723,7 +723,8 @@ async function loadSession(sid) {
   const atBottom = changed || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const results = {};
   s.messages.forEach((m) => { if (m.role === "tool") results[m.tool_call_id] = m.content; });
-  box.innerHTML = s.messages.map((m) => {
+  if (changed) box._html = null;  // another chat: render fresh
+  setHtml(box, s.messages.map((m) => {
     if (m.role === "user") return `<div class="msg user">${esc(m.content)}</div>`;
     if (m.role === "assistant") {
       let h = m.content ? `<div class="msg assistant">${md(m.content)}</div>` : "";
@@ -734,11 +735,11 @@ async function loadSession(sid) {
       return h;
     }
     return "";
-  }).join("") + (s.busy ? `<div class="typing">working… (local models can be slow)</div>` : "");
-  if (!s.messages.length) box.innerHTML = `<div class="muted">${{
+  }).join("") + (s.busy ? `<div class="typing">working… (local models can be slow)</div>` : ""));
+  if (!s.messages.length) setHtml(box, `<div class="muted">${{
     requirements: "Describe what you want to build. I'll ask questions and write the requirements as we go.",
     ask: "Ask anything about the project, code, plan or verification status.",
-    build: "Tell me what to change. I'll edit, run and check the code." }[s.mode]}</div>`;
+    build: "Tell me what to change. I'll edit, run and check the code." }[s.mode]}</div>`);
   if (atBottom) box.scrollTop = box.scrollHeight;
   $("#btn-send").disabled = s.busy; $("#btn-chat-stop").hidden = !s.busy;
   if (changed) { loadSessions(); syncHash(); } else $$("#session-list li").forEach((li) => li.classList.toggle("active", li.dataset.id === sid));
