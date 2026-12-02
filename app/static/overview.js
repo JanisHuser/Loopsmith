@@ -120,7 +120,7 @@ function renderAgents(p) {
         <div class="agent-cost">${esc(cost)}</div>
       </div>`;
   }).join("");
-  $("#pipe-flow").innerHTML = banner + `<div class="agents-row">${cards}</div>`;
+  setHtml($("#pipe-flow"), banner + `<div class="agents-row">${cards}</div>`);
   $$("#pipe-flow [data-agent]").forEach((el) => el.onclick = el.onkeydown = (e) => {
     if (e.type === "keydown" && e.key !== "Enter") return;
     openAgent(el.dataset.agent);
@@ -141,7 +141,7 @@ function renderSprintStrip(p) {
   const sprints = p.plan?.sprints || [], tickets = p.tickets || [];
   if (!sprints.length) {
     const tasks = p.plan?.tasks || [];
-    $("#sprint-strip").innerHTML = `<div class="ns-label">Build</div><p class="small muted">${p.plan ? `All-at-once build · ${tasks.filter((t) => t.done).length}/${tasks.length} tasks` : "No plan yet. The Architect plans when you run the loop."}</p>`;
+    setHtml($("#sprint-strip"), `<div class="ns-label">Build</div><p class="small muted">${p.plan ? `All-at-once build · ${tasks.filter((t) => t.done).length}/${tasks.length} tasks` : "No plan yet. The Architect plans when you run the loop."}</p>`);
     return;
   }
   const cur = sprints.find((s) => s.status === "active") || sprints.find((s) => s.status === "todo") || sprints[sprints.length - 1];
@@ -156,10 +156,10 @@ function renderSprintStrip(p) {
   const count = (sts) => mine.filter((t) => sts.includes(t.status)).length;
   const cols = [["Backlog · Ready", ["backlog", "ready"]], ["In progress", ["assigned", "in_progress"]], ["Review · QA", ["review", "qa"]],
     ["Blocked · Rework", ["blocked", "rework", "failed"]], ["Done", ["done"]]];
-  $("#sprint-strip").innerHTML = `<div class="row gap"><div class="ns-label grow">Sprints</div><button class="ghost small" data-open-board>Open board →</button></div>
+  setHtml($("#sprint-strip"), `<div class="row gap"><div class="ns-label grow">Sprints</div><button class="ghost small" data-open-board>Open board →</button></div>
     <div class="schips">${chips}</div>
     <div class="small"><b>${esc(cur.id)}</b> ${esc(cur.goal)}</div>
-    <div class="scounts">${cols.map(([l, s]) => `<div><b>${count(s)}</b><span>${l}</span></div>`).join("")}</div>`;
+    <div class="scounts">${cols.map(([l, s]) => `<div><b>${count(s)}</b><span>${l}</span></div>`).join("")}</div>`);
   $$("#sprint-strip [data-sprint]").forEach((b) => b.onclick = () => { window.showSprint?.(b.dataset.sprint); });
   $("#sprint-strip [data-open-board]").onclick = () => switchTab("board");
 }
@@ -193,8 +193,8 @@ function bindClarifications(root) {
 function renderClarifications(p) {
   const open = (p.clarifications || []).filter((c) => c.status === "open");
   if (!open.length) return false;
-  $("#next-step").innerHTML = `<div class="ns-label">Agents need your input</div><h4>${open.length} question${open.length > 1 ? "s" : ""} waiting</h4>
-    <p class="small muted">Blocked tickets wait for these answers; the rest of the sprint goes on.</p>${clarificationsHtml(p)}`;
+  setHtml($("#next-step"), `<div class="ns-label">Agents need your input</div><h4>${open.length} question${open.length > 1 ? "s" : ""} waiting</h4>
+    <p class="small muted">Blocked tickets wait for these answers; the rest of the sprint goes on.</p>${clarificationsHtml(p)}`);
   bindClarifications("#next-step");
   return true;
 }

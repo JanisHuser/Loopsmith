@@ -259,6 +259,27 @@ function setHtmlKeepScroll(el, html) {
   el.innerHTML = html;
   el.scrollTop = top;
 }
+// Live views re-render on every poll. Only touch the DOM when the HTML changed, and then keep what the reader is
+// doing: scroll positions, opened <details>, typed text, focus and caret. Returns whether it re-rendered.
+function setHtml(el, html) {
+  if (!el || el._html === html) return false;
+  const all = (sel) => [...el.querySelectorAll(sel)];
+  const SCROLLERS = "pre, .tk-desc, .scroll-x, .bl-body, .note-view, ol, ul";
+  const top = el.scrollTop, scrolls = all(SCROLLERS).map((x) => x.scrollTop), open = all("details").map((d) => d.open);
+  const fields = all("input, textarea, select"), values = fields.map((x) => x.value);
+  const focus = fields.indexOf(document.activeElement);
+  const caret = focus >= 0 && "selectionStart" in fields[focus] ? [fields[focus].selectionStart, fields[focus].selectionEnd] : null;
+  el.innerHTML = html; el._html = html;
+  el.scrollTop = top;
+  all(SCROLLERS).forEach((x, i) => { if (scrolls[i]) x.scrollTop = scrolls[i]; });
+  all("details").forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
+  all("input, textarea, select").forEach((x, i) => {
+    if (values[i] !== undefined && values[i] !== "" && x.type !== "checkbox" && x.type !== "radio") x.value = values[i];
+    if (i === focus) { x.focus(); if (caret) try { x.setSelectionRange(...caret); } catch (e) { /* not a text field */ } }
+  });
+  return true;
+}
+window.setHtml = setHtml;
 const ICON = { working: "◐", pass: "✓", fail: "✕", "": "○" };
 // A story's state follows its requirements: verified when all pass, failing when one fails.
 function storyStatus(st, reqs, working) {
@@ -351,7 +372,8 @@ function renderReqPane() {
   // The pane re-renders on every poll while the loop runs; keep the reader's scroll position.
   const sameReq = $("#req-pane").dataset.req === `${r.id}:${rq.editing}`;
   const scrolls = sameReq ? $$("#req-pane .note-view, #req-pane pre").map((el) => el.scrollTop) : [];
-  $("#req-pane").innerHTML = head + body;
+  if (!sameReq) $("#req-pane")._html = null;
+  setHtml($("#req-pane"), head + body);
   $("#req-pane").dataset.req = `${r.id}:${rq.editing}`;
   $$("#req-pane .note-view, #req-pane pre").forEach((el, i) => { if (scrolls[i]) el.scrollTop = scrolls[i]; });
   $$("#req-pane [data-rm]").forEach((b) => b.onclick = guard(async () => {
@@ -535,9 +557,9 @@ function renderSteps(sel) {
     const wall = steps.reduce((n, s) => n + s.wall_s, 0);
     $("#steps-total").textContent = steps.length ? `· ${steps.length} steps · ${ktok(steps.reduce((n, s) => n + s.tokens, 0))} tokens · ${dur(wall)} real time` : "";
   }
-  if (!steps.length) { $(sel).innerHTML = `<p class="muted small">No loop steps yet.</p>`; return; }
+  if (!steps.length) { setHtml($(sel), `<p class="muted small">No loop steps yet.</p>`); return; }
   const maxTok = Math.max(...steps.map((s) => s.tokens));
-  $(sel).innerHTML = `<table class="steps"><tr><th>Step</th><th class="c">Iter.</th><th class="n">Calls</th><th>Tokens (in / out)</th>
+  setHtml($(sel), `<table class="steps"><tr><th>Step</th><th class="c">Iter.</th><th class="n">Calls</th><th>Tokens (in / out)</th>
       <th class="n">Model</th><th class="n">Real time</th><th class="n">Started</th></tr>` +
     steps.slice().reverse().map((s, i) => {
       const running = live && i === 0;
@@ -548,7 +570,7 @@ function renderSteps(sel) {
         <td><div class="tokbar"><div style="width:${Math.max(2, (s.tokens / maxTok) * 100)}%"></div></div>
           <span class="small">${ktok(s.prompt)} / ${ktok(s.completion)}</span></td>
         <td class="n">${dur(s.ms / 1000)}</td><td class="n"><b>${dur(wall)}</b></td><td class="n muted">${clock(s.start)}</td></tr>`;
-    }).join("") + "</table>";
+    }).join("") + "</table>");
 }
 
 function renderLoop() {
@@ -556,26 +578,26 @@ function renderLoop() {
   window.renderPipeline?.(p, state.sessions, state.usage);
   loadSteps();
   const hist = p.history || [];
-  if (!p.requirements.length) { $("#matrix").innerHTML = `<p class="muted">No requirements yet.</p>`; }
+  if (!p.requirements.length) { setHtml($("#matrix"), `<p class="muted">No requirements yet.</p>`); }
   else {
     const its = hist.slice(-12);
-    $("#matrix").innerHTML = `<table><tr><th>Story</th><th>Req</th><th>Title</th><th>Check</th>${its.map((h) => `<th class="c">it ${h.iteration}</th>`).join("")}<th>Now</th></tr>` +
+    setHtml($("#matrix"), `<table><tr><th>Story</th><th>Req</th><th>Title</th><th>Check</th>${its.map((h) => `<th class="c">it ${h.iteration}</th>`).join("")}<th>Now</th></tr>` +
       p.requirements.map((r) => {
         const cells = its.map((h) => `<td class="c">${h.passed.includes(r.id) ? "✅" : h.failed.includes(r.id) ? "❌" : "·"}</td>`).join("");
         const st = reqStatus(r);
         return `<tr><td class="mono muted">${esc((r.stories || []).join(", ") || "—")}</td><td class="mono">${esc(r.id)}</td><td>${esc(r.title)}${r.kind === "non_functional" ? ` <span class="nfr">NFR</span>` : ""}</td><td class="mono muted">${r.check ? (r.check.command ? "auto" : "review") : "—"}</td>${cells}
           <td>${st ? `<span class="badge ${st}">${st}</span>` : "—"}</td></tr>`;
-      }).join("") + gateRows(p, its) + "</table>";
+      }).join("") + gateRows(p, its) + "</table>");
   }
   const plan = p.plan;
-  $("#plan").innerHTML = plan ? `<div><div><b>Stack:</b> ${esc(plan.stack)}</div>
+  setHtml($("#plan"), plan ? `<div><div><b>Stack:</b> ${esc(plan.stack)}</div>
       <div class="mono muted">setup: ${esc(plan.setup_command || "—")}</div>
       <div class="mono muted">test: ${esc(plan.test?.command || "—")}</div>
       <div class="mono muted">run: start ${esc(plan.run?.start || "—")} · ready ${esc(plan.run?.ready || "—")} · smoke ${esc(plan.run?.smoke || "—")}</div>
       <div class="mono muted">structure: ${esc(plan.structure?.preset || "—")}${plan.structure?.layout?.length ? ` · ${plan.structure.layout.length} planned paths` : ""}</div>
       ${plan.sprints ? sprintList(plan, p.tickets || []) : `<ol>${plan.tasks.map(taskItem).join("")}</ol>`}
       <details><summary>Contract</summary><pre class="code">${esc(plan.contract)}</pre></details></div>`
-    : `<p class="muted">No plan yet. It is created when you run the loop.</p>`;
+    : `<p class="muted">No plan yet. It is created when you run the loop.</p>`);
   const added = plan && p.plan_reqs ? p.requirements.filter((r) => r.id && !p.plan_reqs.includes(r.id)) : [];
   $("#plan-stale").innerHTML = added.length ? `<p class="small" style="color:var(--warn)">${added.length} requirement(s) were added after
     planning (${added.map((r) => esc(r.id)).join(", ")}). The loop handles them; start over only if they change the architecture.</p>` : "";

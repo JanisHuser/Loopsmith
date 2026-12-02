@@ -32,17 +32,17 @@ function renderBoard(countOnly = false) {
   if (countOnly) return;
   if (board.pid !== p.id) Object.assign(board, { sprint: "", picked: false, pid: p.id, open: "" });
   const sprints = p.plan?.sprints || [];
-  $("#board-questions").innerHTML = window.clarificationsHtml?.(p) || "";
+  setHtml($("#board-questions"), window.clarificationsHtml?.(p) || "");
   window.bindClarifications?.("#board-questions");
   if (!sprints.length) {
-    $("#board-bar").innerHTML = ""; $("#board-head").innerHTML = "";
-    $("#board").innerHTML = `<p class="muted">No sprints. The board is used by the sprint build mode (Settings → Loop → Build mode) for new plans.</p>`;
+    setHtml($("#board-bar"), ""); setHtml($("#board-head"), "");
+    setHtml($("#board"), `<p class="muted">No sprints. The board is used by the sprint build mode (Settings → Loop → Build mode) for new plans.</p>`);
     return;
   }
   if (!board.picked || !sprints.some((s) => s.id === board.sprint)) board.sprint = defaultSprint(p);
   renderBar(sprints);
   if (board.view === "backlog") {
-    $("#board-head").innerHTML = "";
+    setHtml($("#board-head"), "");
     renderBacklog(p, sprints, tickets);
     renderDrawer(p);
     return;
@@ -51,7 +51,7 @@ function renderBoard(countOnly = false) {
   const mine = tickets.filter((t) => t.sprint === sp.id);
   renderSprintHead(p, sp, mine);
   if (!mine.length) {
-    $("#board").innerHTML = `<p class="muted">No tickets yet: the Scrum Master plans this sprint when it starts.</p>`;
+    setHtml($("#board"), `<p class="muted">No tickets yet: the Scrum Master plans this sprint when it starts.</p>`);
   } else {
     renderLanes(p, sp, mine);
   }
@@ -60,9 +60,9 @@ function renderBoard(countOnly = false) {
 
 function renderBar(sprints) {
   const label = (x) => `${x.id} · ${x.goal.slice(0, 50)}${x.status === "active" ? " (active)" : x.status === "done" ? " ✓" : ""}`;
-  $("#board-bar").innerHTML = `<div class="seg"><button data-view="board" class="${board.view === "board" ? "on" : ""}">Sprint board</button>
+  setHtml($("#board-bar"), `<div class="seg"><button data-view="board" class="${board.view === "board" ? "on" : ""}">Sprint board</button>
       <button data-view="backlog" class="${board.view === "backlog" ? "on" : ""}">Backlog</button></div>
-    ${board.view === "board" ? `<select id="board-sprint-pick">${sprints.map((x) => `<option value="${esc(x.id)}" ${x.id === board.sprint ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>` : ""}`;
+    ${board.view === "board" ? `<select id="board-sprint-pick">${sprints.map((x) => `<option value="${esc(x.id)}" ${x.id === board.sprint ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>` : ""}`);
   $$("#board-bar [data-view]").forEach((b) => b.onclick = () => { setView(b.dataset.view); renderBoard(); });
   const pick = $("#board-sprint-pick");
   if (pick) pick.onchange = () => { board.sprint = pick.value; board.picked = true; renderBoard(); };
@@ -134,11 +134,11 @@ function renderBacklog(p, sprints, tickets) {
       + backlogReqs.map((r) => `<div class="bl-story"><div class="bl-row" data-req="${esc(r.id)}" tabindex="0" role="button"><span class="mono">${esc(r.id)}</span><span class="grow">${esc(r.title)}</span><span class="muted small">requirement</span></div></div>`).join("")
       || `<p class="muted small">Empty: every story is planned.</p>`}</div></section>`;
   const head = (t) => `<h4 class="bl-group">${t}</h4>`;
-  $("#board").innerHTML = `<div class="backlog">
+  setHtml($("#board"), `<div class="backlog">
     ${active.length ? head("Active sprint") + active.map((x) => sprintSection(p, x, tickets)).join("") : ""}
     ${upcoming.length ? head("Upcoming sprints") + upcoming.map((x) => sprintSection(p, x, tickets)).join("") : ""}
     ${head("Product backlog")}${backlog}
-    ${finished.length ? head("Completed sprints") + finished.map((x) => sprintSection(p, x, tickets)).join("") : ""}</div>`;
+    ${finished.length ? head("Completed sprints") + finished.map((x) => sprintSection(p, x, tickets)).join("") : ""}</div>`);
   $$("#board [data-toggle]").forEach((h) => h.onclick = (e) => {
     if (e.target.closest("[data-board]")) return;
     const id = h.dataset.toggle, x = sprints.find((y) => y.id === id);
@@ -159,11 +159,11 @@ function renderSprintHead(p, sp, mine) {
   const openBugs = bugs.filter((t) => !TERMINAL.includes(t.status)).length;
   const pct = mine.length ? Math.round(done / mine.length * 100) : 0;
   const st = { done: "done", carried: "finished with open stories", active: "in progress", todo: "planned" }[sp.status] || sp.status;
-  $("#board-head").innerHTML = `<div class="bh-top"><h3><span class="mono">${esc(sp.id)}</span> ${esc(sp.goal)}</h3>
+  setHtml($("#board-head"), `<div class="bh-top"><h3><span class="mono">${esc(sp.id)}</span> ${esc(sp.goal)}</h3>
       <span class="badge ${sp.status === "done" ? "pass" : sp.status === "carried" ? "fail" : sp.status === "active" ? "building" : ""}">${esc(st)}</span></div>
     <div class="progress"><div style="width:${pct}%"></div></div>
     <div class="small muted">${done}/${mine.length} tickets done · ${bugs.length} bug(s), ${openBugs} open · ${sp.rounds || 0} QA round(s)
-      ${sp.carried?.length ? ` · <span style="color:var(--bad)">not finished: ${esc(sp.carried.join(", "))}</span>` : ""}</div>`;
+      ${sp.carried?.length ? ` · <span style="color:var(--bad)">not finished: ${esc(sp.carried.join(", "))}</span>` : ""}</div>`);
 }
 
 // A lane is a user story (or, for sprints planned without stories, a requirement); "" is the technical lane.
@@ -201,7 +201,7 @@ function renderLanes(p, sp, mine) {
     return `<div class="sb-lane"><b>${esc(lt.title)}</b>${lt.st ? `<span class="badge ${lt.st === "PASS" ? "pass" : lt.st === "FAIL" ? "fail" : ""}">${esc(lt.st.replace("_", " "))}</span>` : ""}
       <small>${esc(lt.sub)}</small></div>${cells}`;
   }).join("");
-  $("#board").innerHTML = `<div class="sboard">${head}${body}</div>`;
+  setHtml($("#board"), `<div class="sboard">${head}${body}</div>`);
   $$("#board [data-tid]").forEach((el) => el.onclick = () => { board.open = el.dataset.tid; renderDrawer(state.project); });
 }
 
@@ -217,9 +217,12 @@ function renderDrawer(p) {
   const dr = $("#ticket-drawer");
   if (!t) { dr.hidden = true; return; }
   dr.hidden = false;
+  const other = dr.dataset.tid !== t.id;  // another ticket starts at the top; the same one keeps its scroll
+  dr.dataset.tid = t.id;
+  if (other) { dr._html = null; dr.scrollTop = 0; }
   const rep = t.report || {};
   const list = (title, xs) => xs?.length ? `<h4>${title}</h4><ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
-  dr.innerHTML = `<div class="row gap"><span class="mono">${esc(t.id)}</span><span class="tk-type ${esc(t.type)}">${esc(t.type)}</span>
+  setHtml(dr, `<div class="row gap"><span class="mono">${esc(t.id)}</span><span class="tk-type ${esc(t.type)}">${esc(t.type)}</span>
       <span class="tk-st ${esc(t.status)}">${esc(t.status.replace("_", " "))}</span><span class="spacer"></span><button class="ghost" data-close>✕</button></div>
     <h3>${esc(t.title)}</h3>
     <div class="small muted">${esc(t.sprint)}${t.requirements.length ? ` · ${esc(t.requirements.join(", "))}` : ""}${t.depends_on.length ? ` · after ${esc(t.depends_on.join(", "))}` : ""}
@@ -231,7 +234,7 @@ function renderDrawer(p) {
     ${rep.test_results ? `<h4>Test results</h4><p class="small">${esc(rep.test_results)}</p>` : ""}
     ${list("Known limitations", rep.known_limitations)}${list("Open issues", rep.open_issues)}
     <h4>History</h4><ol class="tk-hist small">${t.history.map((h) => `<li><span class="muted">${new Date(h.t * 1000).toLocaleTimeString()}</span>
-      <b>${esc(h.status.replace("_", " "))}</b> · ${esc(h.by)}${h.note ? `: ${esc(h.note)}` : ""}</li>`).join("")}</ol>`;
+      <b>${esc(h.status.replace("_", " "))}</b> · ${esc(h.by)}${h.note ? `: ${esc(h.note)}` : ""}</li>`).join("")}</ol>`);
   $("[data-close]", dr).onclick = () => { board.open = ""; renderBoard(); };
   $$("#board [data-tid]").forEach((c) => c.classList.toggle("sel", c.dataset.tid === board.open));
 }

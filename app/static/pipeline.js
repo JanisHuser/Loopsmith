@@ -133,7 +133,7 @@ function renderNextStep(p, ps, sessions) {
     text = `${reqs.length} requirements. Check that every acceptance criterion is concrete, then start the loop. It plans, writes locked tests, builds and verifies until all pass.`;
     actions = btn("▶ Run loop", "build") + btn("Refine in chat", "chat", "ghost");
   }
-  $("#next-step").innerHTML = `<div class="ns-label">Next step</div><h4>${title}</h4><p>${text}</p><div class="row gap wrap">${actions}</div>`;
+  setHtml($("#next-step"), `<div class="ns-label">Next step</div><h4>${title}</h4><p>${text}</p><div class="row gap wrap">${actions}</div>`);
   $$("#next-step [data-next]").forEach((b) => b.onclick = () => {
     const a = b.dataset.next;
     if (a === "build") $("#btn-build").click();
@@ -173,7 +173,7 @@ function renderChart(p) {
       <rect class="ok" x="${x0}" y="${H - pad - ok * sc}" width="${bw}" height="${ok * sc}" rx="2"><title>iteration ${it.iteration}: ${ok}/${ok + bad} met</title></rect>
       <text x="${x0 + bw / 2}" y="${H - pad + 14}" text-anchor="middle">${it.iteration}</text>`;
   });
-  $("#pipe-chart").innerHTML = `<div class="chart"><svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>`;
+  setHtml($("#pipe-chart"), `<div class="chart"><svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>`);
 }
 
 function setActivity(e) {

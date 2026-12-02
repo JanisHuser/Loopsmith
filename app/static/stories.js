@@ -118,8 +118,10 @@ function renderStoryPane(st) {
       </div>
       <p class="muted small">Saves automatically. A story is the planning unit; its requirements carry the tests.</p></div>`;
   }
-  $("#req-pane").innerHTML = head + body;
-  $("#req-pane").dataset.req = `${st.id}:${rq.editing}`;
+  const pane = $("#req-pane"), key = `${st.id}:${rq.editing}`;
+  if (pane.dataset.req !== key) { pane._html = null; pane.scrollTop = 0; }  // another story: fresh view
+  setHtml(pane, head + body);
+  pane.dataset.req = key;
   $$("#req-pane [data-open]").forEach((a) => a.onclick = (e) => { e.preventDefault(); openReq(a.dataset.open); });
   const add = $("#req-pane [data-add-req]");
   if (add) add.onclick = guard(() => window.addRequirement(st.title, st.id));
