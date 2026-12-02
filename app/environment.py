@@ -57,7 +57,8 @@ def configure(pid: str, stop_ev, meter: dict | None = None, force: bool = False)
     p = store.load(pid)
     if not force and not needed(p):
         return p.get("environment") or {}
-    from .pipeline import _commands, _Stopped, _step
+    from .pipeline import _commands, _phase, _Stopped, _step
+    _phase(pid, "planning", "DevOps: setting up the sandbox for the plan")  # status, not a stale "stopped"
     _step(pid, "environment", "DevOps: setting up the sandbox for the plan")
     written: dict = {}
 
