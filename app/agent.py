@@ -12,6 +12,15 @@ from .tools import ToolBox
 
 NUDGE = ("You did not call a tool. Continue working by calling a tool. "
          "When the task is fully done and verified, call `{term}`.")
+MALFORMED = ("Your last reply contained a tool call the server could not parse (malformed XML). Call the tool "
+             "again: write every parameter exactly once and close each one; list values are plain text, one item "
+             "per line.")
+MALFORMED_RETRIES = 2
+
+
+def _malformed_tool_call(e: Exception) -> bool:
+    """Ollama rejects a reply whose tool call it cannot parse with HTTP 500 'XML syntax error ...'."""
+    return isinstance(e, llm.LLMError) and "XML syntax error" in str(e)
 
 
 def _estimate_tokens(messages) -> int:
@@ -76,6 +85,25 @@ def _parse_args(raw) -> dict:
             return {"__invalid__": raw}
 
 
+def _chat(pid, role, tag, messages, tools: ToolBox, model, meter) -> dict:
+    """One model call. A reply with a malformed tool call is asked for again (MALFORMED_RETRIES times); the nudge
+    is removed again afterwards so it never shows up in a stored chat."""
+    for attempt in range(MALFORMED_RETRIES + 1):
+        try:
+            reply = llm.chat(messages, tools=tools.schemas, model=model, meter=meter)
+        except llm.LLMError as e:
+            if not _malformed_tool_call(e) or attempt == MALFORMED_RETRIES:
+                raise
+            store.emit(pid, "warn", f"malformed tool call, asking the model again ({attempt + 1}/{MALFORMED_RETRIES})",
+                       role=role, **tag)
+            messages.append({"role": "user", "content": MALFORMED})
+            continue
+        if attempt:
+            messages[:] = [m for m in messages if m.get("content") != MALFORMED]
+        return reply
+    raise AssertionError("unreachable")
+
+
 def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str = "task",
          model: str | None = None, max_steps: int | None = None, should_stop=lambda: False,
          terminal: str = "finish", meter: dict | None = None, on_step=None, tag: dict | None = None,
@@ -90,7 +118,7 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
         if lean:
             _lean(messages)
         _compact(messages)
-        reply = llm.chat(messages, tools=tools.schemas, model=model, meter=meter)
+        reply = _chat(pid, role, tag, messages, tools, model, meter)
         calls = reply.get("tool_calls") or []
         if reply["content"]:
             store.emit(pid, "agent", reply["content"], role=role, **tag)

@@ -8,10 +8,27 @@ import subprocess
 from pathlib import Path
 
 from . import config, longrun
+from .stories import lines
 
 IGNORE_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache",
                ".mypy_cache", "target", ".next", ".idea", ".vscode"}
 PROTECTED = ".loopsmith"  # acceptance tests + checks live here; the builder may not touch them
+
+
+# List parameters are plain text on purpose: local models (qwen3-coder via Ollama) often emit broken XML for
+# array arguments, which the server cannot parse. Handlers accept real lists too (see lines() / id_list()).
+def _lines(description: str = "") -> dict:
+    return {"type": "string", "description": f"{description + ' ' if description else ''}(one item per line)"}
+
+
+def _ids(description: str) -> dict:
+    return {"type": "string", "description": f"{description} (comma-separated, e.g. REQ-1, REQ-2)"}
+
+
+def id_list(v) -> list[str]:
+    """'REQ-1, REQ-2' / 'REQ-1\nREQ-2' / ['REQ-1'] -> ['REQ-1', 'REQ-2']"""
+    items = v if isinstance(v, list) else re.split(r"[,\s]+", str(v or ""))
+    return [str(x).strip() for x in items if str(x).strip()]
 
 
 def _fn(name, description, props, required):
@@ -58,10 +75,9 @@ DEFS = {
     "finish": _fn("finish", "Call when your task is complete (or you are blocked). Summarise what you did; "
                             "workers also report tests, results, limitations and open issues.",
                   {"summary": {"type": "string", "description": "what changed and how it works"},
-                   "tests_run": {"type": "array", "items": {"type": "string"}, "description": "commands you ran"},
+                   "tests_run": _lines("commands you ran"),
                    "test_results": {"type": "string", "description": "what they showed (pass/fail counts)"},
-                   "known_limitations": {"type": "array", "items": {"type": "string"}},
-                   "open_issues": {"type": "array", "items": {"type": "string"}}},
+                   "known_limitations": _lines(), "open_issues": _lines()},
                   ["summary"]),
     "ask_clarification": _fn("ask_clarification",
                              "Report missing information instead of guessing. With an assumption you continue on it "
@@ -87,12 +103,9 @@ DEFS = {
                           "type": {"type": "string", "enum": ["story", "task", "chore"]},
                           "description": {"type": "string",
                                           "description": "What to build and where: files, functions, contract parts"},
-                          "acceptance": {"type": "array", "items": {"type": "string"},
-                                         "description": "Done when ... (observable outcomes)"},
-                          "requirements": {"type": "array", "items": {"type": "string"},
-                                           "description": "Requirement ids this ticket serves"},
-                          "depends_on": {"type": "array", "items": {"type": "string"},
-                                         "description": "Ticket ids that must be done first"}},
+                          "acceptance": _lines("Done when ... (observable outcomes)"),
+                          "requirements": _ids("Requirement ids this ticket serves"),
+                          "depends_on": _ids("Ticket ids that must be done first")},
                          ["title", "type", "description"]),
     "list_tickets": _fn("list_tickets", "List the tickets of this sprint with their status.", {}, []),
     "submit_verdict": _fn("submit_verdict",
@@ -101,8 +114,7 @@ DEFS = {
                           {"passed": {"type": "boolean"},
                            "needs_review": {"type": "boolean"},
                            "missing": {"type": "string", "description": "NEEDS REVIEW: what you would need to know"},
-                           "repro_steps": {"type": "array", "items": {"type": "string"},
-                                           "description": "FAIL: steps that reproduce the defect"},
+                           "repro_steps": _lines("FAIL: steps that reproduce the defect"),
                            "evidence": {"type": "string", "description": "Concrete evidence: files, lines, outputs"},
                            "fix_instructions": {"type": "string",
                                                 "description": "If failed: precise instructions for the builder"},
@@ -116,24 +128,24 @@ DEFS.update({
     "upsert_requirement": _fn(
         "upsert_requirement",
         "Create a requirement (omit id) or update an existing one (give its id; fields you omit stay unchanged). "
-        "acceptance_criteria is a JSON array with one concrete, observable criterion per element.",
+        "acceptance_criteria: one concrete, observable criterion per line.",
         {"id": {"type": "string", "description": "e.g. REQ-3; omit to create"},
          "title": {"type": "string"}, "description": {"type": "string"},
-         "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+         "acceptance_criteria": _lines("concrete, observable criteria"),
          "verification": {"type": "string", "enum": ["automated", "review"]},
          "priority": {"type": "string", "enum": ["must", "should", "could"]},
          "story": {"type": "object", "description": "user story",
                    "properties": {"as_a": {"type": "string"}, "i_want": {"type": "string"},
                                   "so_that": {"type": "string"}}},
-         "edge_cases": {"type": "array", "items": {"type": "string"}}},
+         "edge_cases": _lines()},
         []),
     "delete_requirement": _fn("delete_requirement", "Delete a requirement by id.",
                               {"id": {"type": "string"}}, ["id"]),
     "update_concept": _fn("update_concept",
                           "Update the product concept. Fields you give replace the current value; omit the rest.",
                           {"problem": {"type": "string"},
-                           **{k: {"type": "array", "items": {"type": "string"}}
-                              for k in ("goals", "functionality", "constraints", "open_questions", "decisions")}},
+                           **{k: _lines() for k in ("goals", "functionality", "constraints", "open_questions",
+                                                    "decisions")}},
                           []),
     "save_knowledge": _fn("save_knowledge",
                           "Save a note to the project knowledge base (decisions, conventions, domain facts, "
@@ -146,8 +158,7 @@ TERMINAL = {"finish", "submit_verdict"}
 
 
 def _str_list(v) -> list[str]:
-    items = v if isinstance(v, list) else [v] if v else []
-    return [str(x).strip() for x in items if str(x).strip()]
+    return lines(v)
 
 
 def _truncate(s: str, limit: int | None = None) -> str:

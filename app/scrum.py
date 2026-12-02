@@ -1,7 +1,8 @@
 """The Scrum Master agent: sprint planning. Turns one sprint into the tickets the builder agents then take."""
 from . import store, tickets
 from .agent import run_agent
-from .tools import ToolBox
+from .stories import lines
+from .tools import ToolBox, id_list
 
 SYSTEM = """You are the Scrum Master and technical project manager of an autonomous software team. At sprint
 planning you turn ONE sprint into a sprint backlog: tickets that builder agents take one at a time.
@@ -42,7 +43,8 @@ def plan_sprint(pid: str, stop_ev, sprint: dict, meter: dict) -> list[str]:
     def create_ticket(title, description="", acceptance=None, requirements=None, depends_on=None, **kw):
         p = store.load(pid)
         kind = str(kw.get("type") or "task")  # the tool argument is called `type`
-        t = tickets.add(p, sid, str(title), kind, str(description), acceptance, requirements, depends_on)
+        t = tickets.add(p, sid, str(title), kind, str(description), lines(acceptance), id_list(requirements),
+                        id_list(depends_on))
         store.save(p)
         created.append(t["id"])
         return f"created {t['id']}"
