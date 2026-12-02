@@ -1,0 +1,7 @@
+data/
+models/
+.venv/
+.env
+__pycache__/
+model-host/model_host_state.json
+model-host/llama.cpp/

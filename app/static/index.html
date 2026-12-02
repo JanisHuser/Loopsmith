@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loopsmith</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<aside id="sidebar">
+  <div class="brand">⟲ Loopsmith</div>
+  <button class="primary wide" id="btn-new">+ New project</button>
+  <ul id="project-list"></ul>
+  <div class="col gap">
+    <button class="ghost wide left" id="nav-models">⬇ Models</button>
+    <button class="ghost wide left" id="nav-settings">⚙ Settings</button>
+  </div>
+  <div id="health" class="health"></div>
+</aside>
+
+<main id="main">
+  <div id="empty" class="empty">
+    <h1>Loopsmith</h1>
+    <p>Requirements-driven software builder for local models. Every requirement gets a locked acceptance
+      check and an independent review; failures loop back to the builder until everything is verified.</p>
+    <p><button class="primary" onclick="openNew()">Create your first project</button></p>
+  </div>
+
+  <section id="project" hidden>
+    <header class="proj-head">
+      <div class="grow">
+        <h2 id="p-name"></h2>
+        <div class="sub"><span id="p-status" class="badge"></span> <span id="p-detail"></span></div>
+        <div class="progress head-progress" id="p-progress" hidden><div></div></div>
+      </div>
+      <div class="actions">
+        <button id="btn-build" class="primary">▶ Run loop</button>
+        <button id="btn-stop" class="danger">■ Stop</button>
+      </div>
+    </header>
+    <nav class="tabs" id="tabs">
+      <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="chat">Chat <span id="chat-waiting" class="count" hidden></span></button>
+      <button data-tab="knowledge">Knowledge</button>
+      <button data-tab="files">Files</button>
+      <button data-tab="usage">Usage</button>
+      <button data-tab="repo">Repo</button>
+    </nav>
+
+    <!-- OVERVIEW: pipeline + requirements with live status, side by side -->
+    <div class="tab" id="tab-overview">
+      <div id="pipe-flow" class="card pipe"></div>
+      <div id="next-step" class="card next-step"></div>
+
+      <!-- requirements: list + detail, same pattern as Knowledge -->
+      <div class="notes reqs-app">
+        <aside class="notes-list">
+          <form id="req-new-form" class="row gap">
+            <input id="req-new-title" placeholder="New requirement…" autocomplete="off">
+            <button class="primary" title="Add requirement">+</button>
+          </form>
+          <div class="row gap small"><span id="reqs-summary" class="muted grow"></span>
+            <button id="btn-draft" class="ghost" title="Draft requirements from the project description">✨ Draft</button></div>
+          <ul id="req-list" class="items"></ul>
+        </aside>
+        <section class="note-pane" id="req-pane"></section>
+      </div>
+
+      <div class="ov-cards">
+        <div class="card">
+          <h4>Now</h4>
+          <div id="pipe-activity" class="activity muted">Idle.</div>
+          <details class="fold-inline"><summary class="muted small">Live log</summary>
+            <label class="inline small"><input type="checkbox" id="log-hide-chat" checked> hide chat events</label>
+            <div id="log"></div>
+          </details>
+        </div>
+        <div class="card"><h4>Progress</h4><div id="pipe-chart"></div></div>
+        <div class="card"><h4>Sandbox</h4><div id="sandbox-bar" class="small"></div></div>
+      </div>
+
+      <details class="card fold" id="steps-box" open>
+        <summary>Steps · tokens &amp; time <span id="steps-total" class="muted small"></span></summary>
+        <div id="steps" class="scroll-x"></div>
+      </details>
+      <details class="card fold" id="desc-box">
+        <summary>Description, guidance &amp; open questions</summary>
+        <label>Description<textarea id="p-desc" rows="4"></textarea></label>
+        <div id="questions"></div>
+        <label>Answers / extra details for the next draft<textarea id="p-answers" rows="3"></textarea></label>
+        <label>Guidance for all agents (one per line)<textarea id="p-notes" rows="3"
+          placeholder="e.g. Use TypeScript strict mode&#10;No external database"></textarea></label>
+        <button id="btn-save-meta">Save</button>
+      </details>
+      <details class="card fold" id="plan-box">
+        <summary>Plan &amp; contract</summary>
+        <div id="plan"></div>
+        <div id="plan-stale"></div>
+        <div class="replan-box">
+          <p class="muted small">You rarely need this: new or changed requirements get fresh tests automatically.
+            Start over only if the architecture or stack itself should change. Code is kept; the plan, contract and
+            all acceptance tests are regenerated on the next run.</p>
+          <button id="btn-replan" class="ghost danger">Start over with a new plan</button>
+        </div>
+      </details>
+      <details class="card fold">
+        <summary>Traceability matrix</summary>
+        <div id="matrix" class="scroll-x"></div>
+      </details>
+    </div>
+
+    <!-- CHAT -->
+    <div class="tab" id="tab-chat" hidden>
+      <div class="notes">
+        <aside class="notes-list">
+          <div id="session-list"></div>
+        </aside>
+        <section class="note-pane chat-pane">
+          <div id="chat-empty" class="muted pad">Start a <b>Requirements chat</b> to work out what to build: the
+            assistant interviews you and writes requirements as you go. <b>Ask</b> answers questions about the code;
+            <b>Build</b> codes interactively.</div>
+          <div id="chat-view" hidden>
+            <div class="chat-head"><b id="chat-title"></b> <span id="chat-mode" class="badge"></span>
+              <span id="chat-status" class="st"></span>
+              <span class="spacer"></span><button id="btn-done-session">✓ Mark done</button>
+              <button id="btn-del-session" class="ghost">Delete</button></div>
+            <div id="messages"></div>
+            <form id="chat-form">
+              <textarea id="chat-input" rows="3" placeholder="Message… (Ctrl/⌘+Enter to send)"></textarea>
+              <div class="col gap">
+                <button class="primary" type="submit" id="btn-send">Send</button>
+                <button type="button" id="btn-chat-stop" class="danger" hidden>Stop</button>
+              </div>
+            </form>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- KNOWLEDGE: notes app -->
+    <div class="tab" id="tab-knowledge" hidden>
+      <div class="notes">
+        <aside class="notes-list">
+          <form id="k-new-form" class="row gap">
+            <input id="k-new-title" placeholder="New note title…" autocomplete="off">
+            <button class="primary" title="Create note">+</button>
+          </form>
+          <input id="k-search" type="search" placeholder="Search notes" autocomplete="off">
+          <ul id="k-list" class="items"></ul>
+          <p class="muted small notes-hint">Every agent reads these notes before it works: decisions, conventions, domain
+            facts, API details. Requirements chats add notes here too.</p>
+        </aside>
+        <section class="note-pane" id="note-pane">
+          <div class="note-empty muted">Select a note, or type a title on the left to create one.</div>
+        </section>
+      </div>
+    </div>
+
+    <!-- FILES -->
+    <div class="tab" id="tab-files" hidden>
+      <div class="notes">
+        <aside class="notes-list"><div id="file-tree" class="tree mono"></div></aside>
+        <section class="note-pane file-pane"><div class="note-head"><h3 id="file-path" class="mono">Pick a file</h3></div>
+          <pre id="file-view" class="code"></pre></section>
+      </div>
+    </div>
+
+    <!-- USAGE -->
+    <div class="tab" id="tab-usage" hidden>
+      <section class="panel"><div class="note-head"><h3>Token usage &amp; cost</h3></div><div id="usage"></div>
+        <h4>Steps</h4><div id="usage-steps" class="scroll-x"></div></section>
+    </div>
+
+    <!-- REPO -->
+    <div class="tab" id="tab-repo" hidden>
+      <section class="panel">
+        <div class="note-head"><h3>Repository</h3><span class="spacer"></span>
+          <label class="inline small"><input type="checkbox" id="auto-push"> auto-push after every commit</label>
+          <button id="btn-push">Push</button><button id="btn-pull">Pull</button><button id="btn-pr">Open pull request</button></div>
+        <div id="repo-info"></div>
+        <pre id="git-out" class="code" hidden></pre>
+        <h4>History</h4>
+        <ul id="git-log" class="items mono"></ul>
+      </section>
+    </div>
+  </section>
+
+  <!-- MODELS -->
+  <section id="models-page" class="page" hidden>
+    <header class="proj-head"><div><h2>Models</h2>
+      <div class="sub" id="m-current"></div></div></header>
+    <section class="panel" id="role-panel">
+      <div class="note-head"><h3>Model per role</h3><span class="spacer"></span>
+        <span class="muted small">Empty = default model. Changes apply to the next model call.</span></div>
+      <div id="role-models" class="scroll-x"></div>
+    </section>
+    <nav class="tabs" id="m-tabs">
+      <button data-mt="host" class="active">llama.cpp (model host)</button>
+      <button data-mt="ollama">Ollama</button>
+    </nav>
+
+    <div id="mt-host">
+      <div id="host-missing" class="card" hidden>
+        <b>No model host configured.</b> Run <code>model_host.py</code> on the GPU PC (see README), then enter its
+        URL and token in <a href="#" data-goto="settings">Settings</a>.
+      </div>
+      <div id="host-body" hidden>
+        <div id="host-status" class="stats"></div>
+        <div class="card" id="server-card"></div>
+
+        <h3>Installed models</h3>
+        <div id="host-models" class="scroll-x"></div>
+        <div class="card" id="run-form" hidden>
+          <h4 style="margin:0 0 6px">Run <span id="run-name" class="mono"></span></h4>
+          <div class="grid4">
+            <label>Context (tokens)<input type="number" id="run-ctx" value="65536" step="4096"></label>
+            <label>GPU layers (-ngl)<input type="number" id="run-ngl" value="99"></label>
+            <label>MoE layers on CPU (--n-cpu-moe)<input type="number" id="run-moe" value="0"></label>
+            <label>Extra llama-server args<input id="run-extra" placeholder="e.g. -fa on --cache-type-k q8_0"></label>
+          </div>
+          <p class="muted small" id="run-hint"></p>
+          <div class="row gap"><button class="primary" id="btn-run">Start &amp; use in Loopsmith</button>
+            <button id="btn-run-cancel">Cancel</button></div>
+        </div>
+
+        <h3>Downloads</h3>
+        <div id="downloads"></div>
+
+        <h3>Download from Hugging Face</h3>
+        <div class="row gap wrap" id="recommended"></div>
+        <form class="row gap" id="hf-search-form" style="margin-top:8px">
+          <input id="hf-q" placeholder="Search GGUF models, e.g. qwen coder, devstral, gpt-oss">
+          <button class="primary">Search</button>
+        </form>
+        <div class="split2">
+          <ul id="hf-results" class="items"></ul>
+          <div id="hf-files"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="mt-ollama" hidden>
+      <div id="ollama-missing" class="card" hidden>
+        <b>No Ollama URL configured.</b> Install Ollama, set <code>OLLAMA_HOST=0.0.0.0</code> and restart it, then
+        enter its URL in <a href="#" data-goto="settings">Settings</a> (same PC as Docker: <code>http://host.docker.internal:11434</code>).
+      </div>
+      <div id="ollama-body" hidden>
+        <form class="row gap" id="ollama-pull-form">
+          <input id="ollama-name" list="ollama-suggest" placeholder="model to pull, e.g. qwen3-coder:30b or hf.co/unsloth/…:Q4_K_M">
+          <datalist id="ollama-suggest">
+            <option value="qwen3-coder:30b"><option value="gpt-oss:20b"><option value="devstral:24b">
+            <option value="qwen2.5-coder:14b"><option value="hf.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Q4_K_M">
+          </datalist>
+          <button class="primary">Pull</button>
+        </form>
+        <div id="ollama-pulls"></div>
+        <h3>Installed</h3>
+        <div id="ollama-models" class="scroll-x"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SETUP WIZARD -->
+  <section id="setup-page" class="page" hidden>
+    <div class="wizard">
+      <div class="steps" id="wiz-steps"></div>
+      <div id="wiz-body" class="card"></div>
+      <div class="row gap"><button id="wiz-back" class="ghost">← Back</button><span class="spacer"></span>
+        <button id="wiz-skip" class="ghost">Skip</button><button id="wiz-next" class="primary">Next →</button></div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="settings-page" class="page" hidden>
+    <header class="proj-head"><div><h2>Settings</h2>
+      <div class="sub">Saved on the Loopsmith server (<code>data/settings.json</code>) and override <code>.env</code>.
+        Secrets are never sent back to the browser.</div></div>
+      <div class="actions"><button id="btn-wizard" class="ghost">Setup wizard</button><button id="btn-test-conn">Test connections</button>
+        <button class="primary" id="btn-save-settings">Save</button></div></header>
+    <div id="settings-form"></div>
+  </section>
+</main>
+
+<dialog id="dlg-new">
+  <form method="dialog" id="form-new">
+    <h3>New project</h3>
+    <label>Name<input name="name" required></label>
+    <label>Idea / description <span class="muted">(you can also skip this and work it out in a requirements chat)</span>
+      <textarea name="description" rows="5"></textarea></label>
+    <fieldset>
+      <legend>Repository</legend>
+      <label class="inline"><input type="radio" name="mode" value="new" checked> New GitHub repo</label>
+      <label class="inline"><input type="radio" name="mode" value="clone"> Existing repo</label>
+      <label class="inline"><input type="radio" name="mode" value="none"> Local only</label>
+      <div data-mode="new"><label>Repo name<input name="repo_name" placeholder="defaults to project name"></label>
+        <label class="inline"><input type="checkbox" name="private" checked> private</label></div>
+      <div data-mode="clone" hidden><label>Clone URL<input name="url" placeholder="https://github.com/you/repo.git"></label>
+        <label>Working branch<input name="branch" placeholder="loopsmith/<project>"></label></div>
+    </fieldset>
+    <div class="row gap end"><button value="cancel" formnovalidate>Cancel</button>
+      <button class="primary" value="ok" id="btn-create">Create</button></div>
+  </form>
+</dialog>
+
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+<script src="/static/pipeline.js"></script>
+<script src="/static/models.js"></script>
+<script src="/static/setup.js"></script>
+</body>
+</html>

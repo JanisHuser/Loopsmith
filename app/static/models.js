@@ -1,0 +1,284 @@
+// Models + Settings pages. Uses helpers from app.js ($, $$, esc, api, toast, guard, state).
+const gb = (n) => n == null ? "?" : n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${(n / 2 ** 20).toFixed(0)} MB`;
+const FIT = { gpu: "fits in VRAM", offload: "GPU + RAM offload", too_large: "too large" };
+const fitBadge = (f) => f ? `<span class="badge ${f}" title="${f === "offload" ? "Runs split across GPU and system RAM: slower, fine for MoE models" : ""}">${FIT[f]}</span>` : "";
+const RECOMMENDED = [
+  { repo: "unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF", note: "best start · MoE" },
+  { repo: "unsloth/gpt-oss-20b-GGUF", note: "fast" },
+  { repo: "unsloth/Devstral-Small-2507-GGUF", note: "agentic · dense 24B" },
+  { repo: "unsloth/Qwen3-Coder-Next-GGUF", note: "stronger · needs RAM" },
+  { repo: "unsloth/Qwen2.5-Coder-14B-Instruct-GGUF", note: "fits in VRAM" },
+];
+const ms = { tab: "host", host: null, runModel: null, timer: null, repo: null };
+
+const ROLE_HINT = { MODEL_REQUIREMENTS: "chat + drafts", MODEL_PLANNING: "few calls, use the strongest",
+  MODEL_BUILDER: "most tokens, fast + good at code", MODEL_TESTS: "strong and thorough", MODEL_REVIEW: "ideally different from the builder",
+  MODEL_ASK: "anything fast" };
+async function loadRoleModels() {
+  const [r, h, oll] = await Promise.all([api("/api/models/roles"), api("/api/health").catch(() => null), api("/api/ollama").catch(() => null)]);
+  const names = new Set([...(h?.llm?.available || []), ...((oll?.models || []).map((m) => m.name))]);
+  r.roles.forEach((x) => x.model && names.add(x.model));
+  const opts = [...names].sort();
+  $("#role-models").innerHTML = `<table><tr><th>Role</th><th>Model</th><th class="muted">Used now</th></tr>` + r.roles.map((x) => `<tr>
+      <td><b>${esc(x.label)}</b><br><span class="muted small">${esc(ROLE_HINT[x.key] || "")}</span></td>
+      <td><select data-role="${x.key}"><option value="">Default (${esc(r.default)})</option>
+        ${opts.map((n) => `<option ${n === x.model ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></td>
+      <td class="mono small">${esc(x.effective)}</td></tr>`).join("") + "</table>";
+  $$("#role-models [data-role]").forEach((sel) => sel.onchange = guard(async () => {
+    sel.disabled = true;
+    try {
+      const res = await api("/api/models/roles", { method: "PUT", body: { role: sel.dataset.role, model: sel.value } });
+      toast(`${sel.closest("tr").querySelector("b").textContent}: ${res.model || "default model"}`);
+    } finally { sel.disabled = false; loadRoleModels(); }
+  }));
+}
+
+async function loadModelsPage() {
+  loadRoleModels();
+  const h = await api("/api/health").catch(() => null);
+  if (h) $("#m-current").innerHTML = `Loopsmith uses <b class="mono">${esc(h.llm.model)}</b> at <span class="mono">${esc(h.llm.base_url)}</span>
+    <span class="badge ${h.llm.ok ? "pass" : "fail"}">${h.llm.ok ? "reachable" : "unreachable"}</span>`;
+  $("#recommended").innerHTML = RECOMMENDED.map((r) => `<button class="chip" data-repo="${esc(r.repo)}">${esc(r.repo.split("/")[1].replace(/-GGUF$/, ""))} <small>${esc(r.note)}</small></button>`).join("");
+  $$("#recommended [data-repo]").forEach((b) => b.onclick = () => showFiles(b.dataset.repo));
+  switchModelTab(ms.tab);
+  clearInterval(ms.timer);
+  ms.timer = setInterval(() => { if (state.page === "models") refreshModels(); else clearInterval(ms.timer); }, 2500);
+}
+window.loadModelsPage = loadModelsPage;
+
+window.switchModelTab = switchModelTab;
+function switchModelTab(t) {
+  ms.tab = t === "ollama" ? "ollama" : "host";
+  t = ms.tab;
+  window.syncHash?.();
+  $$("#m-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.mt === t));
+  $("#mt-host").hidden = t !== "host"; $("#mt-ollama").hidden = t !== "ollama";
+  refreshModels(true);
+}
+$$("#m-tabs button").forEach((b) => b.onclick = () => switchModelTab(b.dataset.mt));
+
+async function refreshModels(full) {
+  if (ms.tab === "host") return refreshHost(full);
+  return refreshOllama();
+}
+
+// --------------------------------------------------------------- llama.cpp host
+async function refreshHost(full) {
+  let st;
+  try { st = await api("/api/modelhost/status"); }
+  catch (e) {
+    const missing = /No model host configured/.test(e.message);
+    $("#host-missing").hidden = !missing; $("#host-body").hidden = true;
+    if (!missing) { $("#host-missing").hidden = false; $("#host-missing").innerHTML = `<b>Model host error:</b> ${esc(e.message)} — check <a href="#" data-goto="settings">Settings</a>.`; }
+    return;
+  }
+  ms.host = st;
+  $("#host-missing").hidden = true; $("#host-body").hidden = false;
+  const gpu = st.gpus[0];
+  const stat = (v, l) => `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  $("#host-status").innerHTML =
+    (gpu ? stat(`${gb(gpu.vram_used)} / ${gb(gpu.vram_total)}`, `VRAM · ${esc(gpu.name)}`) : stat("—", "no NVIDIA GPU detected")) +
+    stat(gb(st.ram.total), "system RAM") + stat(gb(st.disk.free), `<span title="${esc(st.models_dir)}">free disk in models folder</span>`);
+  const sv = st.server;
+  $("#server-card").innerHTML = `<div class="row gap wrap"><b>llama-server</b> <span class="badge ${esc(sv.state.split(" ")[0])}">${esc(sv.state)}</span>
+      ${sv.model ? `<span class="mono">${esc(sv.model)}</span> <span class="muted">ctx ${sv.params.ctx} · ngl ${sv.params.ngl} · n-cpu-moe ${sv.params.n_cpu_moe} · port ${sv.port}</span>` : ""}
+      <span class="spacer"></span>${sv.state !== "stopped" ? `<button class="danger" id="btn-srv-stop">Stop</button>` : ""}</div>
+    ${llamaCard(st)}
+    <details id="srv-logs"><summary class="muted">server log</summary><pre class="logs" id="srv-log"></pre></details>`;
+  $("#llama-update") && ($("#llama-update").onclick = guard(async (e) => {
+    e.preventDefault();
+    if (!confirm("Download the newest llama.cpp build and switch to it? (Takes effect the next time you start a model.)")) return;
+    await api("/api/modelhost/llama/install", { method: "POST", body: { variant: $("#llama-variant").value } }); refreshHost();
+  }));
+  $$("[data-install]").forEach((b) => b.onclick = guard(async () => {
+    const variant = $("#llama-variant").value;
+    if (!confirm(`Download and install the official llama.cpp build (${variant}) from github.com/ggml-org/llama.cpp on the GPU PC? About 0.3-0.8 GB.`)) return;
+    await api("/api/modelhost/llama/install", { method: "POST", body: { variant } }); refreshHost();
+  }));
+  $("#btn-srv-stop") && ($("#btn-srv-stop").onclick = guard(async () => { await api("/api/modelhost/server/stop", { method: "POST" }); refreshHost(); }));
+  $("#srv-logs").ontoggle = loadLogs; if (ms.logsOpen) { $("#srv-logs").open = true; loadLogs(); }
+  renderDownloads(st.downloads);
+  if (full || st.downloads.some((d) => d.status === "done" && !ms.seen?.[d.id])) {
+    ms.seen = Object.fromEntries(st.downloads.map((d) => [d.id, d.status === "done"]));
+    const models = await api("/api/modelhost/models");
+    $("#host-models").innerHTML = models.length ? `<table><tr><th>Model</th><th>From</th><th class="n">Size</th><th>Fit</th><th></th></tr>` +
+      models.map((m) => `<tr><td class="mono">${esc(m.name)}${m.parts > 1 ? ` <small class="muted">(${m.parts} parts)</small>` : ""}</td>
+        <td class="muted">${esc(m.repo)}</td><td class="n">${gb(m.size)}</td><td>${fitBadge(m.fit)}</td>
+        <td class="row gap end">${sv.model === m.id && sv.state !== "stopped" ? `<span class="badge ready">running</span>` : ""}
+          <button data-run="${esc(m.id)}" data-fit="${m.fit}" data-size="${m.size}">Run…</button>
+          <button class="ghost danger" data-del="${esc(m.id)}">Delete</button></td></tr>`).join("") + "</table>"
+      : `<p class="muted">No models downloaded yet. Pick one below.</p>`;
+    $$("#host-models [data-run]").forEach((b) => b.onclick = () => openRun(b.dataset.run, b.dataset.fit, +b.dataset.size));
+    $$("#host-models [data-del]").forEach((b) => b.onclick = guard(async () => {
+      if (!confirm(`Delete ${b.dataset.del} from the GPU PC's disk?`)) return;
+      await api(`/api/modelhost/models?id=${encodeURIComponent(b.dataset.del)}`, { method: "DELETE" }); refreshHost(true);
+    }));
+  }
+}
+async function loadLogs() {
+  ms.logsOpen = $("#srv-logs").open;
+  if (!ms.logsOpen) return;
+  const r = await api("/api/modelhost/server/logs?n=200").catch(() => ({ lines: [] }));
+  const el = $("#srv-log"); el.textContent = r.lines.join("\n"); el.scrollTop = el.scrollHeight;
+}
+function openRun(id, fit, size) {
+  ms.runModel = id;
+  $("#run-form").hidden = false; $("#run-name").textContent = id;
+  const moe = /A3B|A\d+B|gpt-oss|MoE/i.test(id);
+  const vram = ms.host?.gpus?.[0]?.vram_total || 0;
+  // starting point for --n-cpu-moe: share of the model that won't fit in VRAM, as layers out of ~48
+  const suggested = fit === "offload" && moe && vram ? Math.min(48, Math.max(4, Math.ceil(48 * (1 - (vram - 3 * 2 ** 30) / size)))) : 0;
+  $("#run-moe").value = suggested;
+  $("#run-hint").textContent = fit === "gpu" ? "Fits in VRAM: keep -ngl 99 and --n-cpu-moe 0."
+    : moe ? `MoE model larger than VRAM: experts of ${suggested} layers go to system RAM. Lower --n-cpu-moe until VRAM is nearly full for more speed; raise it if loading fails.`
+    : fit === "offload" ? "Dense model larger than VRAM: lower -ngl (e.g. 30) to offload layers to RAM. Expect slow generation." : "This model is probably too large for this machine.";
+  $("#run-form").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+$("#btn-run-cancel").onclick = () => $("#run-form").hidden = true;
+$("#btn-run").onclick = guard(async () => {
+  $("#btn-run").disabled = true;
+  try {
+    await api("/api/modelhost/server/start", { method: "POST", body: { model: ms.runModel, ctx: +$("#run-ctx").value,
+      ngl: +$("#run-ngl").value, n_cpu_moe: +$("#run-moe").value, extra: $("#run-extra").value } });
+    $("#run-form").hidden = true; ms.logsOpen = true;
+    toast("Starting llama-server. Loopsmith now points at it (watch the log until it's ready).");
+    loadModelsPage(); loadHealth();
+  } finally { $("#btn-run").disabled = false; }
+});
+
+function llamaCard(st) {
+  const L = st.llama, inst = L.install;
+  const busy = ["downloading", "extracting"].includes(inst.status);
+  const opts = L.variants.map((v) => `<option value="${v.id}" ${v.recommended ? "selected" : ""}>${esc(v.label)}${v.recommended ? " (recommended)" : ""}${!v.ok ? " (driver too old)" : ""}</option>`).join("");
+  const progress = busy || inst.status === "error" ? `<div class="progress"><div style="width:${inst.total ? Math.floor(inst.done / inst.total * 100) : 0}%"></div></div>
+    <div class="muted small">${esc(inst.status)} ${esc(inst.tag)} · ${gb(inst.done)} / ${gb(inst.total)} ${inst.error ? `<span style="color:var(--bad)">${esc(inst.error)}</span>` : ""}</div>` : "";
+  if (!L.path || busy || inst.status === "error") {
+    return `<div style="margin-top:10px"><b>${L.path ? "Update llama.cpp" : "llama.cpp is not installed on the GPU PC yet."}</b>
+      ${L.variants.length ? `<div class="row gap" style="margin-top:6px"><select id="llama-variant" style="width:auto">${opts}</select>
+        <button class="primary" data-install ${busy ? "disabled" : ""}>${busy ? "Installing..." : "Install llama.cpp"}</button></div>
+        <div class="muted small">GPU driver: CUDA ${esc(st.cuda_driver || "not detected")} · ${esc(st.os)}</div>`
+      : `<p class="muted">Automatic install supports Windows and Linux. Install llama.cpp manually and start the host with --llama-server.</p>`}${progress}</div>`;
+  }
+  return `<div class="muted small" style="margin-top:6px">llama.cpp: <span class="mono">${esc(L.path)}</span>${inst.tag ? ` (${esc(inst.tag)})` : ""}
+    ${L.variants.length ? ` · <a href="#" id="llama-update">update</a><span hidden><select id="llama-variant">${opts}</select></span>` : ""}</div>`;
+}
+
+function renderDownloads(list) {
+  $("#downloads").innerHTML = list.length ? list.slice().reverse().map((d) => {
+    const pct = d.total ? Math.floor((d.done / d.total) * 100) : 0;
+    const eta = d.speed && d.total ? Math.round((d.total - d.done) / d.speed / 60) : null;
+    return `<div class="dl"><div class="row gap"><b class="mono">${esc(d.files[0].split("/").pop())}</b>${d.files.length > 1 ? ` <small class="muted">+${d.files.length - 1} parts</small>` : ""}
+      <span class="spacer"></span><span class="badge ${d.status === "done" ? "pass" : d.status === "error" ? "fail" : ""}">${esc(d.status)}</span>
+      <button class="ghost" data-dl="${esc(d.id)}">${["downloading", "queued"].includes(d.status) ? "Cancel" : "Dismiss"}</button></div>
+      <div class="progress"><div style="width:${pct}%"></div></div>
+      <div class="muted small">${gb(d.done)} / ${gb(d.total)} · ${pct}%${d.speed ? ` · ${(d.speed / 2 ** 20).toFixed(1)} MB/s` : ""}${eta != null && d.status === "downloading" ? ` · ~${eta} min left` : ""}
+      ${d.error ? `<span style="color:var(--bad)"> · ${esc(d.error)}</span>` : ""}</div></div>`;
+  }).join("") : `<p class="muted">No downloads.</p>`;
+  $$("#downloads [data-dl]").forEach((b) => b.onclick = guard(async () => { await api(`/api/modelhost/downloads/${b.dataset.dl}`, { method: "DELETE" }); refreshHost(); }));
+}
+
+$("#hf-search-form").onsubmit = guard(async (e) => {
+  e.preventDefault();
+  const q = $("#hf-q").value.trim(); if (!q) return;
+  $("#hf-results").innerHTML = `<li class="muted">Searching…</li>`;
+  const rows = await api(`/api/modelhost/hf/search?q=${encodeURIComponent(q)}`);
+  $("#hf-results").innerHTML = rows.map((r) => `<li data-repo="${esc(r.repo)}" title="${esc(r.repo)}">${esc(r.repo)}<small>⬇ ${num(r.downloads)} · ♥ ${r.likes}</small></li>`).join("") || `<li class="muted">No GGUF models found</li>`;
+  $$("#hf-results [data-repo]").forEach((li) => li.onclick = () => showFiles(li.dataset.repo));
+});
+async function showFiles(repo) {
+  ms.repo = repo;
+  $$("#hf-results li").forEach((li) => li.classList.toggle("active", li.dataset.repo === repo));
+  $("#hf-files").innerHTML = `<p class="muted">Loading ${esc(repo)}…</p>`;
+  try {
+    const vs = await api(`/api/modelhost/hf/files?repo=${encodeURIComponent(repo)}`);
+    if (ms.repo !== repo) return;
+    const main = vs.filter((v) => !v.mmproj);
+    $("#hf-files").innerHTML = `<div class="card"><div class="row gap"><b>${esc(repo)}</b><span class="spacer"></span>
+        <a href="https://huggingface.co/${esc(repo)}" target="_blank" rel="noopener" class="small">model card ↗</a></div>
+      <p class="muted small">Q4_K_M is the usual sweet spot; Q5/Q6 are better but bigger; Q2/Q3 lose noticeable quality.</p>
+      <div class="scroll-x"><table><tr><th>Variant</th><th>Quant</th><th class="n">Size</th><th>Fit on GPU PC</th><th></th></tr>` +
+      main.map((v, i) => `<tr><td class="mono small">${esc(v.name)}${v.files.length > 1 ? ` <small class="muted">(${v.files.length} parts)</small>` : ""}</td>
+        <td>${esc(v.quant)}${/Q4_K_M/i.test(v.quant) ? ` <span class="badge pass">recommended</span>` : ""}</td><td class="n">${gb(v.size)}</td><td>${fitBadge(v.fit)}</td>
+        <td><button data-v="${i}" ${v.fit === "too_large" ? "title='Probably too large for this machine'" : ""}>Download</button></td></tr>`).join("") +
+      `</table></div></div>`;
+    $$("#hf-files [data-v]").forEach((b) => b.onclick = guard(async () => {
+      const v = main[+b.dataset.v];
+      if (ms.host && v.size > ms.host.disk.free) return toast(`Not enough disk space on the GPU PC (${gb(ms.host.disk.free)} free)`, true);
+      if (!confirm(`Download ${v.name} (${gb(v.size)}) to the GPU PC?`)) return;
+      await api("/api/modelhost/downloads", { method: "POST", body: { repo, files: v.files } });
+      toast("Download started"); refreshHost();
+    }));
+  } catch (e) { $("#hf-files").innerHTML = `<p style="color:var(--bad)">${esc(e.message)}</p>`; }
+}
+
+// --------------------------------------------------------------- ollama
+async function refreshOllama() {
+  let st;
+  try { st = await api("/api/ollama"); }
+  catch (e) {
+    const missing = /No Ollama URL/.test(e.message);
+    $("#ollama-missing").hidden = false; $("#ollama-body").hidden = true;
+    if (!missing) $("#ollama-missing").innerHTML = `<b>Ollama error:</b> ${esc(e.message)}`;
+    return;
+  }
+  $("#ollama-missing").hidden = true; $("#ollama-body").hidden = false;
+  $("#ollama-pulls").innerHTML = st.pulls.filter((p) => p.status !== "done" || Date.now() / 1000 - p.started < 60).map((p) => {
+    const pct = p.total ? Math.floor(p.done / p.total * 100) : 0;
+    return `<div class="dl"><div class="row gap"><b class="mono">${esc(p.name)}</b><span class="spacer"></span><span class="badge ${p.status === "done" ? "pass" : p.error ? "fail" : ""}">${esc(p.status)}</span></div>
+      <div class="progress"><div style="width:${pct}%"></div></div><div class="muted small">${gb(p.done)} / ${gb(p.total)} ${p.error ? esc(p.error) : ""}</div></div>`;
+  }).join("");
+  $("#ollama-models").innerHTML = st.models.length ? `<table><tr><th>Model</th><th>Params</th><th>Quant</th><th class="n">Size</th><th></th></tr>` +
+    st.models.map((m) => `<tr><td class="mono">${esc(m.name)}${st.running.includes(m.name) ? ` <span class="badge ready">loaded</span>` : ""}</td><td>${esc(m.params)}</td><td>${esc(m.quant)}</td>
+      <td class="n">${gb(m.size)}</td><td class="row gap end"><button data-use="${esc(m.name)}">Use in Loopsmith</button>
+      <button class="ghost danger" data-odel="${esc(m.name)}">Delete</button></td></tr>`).join("") + "</table>" : `<p class="muted">Nothing pulled yet.</p>`;
+  $$("#ollama-models [data-use]").forEach((b) => b.onclick = guard(async () => {
+    b.disabled = true; b.textContent = "Preparing...";
+    const r = await api("/api/ollama/use", { method: "POST", body: { name: b.dataset.use } });
+    toast(r.note ? `Loopsmith now uses ${r.model}. Note: ${r.note}` : `Loopsmith now uses ${r.model} (${r.ctx / 1024}k context)`, !!r.note);
+    loadModelsPage(); loadHealth();
+  }));
+  $$("#ollama-models [data-odel]").forEach((b) => b.onclick = guard(async () => {
+    if (!confirm(`Delete ${b.dataset.odel} from Ollama?`)) return;
+    await api("/api/ollama/delete", { method: "POST", body: { name: b.dataset.odel } }); refreshOllama();
+  }));
+}
+$("#ollama-pull-form").onsubmit = guard(async (e) => {
+  e.preventDefault(); const name = $("#ollama-name").value.trim(); if (!name) return;
+  await api("/api/ollama/pull", { method: "POST", body: { name } }); $("#ollama-name").value = ""; refreshOllama();
+});
+
+// --------------------------------------------------------------- settings
+let settingsData = [];
+async function loadSettings() {
+  settingsData = await api("/api/settings");
+  const groups = {};
+  settingsData.forEach((f) => (groups[f.group] ||= []).push(f));
+  $("#settings-form").innerHTML = Object.entries(groups).map(([g, fields]) => `<div class="set-group"><h3>${esc(g)}</h3>` +
+    fields.map((f) => `<div class="set-row"><div class="lbl"><b>${esc(f.label)}</b><small class="mono">${esc(f.key)}</small>${f.help ? `<br><small>${esc(f.help)}</small>` : ""}</div>
+      <div>${f.type === "secret"
+        ? `<input type="password" data-key="${f.key}" autocomplete="new-password" placeholder="${f.is_set ? "•••••• (set — type to replace)" : "not set"}">`
+        : `<input type="${f.type === "str" ? "text" : "number"}" ${f.type === "float" ? 'step="any"' : ""} data-key="${f.key}" value="${esc(f.value)}">`}</div>
+      <div class="src">${esc(f.source)}${f.source === "settings" && f.type !== "secret" ? `<br><a href="#" data-reset="${f.key}">reset</a>` : ""}</div></div>`).join("") + "</div>").join("");
+  $$("#settings-form [data-reset]").forEach((a) => a.onclick = guard(async (e) => {
+    e.preventDefault(); await api("/api/settings", { method: "PUT", body: { [a.dataset.reset]: "" } }); loadSettings();
+  }));
+}
+window.loadSettings = loadSettings;
+$("#btn-save-settings").onclick = guard(async () => {
+  const changes = {};
+  $$("#settings-form [data-key]").forEach((el) => {
+    const f = settingsData.find((x) => x.key === el.dataset.key);
+    if (f.type === "secret") { if (el.value) changes[f.key] = el.value; }
+    else if (String(el.value) !== String(f.value)) changes[f.key] = el.value;
+  });
+  if (!Object.keys(changes).length) return toast("No changes");
+  await api("/api/settings", { method: "PUT", body: changes });
+  toast(`Saved ${Object.keys(changes).length} setting(s)`); loadSettings(); loadHealth();
+});
+$("#btn-test-conn").onclick = guard(async () => {
+  const h = await api("/api/health");
+  const host = await api("/api/modelhost/status").then(() => "ok").catch((e) => e.message);
+  const oll = await api("/api/ollama").then(() => "ok").catch((e) => e.message);
+  toast(`LLM: ${h.llm.ok ? "ok" : h.llm.error || "unreachable"} · GitHub: ${h.github.configured ? (h.github.ok ? h.github.login : "error") : "no token"} · Model host: ${host} · Ollama: ${oll}`, !h.llm.ok);
+  loadHealth();
+});

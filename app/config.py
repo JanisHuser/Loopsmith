@@ -1,0 +1,157 @@
+"""Configuration. Environment variables give the defaults; the Settings page overrides them at runtime
+(stored in <data>/settings.json). Access values as attributes, e.g. `config.LLM_MODEL` — always current."""
+import json
+import os
+import threading
+from pathlib import Path
+
+DATA_DIR = Path(os.environ.get("LOOPSMITH_DATA", "./data")).resolve()
+PROJECTS_DIR = DATA_DIR / "projects"
+PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+SETTINGS_FILE = DATA_DIR / "settings.json"
+
+# key: (group, label, type, default, help)
+FIELDS = {
+    "LLM_BASE_URL": ("Model", "OpenAI-compatible base URL", "str", "http://localhost:8080/v1",
+                     "llama-server, Ollama (…:11434/v1), LM Studio, vLLM or a paid API"),
+    "LLM_MODEL": ("Model", "Model name", "str", "local-model", "the name the server expects"),
+    "LLM_API_KEY": ("Model", "API key", "secret", "local", "llama-server --api-key, or the provider's key"),
+    "REVIEW_MODEL": ("Model", "Legacy: reviewer + test-writer model", "str", "", "superseded by the per-role models below"),
+    "MODEL_REQUIREMENTS": ("Models per role", "Requirements (chat + drafts)", "str", "", "empty = default model"),
+    "MODEL_PLANNING": ("Models per role", "Planning (plan & contract)", "str", "", "few calls: use your strongest model"),
+    "MODEL_BUILDER": ("Models per role", "Builder (build, fix, build chats)", "str", "", "most tokens go here: fast + good at code"),
+    "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
+    "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "", "ideally a different model than the builder"),
+    "MODEL_ASK": ("Models per role", "Ask chats", "str", "", "anything fast"),
+    "LLM_TEMPERATURE": ("Model", "Temperature", "float", 0.3, ""),
+    "LLM_MAX_TOKENS": ("Model", "Max output tokens per call", "int", 8192, ""),
+    "LLM_TIMEOUT": ("Model", "Request timeout (s)", "int", 900, "slow local models need a long timeout"),
+    "CONTEXT_BUDGET": ("Model", "Context budget (tokens)", "int", 48000, "keep below the server's context size"),
+    "MODEL_HOST_URL": ("Model host", "Model host URL", "str", "", "e.g. http://gpu-pc:8079 — enables downloads"),
+    "MODEL_HOST_TOKEN": ("Model host", "Model host token", "secret", "", "the --token of model_host.py"),
+    "OLLAMA_URL": ("Model host", "Ollama URL", "str", "", "e.g. http://gpu-pc:11434 — alternative to the model host"),
+    "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
+    "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
+    "COMMAND_TIMEOUT": ("Loop", "Shell command timeout (s)", "int", 300, ""),
+    "TOOL_OUTPUT_LIMIT": ("Loop", "Tool output limit (chars)", "int", 8000, "longer outputs are truncated"),
+    "SANDBOX": ("Sandbox", "Command isolation", "str", "container",
+                "container = each project runs its commands in its own Docker container; off = inside Loopsmith"),
+    "SANDBOX_IMAGE": ("Sandbox", "Sandbox image", "str", "loopsmith-sandbox:2", "built automatically from sandbox/Dockerfile"),
+    "SANDBOX_CPUS": ("Sandbox", "CPUs per sandbox", "float", 4.0, ""),
+    "SANDBOX_MEMORY": ("Sandbox", "Memory per sandbox", "str", "6g", "e.g. 4g, 8g"),
+    "GITHUB_TOKEN": ("GitHub", "GitHub token", "secret", "", "fine-grained PAT: Contents + Pull requests RW (+ Administration to create repos)"),
+    "GITHUB_OWNER": ("GitHub", "Owner / org for new repos", "str", "", "empty = the token's user"),
+    "PRICE_INPUT_PER_M": ("Cost", "Input price per 1M tokens", "float", 0.0, "0 for local models"),
+    "PRICE_OUTPUT_PER_M": ("Cost", "Output price per 1M tokens", "float", 0.0, ""),
+    "GPU_WATTS": ("Cost", "Power draw while generating (W)", "float", 0.0, "whole PC, e.g. 300"),
+    "KWH_PRICE": ("Cost", "Electricity price per kWh", "float", 0.0, ""),
+    "COST_CURRENCY": ("Cost", "Currency", "str", "CHF", ""),
+}
+
+_lock = threading.Lock()
+_cache = {"mtime": None, "data": {}}
+
+
+def _cast(kind, v):
+    if kind == "int":
+        return int(float(v))
+    if kind == "float":
+        return float(v)
+    return "" if v is None else str(v)
+
+
+def _overrides() -> dict:
+    with _lock:
+        try:
+            m = SETTINGS_FILE.stat().st_mtime
+        except FileNotFoundError:
+            return {}
+        if m != _cache["mtime"]:
+            _cache["data"] = json.loads(SETTINGS_FILE.read_text() or "{}")
+            _cache["mtime"] = m
+        return _cache["data"]
+
+
+def value(key: str):
+    group, label, kind, default, _ = FIELDS[key]
+    o = _overrides()
+    if key in o:
+        return _cast(kind, o[key])
+    if key in os.environ:
+        return _cast(kind, os.environ[key])
+    return default
+
+
+def public() -> list[dict]:
+    """For the UI: secrets are reported as set / not set, never returned."""
+    out = []
+    for k, (group, label, kind, default, help_) in FIELDS.items():
+        v = value(k)
+        source = "settings" if k in _overrides() else ("env" if k in os.environ else "default")
+        out.append({"key": k, "group": group, "label": label, "type": kind, "help": help_, "source": source,
+                    "value": ("" if kind == "secret" else v), "is_set": bool(v)})
+    return out
+
+
+def update(changes: dict) -> None:
+    """None or a missing key leaves a value alone; '' on a non-secret resets it to the env/default."""
+    with _lock:
+        data = json.loads(SETTINGS_FILE.read_text() or "{}") if SETTINGS_FILE.exists() else {}
+        for k, v in changes.items():
+            if k not in FIELDS or v is None:
+                continue
+            kind = FIELDS[k][2]
+            if v == "" and kind != "secret":
+                data.pop(k, None)
+                continue
+            data[k] = _cast(kind, v) if kind != "secret" else str(v)
+        SETTINGS_FILE.write_text(json.dumps(data, indent=2))
+        os.chmod(SETTINGS_FILE, 0o600)
+        _cache["mtime"] = None
+
+
+ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_REQUIREMENTS",
+             "planning": "MODEL_PLANNING", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
+             "chat-build": "MODEL_BUILDER", "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW",
+             "chat-ask": "MODEL_ASK"}
+ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),
+         ("MODEL_TESTS", "Test-writer"), ("MODEL_REVIEW", "Reviewer"), ("MODEL_ASK", "Ask chats")]
+
+
+def model_for(role: str | None) -> str:
+    """Model for an agent role like 'builder:T3' or 'chat-requirements'; falls back to the default model."""
+    phase = (role or "").split(":")[0]
+    key = ROLE_KEYS.get(phase)
+    if key and value(key):
+        return value(key)
+    if phase in ("verifier", "reviewer") and value("REVIEW_MODEL"):  # legacy setting
+        return value("REVIEW_MODEL")
+    return value("LLM_MODEL")
+
+
+def role_models() -> list[dict]:
+    return [{"key": k, "label": l, "model": value(k), "effective": model_for(next(r for r, kk in ROLE_KEYS.items() if kk == k))}
+            for k, l in ROLES]
+
+
+def setup_done() -> bool:
+    return bool(_overrides().get("_setup_done"))
+
+
+def mark_setup_done(done: bool = True) -> None:
+    with _lock:
+        data = json.loads(SETTINGS_FILE.read_text() or "{}") if SETTINGS_FILE.exists() else {}
+        data["_setup_done"] = done
+        SETTINGS_FILE.write_text(json.dumps(data, indent=2))
+        _cache["mtime"] = None
+
+
+def __getattr__(name):
+    if name in FIELDS:
+        v = value(name)
+        if name == "REVIEW_MODEL":
+            return v or value("LLM_MODEL")
+        if name == "LLM_BASE_URL":
+            return v.rstrip("/")
+        return v
+    raise AttributeError(name)

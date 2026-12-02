@@ -1,0 +1,547 @@
+"""HTTP API + static UI."""
+import asyncio
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import chat, config, github, llm, models, pipeline, sandbox, store, usage
+from .tools import IGNORE_DIRS
+
+app = FastAPI(title="Loopsmith")
+STATIC = Path(__file__).parent / "static"
+MODEL_HOST_DIR = Path(__file__).parent.parent / "model-host"
+NOVNC_DIR = Path(os.environ.get("NOVNC_DIR", "/opt/novnc"))  # noVNC web client, installed by the Dockerfile
+
+
+@app.on_event("startup")
+def recover_interrupted():
+    """A restart kills running loops; mark them so the UI offers 'Continue loop' instead of looking busy."""
+    for row in store.list_projects():
+        if row["status"] in ("requirements", "planning", "testing", "building", "verifying"):
+            store.update(row["id"], status="stopped",
+                         phase_detail="Interrupted by a server restart. Press Continue loop to resume.")
+
+
+@app.middleware("http")
+async def no_cache(request, call_next):
+    resp = await call_next(request)
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+def _guard(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except FileNotFoundError:
+        raise HTTPException(404, "not found")
+    except (RuntimeError, ValueError, PermissionError, models.ModelError) as e:
+        raise HTTPException(400, str(e))
+
+
+def _proj(pid):
+    p = _guard(store.load, pid)
+    p["running"] = pipeline.is_running(pid)
+    return p
+
+
+# --------------------------------------------------------------------------- system
+@app.get("/api/health")
+def health():
+    return {"llm": llm.health(), "github": github.status(), "sandbox": sandbox.info()}
+
+
+# --------------------------------------------------------------------------- projects
+class RepoIn(BaseModel):
+    mode: str = "none"  # none | new | clone
+    name: str = ""
+    url: str = ""
+    branch: str = ""
+    private: bool = True
+    auto_push: bool = True
+
+
+class ProjectIn(BaseModel):
+    name: str
+    description: str = ""
+    repo: RepoIn = RepoIn()
+
+
+@app.get("/api/projects")
+def projects():
+    return store.list_projects(set(chat._running))
+
+
+@app.post("/api/projects")
+def create(body: ProjectIn):
+    return _guard(store.create_project, body.name, body.description, body.repo.model_dump())
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: str):
+    return _proj(pid)
+
+
+class MetaIn(BaseModel):
+    description: str | None = None
+    answers: str | None = None
+    notes: list[str] | None = None
+    auto_push: bool | None = None
+
+
+@app.put("/api/projects/{pid}/meta")
+def meta(pid: str, body: MetaIn):
+    p = _guard(store.load, pid)
+    for k in ("description", "answers", "notes"):
+        if getattr(body, k) is not None:
+            p[k] = getattr(body, k)
+    if body.auto_push is not None:
+        p["repo"]["auto_push"] = body.auto_push
+    store.save(p)
+    store.git_commit(pid, "update project settings")
+    return _proj(pid)
+
+
+class ReqsIn(BaseModel):
+    requirements: list[dict]
+
+
+@app.put("/api/projects/{pid}/requirements")
+def put_reqs(pid: str, body: ReqsIn):
+    _guard(pipeline.set_requirements, pid, body.requirements)
+    store.git_commit(pid, "edit requirements")
+    return _proj(pid)
+
+
+@app.post("/api/projects/{pid}/draft-requirements")
+def draft(pid: str):
+    _guard(pipeline.draft_requirements, pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/build")
+def build(pid: str):
+    _guard(pipeline.start_build, pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/stop")
+def stop(pid: str):
+    pipeline.stop(pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/replan")
+def replan(pid: str):
+    _guard(pipeline.replan, pid)
+    return _proj(pid)
+
+
+@app.get("/api/projects/{pid}/events")
+def events(pid: str, offset: int = 0):
+    evs, off = _guard(store.read_events, pid, offset)
+    return {"events": evs[-500:], "offset": off}
+
+
+@app.get("/api/projects/{pid}/usage")
+def get_usage(pid: str):
+    return usage.summary(pid)
+
+
+# --------------------------------------------------------------------------- sandbox
+@app.get("/api/projects/{pid}/sandbox")
+def sandbox_status(pid: str):
+    _guard(store.load, pid)
+    return sandbox.status(pid)
+
+
+@app.post("/api/projects/{pid}/sandbox/{action}")
+def sandbox_action(pid: str, action: str):
+    _guard(store.load, pid)
+    if pipeline.is_running(pid):
+        raise HTTPException(400, "stop the build loop first")
+    if action == "reset":
+        _guard(sandbox.reset, pid)
+    elif action == "stop":
+        _guard(sandbox.stop, pid)
+    elif action == "start":
+        _guard(sandbox.ensure, pid)
+    else:
+        raise HTTPException(404, "unknown action")
+    return sandbox.status(pid)
+
+
+@app.get("/api/projects/{pid}/sandbox/screenshot")
+def sandbox_screenshot(pid: str, q: int = 70):
+    _guard(store.load, pid)
+    try:
+        img = sandbox.screenshot(pid, max(20, min(q, 95)))
+    except sandbox.SandboxError as e:
+        raise HTTPException(409, str(e))
+    return Response(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.websocket("/api/projects/{pid}/sandbox/vnc")
+async def sandbox_vnc(ws: WebSocket, pid: str):
+    """noVNC <-> the sandbox's VNC server. Bytes are relayed unchanged in both directions."""
+    try:
+        store.load(pid)
+        stream = await run_in_threadpool(sandbox.VncStream, pid)
+    except Exception:  # noqa: BLE001
+        await ws.close(code=1011)
+        return
+    await ws.accept(subprotocol="binary" if "binary" in ws.scope.get("subprotocols", []) else None)
+    loop = asyncio.get_running_loop()
+
+    async def to_browser():
+        while data := await loop.run_in_executor(None, stream.read):
+            await ws.send_bytes(data)
+
+    async def to_vnc():
+        while True:
+            msg = await ws.receive()
+            if msg["type"] == "websocket.disconnect":
+                return
+            data = msg.get("bytes") or (msg.get("text") or "").encode()
+            if data:
+                await loop.run_in_executor(None, stream.write, data)
+
+    tasks = [asyncio.create_task(to_browser()), asyncio.create_task(to_vnc())]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stream.close()
+        for t in tasks:
+            t.cancel()
+        try:
+            await ws.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@app.get("/desktop/{pid}")
+def desktop(pid: str):
+    """Shareable link to the project's live sandbox desktop (noVNC, full screen)."""
+    _guard(store.load, pid)
+    if not (NOVNC_DIR / "vnc.html").exists():
+        raise HTTPException(404, f"noVNC is not installed ({NOVNC_DIR}); rebuild the Loopsmith image")
+    return RedirectResponse(f"/novnc/vnc.html?path=api/projects/{pid}/sandbox/vnc&autoconnect=true"
+                            f"&reconnect=true&resize=remote&show_dot=true")
+
+
+# --------------------------------------------------------------------------- files
+@app.get("/api/projects/{pid}/tree")
+def tree(pid: str):
+    ws = store.workspace(pid)
+    out = []
+    for f in sorted(ws.rglob("*")):
+        rel = f.relative_to(ws)
+        if any(part in IGNORE_DIRS for part in rel.parts) or not f.is_file():
+            continue
+        out.append(str(rel).replace("\\", "/"))
+        if len(out) > 3000:
+            break
+    return out
+
+
+@app.get("/api/projects/{pid}/file")
+def file(pid: str, path: str):
+    ws = store.workspace(pid).resolve()
+    f = (ws / path).resolve()
+    if ws not in f.parents or not f.is_file():
+        raise HTTPException(404, "not found")
+    if f.stat().st_size > 2_000_000:
+        return {"path": path, "content": "(file too large to display)"}
+    return {"path": path, "content": f.read_text(errors="replace")}
+
+
+# --------------------------------------------------------------------------- knowledge
+class KnowledgeIn(BaseModel):
+    content: str
+
+
+@app.get("/api/projects/{pid}/knowledge")
+def knowledge(pid: str):
+    return store.list_knowledge(pid)
+
+
+@app.get("/api/projects/{pid}/knowledge/{name}")
+def get_knowledge(pid: str, name: str):
+    return {"name": name, "content": _guard(store.read_knowledge, pid, name)}
+
+
+@app.put("/api/projects/{pid}/knowledge/{name}")
+def put_knowledge(pid: str, name: str, body: KnowledgeIn):
+    return {"name": store.write_knowledge(pid, name, body.content)}
+
+
+@app.delete("/api/projects/{pid}/knowledge/{name}")
+def del_knowledge(pid: str, name: str):
+    store.delete_knowledge(pid, name)
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- sessions
+class SessionIn(BaseModel):
+    mode: str = "requirements"
+    title: str = ""
+
+
+class MessageIn(BaseModel):
+    text: str
+
+
+@app.get("/api/projects/{pid}/sessions")
+def sessions(pid: str):
+    return store.list_sessions(pid, set(chat._running))
+
+
+@app.post("/api/projects/{pid}/sessions")
+def new_session(pid: str, body: SessionIn):
+    if body.mode not in chat.MODES:
+        raise HTTPException(400, f"mode must be one of {chat.MODES}")
+    return store.create_session(pid, body.mode, body.title)
+
+
+@app.get("/api/projects/{pid}/sessions/{sid}")
+def get_session(pid: str, sid: str):
+    s = _guard(store.load_session, pid, sid)
+    s["busy"] = sid in chat._running
+    s["status"] = store.session_status(s, s["busy"])
+    return s
+
+
+class SessionPatch(BaseModel):
+    status: str | None = None  # "done" | "open"
+    title: str | None = None
+
+
+@app.patch("/api/projects/{pid}/sessions/{sid}")
+def patch_session(pid: str, sid: str, body: SessionPatch):
+    if body.status not in (None, "done", "open"):
+        raise HTTPException(400, "status must be done or open")
+    closed = None if body.status is None else body.status == "done"
+    s = _guard(store.set_session, pid, sid, closed, body.title)
+    return {"status": store.session_status(s, sid in chat._running)}
+
+
+@app.post("/api/projects/{pid}/sessions/{sid}/message")
+def message(pid: str, sid: str, body: MessageIn):
+    _guard(chat.send, pid, sid, body.text)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/sessions/{sid}/stop")
+def stop_session(pid: str, sid: str):
+    chat.stop(sid)
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{pid}/sessions/{sid}")
+def delete_session(pid: str, sid: str):
+    store.delete_session(pid, sid)
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- git / github
+@app.get("/api/projects/{pid}/git")
+def git_info(pid: str):
+    p = store.load(pid)
+    return {"repo": p["repo"], "log": store.git_log(pid)}
+
+
+@app.post("/api/projects/{pid}/git/push")
+def git_push(pid: str):
+    p = store.load(pid)
+    if not p["repo"].get("url"):
+        raise HTTPException(400, "project has no remote repository")
+    store.git_commit(pid, "manual save", push=False)
+    code, out = github.push(store.workspace(pid), p["repo"]["branch"])
+    return {"ok": code == 0, "output": out[-2000:]}
+
+
+@app.post("/api/projects/{pid}/git/pull")
+def git_pull(pid: str):
+    p = store.load(pid)
+    if not p["repo"].get("url"):
+        raise HTTPException(400, "project has no remote repository")
+    if pipeline.is_running(pid):
+        raise HTTPException(400, "stop the build loop first")
+    store.git_commit(pid, "save before pull", push=False)
+    code, out = github.pull(store.workspace(pid), p["repo"]["branch"])
+    return {"ok": code == 0, "output": out[-2000:]}
+
+
+@app.post("/api/projects/{pid}/git/pr")
+def git_pr(pid: str):
+    p = store.load(pid)
+    repo = p["repo"]
+    if not repo.get("url") or repo["branch"] == repo.get("base"):
+        raise HTTPException(400, "PRs need a cloned repo with a working branch")
+    store.git_commit(pid, "save before PR", push=False)
+    code, out = github.push(store.workspace(pid), repo["branch"])
+    if code != 0:
+        raise HTTPException(400, f"push failed: {out[-500:]}")
+    body = (store.lsdir(pid) / "REPORT.md").read_text() if (store.lsdir(pid) / "REPORT.md").exists() else ""
+    url = _guard(github.open_pr, repo["url"], repo["branch"], repo["base"], f"Loopsmith: {p['name']}", body)
+    return {"url": url}
+
+
+# --------------------------------------------------------------------------- settings
+@app.get("/api/settings")
+def get_settings():
+    return config.public()
+
+
+@app.put("/api/settings")
+def put_settings(body: dict):
+    _guard(config.update, body)
+    return config.public()
+
+
+@app.get("/api/setup")
+def setup_state():
+    return {"done": config.setup_done(), "llm": llm.health(), "github": github.status(),
+            "model_host": bool(config.MODEL_HOST_URL), "ollama": bool(config.OLLAMA_URL)}
+
+
+@app.post("/api/setup/done")
+def setup_done(body: dict):
+    config.mark_setup_done(bool(body.get("done", True)))
+    return {"ok": True}
+
+
+class TestIn(BaseModel):
+    kind: str  # llm | host | ollama | github
+    values: dict = {}
+
+
+@app.post("/api/setup/test")
+def setup_test(body: TestIn):
+    """Test connection values before (or without) saving them."""
+    import httpx
+    v = body.values
+    try:
+        if body.kind == "llm":
+            base = (v.get("LLM_BASE_URL") or config.LLM_BASE_URL).rstrip("/")
+            key = v.get("LLM_API_KEY") or config.LLM_API_KEY
+            r = httpx.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"}, timeout=8)
+            r.raise_for_status()
+            return {"ok": True, "detail": "models: " + ", ".join(m.get("id", "?") for m in r.json().get("data", []))}
+        if body.kind == "host":
+            base = (v.get("MODEL_HOST_URL") or config.MODEL_HOST_URL).rstrip("/")
+            tok = v.get("MODEL_HOST_TOKEN") or config.MODEL_HOST_TOKEN
+            r = httpx.get(f"{base}/status", headers={"Authorization": f"Bearer {tok}"}, timeout=10)
+            if r.status_code == 401:
+                return {"ok": False, "detail": "reached the model host, but the token is wrong"}
+            r.raise_for_status()
+            st = r.json()
+            gpu = st["gpus"][0]["name"] if st.get("gpus") else "no NVIDIA GPU detected"
+            return {"ok": True, "detail": f"{st.get('os', '')} · {gpu} · llama.cpp "
+                                          f"{'installed' if st.get('llama', {}).get('path') else 'not installed yet'}"}
+        if body.kind == "ollama":
+            base = (v.get("OLLAMA_URL") or config.OLLAMA_URL).rstrip("/")
+            r = httpx.get(f"{base}/api/tags", timeout=8)
+            r.raise_for_status()
+            return {"ok": True, "detail": f"{len(r.json().get('models', []))} model(s) installed"}
+        if body.kind == "github":
+            tok = v.get("GITHUB_TOKEN") or config.GITHUB_TOKEN
+            r = httpx.get("https://api.github.com/user", timeout=10,
+                          headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"})
+            if r.status_code != 200:
+                return {"ok": False, "detail": f"GitHub said {r.status_code}: check the token"}
+            return {"ok": True, "detail": f"signed in as {r.json().get('login')}"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": str(e)}
+    raise HTTPException(400, "unknown test")
+
+
+@app.get("/download/model-host/{name}")
+def download_model_host(name: str):
+    if name not in ("model_host.py", "start-model-host.ps1"):
+        raise HTTPException(404, "not found")
+    return PlainTextResponse((MODEL_HOST_DIR / name).read_text(), headers={
+        "Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# --------------------------------------------------------------------------- models
+@app.api_route("/api/modelhost/{path:path}", methods=["GET", "POST", "DELETE"])
+async def modelhost_proxy(path: str, request: Request):
+    body = await request.json() if request.method == "POST" and await request.body() else None
+    if request.method == "POST" and path == "server/start":
+        return _guard(models.host_start, body or {})
+    timeout = 120 if path.startswith("hf/") else 60
+    return _guard(models.host, request.method, f"/{path}", dict(request.query_params), body, timeout)
+
+
+class NameIn(BaseModel):
+    name: str
+    role: str | None = None
+
+
+@app.get("/api/ollama")
+def ollama_status():
+    return _guard(models.ollama_status)
+
+
+@app.post("/api/ollama/pull")
+def ollama_pull(body: NameIn):
+    return _guard(models.ollama_pull, body.name)
+
+
+@app.post("/api/ollama/delete")
+def ollama_delete(body: NameIn):
+    _guard(models.ollama_delete, body.name)
+    return {"ok": True}
+
+
+@app.post("/api/ollama/use")
+def ollama_use(body: NameIn):
+    return _guard(models.ollama_use, body.name, body.role)
+
+
+@app.get("/api/models/roles")
+def model_roles():
+    return {"default": config.LLM_MODEL, "roles": config.role_models()}
+
+
+class RoleIn(BaseModel):
+    role: str
+    model: str = ""  # "" = use the default model
+
+
+@app.put("/api/models/roles")
+def set_model_role(body: RoleIn):
+    if body.role not in dict(config.ROLES):
+        raise HTTPException(400, "unknown role")
+    if body.model and config.OLLAMA_URL and "-ctx" not in body.model and ":ctx" not in body.model \
+            and config.LLM_BASE_URL.startswith(config.OLLAMA_URL.rstrip("/")):
+        return _guard(models.ollama_use, body.model, body.role)  # give it a large context window first
+    config.update({body.role: body.model})
+    return {"model": body.model, "role": body.role}
+
+
+class UseIn(BaseModel):
+    base_url: str
+    model: str
+
+
+@app.post("/api/models/use")
+def use_model(body: UseIn):
+    config.update({"LLM_BASE_URL": body.base_url, "LLM_MODEL": body.model})
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- UI
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+if NOVNC_DIR.is_dir():
+    app.mount("/novnc", StaticFiles(directory=NOVNC_DIR), name="novnc")
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")

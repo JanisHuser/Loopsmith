@@ -1,0 +1,135 @@
+"""Scripted fake OpenAI-compatible server for testing Loopsmith without a GPU.
+
+It builds a tiny calculator CLI. The first build deliberately ships a subtraction bug so you can watch
+the verify → fix loop work. Run:  uvicorn tests.mock_llm:app --port 8081
+"""
+import json
+import re
+import time
+import uuid
+
+from fastapi import FastAPI, Request
+
+app = FastAPI()
+
+REQS = {"requirements": [
+    {"title": "Add two numbers", "description": "`python3 calc.py add A B` prints A+B",
+     "acceptance_criteria": ["`python3 calc.py add 2 3` prints 5", "works with negatives: add -2 5 prints 3"],
+     "verification": "automated", "priority": "must"},
+    {"title": "Subtract two numbers", "description": "`python3 calc.py sub A B` prints A-B",
+     "acceptance_criteria": ["`python3 calc.py sub 7 2` prints 5"], "verification": "automated", "priority": "must"},
+    {"title": "Reject invalid input", "description": "Non-numeric input is an error",
+     "acceptance_criteria": ["`python3 calc.py add x 1` exits with code 2 and prints an error to stderr"],
+     "verification": "automated", "priority": "must"},
+    {"title": "README documents usage", "description": "README explains how to run it",
+     "acceptance_criteria": ["README.md shows the add and sub commands"], "verification": "review", "priority": "should"},
+], "questions": ["Should it support floats?", "Do you need multiplication or division?"]}
+
+PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
+        "contract": "File: calc.py at repo root.\nUsage: python3 calc.py <add|sub> A B\n"
+                    "Prints the integer result to stdout, exit 0.\nInvalid numbers: message on stderr, exit 2.",
+        "tasks": [{"title": "Implement calc.py", "details": "add + sub + validation", "requirements": ["REQ-1", "REQ-2", "REQ-3"]},
+                  {"title": "Write README", "details": "usage", "requirements": ["REQ-4"]}]}
+
+CALC = '''import sys
+
+
+def main(argv):
+    if len(argv) != 3 or argv[0] not in ("add", "sub"):
+        print("usage: calc.py <add|sub> A B", file=sys.stderr)
+        return 2
+    try:
+        a, b = int(argv[1]), int(argv[2])
+    except ValueError:
+        print("error: A and B must be integers", file=sys.stderr)
+        return 2
+    print(a + b if argv[0] == "add" else {SUB})
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+'''
+
+TESTS = {
+    "REQ-1": 'test "$(python3 calc.py add 2 3)" = 5 && test "$(python3 calc.py add -2 5)" = 3',
+    "REQ-2": 'test "$(python3 calc.py sub 7 2)" = 5',
+    "REQ-3": 'python3 calc.py add x 1 2>/tmp/err; test $? -eq 2 && test -s /tmp/err',
+}
+
+
+def tc(name, **args):
+    return {"id": uuid.uuid4().hex[:10], "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+def reply(content="", calls=None, prompt=1000):
+    msg = {"role": "assistant", "content": content}
+    if calls:
+        msg["tool_calls"] = calls
+    return {"id": "mock", "object": "chat.completion", "created": int(time.time()), "model": "mock",
+            "choices": [{"index": 0, "message": msg, "finish_reason": "tool_calls" if calls else "stop"}],
+            "usage": {"prompt_tokens": prompt, "completion_tokens": 120 + len(content) // 4,
+                      "total_tokens": prompt + 120}}
+
+
+@app.get("/v1/models")
+def models():
+    return {"data": [{"id": "mock"}]}
+
+
+@app.post("/v1/chat/completions")
+async def chat(req: Request):
+    body = await req.json()
+    time.sleep(0.4)
+    msgs = body["messages"]
+    system = msgs[0]["content"]
+    prompt = sum(len(json.dumps(m)) for m in msgs) // 4
+    # steps taken since the last real user message
+    last_user = max(i for i, m in enumerate(msgs) if m["role"] == "user" and not m["content"].startswith("You did not"))
+    steps = sum(1 for m in msgs[last_user:] if m["role"] == "assistant")
+    task = msgs[last_user]["content"]
+    rid = (re.search(r"(REQ-\d+)", task.split("=== YOUR TASK ===")[-1].split("REQUIREMENT UNDER REVIEW:")[-1]
+                     .split("Write the acceptance check for this requirement:")[-1]) or [None, "REQ-1"])[1]
+
+    if "Turn the user's idea" in system:
+        return reply("```json\n" + json.dumps(REQS) + "\n```", prompt=prompt)
+    if "implementation plan" in system:
+        return reply(json.dumps(PLAN), prompt=prompt)
+    if "independent QA engineer" in system:
+        if rid not in TESTS:
+            return reply("", [tc("finish", summary="review-only")], prompt) if steps == 0 else reply("done", prompt=prompt)
+        n = rid.split("-")[1]
+        path = f".loopsmith/acceptance/req_{n}.sh"
+        # First version of every check uses `set -e`, which makes REQ-3's check impossible to pass (deliberately
+        # broken test). When the check is disputed the verifier writes a corrected version.
+        header = "#!/bin/bash\n" if "disputes the existing check" in task else "#!/bin/bash\nset -e\n"
+        return reply("", [[tc("write_file", path=path, content=header + TESTS[rid] + "\n"),
+                           tc("register_check", req_id=rid, command=f"bash {path}", description="cli check"),
+                           tc("finish", summary="check written")][min(steps, 2)]], prompt)
+    if "strict, independent reviewer" in system:
+        if steps == 0:
+            return reply("", [tc("read_file", path="README.md" if rid == "REQ-4" else "calc.py")], prompt)
+        if "failed 2 verification rounds" in task or "rounds in a row" in task:
+            return reply("", [tc("submit_verdict", passed=False, check_is_wrong=True,
+                                 evidence="calc.py exits 2 correctly, but the check runs under `set -e`, so the "
+                                          "script aborts before it tests the exit code. The check is invalid.")], prompt)
+        return reply("", [tc("submit_verdict", passed=True, evidence="Behaviour matches all acceptance criteria.")], prompt)
+    if "interactive elicitation" in system:
+        if steps == 0:
+            return reply("", [tc("upsert_requirement", title="Show help", acceptance_criteria=[
+                "`python3 calc.py` without args prints usage and exits 2"], verification="automated")], prompt)
+        return reply("I added **REQ-5: Show help**. Questions:\n1. Floats or integers only?\n2. Any other operations?", prompt=prompt)
+    if "senior software engineer" in system:
+        buggy = "fixer:" not in json.dumps(msgs[-1:]) and "FAILS verification" not in task
+        if "Write README" in task:
+            seq = [tc("write_file", path="README.md", content="# calc\n\n    python3 calc.py add 2 3\n    python3 calc.py sub 7 2\n"),
+                   tc("finish", summary="README written")]
+        else:
+            sub = "a + b" if buggy else "a - b"  # deliberate bug on the first build
+            seq = [tc("write_file", path="calc.py", content=CALC.replace("{SUB}", sub)),
+                   tc("run_command", command="python3 calc.py add 2 3"),
+                   tc("finish", summary="calc.py " + ("implemented" if buggy else "subtraction fixed"))]
+        if "interactive session" in system:
+            return reply("Done — nothing to change in mock mode.", prompt=prompt)
+        return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
+    return reply("Mock LLM: I can answer, but I'm only a test double.", prompt=prompt)

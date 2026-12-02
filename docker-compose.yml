@@ -1,0 +1,45 @@
+services:
+  loopsmith:
+    build: .
+    ports:
+      - "8090:8090"
+    env_file:
+      - path: .env        # optional: everything can be configured in the web UI instead
+        required: false
+    environment:
+      # Each project's commands run in its own sandbox container (see app/sandbox.py). Loopsmith needs the Docker
+      # socket to manage those containers; the sandboxes themselves never get it.
+      LOOPSMITH_DATA_VOLUME: loopsmith-data
+    volumes:
+      - loopsmith-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # Optional: model host + llama.cpp on THIS machine (needs an NVIDIA GPU and the NVIDIA Container Toolkit /
+  # Docker Desktop with WSL2 GPU support).  Start with:  docker compose --profile gpu up -d
+  # Then in Loopsmith Settings: model host URL http://modelhost:8079 with MODEL_HOST_TOKEN.
+  modelhost:
+    profiles: ["gpu"]
+    build: ./model-host
+    environment:
+      HOST_TOKEN: ${MODEL_HOST_TOKEN:-change-me}
+      HF_TOKEN: ${HF_TOKEN:-}
+    ports:
+      - "8079:8079"
+      - "8080:8080"
+    volumes:
+      - ./models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  loopsmith-data:
+    name: loopsmith-data   # fixed name: sandbox containers mount sub-paths of it
