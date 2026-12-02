@@ -41,6 +41,18 @@ DEFS = {
                        {"command": {"type": "string"},
                         "timeout": {"type": "integer", "description": f"Seconds, default {config.COMMAND_TIMEOUT}"}},
                        ["command"]),
+    "run_tests": _fn("run_tests",
+                     "TEST: run the project's own unit/integration test suite (the plan's test command). Does not "
+                     "start the app. Returns pass/fail and the failures.",
+                     {"target": {"type": "string",
+                                 "description": "Optional: a test file or filter appended to the command"}}, []),
+    "run_app": _fn("run_app",
+                   "RUN: start the app in the background, wait until it is ready, run the smoke command and always "
+                   "stop it. Returns where it failed (start/ready/smoke) plus the app log. Separate from testing.",
+                   {}, []),
+    "run_quality": _fn("run_quality",
+                       "Static analysis against the quality goals and structure rules: lint, format, types, "
+                       "complexity, function/file length, duplication, security, secrets, suppressions.", {}, []),
     "finish": _fn("finish", "Call when your task is complete (or you are blocked). Summarise what you did.",
                   {"summary": {"type": "string"}}, ["summary"]),
     "dispute_check": _fn("dispute_check",
@@ -125,11 +137,12 @@ def run_shell(cmd: str, cwd: Path, timeout: int) -> tuple[int, str]:
 class ToolBox:
     """mode: 'builder' (cannot touch .loopsmith), 'verifier' (writes only in .loopsmith), 'reviewer' (read-only)."""
 
-    def __init__(self, root: Path, mode: str, names: list[str], hooks: dict | None = None):
+    def __init__(self, root: Path, mode: str, names: list[str], hooks: dict | None = None, path_check=None):
         self.root = root.resolve()
         self.mode = mode
         self.names = names
         self.hooks = hooks or {}
+        self.path_check = path_check  # (rel_path) -> warning text or "", e.g. structure rules
 
     @property
     def schemas(self):
@@ -200,8 +213,10 @@ class ToolBox:
         full = self._path(path)
         self._check_write(full)
         full.parent.mkdir(parents=True, exist_ok=True)
+        new = not full.exists()
         full.write_text(content)
-        return f"wrote {self._rel(full)} ({len(content.splitlines())} lines)"
+        warn = self.path_check(self._rel(full)) if self.path_check and new else ""
+        return f"wrote {self._rel(full)} ({len(content.splitlines())} lines){warn}"
 
     def t_edit_file(self, path: str, old: str, new: str):
         full = self._path(path)

@@ -7,6 +7,8 @@ project's git repo under .loopsmith/ so it travels with the code on GitHub:
   .loopsmith/acceptance/         locked acceptance tests (verifier only)
   .loopsmith/knowledge/*.md      project knowledge base
   .loopsmith/sessions/*.json     chat sessions
+  .loopsmith/guidance.json       project overrides of the development guidance (structure, test, quality, run)
+  .loopsmith/quality/            locked analyzer configs generated from the quality goals, baseline.json
 """
 import json
 import re
@@ -88,6 +90,7 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
         "requirements": imported.get("requirements", []), "plan": imported.get("plan"),
         "built": bool(imported.get("plan")), "iteration": 0, "max_iterations": None,
         "history": [], "notes": imported.get("notes", []), "repo": repo_state,
+        "guidance": imported.get("guidance", {}), "gates": {},
         "created": time.time(), "updated": time.time(),
     }
     save(p)
@@ -107,6 +110,9 @@ def _import_from_repo(ws: Path) -> dict:
     f = ws / LS / "plan.json"
     if f.exists():
         out["plan"] = json.loads(f.read_text())
+    f = ws / LS / "guidance.json"
+    if f.exists():
+        out["guidance"] = json.loads(f.read_text())
     return out
 
 
@@ -137,8 +143,18 @@ def _mirror(p: dict) -> None:
     (d / "REQUIREMENTS.md").write_text(render_requirements_md(p))
     if p.get("plan"):
         (d / "plan.json").write_text(json.dumps(p["plan"], indent=2))
-        (d / "CONTRACT.md").write_text(f"# Contract\n\nStack: {p['plan'].get('stack', '')}\n\n"
-                                       f"Setup: `{p['plan'].get('setup_command', '')}`\n\n{p['plan']['contract']}\n")
+        plan = p["plan"]
+        test, run = plan.get("test") or {}, plan.get("run") or {}
+        (d / "CONTRACT.md").write_text(
+            f"# Contract\n\nStack: {plan.get('stack', '')}\n\nSetup: `{plan.get('setup_command', '')}`\n\n"
+            f"Test: `{test.get('command', '')}`\n\nRun: start `{run.get('start', '')}` · ready "
+            f"`{run.get('ready', '')}` · smoke `{run.get('smoke', '')}`\n\n"
+            f"Structure preset: {(plan.get('structure') or {}).get('preset', '')}\n\n{plan['contract']}\n")
+    g = d / "guidance.json"
+    if p.get("guidance"):
+        g.write_text(json.dumps(p["guidance"], indent=2))
+    elif g.exists():
+        g.unlink()
 
 
 def render_requirements_md(p: dict) -> str:

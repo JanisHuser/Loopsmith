@@ -42,6 +42,8 @@
       <button data-tab="overview" class="active">Overview</button>
       <button data-tab="chat">Chat <span id="chat-waiting" class="count" hidden></span></button>
       <button data-tab="knowledge">Knowledge</button>
+      <button data-tab="guidance">Guidance</button>
+      <button data-tab="quality">Quality</button>
       <button data-tab="files">Files</button>
       <button data-tab="usage">Usage</button>
       <button data-tab="repo">Repo</button>
@@ -154,6 +156,37 @@
           <div class="note-empty muted">Select a note, or type a title on the left to create one.</div>
         </section>
       </div>
+    </div>
+
+    <!-- GUIDANCE: per-project overrides of the global development guidance -->
+    <div class="tab" id="tab-guidance" hidden>
+      <section class="panel">
+        <div class="note-head"><h3>Development guidance</h3><span class="spacer"></span>
+          <span class="muted small">Unticked = inherited from <a href="#" data-goto="settings">Settings</a>.</span>
+          <button class="primary" id="btn-save-guidance">Save</button></div>
+        <div id="guidance-form"></div>
+        <h4>Effective structure rules</h4>
+        <pre id="guidance-rules" class="code"></pre>
+      </section>
+    </div>
+
+    <!-- QUALITY: gates, goals and findings of the last round -->
+    <div class="tab" id="tab-quality" hidden>
+      <section class="panel">
+        <div class="note-head"><h3>Gates &amp; quality</h3><span class="spacer"></span>
+          <span id="q-baseline" class="muted small"></span>
+          <button id="btn-q-baseline" class="ghost">Accept current findings as baseline</button>
+          <button id="btn-q-clear" class="ghost">Clear baseline</button>
+          <button class="primary" id="btn-q-run">Analyse now</button></div>
+        <div id="q-gates" class="stats"></div>
+        <h4>Quality goals</h4><div id="q-goals" class="scroll-x"></div>
+        <h4>Findings</h4>
+        <div class="row gap small"><select id="q-cat"></select>
+          <label class="inline"><input type="checkbox" id="q-new" checked> only new (not in baseline)</label>
+          <span id="q-count" class="muted grow"></span></div>
+        <div id="q-findings" class="scroll-x"></div>
+        <h4>Tools</h4><div id="q-tools" class="small"></div>
+      </section>
     </div>
 
     <!-- FILES -->
@@ -307,5 +340,6 @@
 <script src="/static/pipeline.js"></script>
 <script src="/static/models.js"></script>
 <script src="/static/setup.js"></script>
+<script src="/static/guidance.js"></script>
 </body>
 </html>

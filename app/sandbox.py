@@ -112,7 +112,8 @@ def ensure(pid: str):
         try:
             c = client.containers.get(name(pid))
             # created before .loopsmith was read-only, or before the virtual desktop: recreate
-            if c.labels.get("loopsmith.mounts") != "v2" or c.labels.get("loopsmith.desktop") != "1":
+            if c.labels.get("loopsmith.mounts") != "v2" or c.labels.get("loopsmith.desktop") != "1" \
+                    or c.labels.get("loopsmith.image", config.SANDBOX_IMAGE) != config.SANDBOX_IMAGE:
                 c.remove(force=True)
                 raise docker.errors.NotFound("outdated sandbox")
         except docker.errors.NotFound:
@@ -120,7 +121,8 @@ def ensure(pid: str):
             mem = config.SANDBOX_MEMORY
             c = client.containers.create(
                 config.SANDBOX_IMAGE, name=name(pid), working_dir="/workspace",  # image CMD starts the desktop
-                labels={LABEL: pid, "loopsmith.mounts": "v2", "loopsmith.desktop": "1"}, init=True,
+                labels={LABEL: pid, "loopsmith.mounts": "v2", "loopsmith.desktop": "1",
+                        "loopsmith.image": config.SANDBOX_IMAGE}, init=True,
                 mounts=_mounts(pid), hostname="sandbox", shm_size="256m",
                 mem_limit=mem or None, nano_cpus=int(float(config.SANDBOX_CPUS) * 1e9) if config.SANDBOX_CPUS else None,
                 environment={"CI": "1", "TERM": "dumb", "HOME": "/root", "DISPLAY": DISPLAY})

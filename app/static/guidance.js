@@ -1,0 +1,125 @@
+// Guidance tab (per-project overrides) and Quality tab (gates, goals, findings).
+// Uses helpers from app.js ($, $$, esc, api, guard, toast, state, fieldInput, readField, sameValue).
+
+// --------------------------------------------------------------- guidance
+let guidanceData = null;
+async function loadGuidance() {
+  if (!state.pid) return;
+  guidanceData = await api(`/api/projects/${state.pid}/guidance`);
+  const groups = {};
+  guidanceData.fields.forEach((f) => (groups[f.group] ||= []).push(f));
+  $("#guidance-form").innerHTML = Object.entries(groups).map(([g, fields]) => `<div class="set-group"><h3>${esc(g.replace("Guidance · ", ""))}</h3>` +
+    fields.map((f) => {
+      const own = f.source === "project";
+      return `<div class="set-row g-row ${own ? "" : "inherited"}" data-row="${esc(f.key)}">
+        <div class="lbl"><label class="inline"><input type="checkbox" data-own="${esc(f.key)}" ${own ? "checked" : ""}>
+          <b>${esc(f.label)}</b></label><small class="mono">${esc(f.key)}</small>${f.help ? `<br><small>${esc(f.help)}</small>` : ""}</div>
+        <div>${fieldInput(f, f.effective, own ? "" : "disabled")}</div>
+        <div class="src">${own ? "project" : `inherited<br><small>${esc(f.source)}</small>`}</div></div>`;
+    }).join("") + "</div>").join("");
+  $$("#guidance-form [data-own]").forEach((c) => c.onchange = () => {
+    const key = c.dataset.own, row = $(`[data-row="${key}"]`);
+    row.classList.toggle("inherited", !c.checked);
+    $$("[data-key]", row).forEach((el) => {
+      el.disabled = !c.checked;
+      if (!c.checked) {  // show the inherited value again
+        const f = guidanceData.fields.find((x) => x.key === key);
+        if (el.type === "checkbox") el.checked = !!f.inherited; else el.value = f.inherited ?? "";
+      }
+    });
+  });
+  $$("#guidance-form input[type=checkbox][data-key]").forEach((c) => c.addEventListener("change", () => {
+    c.nextSibling.textContent = c.checked ? " on" : " off";
+  }));
+  const errs = guidanceData.rule_errors || [];
+  $("#guidance-rules").textContent = `# preset: ${guidanceData.preset}\n${guidanceData.rules || "(no rules)"}` +
+    (errs.length ? `\n\n# PROBLEMS\n${errs.map((e) => `# ${e}`).join("\n")}` : "");
+}
+$("#btn-save-guidance").onclick = guard(async () => {
+  const changes = {};
+  guidanceData.fields.forEach((f) => {
+    const own = $(`[data-own="${f.key}"]`).checked, el = $(`[data-row="${f.key}"] [data-key]`);
+    const wasOwn = f.source === "project";
+    if (!own && wasOwn) changes[f.key] = null;
+    else if (own && (!wasOwn || !sameValue(readField(el), f.effective))) changes[f.key] = readField(el);
+  });
+  if (!Object.keys(changes).length) return toast("No changes");
+  await api(`/api/projects/${state.pid}/guidance`, { method: "PUT", body: changes });
+  toast(`Saved ${Object.keys(changes).length} change(s)`); loadGuidance();
+});
+window.loadGuidance = loadGuidance;
+
+// --------------------------------------------------------------- quality
+let qualityData = null;
+const CAT_LABEL = { structure: "Structure", lint: "Lint", format: "Format", typecheck: "Types", complexity: "Complexity",
+  func_length: "Function length", file_length: "File length", duplication: "Duplication", security: "Security",
+  secrets: "Secrets", suppression: "Suppressions" };
+
+async function loadQuality() {
+  if (!state.pid) return;
+  qualityData = await api(`/api/projects/${state.pid}/quality`);
+  renderQuality();
+}
+function gateCard(name, r, detail) {
+  const st = !r ? "" : r.skipped || r.passed == null ? "" : r.passed ? "pass" : "fail";
+  const label = !r ? "not run" : r.skipped ? "skipped" : r.passed == null ? "off" : r.passed ? "pass" : "fail";
+  return `<div class="stat gate-card ${st}"><div class="l">${esc(name)}</div><div class="v">${label}</div><div class="l">${detail || ""}</div></div>`;
+}
+function renderQuality() {
+  const { analysis, gates, baseline } = qualityData;
+  const t = gates.tests, r = gates.run;
+  const a = analysis || {}, s = a.structure || gates.structure, q = a.quality || gates.quality;
+  $("#q-gates").innerHTML =
+    gateCard("Tests", t, t ? (t.skipped ? esc(t.output || "") : `<span class="mono">${esc(t.command)}</span>${t.coverage != null ? ` · ${t.coverage}% coverage` : ""}`) : "") +
+    gateCard("Run", r, r ? esc(r.detail || "") : "off or not run yet") +
+    gateCard("Structure", s, s ? `gate ${esc(s.gate)} · ${s.new} new / ${s.total}` : "") +
+    gateCard("Quality", q, q ? `gate ${esc(q.gate)} · ${q.new} new / ${q.total}` : "");
+  $("#q-baseline").textContent = baseline ? "Baseline active: only new findings count." : "";
+  $("#btn-q-clear").hidden = !baseline;
+  const goals = q?.goals || [];
+  $("#q-goals").innerHTML = goals.length ? `<table><tr><th>Goal</th><th>Target</th><th>Actual</th><th></th><th>Note</th></tr>` +
+    goals.map((g) => `<tr><td>${esc(g.label)}</td><td class="mono">${esc(g.target)}</td><td class="mono">${g.actual == null ? "—" : esc(g.actual)}</td>
+      <td>${g.skipped ? `<span class="badge">skipped</span>` : `<span class="badge ${g.passed ? "pass" : "fail"}">${g.passed ? "met" : "missed"}</span>`}</td>
+      <td class="muted small">${esc(g.note || "")}</td></tr>`).join("") + "</table>"
+    : `<p class="muted">${q?.gate === "off" ? "The quality gate is off." : "Appears after the first verification round, or press Analyse now."}</p>`;
+  const all = [...(s?.findings || []), ...(q?.findings || [])];
+  const cats = [...new Set(all.map((f) => f.category))];
+  const cur = $("#q-cat").value;
+  $("#q-cat").innerHTML = `<option value="">All categories</option>` + cats.map((c) =>
+    `<option value="${esc(c)}" ${c === cur ? "selected" : ""}>${esc(CAT_LABEL[c] || c)} (${all.filter((f) => f.category === c).length})</option>`).join("");
+  renderFindings(all);
+  const tools = q?.tools || {};
+  $("#q-tools").innerHTML = Object.keys(tools).length ? Object.entries(tools).map(([k, v]) =>
+    `<span class="badge ${v === "ok" ? "pass" : v === "missing" ? "" : "fail"}">${esc(k)}: ${esc(v)}</span>`).join(" ")
+    + `<p class="muted small">Missing tools are skipped, not failed. The sandbox image ships all of them.</p>` : `<p class="muted">No analysis yet.</p>`;
+}
+function renderFindings(all) {
+  const cat = $("#q-cat").value, onlyNew = $("#q-new").checked;
+  const rows = all.filter((f) => (!cat || f.category === cat) && (!onlyNew || f.new !== false));
+  $("#q-count").textContent = `${rows.length} shown`;
+  $("#q-findings").innerHTML = rows.length ? `<table><tr><th>Category</th><th>File</th><th>Rule</th><th>Message</th><th>Tool</th></tr>` +
+    rows.slice(0, 500).map((f) => `<tr><td>${esc(CAT_LABEL[f.category] || f.category)}</td>
+      <td class="mono"><a href="#" data-qfile="${esc(f.file)}">${esc(f.file)}${f.line ? `:${f.line}` : ""}</a></td>
+      <td class="mono muted">${esc(f.rule)}</td><td>${esc(f.message)}</td><td class="muted small">${esc(f.tool || "")}</td></tr>`).join("") + "</table>"
+    : `<p class="muted">No findings.</p>`;
+  $$("#q-findings [data-qfile]").forEach((a) => a.onclick = (e) => {
+    e.preventDefault(); switchTab("files"); window.openFile?.(a.dataset.qfile);
+  });
+}
+$("#q-cat").onchange = () => qualityData && renderQuality();
+$("#q-new").onchange = () => qualityData && renderQuality();
+$("#btn-q-run").onclick = guard(async () => {
+  $("#btn-q-run").disabled = true; toast("Analysing…");
+  try { qualityData = await api(`/api/projects/${state.pid}/quality/run`, { method: "POST" }); renderQuality(); }
+  finally { $("#btn-q-run").disabled = false; }
+});
+$("#btn-q-baseline").onclick = guard(async () => {
+  if (!confirm("Accept all current findings as the baseline? Only new findings will count against the goals afterwards.")) return;
+  qualityData = await api(`/api/projects/${state.pid}/quality/baseline`, { method: "POST", body: { action: "create" } });
+  renderQuality(); toast("Baseline saved");
+});
+$("#btn-q-clear").onclick = guard(async () => {
+  qualityData = await api(`/api/projects/${state.pid}/quality/baseline`, { method: "POST", body: { action: "clear" } });
+  renderQuality(); toast("Baseline cleared");
+});
+window.loadQuality = loadQuality;

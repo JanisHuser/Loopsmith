@@ -11,7 +11,7 @@ import json
 import threading
 import traceback
 
-from . import config, llm, store
+from . import config, guidance, llm, phases, quality, store, structure
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -191,11 +191,25 @@ install more packages with pip/npm/apt-get in setup_command). Choose a stack tha
 (prefer what the user asked for).
 
 Tasks are small, ordered steps (5-12 tasks). Each task lists the requirement ids it serves.
-setup_command installs all dependencies (including test frameworks) idempotently; it is re-run before every
-verification round.
+setup_command installs all dependencies (including test frameworks, coverage and dev tools) idempotently; it is
+re-run before every verification round.
+
+Testing and running are SEPARATE:
+- test.command runs the project's own unit/integration tests from the workspace root (e.g. `python3 -m pytest -q
+  tests`, `npm test`). Not the acceptance tests: those are written separately.
+- run.start starts the app in the background-able foreground form (e.g. `uvicorn app.main:app --port 8000`); leave
+  it empty for a library or CLI. run.ready is a command that exits 0 once the app is ready (e.g. `curl -sf
+  localhost:8000/health`). run.smoke exercises the main path once (for a CLI: run it directly).
+- structure.preset names the layout preset you follow; structure.layout lists every file and directory (ending
+  in /) the project will have, including tests, README and config files. It is checked against the structure
+  rules before the plan is accepted.
 
 Reply with ONLY JSON:
-{"stack":"...","setup_command":"...","contract":"...multi-line contract...",
+{"stack":"...","setup_command":"...",
+ "test":{"command":"..."},
+ "run":{"start":"...","ready":"...","smoke":"..."},
+ "structure":{"preset":"...","layout":["README.md","src/pkg/","src/pkg/core.py","tests/unit/test_core.py"]},
+ "contract":"...multi-line contract...",
  "tasks":[{"id":"T1","title":"...","details":"...","requirements":["REQ-1"]}]}"""
 
 
@@ -210,19 +224,43 @@ def _validate_plan(d):
         t["done"] = False
     d.setdefault("stack", "")
     d.setdefault("setup_command", "")
+    d["test"] = {"command": str((d.get("test") or {}).get("command") or "")}
+    run = d.get("run") or {}
+    d["run"] = {k: str(run.get(k) or "") for k in ("start", "ready", "smoke")}
+    st = d.get("structure") or {}
+    d["structure"] = {"preset": str(st.get("preset") or ""),
+                      "layout": [str(x) for x in (st.get("layout") or []) if isinstance(x, (str, int))]}
 
 
 def _make_plan(pid, stop_ev):
     p = store.load(pid)
     _phase(pid, "planning", "Planning architecture and contract")
     user = (f"Project: {p['name']}\n\n{p['description']}\n\nRequirements:\n{_all_reqs(p)}{_notes(p)}"
-            f"{store.knowledge_context(pid)}")
+            f"{store.knowledge_context(pid)}{guidance.prompt(p, 'planner')}")
     tree = ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", 3)
     user += f"\n\nExisting files in the repository (build on them if present):\n{tree}"
-    plan = llm.ask_json(PLAN_SYSTEM, user, _validate_plan, meter={"pid": pid, "role": "planning"})
+    plan, feedback = None, ""
+    for attempt in range(3):
+        plan = llm.ask_json(PLAN_SYSTEM, user + feedback, _validate_plan, meter={"pid": pid, "role": "planning"})
+        violations = _plan_violations(p, plan)
+        if not violations:
+            break
+        store.emit(pid, "warn", f"Plan breaks {len(violations)} structure rule(s)"
+                                f"{'; asking the planner again' if attempt < 2 else '; continuing anyway'}:\n"
+                                f"{structure.format_findings(violations, 15)}")
+        feedback = (f"\n\nYOUR PREVIOUS PLAN BROKE THESE STRUCTURE RULES. Produce the whole plan again and fix the "
+                    f"layout and contract:\n{structure.format_findings(violations, 40)}")
     store.update(pid, plan=plan, plan_reqs=[r["id"] for r in p["requirements"]])
     store.emit(pid, "plan", f"Plan: {plan['stack']} — {len(plan['tasks'])} tasks")
     store.git_commit(pid, "plan + contract")
+
+
+def _plan_violations(p, plan) -> list[dict]:
+    """Structure rules the planned layout breaks. Gate 'off' = no check; layout missing = nothing to check."""
+    g = guidance.effective(p)
+    if not guidance.gate_active(g, "STRUCTURE_GATE") or not plan["structure"]["layout"]:
+        return []
+    return structure.validate_layout(plan["structure"]["layout"], guidance.rules({**p, "plan": plan}, g))
 
 
 # --------------------------------------------------------------------------- 3. acceptance checks
@@ -309,8 +347,12 @@ Work method (follow strictly):
 1. Look before you change: list_files / read_file the relevant code.
 2. Make small, complete changes. Write real, working code: no placeholders, TODOs, or stubs.
 3. Follow the CONTRACT exactly (names, paths, signatures, commands). Acceptance tests depend on it.
-4. Run the code and the relevant acceptance check command after every meaningful change. Read failures
-   carefully, fix the root cause, re-run. Do not claim success without seeing it pass.
+4. TEST and RUN are separate steps:
+   - TEST: run_tests runs the project's own unit tests; run the relevant acceptance check command with
+     run_command. Read failures carefully, fix the root cause, re-run. Do not claim success without seeing it pass.
+   - RUN: run_app starts the app in the background, waits until it is ready, runs the smoke command and always
+     stops it. Use it after changes a user would notice. Never start servers with run_command.
+   - QUALITY: run_quality checks structure rules, lint, types, complexity and the other quality goals.
 5. `{PROTECTED}/` holds locked acceptance tests: read them to understand expectations, never try to edit
    them or special-case them. If a check truly contradicts the requirement, call dispute_check.
 6. Keep a README.md with how to install, run and test the project.
@@ -325,9 +367,49 @@ def _builder_toolbox(pid):
         return "dispute recorded; an independent verifier will review the check after your turn. Continue."
 
     tb = ToolBox(store.workspace(pid), "builder",
-                 ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "dispute_check",
-                  "finish"], hooks={"dispute_check": dispute_check})
+                 ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests",
+                  "run_app", "run_quality", "dispute_check", "finish"],
+                 hooks={"dispute_check": dispute_check, **phase_tool_hooks(pid)}, path_check=path_checker(pid))
     return tb, disputes
+
+
+def phase_tool_hooks(pid: str) -> dict:
+    """run_tests / run_app / run_quality for agents: the same phases the verify loop runs."""
+    def run_tests(target: str = ""):
+        p = store.load(pid)
+        quality.write_configs(store.lsdir(pid), guidance.effective(p))
+        r = phases.run_tests(store.workspace(pid), p.get("plan"), target=target, timeout=config.COMMAND_TIMEOUT)
+        return phases.summary("tests", r) if r["skipped"] or r["passed"] else \
+            f"tests: FAIL (`{r['command']}` exit {r['exit']})\n{r['output'][-config.TOOL_OUTPUT_LIMIT:]}"
+
+    def run_app():
+        p = store.load(pid)
+        g = guidance.effective(p)
+        r = phases.run_app(store.workspace(pid), (p.get("plan") or {}).get("run"), g["RUN_READY_TIMEOUT"],
+                           g["RUN_SMOKE_TIMEOUT"])
+        if r["skipped"] or not r["passed"]:
+            return phases.summary("run", r)
+        return f"run: PASS: {r['detail']}\nsmoke output:\n{r['output'][-2000:]}"
+
+    def run_quality():
+        p = store.load(pid)
+        res = quality.analyze(store.workspace(pid), store.lsdir(pid), p,
+                              tests=None, make_baseline=False)
+        return quality.summary(res, 40) + "\n(coverage is measured in verification rounds, not here)"
+
+    return {"run_tests": run_tests, "run_app": run_app, "run_quality": run_quality}
+
+
+def path_checker(pid: str):
+    """Warn (not block) when the builder writes a file that breaks a structure rule."""
+    def check(rel: str) -> str:
+        p = store.load(pid)
+        g = guidance.effective(p)
+        if not guidance.gate_active(g, "STRUCTURE_GATE"):
+            return ""
+        hits = structure.check_path(rel, guidance.rules(p, g))
+        return ("\nWARNING: this path breaks the structure rules:\n" + structure.format_findings(hits)) if hits else ""
+    return check
 
 
 def _checks_summary(p):
@@ -348,9 +430,16 @@ def _builder_context(p, focus: list[str] | None = None):
     checks = [f"- {r['id']}: `{r['check']['command']}`" for r in p["requirements"]
               if (r.get("check") or {}).get("command") and (not focus or r["id"] in focus)]
     return (f"Project: {p['name']}\n{p['description']}\n\nStack: {p['plan']['stack']}\n"
-            f"Setup command: {p['plan']['setup_command']}\n\nCONTRACT:\n{p['plan']['contract']}\n\n"
+            f"Setup command: {p['plan']['setup_command']}\n{_commands(p['plan'])}\n\nCONTRACT:\n{p['plan']['contract']}\n\n"
             f"{reqs}\n\nACCEPTANCE CHECK COMMANDS:\n{chr(10).join(checks) or '(none for this task)'}\n\n"
-            f"CURRENT FILES:\n{tree}{store.knowledge_context(p['id'])}{_notes(p)}")
+            f"CURRENT FILES:\n{tree}{store.knowledge_context(p['id'])}{_notes(p)}{guidance.prompt(p, 'builder')}")
+
+
+def _commands(plan: dict) -> str:
+    t, r = plan.get("test") or {}, plan.get("run") or {}
+    return (f"Unit test command (run_tests): {t.get('command') or '(none yet)'}\n"
+            f"Run (run_app): start `{r.get('start') or '-'}` · ready `{r.get('ready') or '-'}` · "
+            f"smoke `{r.get('smoke') or '-'}`")
 
 
 def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None):
@@ -413,16 +502,23 @@ the code in the workspace. You are read-only.
 - If it fails, give the builder precise, actionable fix instructions (file, function, what to change).
 - If the automated check looks invalid (tests something the requirement does not ask for), say so with
   check_is_wrong=true.
+- The test, run and static-analysis results of this round are given to you. A requirement whose behaviour is
+  only reachable through the running app fails when the run phase failed.
+- Structure and quality goals are gated separately. Mention clear violations of the guidance policies in your
+  evidence, but judge pass/fail on the requirement.
 - Finish by calling submit_verdict."""
 
 
-def _review(pid, stop_ev, req, check_out):
+def _review(pid, stop_ev, req, check_out, round_info=""):
     p = store.load(pid)
+    hooks = phase_tool_hooks(pid)
     tb = ToolBox(store.workspace(pid), "reviewer",
-                 ["list_files", "read_file", "search", "run_command", "submit_verdict"])
+                 ["list_files", "read_file", "search", "run_command", "run_tests", "run_app", "submit_verdict"],
+                 {k: hooks[k] for k in ("run_tests", "run_app")})
     task = (f"Project: {p['name']}\nCONTRACT:\n{p['plan']['contract']}\n\nREQUIREMENT UNDER REVIEW:\n"
             f"{_req_brief(req)}\n\nAutomated check result:\n{check_out or '(no automated check)'}"
-            f"{store.knowledge_context(pid)}{_notes(p)}")
+            f"\n\nTHIS ROUND (test / run / static analysis):\n{round_info or '(not available)'}"
+            f"{store.knowledge_context(pid)}{_notes(p)}{guidance.prompt(p, 'reviewer')}")
     res = run_agent(pid, f"reviewer:{req['id']}", REVIEWER_SYSTEM, task, tb,
                     should_stop=stop_ev.is_set, terminal="submit_verdict", max_steps=30, meter=_meter(p))
     if stop_ev.is_set():
@@ -433,26 +529,71 @@ def _review(pid, stop_ev, req, check_out):
             "fix_instructions": "", "check_is_wrong": False}
 
 
-def _verify(pid, stop_ev) -> list[dict]:
+def _verify(pid, stop_ev) -> tuple[list[dict], dict]:
+    """One verification round, in separate phases:
+         setup -> TEST (acceptance checks + unit tests) -> STATIC (structure + quality) -> RUN -> REVIEW
+    Returns (per-requirement results, project-level gates)."""
     p = store.load(pid)
     ws = store.workspace(pid)
+    g = guidance.effective(p)
     _phase(pid, "verifying", f"Iteration {p['iteration']}: verifying {len(p['requirements'])} requirements")
     setup = p["plan"].get("setup_command")
     if setup:
         code, out = run_shell(setup, ws, 900)
         store.emit(pid, "setup", f"setup exit {code}\n{out[-1500:]}")
+    quality.write_configs(store.lsdir(pid), g)
+
+    # ---- TEST: locked acceptance checks, then the project's own unit tests (+ coverage)
+    checks: dict[str, dict] = {}
+    for req in p["requirements"]:
+        if stop_ev.is_set():
+            raise _Stopped()
+        cmd = (req.get("check") or {}).get("command")
+        if cmd:
+            store.update(pid, phase_detail=f"Iteration {p['iteration']}: test phase · {req['id']}")
+            code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
+            checks[req["id"]] = {"exit": code, "passed": code == 0, "output": out[-4000:]}
+            store.emit(pid, "check", f"{req['id']} check {'PASS' if code == 0 else 'FAIL'} (exit {code})",
+                       req=req["id"], passed=code == 0)
+    store.update(pid, phase_detail=f"Iteration {p['iteration']}: test phase · unit tests")
+    tests = phases.run_tests(ws, p["plan"], timeout=900, coverage=True)
+    store.emit(pid, "gate", phases.summary("tests", tests).split("\n")[0], gate="tests", passed=tests["passed"])
+
+    # ---- STATIC: structure rules + quality goals (deterministic)
+    if stop_ev.is_set():
+        raise _Stopped()
+    store.update(pid, phase_detail=f"Iteration {p['iteration']}: static analysis")
+    analysis = quality.analyze(ws, store.lsdir(pid), p, tests=tests,
+                               make_baseline=(p.get("repo") or {}).get("mode") == "clone")
+    (store.project_dir(pid) / "quality.json").write_text(json.dumps(analysis))
+    for key in ("structure", "quality"):
+        if analysis[key]["passed"] is not None:
+            store.emit(pid, "gate", f"{key}: {'PASS' if analysis[key]['passed'] else 'FAIL'} "
+                                    f"({analysis[key]['new']} new findings, gate {analysis[key]['gate']})",
+                       gate=key, passed=analysis[key]["passed"])
+
+    # ---- RUN: start -> ready -> smoke -> stop
+    run = None
+    if g["RUN_IN_VERIFY"]:
+        if stop_ev.is_set():
+            raise _Stopped()
+        store.update(pid, phase_detail=f"Iteration {p['iteration']}: run phase")
+        run = phases.run_app(ws, p["plan"].get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"])
+        store.emit(pid, "gate", phases.summary("run", run).split("\n")[0], gate="run", passed=run["passed"])
+
+    gates = {"tests": _slim_tests(tests), "run": run, "structure": _slim(analysis["structure"]),
+             "quality": _slim(analysis["quality"]), "iteration": p["iteration"]}
+    round_info = "\n".join([phases.summary("tests", tests), phases.summary("run", run) if run else "run: off",
+                            quality.summary(analysis, 15)])
+
+    # ---- REVIEW: per requirement
     results = []
     for req in p["requirements"]:
         if stop_ev.is_set():
             raise _Stopped()
-        store.update(pid, phase_detail=f"Iteration {p['iteration']}: verifying {req['id']}")
+        store.update(pid, phase_detail=f"Iteration {p['iteration']}: reviewing {req['id']}")
         cmd = (req.get("check") or {}).get("command")
-        check = None
-        if cmd:
-            code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
-            check = {"exit": code, "passed": code == 0, "output": out[-4000:]}
-            store.emit(pid, "check", f"{req['id']} check {'PASS' if code == 0 else 'FAIL'} (exit {code})",
-                       req=req["id"], passed=code == 0)
+        check = checks.get(req["id"])
         verdict = None
         streak = (req.get("fail_streak", 0) + 1) if (check and not check["passed"]) else 0
         if check and not check["passed"] and streak < 2:
@@ -469,7 +610,7 @@ def _verify(pid, stop_ev) -> list[dict]:
                 check_txt += (f"\n\nNOTE: this check has failed {streak} verification rounds in a row despite fixes. "
                               f"Read the check script itself critically: if it cannot pass for a correct "
                               f"implementation, set check_is_wrong=true.")
-            verdict = _review(pid, stop_ev, req, check_txt)
+            verdict = _review(pid, stop_ev, req, check_txt, round_info)
             passed = bool(verdict["passed"]) and (check is None or check["passed"])
             store.emit(pid, "verdict", f"{req['id']} review {'PASS' if verdict['passed'] else 'FAIL'}: "
                                        f"{verdict['evidence'][:400]}", req=req["id"], passed=passed)
@@ -478,11 +619,66 @@ def _verify(pid, stop_ev) -> list[dict]:
                  passed_review=bool(passed and verdict and verdict.get("passed")))
         results.append({"id": req["id"], **result})
     p = store.load(pid)
+    p["gates"] = gates
     p["history"].append({"iteration": p["iteration"], "passed": [r["id"] for r in results if r["passed"]],
-                         "failed": [r["id"] for r in results if not r["passed"]]})
+                         "failed": [r["id"] for r in results if not r["passed"]],
+                         "gates": {k: (gates[k] or {}).get("passed") for k in GATES}})
     store.save(p)
     _write_report(pid)
-    return results
+    return results, gates
+
+
+GATES = ("tests", "run", "structure", "quality")
+
+
+def _slim(x: dict) -> dict:
+    """Gate result without the long findings list (that stays in data/projects/<id>/quality.json)."""
+    return {k: v for k, v in x.items() if k != "findings"}
+
+
+def _slim_tests(t: dict) -> dict:
+    return {**t, "output": (t.get("output") or "")[-3000:]}
+
+
+def failing_gates(gates: dict, g: dict) -> list[str]:
+    """Project-level gates that keep the project from being done. Tests and run always block when they ran and
+    failed; structure and quality only with gate=block."""
+    out = []
+    for k in ("tests", "run"):
+        r = gates.get(k)
+        if r and not r.get("skipped") and r.get("passed") is False:
+            out.append(k)
+    for k, key in (("structure", "STRUCTURE_GATE"), ("quality", "QUALITY_GATE")):
+        r = gates.get(k) or {}
+        if guidance.blocking(g, key) and r.get("passed") is False:
+            out.append(k)
+    return out
+
+
+def _gate_instruction(kind: str, gates: dict, stalled: bool, p: dict) -> str:
+    head = {"tests": "The project's own unit tests FAIL verification (the test gate).",
+            "run": "The app FAILS verification in the run phase (start -> ready -> smoke).",
+            "structure": "The project FAILS verification on the structure gate: the layout breaks structure rules.",
+            "quality": "The project FAILS verification on the quality gate: these quality goals are not met."}[kind]
+    if kind in ("tests", "run"):
+        body = phases.summary(kind, gates[kind])
+        tail = ("Fix the code (not the tests), then call run_tests until they pass." if kind == "tests" else
+                "Find out why with run_app and the log, fix it, then call run_app until it passes. If the plan's "
+                "run commands themselves are wrong, say so in finish.")
+    else:
+        try:
+            analysis = json.loads((store.project_dir(p["id"]) / "quality.json").read_text())
+        except (OSError, json.JSONDecodeError):
+            analysis = None
+        body = quality.summary(analysis, 40)
+        tail = ("Fix the findings at their root: split long functions and files, remove duplication, fix types and "
+                "lint, move files to where the structure rules want them. Never add suppression comments. Run "
+                "`ruff format` / `prettier --write` for format findings. Keep all tests passing; call run_quality "
+                "and run_tests before you finish.")
+    parts = [head, "", body, "", tail]
+    if stalled:
+        parts += ["", "WARNING: previous attempts did not improve the results. Step back and find the root cause."]
+    return "\n".join(parts)
 
 
 def _write_report(pid):
@@ -500,6 +696,25 @@ def _write_report(pid):
         lines.append(f"| {r['id']} | {r['title']} | {chk_txt} | "
                      f"{'—' if not v else ('pass' if v.get('passed') else 'fail')} | "
                      f"{'✅' if res.get('passed') else ('❌' if res else '⏳')} |")
+    gates = p.get("gates") or {}
+    lines += ["", "## Gates", "", "| Gate | Result | Detail |", "|---|---|---|"]
+    for k in GATES:
+        r = gates.get(k)
+        if not r:
+            lines.append(f"| {k} | — | not run |")
+            continue
+        res = "skipped" if r.get("skipped") or r.get("passed") is None else ("✅ pass" if r["passed"] else "❌ fail")
+        detail = {"tests": lambda: (r.get("output", "") if r.get("skipped") else f"`{r.get('command', '')}`")
+                  + (f" · coverage {r['coverage']}%" if r.get("coverage") is not None else ""),
+                  "run": lambda: r.get("detail", ""),
+                  "structure": lambda: f"gate {r.get('gate')} · {r.get('new', 0)} new / {r.get('total', 0)} violations",
+                  "quality": lambda: f"gate {r.get('gate')} · {r.get('new', 0)} new / {r.get('total', 0)} findings"}[k]()
+        lines.append(f"| {k} | {res} | {detail} |")
+    goals = (gates.get("quality") or {}).get("goals") or []
+    if goals:
+        lines += ["", "### Quality goals", "", "| Goal | Target | Actual | |", "|---|---|---|---|"]
+        lines += [f"| {x['label']} | {x['target']} | {'—' if x['actual'] is None else x['actual']} | "
+                  f"{'skipped' if x['skipped'] else ('✅' if x['passed'] else '❌')} {x['note']} |" for x in goals]
     lines += ["", "## History", ""]
     lines += [f"- iteration {h['iteration']}: {len(h['passed'])} passed, failing: {', '.join(h['failed']) or 'none'}"
               for h in p["history"]]
@@ -570,33 +785,38 @@ def _pipeline(pid, stop_ev):
     best = -1
     no_progress = 0
     while True:
-        results = _verify(pid, stop_ev)
+        results, gates = _verify(pid, stop_ev)
         p = store.load(pid)
+        g = guidance.effective(p)
         n_pass = sum(r["passed"] for r in results)
         failing = [r for r in results if not r["passed"]]
-        store.emit(pid, "iteration", f"Iteration {p['iteration']}: {n_pass}/{len(results)} requirements met",
-                   passed=n_pass, total=len(results))
-        if not failing:
+        blocked = failing_gates(gates, g)
+        store.emit(pid, "iteration", f"Iteration {p['iteration']}: {n_pass}/{len(results)} requirements met"
+                                     + (f" · failing gates: {', '.join(blocked)}" if blocked else ""),
+                   passed=n_pass, total=len(results), gates=blocked)
+        if not failing and not blocked:
             store.git_commit(pid, f"all {len(results)} requirements verified")
             _phase(pid, "done", f"All {len(results)} requirements verified in iteration {p['iteration']}")
             _write_report(pid)
             store.git_commit(pid, "verification report")
             return
-        if n_pass > best:
-            best, no_progress = n_pass, 0
+        score = n_pass + sum(1 for k in GATES if k not in blocked)
+        if score > best:
+            best, no_progress = score, 0
         else:
             no_progress += 1
         if p["iteration"] >= (p.get("max_iterations") or config.MAX_ITERATIONS):
+            what = [f"{len(failing)} requirement(s)"] if failing else []
+            what += [f"gate(s) {', '.join(blocked)}"] if blocked else []
             _phase(pid, "needs_attention",
-                   f"{len(failing)} requirement(s) still failing after {p['iteration']} iterations. "
-                   f"Edit requirements, add guidance, or continue the loop.")
+                   f"{' and '.join(what)} still failing after {p['iteration']} iterations. "
+                   f"Edit requirements, adjust guidance, or continue the loop.")
             _write_report(pid)
             store.git_commit(pid, "verification report")
             return
 
         # Feed back: invalid checks go to the verifier, everything else to the builder.
         p = store.update(pid, iteration=p["iteration"] + 1)
-        reqs = {r["id"]: r for r in p["requirements"]}
         for r in failing:
             v = r.get("verdict") or {}
             if v.get("check_is_wrong"):
@@ -607,3 +827,11 @@ def _pipeline(pid, stop_ev):
             _phase(pid, "building", f"Iteration {p['iteration']}: fixing {r['id']}")
             _run_builder(pid, stop_ev, f"fixer:{r['id']}", _fix_instruction(reqs[r["id"]], r, no_progress >= 1),
                          focus=[r["id"]])
+        # Functional gates are fixed together with requirements; structure/quality only once everything
+        # functional passes, so small models are not handed both at once.
+        functional = [k for k in blocked if k in ("tests", "run")]
+        cosmetic = [k for k in blocked if k in ("structure", "quality")]
+        todo = functional + (cosmetic if not failing and not functional else [])
+        for kind in todo:
+            _phase(pid, "building", f"Iteration {p['iteration']}: fixing the {kind} gate")
+            _run_builder(pid, stop_ev, f"fixer:{kind}", _gate_instruction(kind, gates, no_progress >= 1, p))

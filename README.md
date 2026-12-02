@@ -78,6 +78,25 @@ The **Models** page manages models on the GPU PC:
 This works through `model-host/model_host.py`, a small stdlib-only Python program on the GPU PC that
 Loopsmith talks to with a shared token.
 
+## Development guidance: structure, test, quality, run
+
+Every agent follows configurable guidance in four separate areas, and every verification round checks all four
+as **gates** next to the per-requirement checks:
+
+| Area | What you configure | Checked by |
+|---|---|---|
+| **Structure** | layout preset (python-package, fastapi-service, node-ts, react-vite, custom), rules (`require`, `forbid`, `tests`, `naming`, `layers`, `max`), policy | planner layout validation + structure check |
+| **Test** | test policy, tests after every change, builder writes unit tests | the project's own test suite + coverage |
+| **Quality** | lint, types, complexity, function/file length, coverage, duplication, security, secrets, suppression budget | ruff, mypy, eslint, prettier, tsc, jscpd, gitleaks |
+| **Run** | run policy, ready/smoke timeouts | start → ready → smoke → always stop |
+
+Test and run are separate: tests never start the app, and running the app never counts as a test. Structure and
+quality gates are `off`, `report` (shown, not blocking) or `block`. Analyzer configs are generated into
+`.loopsmith/quality/` and locked, so the builder cannot loosen them. For cloned repos, existing findings become
+a baseline and only new ones count. Defaults live in **Settings → Development guidance**; each project can
+override them in its **Guidance** tab, and the **Quality** tab shows gates, goals and findings. Details:
+`docs/development-guidance.md`.
+
 ## Settings page
 
 All configuration can be edited in the UI: model endpoint and names, API key, reviewer model, context
@@ -140,13 +159,13 @@ rather than MoE experts, so big MoE models run slower than with llama.cpp's `--n
 
 ### Try it without a GPU
 
-`tests/mock_llm.py` is a scripted fake model that builds a small calculator. Its first build ships a
+`tests/fakes/mock_llm.py` is a scripted fake model that builds a small calculator. Its first build ships a
 deliberate bug and one of its acceptance checks is broken on purpose, so you can watch the fix loop and the
 check-dispute path both work.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn tests.mock_llm:app --port 8081 &
+.venv/bin/uvicorn tests.fakes.mock_llm:app --port 8081 &
 LLM_BASE_URL=http://127.0.0.1:8081/v1 LLM_MODEL=mock .venv/bin/uvicorn app.main:app --port 8090
 ```
 

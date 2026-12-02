@@ -432,3 +432,17 @@ table.steps tr.running td { background: color-mix(in srgb, var(--accent) 8%, tra
 .desktop-shot img { display: block; width: 100%; height: auto; grid-area: 1 / 1; }
 .desktop-shot span { grid-area: 1 / 1; padding: 12px; text-align: center; }
 .desktop-shot:hover { border-color: var(--accent); }
+
+/* development guidance + quality */
+.set-section { margin: 28px 0 4px; }
+.set-row textarea { width: 100%; min-height: 70px; resize: vertical; }
+.set-row.inherited > div:nth-child(2) { opacity: .55; }
+.g-row .lbl label.inline { display: flex; gap: 6px; align-items: center; }
+tr.gate-sep td { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding-top: 12px; }
+tr.gate-row { cursor: pointer; }
+tr.gate-row:hover td { background: var(--panel2); }
+.gate-card.pass { border-color: var(--ok); }
+.gate-card.fail { border-color: var(--bad); }
+.gate-card.pass .v { color: var(--ok); }
+.gate-card.fail .v { color: var(--bad); }
+#q-tools .badge { margin: 2px 2px 2px 0; }

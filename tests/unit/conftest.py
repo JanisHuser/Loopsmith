@@ -1,0 +1,22 @@
+import os
+import tempfile
+
+# config.py creates its data directory at import time: point it somewhere disposable before anything imports app.
+os.environ.setdefault("LOOPSMITH_DATA", tempfile.mkdtemp(prefix="loopsmith-test-"))
+os.environ["SANDBOX"] = "off"
+
+import pytest
+
+from app import config
+
+
+@pytest.fixture(autouse=True)
+def isolated_settings(tmp_path, monkeypatch):
+    """Every test gets its own empty settings.json, so global defaults apply."""
+    monkeypatch.setattr(config, "SETTINGS_FILE", tmp_path / "settings.json")
+    config._cache["mtime"] = None
+    config._cache["data"] = {}
+    for k in config.FIELDS:
+        monkeypatch.delenv(k, raising=False)
+    yield
+    config._cache["mtime"] = None

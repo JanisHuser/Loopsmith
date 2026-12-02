@@ -38,6 +38,21 @@ const dur = (s) => { s = Math.round(s || 0); if (s < 60) return `${s}s`; const m
   if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`; return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`; };
 const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
+// Settings-style inputs for every field type (str, int, float, secret, text, bool, select).
+function fieldInput(f, value, extra = "") {
+  const k = `data-key="${esc(f.key)}" ${extra}`;
+  if (f.type === "secret") return `<input type="password" ${k} autocomplete="new-password" placeholder="${f.is_set ? "•••••• (set — type to replace)" : "not set"}">`;
+  if (f.type === "text") return `<textarea ${k} rows="${Math.min(10, Math.max(3, String(value ?? "").split("\n").length + 1))}" class="mono small">${esc(value)}</textarea>`;
+  if (f.type === "bool") return `<label class="inline"><input type="checkbox" ${k} ${value ? "checked" : ""}> ${value ? "on" : "off"}</label>`;
+  if (f.type === "select") return `<select ${k}>${(f.options || []).map((o) => `<option ${o === value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  return `<input type="${f.type === "str" ? "text" : "number"}" ${f.type === "float" ? 'step="any"' : ""} ${k} value="${esc(value)}">`;
+}
+function readField(el) {
+  if (el.type === "checkbox") return el.checked;
+  return el.value;
+}
+const sameValue = (a, b) => typeof b === "boolean" ? a === b : String(a) === String(b ?? "");
+
 // --------------------------------------------------------------- sidebar
 async function loadProjects() {
   const list = await api("/api/projects");
@@ -195,7 +210,8 @@ function switchTab(tab) {
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
   if (tab === "overview") loadSandbox();
-  ({ chat: loadSessions, overview: renderLoop, knowledge: loadKnowledge, files: loadFiles, usage: loadUsage, repo: loadRepo }[tab] || (() => {}))();
+  ({ chat: loadSessions, overview: renderLoop, knowledge: loadKnowledge, files: loadFiles, usage: loadUsage, repo: loadRepo,
+     guidance: () => window.loadGuidance?.(), quality: () => window.loadQuality?.() }[tab] || (() => {}))();
   syncHash();
 }
 $$("#tabs button").forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
@@ -454,11 +470,14 @@ function renderLoop() {
         const st = reqStatus(r);
         return `<tr><td class="mono">${esc(r.id)}</td><td>${esc(r.title)}</td><td class="mono muted">${r.check ? (r.check.command ? "auto" : "review") : "—"}</td>${cells}
           <td>${st ? `<span class="badge ${st}">${st}</span>` : "—"}</td></tr>`;
-      }).join("") + "</table>";
+      }).join("") + gateRows(p, its) + "</table>";
   }
   const plan = p.plan;
   $("#plan").innerHTML = plan ? `<div><div><b>Stack:</b> ${esc(plan.stack)}</div>
       <div class="mono muted">setup: ${esc(plan.setup_command || "—")}</div>
+      <div class="mono muted">test: ${esc(plan.test?.command || "—")}</div>
+      <div class="mono muted">run: start ${esc(plan.run?.start || "—")} · ready ${esc(plan.run?.ready || "—")} · smoke ${esc(plan.run?.smoke || "—")}</div>
+      <div class="mono muted">structure: ${esc(plan.structure?.preset || "—")}${plan.structure?.layout?.length ? ` · ${plan.structure.layout.length} planned paths` : ""}</div>
       <ol>${plan.tasks.map((t) => `<li>${t.done ? "✅" : "⬜"} ${esc(t.title)} <span class="muted">(${esc(t.requirements.join(", "))})</span></li>`).join("")}</ol>
       <details><summary>Contract</summary><pre class="code">${esc(plan.contract)}</pre></details></div>`
     : `<p class="muted">No plan yet. It is created when you run the loop.</p>`;
@@ -466,6 +485,21 @@ function renderLoop() {
   $("#plan-stale").innerHTML = added.length ? `<p class="small" style="color:var(--warn)">${added.length} requirement(s) were added after
     planning (${added.map((r) => esc(r.id)).join(", ")}). The loop handles them; start over only if they change the architecture.</p>` : "";
 }
+// Project-level gates under the requirements: TESTS · RUN · STRUCTURE · QUALITY.
+const GATE_LABEL = { tests: ["TESTS", "unit tests"], run: ["RUN", "start · ready · smoke"], structure: ["STRUCTURE", "layout rules"], quality: ["QUALITY", "quality goals"] };
+function gateState(r) { return !r || r.skipped || r.passed == null ? "" : r.passed ? "pass" : "fail"; }
+function gateRows(p, its) {
+  const g = p.gates || {};
+  if (!its.some((h) => h.gates) && !Object.keys(g).length) return "";
+  return `<tr class="gate-sep"><td colspan="${its.length + 4}">Gates</td></tr>` + Object.entries(GATE_LABEL).map(([k, [name, what]]) => {
+    const cells = its.map((h) => { const v = h.gates?.[k]; return `<td class="c">${v === true ? "✅" : v === false ? "❌" : "·"}</td>`; }).join("");
+    const st = gateState(g[k]);
+    return `<tr class="gate-row" data-gate="${k}"><td class="mono">${name}</td><td>${what}</td><td class="mono muted">${k === "structure" || k === "quality" ? esc(g[k]?.gate || "") : "auto"}</td>${cells}
+      <td>${st ? `<span class="badge ${st}">${st}</span>` : "—"}</td></tr>`;
+  }).join("");
+}
+document.addEventListener("click", (e) => { if (e.target.closest(".gate-row")) switchTab("quality"); });
+
 function renderEvent(e) {
   if ($("#log-hide-chat").checked && e.session) return "";
   const t = new Date(e.t * 1000).toLocaleTimeString();
@@ -686,6 +720,11 @@ async function loadFiles() {
     $$("#file-tree .tf").forEach((x) => x.classList.toggle("active", x === el));
   }));
 }
+window.openFile = guard(async (path) => {
+  const r = await api(`/api/projects/${state.pid}/file?path=${encodeURIComponent(path)}`);
+  state.file = r.path; $("#file-path").textContent = r.path; $("#file-view").textContent = r.content;
+  await loadFiles();
+});
 
 // --------------------------------------------------------------- usage
 async function loadUsage() {

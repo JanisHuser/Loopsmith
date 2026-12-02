@@ -1,7 +1,7 @@
 """Scripted fake OpenAI-compatible server for testing Loopsmith without a GPU.
 
 It builds a tiny calculator CLI. The first build deliberately ships a subtraction bug so you can watch
-the verify → fix loop work. Run:  uvicorn tests.mock_llm:app --port 8081
+the verify → fix loop work. Run:  uvicorn tests.fakes.mock_llm:app --port 8081
 """
 import json
 import re
@@ -26,6 +26,9 @@ REQS = {"requirements": [
 ], "questions": ["Should it support floats?", "Do you need multiplication or division?"]}
 
 PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
+        "test": {"command": ""},
+        "run": {"start": "", "ready": "", "smoke": "python3 calc.py add 1 1"},
+        "structure": {"preset": "custom", "layout": ["README.md", "calc.py"]},
         "contract": "File: calc.py at repo root.\nUsage: python3 calc.py <add|sub> A B\n"
                     "Prints the integer result to stdout, exit 0.\nInvalid numbers: message on stderr, exit 2.",
         "tasks": [{"title": "Implement calc.py", "details": "add + sub + validation", "requirements": ["REQ-1", "REQ-2", "REQ-3"]},

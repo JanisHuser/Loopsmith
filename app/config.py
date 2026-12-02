@@ -10,7 +10,8 @@ PROJECTS_DIR = DATA_DIR / "projects"
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_FILE = DATA_DIR / "settings.json"
 
-# key: (group, label, type, default, help)
+# key: (group, label, type, default, help[, options])
+# types: str, int, float, secret, text (multi-line), bool, select (options = allowed values)
 FIELDS = {
     "LLM_BASE_URL": ("Model", "OpenAI-compatible base URL", "str", "http://localhost:8080/v1",
                      "llama-server, Ollama (…:11434/v1), LM Studio, vLLM or a paid API"),
@@ -36,7 +37,7 @@ FIELDS = {
     "TOOL_OUTPUT_LIMIT": ("Loop", "Tool output limit (chars)", "int", 8000, "longer outputs are truncated"),
     "SANDBOX": ("Sandbox", "Command isolation", "str", "container",
                 "container = each project runs its commands in its own Docker container; off = inside Loopsmith"),
-    "SANDBOX_IMAGE": ("Sandbox", "Sandbox image", "str", "loopsmith-sandbox:2", "built automatically from sandbox/Dockerfile"),
+    "SANDBOX_IMAGE": ("Sandbox", "Sandbox image", "str", "loopsmith-sandbox:3", "built automatically from sandbox/Dockerfile"),
     "SANDBOX_CPUS": ("Sandbox", "CPUs per sandbox", "float", 4.0, ""),
     "SANDBOX_MEMORY": ("Sandbox", "Memory per sandbox", "str", "6g", "e.g. 4g, 8g"),
     "GITHUB_TOKEN": ("GitHub", "GitHub token", "secret", "", "fine-grained PAT: Contents + Pull requests RW (+ Administration to create repos)"),
@@ -47,12 +48,19 @@ FIELDS = {
     "KWH_PRICE": ("Cost", "Electricity price per kWh", "float", 0.0, ""),
     "COST_CURRENCY": ("Cost", "Currency", "str", "CHF", ""),
 }
+# "Development guidance": Structure · Test · Quality · Run. Global defaults; projects may override them.
+from .guidance_defaults import GUIDANCE_FIELDS  # noqa: E402
+
+FIELDS.update(GUIDANCE_FIELDS)
+GUIDANCE_KEYS = list(GUIDANCE_FIELDS)
 
 _lock = threading.Lock()
 _cache = {"mtime": None, "data": {}}
 
 
 def _cast(kind, v):
+    if kind == "bool":
+        return v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
     if kind == "int":
         return int(float(v))
     if kind == "float":
@@ -73,7 +81,7 @@ def _overrides() -> dict:
 
 
 def value(key: str):
-    group, label, kind, default, _ = FIELDS[key]
+    kind, default = FIELDS[key][2], FIELDS[key][3]
     o = _overrides()
     if key in o:
         return _cast(kind, o[key])
@@ -85,11 +93,16 @@ def value(key: str):
 def public() -> list[dict]:
     """For the UI: secrets are reported as set / not set, never returned."""
     out = []
-    for k, (group, label, kind, default, help_) in FIELDS.items():
+    for k, spec in FIELDS.items():
+        group, label, kind, default, help_ = spec[:5]
         v = value(k)
         source = "settings" if k in _overrides() else ("env" if k in os.environ else "default")
-        out.append({"key": k, "group": group, "label": label, "type": kind, "help": help_, "source": source,
-                    "value": ("" if kind == "secret" else v), "is_set": bool(v)})
+        secret = kind == "secret"
+        row = {"key": k, "group": group, "label": label, "type": kind, "help": help_, "source": source,
+               "value": "" if secret else v, "is_set": bool(v), "default": None if secret else default}
+        if len(spec) > 5:
+            row["options"] = list(spec[5])
+        out.append(row)
     return out
 
 
@@ -101,12 +114,36 @@ def update(changes: dict) -> None:
             if k not in FIELDS or v is None:
                 continue
             kind = FIELDS[k][2]
-            if v == "" and kind != "secret":
+            if v == "" and kind not in ("secret", "text"):
                 data.pop(k, None)
                 continue
+            check_value(k, v)
             data[k] = _cast(kind, v) if kind != "secret" else str(v)
         SETTINGS_FILE.write_text(json.dumps(data, indent=2))
         os.chmod(SETTINGS_FILE, 0o600)
+        _cache["mtime"] = None
+
+
+def check_value(key: str, v) -> None:
+    """Raise ValueError for a value a field cannot take (bad number, option not in the list)."""
+    spec = FIELDS[key]
+    kind = spec[2]
+    try:
+        cv = _cast(kind, v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{key}: not a valid {kind}: {v!r}") from None
+    if kind == "select" and cv not in spec[5]:
+        raise ValueError(f"{key}: must be one of {', '.join(spec[5])}")
+    if kind in ("int", "float") and cv < 0:
+        raise ValueError(f"{key}: must not be negative")
+
+
+def reset(key: str) -> None:
+    """Drop the saved override so the env/default applies again (works for every type)."""
+    with _lock:
+        data = json.loads(SETTINGS_FILE.read_text() or "{}") if SETTINGS_FILE.exists() else {}
+        data.pop(key, None)
+        SETTINGS_FILE.write_text(json.dumps(data, indent=2))
         _cache["mtime"] = None
 
 

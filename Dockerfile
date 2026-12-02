@@ -4,7 +4,7 @@ FROM python:3.12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git curl ca-certificates build-essential nodejs npm jq ripgrep \
     && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir pytest
+RUN pip install --no-cache-dir pytest pytest-cov==6.0.0 ruff==0.8.4 mypy==1.14.1  # used when SANDBOX=off
 
 # noVNC: the browser client for the live sandbox desktop (served at /novnc, opened via /desktop/<project>)
 ARG NOVNC_VERSION=1.5.0

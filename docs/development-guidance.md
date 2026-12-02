@@ -1,6 +1,6 @@
 # Development Guidance — Design Spec
 
-Status: draft for review · 2026-12-02
+Status: implemented · 2026-12-02 (differences from the first draft are noted inline)
 
 ## 1. Goal
 
@@ -41,7 +41,7 @@ New field types: `text` (textarea), `bool` (checkbox), `select` (dropdown with o
 | `STRUCTURE_PRESET` | select | `auto` (planner picks from stack): `python-package`, `fastapi-service`, `node-ts`, `react-vite`, `custom` |
 | `STRUCTURE_RULES` | text | preset's rules (see below) |
 | `STRUCTURE_POLICY` | text | "One responsibility per module. Config only in one place. No business logic in routes/controllers." |
-| `STRUCTURE_ENFORCE` | select | `report` (`off` / `report` / `block`) |
+| `STRUCTURE_GATE` | select | `report` (`off` / `report` / `block`) |
 
 Rules format (one rule per line, `#` comments):
 
@@ -82,7 +82,7 @@ Presets (examples):
 | `Q_MAX_FILE_LINES` | int | 500 |
 | `Q_MIN_COVERAGE` | int | 70 (%) |
 | `Q_MAX_DUPLICATION` | int | 3 (%) |
-| `Q_SECURITY_MIN_SEVERITY` | select | `medium` (`off` / `low` / `medium` / `high`) |
+| `Q_SECURITY` | select | `medium` (`off` / `low` / `medium` / `high`) |
 | `Q_SECRETS_SCAN` | bool | true |
 | `Q_MAX_SUPPRESSIONS` | int | 5 (`# noqa`, `eslint-disable`, `# type: ignore`, …) |
 
@@ -153,14 +153,15 @@ Analyzers by stack (JSON output, normalized into one finding format):
 
 | Concern | Python | JS / TS | Any |
 |---|---|---|---|
-| Lint + complexity | ruff (incl. `C901`, `PLR`) | eslint (`complexity`, `max-lines*`) | |
+| Lint + complexity | ruff (incl. `C901`, `PL`) | eslint on JS (`complexity`, `max-lines-per-function`); TS via tsc | |
 | Format | ruff format `--check` | prettier `--check` | |
 | Types | mypy | `tsc --noEmit` | |
-| Security | ruff `S` rules (bandit) | eslint-plugin-security | |
-| Layers / imports | import-linter | dependency-cruiser | |
+| Security | ruff `S` rules (bandit), severity mapped low/medium/high | eslint `no-eval`, `no-implied-eval`, `no-new-func` | |
+| Layers / imports | | | built-in (`layers:` rule, Python + JS/TS imports) |
 | Coverage | pytest-cov | c8 | |
 | Duplication | | | jscpd |
 | Secrets | | | gitleaks |
+| Function / file length, suppressions | built-in (ast) | eslint | built-in |
 | Structure | | | built-in structure check |
 
 **Locked configs.** Loopsmith generates the analyzer configs (`ruff.toml`, eslint config, import-linter
@@ -173,8 +174,9 @@ builder can read them but cannot edit them, so it cannot loosen the rules.
 `.loopsmith/quality/baseline.json`. Only *new* findings count against the gate. The baseline can be reset
 from the UI.
 
-**Sandbox image** gains: ruff, mypy, pytest-cov, import-linter (pip); eslint, prettier, typescript, c8,
-jscpd, dependency-cruiser (npm, global); gitleaks (binary).
+**Sandbox image** (`loopsmith-sandbox:3`) gains: ruff, mypy, pytest-cov (pip); eslint, prettier, typescript, c8,
+jscpd (npm, global); gitleaks (binary). A tool that is missing is reported as *skipped*, never as a failure.
+Layer rules need no extra tool: `structure.py` resolves Python and JS/TS imports itself.
 
 ## 8. UI and report
 
@@ -194,12 +196,28 @@ jscpd, dependency-cruiser (npm, global); gitleaks (binary).
 - **Quality**: `ruff check app tests`, `ruff format --check`, `mypy app`, `node --check app/static/*.js`.
 - **Run**: mock LLM + uvicorn (README recipe), then verify in the browser pane.
 
-## 10. Known issues found during review
+## 10. Known limitations
 
-- `sandbox/Dockerfile` copies `desktop.sh` and `browser.sh`, which are not in `sandbox/` — the image build fails.
-- The repository is not under git.
+- ESLint checks JavaScript only; TypeScript gets type errors from `tsc --noEmit` but no complexity/length lint
+  (that would need the typescript-eslint parser in the sandbox).
+- Coverage is measured for pytest and node test commands (`npm test`, `node --test`, jest, vitest); other test
+  runners show coverage as *skipped*.
+- `run_quality` (builder tool) does not measure coverage; the verification round does.
 
-## 11. Implementation order
+## 11. Where it lives
+
+| Concern | Module |
+|---|---|
+| Settings fields, defaults, presets | `app/config.py`, `app/guidance_defaults.py` |
+| Effective guidance, agent prompt block | `app/guidance.py` |
+| Structure rules | `app/structure.py` |
+| Test + Run phases | `app/phases.py` |
+| Static analysis, goals, baseline | `app/quality.py` |
+| Plan schema, tools, verify loop, gates, report | `app/pipeline.py`, `app/tools.py` |
+| API | `app/main.py` (`/api/projects/{id}/guidance`, `/quality`, `/quality/run`, `/quality/baseline`) |
+| UI | `app/static/guidance.js` (Guidance + Quality tabs), `models.js` (Settings), `app.js` (matrix gates) |
+
+## 12. Implementation order (done)
 
 1. `git init` + initial commit.
 2. Settings: new field types + guidance group + per-project overrides.
@@ -210,7 +228,7 @@ jscpd, dependency-cruiser (npm, global); gitleaks (binary).
 7. UI: matrix columns, Quality tab, report sections.
 8. `CLAUDE.md` + Loopsmith's own test suite and lint setup.
 
-## 12. Defaults assumed (change if needed)
+## 13. Defaults
 
 1. Global defaults, overridable per project.
 2. `CLAUDE.md` in Loopsmith only (not global).

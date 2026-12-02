@@ -1,0 +1,25 @@
+# Tooling config for developing Loopsmith itself (the app is run from source; see README).
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["model-host/llama.cpp"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "C90", "RUF"]
+ignore = [
+  "E741",    # short names like `l` are used deliberately in a few comprehensions
+  "SIM105",  # try/except/pass reads clearer than contextlib.suppress in this codebase
+  "RUF001", "RUF002", "RUF003",  # typographic characters (·, —, …) in UI strings are intentional
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+check_untyped_defs = false
+files = ["app"]

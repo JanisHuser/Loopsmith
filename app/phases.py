@@ -1,0 +1,161 @@
+"""The Test and Run phases. They are deliberately separate:
+
+  run_tests  runs the project's own test suite (plus coverage). It never starts the app.
+  run_app    starts the app in the background, waits until it is ready, runs one smoke command, collects the
+             log and ALWAYS stops it again. It never counts as a test.
+
+Both run through tools.run_shell, so they execute in the project's sandbox container when sandboxes are on.
+"""
+import json
+import re
+import shlex
+import uuid
+from pathlib import Path
+
+from .tools import run_shell
+
+MARK = "@@LOOPSMITH@@"
+
+
+def _tmp() -> str:
+    return f"/tmp/loopsmith-{uuid.uuid4().hex[:8]}"
+
+
+def _coverage_wrap(cmd: str, tmp: str) -> tuple[str, str | None]:
+    """Add coverage collection to a pytest or node test command. Returns (command, kind)."""
+    c = cmd.strip()
+    if re.match(r"^(python3?\s+-m\s+)?pytest\b", c):
+        rc = ".loopsmith/quality/coveragerc"
+        return (f"{c} --cov=. --cov-config={rc} --cov-report=json:{tmp}/cov.json -p no:cacheprovider", "py")
+    if re.match(r"^(npm\s+(run\s+)?test|npx\s+|node\s+--test|vitest|jest)", c):
+        return (f"c8 --reporter=json-summary --report-dir={tmp} --exclude='.loopsmith/**' --exclude='**/*.test.*' "
+                f"--exclude='test/**' --exclude='tests/**' {c}", "js")
+    return c, None
+
+
+def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900, coverage: bool = False) -> dict:
+    """Run the project's unit/integration tests (not the locked acceptance checks)."""
+    cmd = (((plan or {}).get("test") or {}).get("command") or "").strip()
+    if not cmd:
+        return {"skipped": True, "passed": None, "command": "", "output": "no test command in the plan"}
+    if target:
+        cmd = f"{cmd} {target}"
+    tmp, kind = _tmp(), None
+    full = cmd
+    if coverage and not target:
+        wrapped, kind = _coverage_wrap(cmd, tmp)
+        tool = {"py": "python3 -c 'import pytest_cov'", "js": "command -v c8"}.get(kind or "")
+        if kind:
+            full = (f"mkdir -p {tmp}; if {tool} >/dev/null 2>&1; then {wrapped}; else echo '{MARK}NOCOV'; {cmd}; fi")
+    script = (f"{full}\ncode=$?\necho '{MARK}COV'\ncat {tmp}/cov.json {tmp}/coverage-summary.json 2>/dev/null\n"
+              f"rm -rf {tmp}\nexit $code")
+    code, out = run_shell(script, ws, timeout)
+    body, _, cov_raw = out.partition(f"{MARK}COV")
+    res = {"skipped": False, "passed": code == 0, "exit": code, "command": cmd, "output": body[-6000:],
+           "coverage": None, "coverage_tool": None}
+    if kind:
+        if f"{MARK}NOCOV" in body:
+            res["coverage_tool"] = "missing"
+            res["output"] = body.replace(f"{MARK}NOCOV\n", "")[-6000:]
+        else:
+            res["coverage_tool"] = "ok"
+            res["coverage"] = _parse_coverage(cov_raw)
+    return res
+
+
+def _parse_coverage(raw: str) -> float | None:
+    raw = raw.strip()
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if "totals" in data:  # coverage.py
+        return round(float(data["totals"].get("percent_covered", 0.0)), 1)
+    if "total" in data:  # c8 json-summary
+        return round(float(data["total"]["lines"]["pct"]), 1)
+    return None
+
+
+RUN_SCRIPT = r"""
+START={start}; READY={ready}; SMOKE={smoke}; RT={rt}; ST={st}; LOG={log}
+stage() {{ echo "{mark}STAGE $1 $2"; }}
+finish() {{
+  if [ -n "$PID" ]; then
+    kill -TERM -- -"$PID" 2>/dev/null; pkill -TERM -P "$PID" 2>/dev/null; kill -TERM "$PID" 2>/dev/null; sleep 1
+    kill -KILL -- -"$PID" 2>/dev/null; pkill -KILL -P "$PID" 2>/dev/null; kill -KILL "$PID" 2>/dev/null
+  fi
+  echo "{mark}LOG"; tail -c 6000 "$LOG" 2>/dev/null; rm -f "$LOG"
+}}
+trap finish EXIT
+PID=
+if [ -n "$START" ]; then
+  if command -v setsid >/dev/null 2>&1; then setsid bash -c "$START" >"$LOG" 2>&1 </dev/null &
+  else bash -c "$START" >"$LOG" 2>&1 </dev/null & fi
+  PID=$!
+  ok=0
+  for i in $(seq 1 "$RT"); do
+    if ! kill -0 "$PID" 2>/dev/null; then wait "$PID"; stage start "$?"; exit 3; fi
+    if [ -z "$READY" ]; then [ "$i" -ge 3 ] && {{ ok=1; break; }}
+    elif bash -c "$READY" >/dev/null 2>&1; then ok=1; break; fi
+    sleep 1
+  done
+  if [ "$ok" != 1 ]; then stage ready 124; exit 4; fi
+  stage ready 0
+fi
+if [ -n "$SMOKE" ]; then
+  echo "{mark}SMOKE"
+  if command -v timeout >/dev/null 2>&1; then timeout "$ST" bash -c "$SMOKE" 2>&1; c=$?
+  else bash -c "$SMOKE" 2>&1; c=$?; fi
+  echo
+  stage smoke "$c"
+  [ "$c" = 0 ] || exit 5
+fi
+stage ok 0
+"""
+
+
+def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: int = 60) -> dict:
+    """start (background) -> wait for ready -> smoke -> always stop. Returns where it got and the logs."""
+    run = run or {}
+    start, ready, smoke = (run.get(k, "").strip() for k in ("start", "ready", "smoke"))
+    if not start and not smoke:
+        return {"skipped": True, "passed": None, "stage": "skipped", "output": "", "log": "",
+                "detail": "no run.start or run.smoke command in the plan"}
+    script = RUN_SCRIPT.format(start=shlex.quote(start), ready=shlex.quote(ready), smoke=shlex.quote(smoke),
+                               rt=int(ready_timeout), st=int(smoke_timeout), log=shlex.quote(_tmp() + ".log"),
+                               mark=MARK)
+    code, out = run_shell(script, ws, ready_timeout + smoke_timeout + 30)
+    stages = re.findall(rf"{MARK}STAGE (\w+) (-?\d+)", out)
+    main, _, log = out.partition(f"{MARK}LOG")
+    smoke_out = main.split(f"{MARK}SMOKE", 1)[1] if f"{MARK}SMOKE" in main else ""
+    smoke_out = re.sub(rf"{MARK}STAGE .*\n?", "", smoke_out).strip()
+    last = stages[-1] if stages else ("start", str(code))
+    passed = code == 0 and last[0] == "ok"
+    failed_at = "ok" if passed else last[0] if last[1] != "0" else "start"
+    detail = {"ok": "started, ready, smoke passed" if start else "smoke passed",
+              "start": f"the app exited during start-up (exit {last[1]})",
+              "ready": f"not ready within {ready_timeout}s (`{ready or 'process alive'}`)",
+              "smoke": f"smoke command failed (exit {last[1]})"}.get(failed_at, f"run failed (exit {code})")
+    return {"skipped": False, "passed": passed, "stage": failed_at, "detail": detail, "exit": code,
+            "output": smoke_out[-4000:], "log": log.strip()[-6000:],
+            "commands": {"start": start, "ready": ready, "smoke": smoke}}
+
+
+def summary(kind: str, r: dict | None) -> str:
+    """One readable block for prompts and the UI."""
+    if not r:
+        return f"{kind}: not run"
+    if r.get("skipped"):
+        return f"{kind}: skipped ({r.get('detail') or r.get('output', '')})"
+    if kind == "tests":
+        cov = f", coverage {r['coverage']}%" if r.get("coverage") is not None else ""
+        return (f"tests: {'PASS' if r['passed'] else 'FAIL'} (`{r['command']}` exit {r['exit']}{cov})\n"
+                + ("" if r["passed"] else r["output"][-2500:]))
+    if kind == "run":
+        txt = f"run: {'PASS' if r['passed'] else 'FAIL'}: {r['detail']}"
+        if not r["passed"]:
+            txt += f"\nsmoke output:\n{r['output'][-1500:]}\napp log (tail):\n{r['log'][-2000:]}"
+        return txt
+    return f"{kind}: {r}"

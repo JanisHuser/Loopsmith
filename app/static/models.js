@@ -255,13 +255,14 @@ async function loadSettings() {
   settingsData.forEach((f) => (groups[f.group] ||= []).push(f));
   $("#settings-form").innerHTML = Object.entries(groups).map(([g, fields]) => `<div class="set-group"><h3>${esc(g)}</h3>` +
     fields.map((f) => `<div class="set-row"><div class="lbl"><b>${esc(f.label)}</b><small class="mono">${esc(f.key)}</small>${f.help ? `<br><small>${esc(f.help)}</small>` : ""}</div>
-      <div>${f.type === "secret"
-        ? `<input type="password" data-key="${f.key}" autocomplete="new-password" placeholder="${f.is_set ? "•••••• (set — type to replace)" : "not set"}">`
-        : `<input type="${f.type === "str" ? "text" : "number"}" ${f.type === "float" ? 'step="any"' : ""} data-key="${f.key}" value="${esc(f.value)}">`}</div>
-      <div class="src">${esc(f.source)}${f.source === "settings" && f.type !== "secret" ? `<br><a href="#" data-reset="${f.key}">reset</a>` : ""}</div></div>`).join("") + "</div>").join("");
+      <div>${fieldInput(f, f.value)}</div>
+      <div class="src">${esc(f.source)}${f.source === "settings" && f.type !== "secret" ? `<br><a href="#" data-reset="${f.key}">reset</a>` : ""}</div></div>`).join("") + "</div>").join("")
+    .replace('<div class="set-group"><h3>Guidance · Structure', `<h2 class="set-section">Development guidance</h2><p class="muted small">Defaults for every project: how code is
+      structured, tested, checked and run. Each project can override them in its Guidance tab.</p><div class="set-group"><h3>Guidance · Structure`);
   $$("#settings-form [data-reset]").forEach((a) => a.onclick = guard(async (e) => {
-    e.preventDefault(); await api("/api/settings", { method: "PUT", body: { [a.dataset.reset]: "" } }); loadSettings();
+    e.preventDefault(); await api("/api/settings", { method: "PUT", body: { _reset: [a.dataset.reset] } }); loadSettings();
   }));
+  $$("#settings-form input[type=checkbox]").forEach((c) => c.onchange = () => { c.nextSibling.textContent = c.checked ? " on" : " off"; });
 }
 window.loadSettings = loadSettings;
 $("#btn-save-settings").onclick = guard(async () => {
@@ -269,7 +270,7 @@ $("#btn-save-settings").onclick = guard(async () => {
   $$("#settings-form [data-key]").forEach((el) => {
     const f = settingsData.find((x) => x.key === el.dataset.key);
     if (f.type === "secret") { if (el.value) changes[f.key] = el.value; }
-    else if (String(el.value) !== String(f.value)) changes[f.key] = el.value;
+    else if (!sameValue(readField(el), f.value)) changes[f.key] = readField(el);
   });
   if (!Object.keys(changes).length) return toast("No changes");
   await api("/api/settings", { method: "PUT", body: changes });

@@ -161,6 +161,10 @@ function renderNextStep(p, ps, sessions) {
     title = `${open.length} requirement${open.length === 1 ? "" : "s"} not verified yet`;
     text = `${reqs.length - open.length} of ${reqs.length} met. ${open.map((r) => esc(r.id)).join(", ")} ${open.length === 1 ? "was" : "were"} added or changed after the last run.`;
     actions = btn("▶ Continue loop", "build") + btn(`Open ${esc(open[0].id)}`, `req:${open[0].id}`, "ghost");
+  } else if (p.status === "needs_attention" && !failing.length) {
+    title = "Requirements met, but gates still failing";
+    text = `${esc(p.phase_detail || "")} Open the Quality tab for the findings, or relax the gate in the project's Guidance tab.`;
+    actions = btn("Open quality", "quality") + btn("▶ Continue loop", "build", "ghost");
   } else if (p.status === "needs_attention") {
     title = `${failing.length} requirement${failing.length === 1 ? "" : "s"} still failing`;
     text = `After ${p.iteration} iterations. Open them below to read the test output and reviewer notes, then adjust the requirement, add guidance, or let it try again.`;
@@ -188,6 +192,7 @@ function renderNextStep(p, ps, sessions) {
     else if (a === "newchat") window.newSession?.("requirements");
     else if (a === "draft") $("#btn-draft").click();
     else if (a === "files") switchTab("files");
+    else if (a === "quality") switchTab("quality");
     else if (a === "add") { $("#req-new-title").focus(); $("#req-new-title").scrollIntoView({ behavior: "smooth", block: "center" }); }
     else if (a === "replan") $("#btn-replan").click();
     else if (a.startsWith("req:")) window.openReq?.(a.slice(4));

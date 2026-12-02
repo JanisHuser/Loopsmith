@@ -9,7 +9,7 @@ import json
 import threading
 import traceback
 
-from . import config, pipeline, store
+from . import config, guidance, pipeline, store
 from .agent import loop
 from .tools import ToolBox
 
@@ -50,7 +50,7 @@ def _context(p: dict) -> str:
         plan = f"\n\nSTACK: {p['plan'].get('stack')}\nCONTRACT:\n{p['plan']['contract'][:4000]}"
     status = f"\n\nSTATUS: {p['status']} — {p.get('phase_detail', '')} (iteration {p['iteration']})"
     return (f"PROJECT: {p['name']}\n{p['description']}\n\nREQUIREMENTS:\n{reqs}{plan}{status}"
-            f"{store.knowledge_context(p['id'])}{pipeline._notes(p)}\n\nFILES:\n{tree}")
+            f"{store.knowledge_context(p['id'])}{pipeline._notes(p)}{guidance.prompt(p, 'builder')}\n\nFILES:\n{tree}")
 
 
 def _req_hooks(pid: str):
@@ -105,8 +105,10 @@ def _toolbox(pid: str, mode: str) -> ToolBox:
                                         "save_knowledge", "list_files", "read_file", "search"], hooks)
     if mode == "ask":
         return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "run_command", "save_knowledge"], hooks)
+    hooks.update(pipeline.phase_tool_hooks(pid))
     return ToolBox(ws, "builder", ["list_files", "read_file", "write_file", "edit_file", "search", "run_command",
-                                   "save_knowledge"], hooks)
+                                   "run_tests", "run_app", "run_quality", "save_knowledge"], hooks,
+                   path_check=pipeline.path_checker(pid))
 
 
 def send(pid: str, sid: str, text: str) -> None:

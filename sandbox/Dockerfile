@@ -9,6 +9,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         tigervnc-standalone-server fluxbox xterm scrot socat chromium fonts-dejavu-core fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir pytest
+# Static analysis + coverage for the quality gate (see app/quality.py). Versions pinned for reproducible gates.
+RUN pip install --no-cache-dir ruff==0.8.4 mypy==1.14.1 pytest-cov==6.0.0 \
+    && npm install -g --no-fund --no-audit eslint@9.17.0 prettier@3.4.2 typescript@5.7.2 c8@10.1.3 jscpd@4.0.5 \
+    && npm cache clean --force
+ARG GITLEAKS_VERSION=8.21.2
+RUN arch="$(dpkg --print-architecture | sed 's/amd64/x64/')" \
+    && curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${arch}.tar.gz" \
+       | tar -xz -C /usr/local/bin gitleaks
 COPY desktop.sh /usr/local/bin/loopsmith-desktop
 COPY browser.sh /usr/local/bin/browser
 # fluxbox calls fbsetbg for the wallpaper; without a wallpaper tool that pops up a dialog. Paint a solid colour instead.
