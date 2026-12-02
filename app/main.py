@@ -171,6 +171,12 @@ def cancel_change(pid: str, cid: str):
     return _proj(pid)
 
 
+@app.post("/api/projects/{pid}/environment")
+def reconfigure_environment(pid: str):
+    _guard(pipeline.reconfigure_environment, pid)
+    return {"ok": True}
+
+
 @app.post("/api/projects/{pid}/sprints/{sid}/reopen")
 def reopen_sprint(pid: str, sid: str):
     return _guard(pipeline.reopen_sprint, pid, sid)

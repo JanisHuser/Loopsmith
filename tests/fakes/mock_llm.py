@@ -149,6 +149,11 @@ async def chat(req: Request):
         return reply("```json\n" + json.dumps(STORIES) + "\n```", prompt=prompt)
     if "implementation plan" in system:
         return reply(json.dumps(SPRINT_PLAN if "WORK IN SPRINTS" in system else PLAN), prompt=prompt)
+    if "You are the DevOps engineer" in system:
+        seq = [tc("run_command", command="python3 --version"),
+               tc("write_env_script", content="#!/bin/bash\nset -e\npython3 --version\n"),
+               tc("finish", summary="python3 is already installed; nothing else needed for a stdlib CLI")]
+        return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
     if "Scrum Master" in system:
         # One ticket per planned task (story when it serves requirements), then finish.
         planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)$", task, re.M)

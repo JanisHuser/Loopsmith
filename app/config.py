@@ -73,6 +73,9 @@ FIELDS = {
                               "after this many rounds a sprint's failing requirements are carried over"),
     "COMMAND_TIMEOUT": ("Loop", "Shell command timeout (s)", "int", 300, ""),
     "TOOL_OUTPUT_LIMIT": ("Loop", "Tool output limit (chars)", "int", 8000, "longer outputs are truncated"),
+    "SANDBOX_ENV_AGENT": ("Sandbox", "DevOps agent sets up the sandbox", "select", "auto",
+                          "auto = when sandboxes are on (never installs into Loopsmith's own container); always; off",
+                          ["auto", "always", "off"]),
     "SANDBOX": ("Sandbox", "Command isolation", "str", "container",
                 "container = each project runs its commands in its own Docker container; off = inside Loopsmith"),
     "SANDBOX_IMAGE": ("Sandbox", "Sandbox image", "str", "loopsmith-sandbox:3", "built automatically from sandbox/Dockerfile"),
@@ -187,7 +190,7 @@ def reset(key: str) -> None:
 
 ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_REQUIREMENTS",
              "thinker": "MODEL_REQUIREMENTS", "realist": "MODEL_REQUIREMENTS",
-             "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
+             "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "devops": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
              "chat-build": "MODEL_BUILDER", "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW",
              "chat-ask": "MODEL_ASK"}
 ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),

@@ -612,3 +612,5 @@ tr.gate-row:hover td { background: var(--panel2); }
 .changes-card textarea { min-height: 2.6em; }
 .changes { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .changes li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+
+.env-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }

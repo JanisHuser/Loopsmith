@@ -108,6 +108,7 @@ def ensure(pid: str):
     """Return a running sandbox container for the project, creating it if needed."""
     import docker
     client = _docker()
+    created = False
     with _lock:
         try:
             c = client.containers.get(name(pid))
@@ -117,6 +118,7 @@ def ensure(pid: str):
                 c.remove(force=True)
                 raise docker.errors.NotFound("outdated sandbox")
         except docker.errors.NotFound:
+            created = True
             ensure_image()
             mem = config.SANDBOX_MEMORY
             c = client.containers.create(
@@ -128,7 +130,26 @@ def ensure(pid: str):
                 environment={"CI": "1", "TERM": "dumb", "HOME": "/root", "DISPLAY": DISPLAY})
         if c.status != "running":
             c.start()
+        if created:
+            _apply_env_script(pid, c)
         return c
+
+
+ENV_SCRIPT = "/workspace/.loopsmith/sandbox/setup.sh"
+
+
+def env_script_command() -> list[str]:
+    """Runs the DevOps agent's setup script if the project has one (a fresh container has none of its installs)."""
+    return ["bash", "-lc", f"[ ! -f {ENV_SCRIPT} ] || timeout -k 5 1800 bash {ENV_SCRIPT}"]
+
+
+def _apply_env_script(pid: str, c) -> None:
+    from . import store
+    res = c.exec_run(env_script_command(), workdir="/workspace", environment={"CI": "1", "TERM": "dumb"})
+    if res.exit_code:
+        out = (res.output or b"").decode("utf-8", "replace")
+        store.emit(pid, "warn", f"sandbox recreated, but the environment script failed (exit {res.exit_code}):\n"
+                                f"{out[-1500:]}")
 
 
 def run(pid: str, cmd: str, timeout: int) -> tuple[int, str]:

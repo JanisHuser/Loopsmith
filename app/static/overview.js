@@ -5,6 +5,7 @@ const AGENTS = [  // roles: agent role prefixes in events/usage; by: names in th
   { id: "thinker", name: "Thinker", job: "Product discovery", roles: ["thinker", "chat-requirements"], by: ["thinker"] },
   { id: "realist", name: "Realist", job: "User stories", roles: ["realist", "requirements"], by: ["realist"] },
   { id: "architect", name: "Architect", job: "Architecture · sprints", roles: ["planning"], by: ["planner"] },
+  { id: "devops", name: "DevOps", job: "Sandbox environment", roles: ["devops"], by: ["devops"] },
   { id: "scrum", name: "Scrum Master", job: "Sprint planning · tickets", roles: ["scrum"], by: ["scrum-master"] },
   { id: "workers", name: "Workers", job: "Implementation", roles: ["builder", "fixer"], by: [] },
   { id: "qa", name: "QA", job: "Acceptance tests · review", roles: ["verifier", "reviewer"], by: ["qa"] },
@@ -14,7 +15,7 @@ const OPEN_TICKET = ["backlog", "ready", "assigned", "in_progress", "review", "q
 // Orchestrator step (set by the backend at every step) -> [label, agent card it hands work to]
 const ORCH_STEPS = {
   thinker: ["Thinker", "thinker"], realist: ["Realist", "realist"], architect: ["Architect", "architect"],
-  sprint_planning: ["Sprint planning", "scrum"], write_tests: ["Writing acceptance tests", "qa"], setup: ["Setup", null],
+  environment: ["Environment setup", "devops"], sprint_planning: ["Sprint planning", "scrum"], write_tests: ["Writing acceptance tests", "qa"], setup: ["Setup", null],
   acceptance_tests: ["Acceptance tests", "qa"], unit_tests: ["Unit tests", "qa"], static_analysis: ["Static analysis", "qa"],
   run_app: ["Run phase", "qa"], review: ["QA review", "qa"], worker: ["Worker", "workers"], fixer: ["Fixer", "workers"],
   dispute: ["Dispute review", "qa"], merge: ["Merging", null],
@@ -62,6 +63,8 @@ function agentFacts(p) {
     realist: { done: sts.length > 0 && ready === sts.length, warn: sts.length > 0 && ready < sts.length,
       line: sts.length ? `${sts.length} stories (${ready} ready) · ${reqs.length} reqs` : reqs.length ? `${reqs.length} requirements` : "no stories yet" },
     architect: { done: !!plan, line: plan ? `${(plan.stack || "").slice(0, 28)}${sprints.length ? ` · ${sprints.length} sprints` : ""}` : "no plan yet" },
+    devops: { done: p.environment?.status === "ready", warn: p.environment?.status === "failed",
+      line: p.environment ? (p.environment.status === "ready" ? "sandbox ready" : "setup failed") : "not set up yet" },
     scrum: { done: sprints.length > 0 && finished === sprints.length,
       line: sprints.length ? (cur ? `sprint ${cur.id} · ${finished}/${sprints.length} done` : `${finished}/${sprints.length} sprints done`) : "sprints off" },
     workers: { done: tickets.length > 0 && doneT === tickets.length && finished === sprints.length,

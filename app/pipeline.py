@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 
-from . import (branches, changes, clarify, config, discovery, github, guidance, lifecycle, llm, phases, quality, sprints, stories,
+from . import (branches, changes, clarify, config, discovery, environment, github, guidance, lifecycle, llm, phases, quality, sprints, stories,
                store, structure, tickets)
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
@@ -965,6 +965,15 @@ def resolve_approval(pid: str, approve: bool, feedback: str = "") -> dict:
     return store.load(pid)
 
 
+def reconfigure_environment(pid: str):
+    """Run the DevOps agent again (user request)."""
+    if not environment.mode_on():
+        raise RuntimeError("the DevOps agent is off (Settings → Sandbox), or sandboxes are off")
+    if not (store.load(pid).get("plan")):
+        raise RuntimeError("there is no plan yet: the DevOps agent sets up the sandbox for the plan")
+    _launch(pid, lambda pid, ev: environment.configure(pid, ev, _meter(store.load(pid)), force=True))
+
+
 def skip_sprint(pid: str, sid: str) -> dict:
     """The user gives up on a stuck sprint: carry it over and let the loop go on with the next one."""
     if is_running(pid):
@@ -1074,6 +1083,7 @@ def _pipeline(pid, stop_ev):
         return
     if p.get("plan_reqs") and _scope_summary(p) and _checkpoint(pid, "scope", _scope_summary(p)):
         return
+    environment.configure(pid, stop_ev, _meter(store.load(pid)))  # DevOps: sandbox ready for the plan
     p = store.load(pid)
     lifecycle.set_stage(p, "implementation", "building", "orchestrator")
     store.save(p)

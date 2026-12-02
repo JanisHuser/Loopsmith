@@ -472,13 +472,22 @@ async function loadSandbox() {
          <div id="app-msg" class="muted small"></div>
        </div>
        ${desktop}
+       <div class="env-row small"><b>Environment</b>
+         ${state.project?.environment ? `<span class="badge ${state.project.environment.status === "ready" ? "pass" : "fail"}">${esc(state.project.environment.status)}</span>
+           <span class="muted" title="${esc(state.project.environment.summary || "")}">set up by the DevOps agent${state.project.environment.script ? ` · <span class="mono">${esc(state.project.environment.script)}</span>` : ""}</span>`
+           : `<span class="muted">not set up yet: the DevOps agent prepares it after planning</span>`}
+         <button class="ghost small" data-sbx="environment" title="Let the DevOps agent check and set up the sandbox again">Reconfigure</button></div>
        <div class="muted" style="margin-top:6px">Own container <span class="mono">${esc(s.name)}</span> · ${esc(String(s.cpus))} CPU · ${esc(s.memory)} RAM.
          Sees only this project; tests are read-only.</div>`
     : `<span class="muted">⚠ Commands run inside the Loopsmith container. Enable per-project sandboxes in Settings.</span>`;
   refreshShot();
   if (s.sandboxed) loadApp();
   $$("#sandbox-bar [data-sbx]").forEach((b) => b.onclick = guard(async () => {
-    if (b.dataset.sbx === "reset" && !confirm("Reset the sandbox? Installed packages and caches are removed; project files stay.")) return;
+    if (b.dataset.sbx === "environment") {
+      await api(`/api/projects/${state.pid}/environment`, { method: "POST" });
+      toast("The DevOps agent is setting up the sandbox"); return refreshProject();
+    }
+    if (b.dataset.sbx === "reset" && !confirm("Reset the sandbox? Caches and anything installed by hand are removed; project files stay, and the DevOps agent's environment script is re-applied to the new container.")) return;
     await api(`/api/projects/${state.pid}/sandbox/${b.dataset.sbx}`, { method: "POST" }); loadSandbox();
   }));
 }

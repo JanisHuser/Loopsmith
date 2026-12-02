@@ -108,6 +108,10 @@ DEFS = {
                           "requirements": _ids("Requirement ids this ticket serves"),
                           "depends_on": _ids("Ticket ids that must be done first")},
                          ["title", "type", "description"]),
+    "write_env_script": _fn("write_env_script",
+                            "Save the idempotent bash script that installs everything this project needs in the "
+                            "sandbox. It is re-run whenever the sandbox is recreated.",
+                            {"content": {"type": "string", "description": "the whole script"}}, ["content"]),
     "list_tickets": _fn("list_tickets", "List the tickets of this sprint with their status.", {}, []),
     "submit_verdict": _fn("submit_verdict",
                           "Submit your verdict: PASS (passed=true), FAIL (passed=false), or NEEDS REVIEW "
