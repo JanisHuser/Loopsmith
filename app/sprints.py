@@ -99,12 +99,26 @@ def _assign_tasks(plan: dict, sprints: list[dict], renamed: dict) -> None:
         t["id"] = f"T{i}"
 
 
+def _home(plan: dict, st: dict) -> dict | None:
+    """The sprint where a story's requirements are built: the earliest one holding any of them."""
+    return next((x for x in plan["sprints"] if set(st.get("requirements") or []) & set(x["requirements"])), None)
+
+
 def assign_new(plan: dict, req_ids: list[str], story_list: list[dict] | None = None) -> list[str]:
-    """Stories and requirements added after planning get a sprint of their own at the end. Returns the new
-    requirement ids."""
+    """Stories and requirements added after planning get a sprint of their own at the end; a new story whose
+    requirements are all planned already joins the sprint that builds them. Returns the new requirement ids."""
     known = {r for s in plan["sprints"] for r in s["requirements"]}
     known_s = {x for s in plan["sprints"] for x in s.get("stories") or []}
-    new_s = [st["id"] for st in story_list or [] if st["id"] not in known_s]
+    new_s = []
+    for st in story_list or []:
+        if st["id"] in known_s:
+            continue
+        reqs = [r for r in st.get("requirements") or [] if r in req_ids]
+        home = _home(plan, st)
+        if reqs and all(r in known for r in reqs) and home is not None:
+            home.setdefault("stories", []).append(st["id"])
+        else:
+            new_s.append(st["id"])
     new = list(dict.fromkeys([*(r for st in story_list or [] if st["id"] in new_s for r in st.get("requirements") or []
                                 if r in req_ids and r not in known),
                               *(r for r in req_ids if r not in known)]))
@@ -112,9 +126,31 @@ def assign_new(plan: dict, req_ids: list[str], story_list: list[dict] | None = N
         sid = f"S{len(plan['sprints'])}"
         plan["sprints"].append({"id": sid, "goal": "Stories added later", "stories": new_s, "requirements": new,
                                 "status": "todo", "rounds": 0, "carried": []})
-        plan["tasks"].append({"id": f"T{len(plan['tasks']) + 1}", "title": f"Implement {', '.join(new)}",
+        plan["tasks"].append({"id": f"T{len(plan['tasks']) + 1}", "title": f"Implement {', '.join(new or new_s)}",
                               "details": "", "requirements": new, "sprint": sid, "done": False})
     return new
+
+
+def reconcile(plan: dict, story_list: list[dict], ticket_list: list[dict]) -> bool:
+    """Keep sprints and stories consistent (plans made before user stories existed, or a duplicated story):
+    sprints without a story list get the stories whose requirements they build; a story listed twice stays in the
+    first sprint; an upcoming sprint left with nothing to do (no stories, requirements or tickets) is dropped.
+    Returns whether the plan changed."""
+    sprints = plan.get("sprints") or []
+    if not sprints:
+        return False
+    before = [(x["id"], list(x.get("stories") or [])) for x in sprints]
+    for x in sprints:
+        if x.get("stories") is None:
+            x["stories"] = [st["id"] for st in story_list if _home(plan, st) is x]
+    seen: set[str] = set()
+    for x in sprints:
+        x["stories"] = [i for i in dict.fromkeys(x["stories"]) if i not in seen]
+        seen.update(x["stories"])
+    busy = {t["sprint"] for t in ticket_list}
+    plan["sprints"] = [x for x in sprints if x["id"] == ARCH_ID or x["status"] != "todo" or x["stories"]
+                       or x["requirements"] or x["id"] in busy]
+    return before != [(x["id"], x["stories"]) for x in plan["sprints"]]
 
 
 def scope(plan: dict, sprint: dict) -> set[str]:
@@ -326,7 +362,8 @@ def _verify_fix(pid: str, stop_ev, sid: str, label: str) -> bool:
                                  only=scope(p["plan"], sprint)):
             p = store.load(pid)
             sprint = next(s for s in p["plan"]["sprints"] if s["id"] == sid)
-        results, gates = pl._verify(pid, stop_ev, scope=scope(p["plan"], sprint), smoke_blocks=False)
+        results, gates = pl._verify(pid, stop_ev, scope=scope(p["plan"], sprint), smoke_blocks=False,
+                                    label=f"{sid} r{done_before + round_no}")
         failing = [r for r in results if not r["passed"]]
         blocked = [k for k in pl.failing_gates(gates, guidance.effective(p)) if k in FUNCTIONAL_GATES]
         n_pass = len(results) - len(failing)

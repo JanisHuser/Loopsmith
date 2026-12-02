@@ -1,3 +1,4 @@
+import re
 import threading
 
 import pytest
@@ -93,8 +94,9 @@ def scripted_verify(monkeypatch, rounds):
     """Each verify call pops the next list of failing requirement ids."""
     calls, fixes = [], []
 
-    def verify(pid, stop_ev, scope=None, smoke_blocks=True):
+    def verify(pid, stop_ev, scope=None, smoke_blocks=True, label=""):
         assert smoke_blocks is False  # sprints never let the smoke test block
+        assert re.fullmatch(r"S\d+ r\d+", label)  # the matrix column of a sprint QA round
         failing = rounds.pop(0)
         calls.append(scope)
         return [{"id": r, "passed": r not in failing, "check": {"exit": 1, "output": "boom"} if r in failing

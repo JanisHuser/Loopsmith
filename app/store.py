@@ -125,6 +125,9 @@ def load(pid: str) -> dict:
         p = json.loads((project_dir(pid) / "project.json").read_text())
     stories.migrate(p)
     stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
+    if (p.get("plan") or {}).get("sprints"):
+        from .sprints import reconcile
+        reconcile(p["plan"], p.get("stories") or [], p.get("tickets") or [])
     return p
 
 

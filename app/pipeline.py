@@ -614,7 +614,8 @@ def _review(pid, stop_ev, req, check_out, round_info=""):
             "fix_instructions": "", "check_is_wrong": False, "outcome": "FAIL", "missing": "", "repro_steps": []}
 
 
-def _verify(pid, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = True) -> tuple[list[dict], dict]:
+def _verify(pid, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = True,
+            label: str = "") -> tuple[list[dict], dict]:
     """One verification round, in separate phases:
          setup -> TEST (acceptance checks + unit tests) -> STATIC (structure + quality) -> RUN -> REVIEW
     `scope` limits the round to those requirements (a sprint); the gates always cover the whole project.
@@ -720,7 +721,8 @@ def _verify(pid, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = Tr
         results.append({"id": req["id"], **result})
     p = store.load(pid)
     p["gates"] = gates
-    p["history"].append({"iteration": p["iteration"], "passed": [r["id"] for r in results if r["passed"]],
+    p["history"].append({"iteration": p["iteration"], "label": label or f"it {p['iteration']}",
+                         "passed": [r["id"] for r in results if r["passed"]],
                          "failed": [r["id"] for r in results if not r["passed"]],
                          "gates": {k: (gates[k] or {}).get("passed") for k in GATES}})
     store.save(p)

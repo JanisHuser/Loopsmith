@@ -203,6 +203,7 @@ async function refreshProject(full = false) {
   window.renderChanges?.(p);
   if (full) renderMeta();
   if (full || statusChanged || state.tab === "overview") renderLoop();
+  if (state.tab === "history") renderHistory();
   window.renderBoard?.(state.tab !== "board");
   if (statusChanged) loadProjects();
 }
@@ -214,7 +215,7 @@ function switchTab(tab) {
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
   if (tab === "overview") loadSandbox();
-  ({ board: () => window.renderBoard?.(), chat: loadSessions, overview: renderLoop, knowledge: loadKnowledge, files: loadFiles, usage: loadUsage, repo: loadRepo,
+  ({ history: renderHistory, board: () => window.renderBoard?.(), chat: loadSessions, overview: renderLoop, knowledge: loadKnowledge, files: loadFiles, usage: loadUsage, repo: loadRepo,
      guidance: () => window.loadGuidance?.(), quality: () => window.loadQuality?.() }[tab] || (() => {}))();
   syncHash();
 }
@@ -588,16 +589,11 @@ function renderLoop() {
   window.renderPipeline?.(p, state.sessions, state.usage);
   loadSteps();
   const hist = p.history || [];
+  const LATEST = 3;  // the Overview shows the latest rounds; the full history has its own page
   if (!p.requirements.length) { setHtml($("#matrix"), `<p class="muted">No requirements yet.</p>`); }
   else {
-    const its = hist.slice(-12);
-    setHtml($("#matrix"), `<table><tr><th>Story</th><th>Req</th><th>Title</th><th>Check</th>${its.map((h) => `<th class="c">it ${h.iteration}</th>`).join("")}<th>Now</th></tr>` +
-      p.requirements.map((r) => {
-        const cells = its.map((h) => `<td class="c">${h.passed.includes(r.id) ? "✅" : h.failed.includes(r.id) ? "❌" : "·"}</td>`).join("");
-        const st = reqStatus(r);
-        return `<tr><td class="mono muted">${esc((r.stories || []).join(", ") || "—")}</td><td class="mono">${esc(r.id)}</td><td>${esc(r.title)}${r.kind === "non_functional" ? ` <span class="nfr">NFR</span>` : ""}</td><td class="mono muted">${r.check ? (r.check.command ? "auto" : "review") : "—"}</td>${cells}
-          <td>${st ? `<span class="badge ${st}">${st}</span>` : "—"}</td></tr>`;
-      }).join("") + gateRows(p, its) + "</table>");
+    setHtml($("#matrix"), matrixHtml(p, hist.slice(-LATEST)) + (hist.length > LATEST
+      ? `<p class="small"><a href="#/p/${encodeURIComponent(p.id)}/history" target="_blank" rel="noopener">All ${hist.length} verification rounds →</a></p>` : ""));
   }
   const plan = p.plan;
   setHtml($("#plan"), plan ? `<div><div><b>Stack:</b> ${esc(plan.stack)}</div>
@@ -635,6 +631,24 @@ document.addEventListener("click", (e) => {  // a ticket in the plan opens it on
   const li = e.target.closest("[data-ticket]");
   if (li && li.closest("#plan")) window.openTicket?.(li.dataset.sprint, li.dataset.ticket);
 });
+// Traceability matrix: one column per verification round ("S1 r2" = sprint S1, QA round 2; "it 5" = hardening).
+const roundLabel = (h) => h.label || `it ${h.iteration}`;
+function matrixHtml(p, its) {
+  return `<table><tr><th>Story</th><th>Req</th><th>Title</th><th>Check</th>${its.map((h) => `<th class="c" title="iteration ${h.iteration}">${esc(roundLabel(h))}</th>`).join("")}<th>Now</th></tr>` +
+    p.requirements.map((r) => {
+      const cells = its.map((h) => `<td class="c">${h.passed.includes(r.id) ? "✅" : h.failed.includes(r.id) ? "❌" : "·"}</td>`).join("");
+      const st = reqStatus(r);
+      return `<tr><td class="mono muted">${esc((r.stories || []).join(", ") || "—")}</td><td class="mono">${esc(r.id)}</td><td>${esc(r.title)}${r.kind === "non_functional" ? ` <span class="nfr">NFR</span>` : ""}</td><td class="mono muted">${r.check ? (r.check.command ? "auto" : "review") : "—"}</td>${cells}
+        <td>${st ? `<span class="badge ${st}">${st}</span>` : "—"}</td></tr>`;
+    }).join("") + gateRows(p, its) + "</table>";
+}
+// The full history page (#/p/<id>/history): every verification round.
+function renderHistory() {
+  const p = state.project; if (!p) return;
+  const hist = p.history || [];
+  setHtml($("#history-matrix"), hist.length ? matrixHtml(p, hist) : `<p class="muted">No verification rounds yet.</p>`);
+  $("#history-sum").textContent = `${hist.length} round(s) · newest on the right`;
+}
 // Project-level gates under the requirements: TESTS · RUN · STRUCTURE · QUALITY.
 const GATE_LABEL = { tests: ["TESTS", "unit tests"], run: ["RUN", "start · ready · smoke"], structure: ["STRUCTURE", "layout rules"], quality: ["QUALITY", "quality goals"] };
 function gateState(r) { return !r || r.skipped || r.passed == null ? "" : r.passed ? "pass" : "fail"; }
@@ -947,3 +961,8 @@ async function boot() {
 boot(); loadHealth();
 setInterval(tick, 1500);
 setInterval(loadHealth, 30000);
+
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-goto-tab]");
+  if (a) { e.preventDefault(); switchTab(a.dataset.gotoTab); }
+});

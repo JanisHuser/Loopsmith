@@ -108,3 +108,26 @@ def test_sprints_plan_stories_and_derive_requirements():
     new = sprints.assign_new(plan, ["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5", "REQ-6"],
                              [*sts, {"id": "US-4", "requirements": ["REQ-6"]}])
     assert new == ["REQ-6"] and plan["sprints"][-1]["stories"] == ["US-4"]
+
+
+def test_reconcile_maps_stories_into_old_plans_and_drops_the_duplicate_sprint():
+    sts = [{"id": f"US-{i}", "requirements": [f"REQ-{i}"]} for i in range(1, 5)]
+    plan = {"tasks": [], "sprints": [
+        {"id": "S0", "status": "done", "requirements": []},
+        {"id": "S1", "status": "done", "requirements": ["REQ-1", "REQ-2"]},
+        {"id": "S2", "status": "active", "requirements": ["REQ-3"]},
+        {"id": "S3", "status": "todo", "requirements": ["REQ-4"]},
+        {"id": "S4", "status": "todo", "stories": ["US-1", "US-2", "US-3", "US-4"], "requirements": []},
+        {"id": "S5", "status": "todo", "stories": [], "requirements": []}]}
+    assert sprints.reconcile(plan, sts, [{"sprint": "S5"}])
+    got = [(s["id"], s["stories"]) for s in plan["sprints"]]
+    # S4 duplicated every story: dropped. S5 is empty but has tickets: kept.
+    assert got == [("S0", []), ("S1", ["US-1", "US-2"]), ("S2", ["US-3"]), ("S3", ["US-4"]), ("S5", [])]
+    assert not sprints.reconcile(plan, sts, [{"sprint": "S5"}])  # stable
+
+
+def test_a_new_story_over_planned_requirements_joins_their_sprint():
+    plan = {"tasks": [], "sprints": [{"id": "S1", "status": "todo", "stories": ["US-1"], "requirements": ["REQ-1"]}]}
+    sts = [{"id": "US-1", "requirements": ["REQ-1"]}, {"id": "US-2", "requirements": ["REQ-1"]}]
+    assert sprints.assign_new(plan, ["REQ-1"], sts) == [] and len(plan["sprints"]) == 1
+    assert plan["sprints"][0]["stories"] == ["US-1", "US-2"]
