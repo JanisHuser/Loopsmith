@@ -142,6 +142,11 @@ def skip_sprint(pid: str, sid: str):
     return _guard(pipeline.skip_sprint, pid, sid)
 
 
+@app.post("/api/projects/{pid}/sprints/{sid}/reopen")
+def reopen_sprint(pid: str, sid: str):
+    return _guard(pipeline.reopen_sprint, pid, sid)
+
+
 @app.post("/api/projects/{pid}/refine-requirements")
 def refine(pid: str):
     _guard(pipeline.refine_requirements, pid)

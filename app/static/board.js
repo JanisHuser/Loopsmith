@@ -114,6 +114,7 @@ function sprintSection(p, x, tickets) {
       <b class="mono">${esc(x.id)}</b><span class="grow">${esc(x.goal)}</span>
       <span class="muted small">${sts.length} stories · ${pts} pts · ${mine.length ? `${done}/${mine.length} tickets` : "not planned"}</span>
       <span class="badge ${cls}">${label}</span>
+      ${x.status === "carried" || x.status === "done" ? `<button class="ghost small" data-reopen="${esc(x.id)}" title="Make it the active sprint again: verify and fix it before the next sprint">Reopen</button>` : ""}
       <button class="ghost small" data-board="${esc(x.id)}">Board →</button></div>
     ${mine.length ? `<div class="progress"><div style="width:${Math.round(done / mine.length * 100)}%"></div></div>` : ""}
     ${shut ? "" : `<div class="bl-body">${body}</div>`}</section>`;
@@ -140,7 +141,7 @@ function renderBacklog(p, sprints, tickets) {
     ${head("Product backlog")}${backlog}
     ${finished.length ? head("Completed sprints") + finished.map((x) => sprintSection(p, x, tickets)).join("") : ""}</div>`);
   $$("#board [data-toggle]").forEach((h) => h.onclick = (e) => {
-    if (e.target.closest("[data-board]")) return;
+    if (e.target.closest("[data-board], [data-reopen]")) return;
     const id = h.dataset.toggle, x = sprints.find((y) => y.id === id);
     const shut = board.shut.has(id) || (x.status === "done" && !board.shut.has(`open:${id}`));
     if (x.status === "done") { if (shut) board.shut.add(`open:${id}`); else board.shut.delete(`open:${id}`); }
@@ -148,6 +149,12 @@ function renderBacklog(p, sprints, tickets) {
     renderBoard();
   });
   $$("#board [data-board]").forEach((b) => b.onclick = () => showSprint(b.dataset.board));
+  $$("#board [data-reopen]").forEach((b) => b.onclick = guard(async () => {
+    const sid = b.dataset.reopen;
+    if (!confirm(`Reopen sprint ${sid}? It becomes the active sprint again; continue the loop to verify and fix it.`)) return;
+    state.project = await api(`/api/projects/${state.pid}/sprints/${sid}/reopen`, { method: "POST" });
+    toast(`Sprint ${sid} reopened: continue the loop`); renderBoard();
+  }));
   $$("#board [data-tid]").forEach((el) => el.onclick = () => { board.open = el.dataset.tid; renderDrawer(state.project); });
   $$("#board [data-story]").forEach((el) => el.onclick = () => window.openReq?.(el.dataset.story));
   $$("#board [data-req]").forEach((el) => el.onclick = () => window.openReq?.(el.dataset.req));

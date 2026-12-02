@@ -13,7 +13,7 @@ import time
 import traceback
 
 from . import (branches, clarify, config, discovery, github, guidance, lifecycle, llm, phases, quality, sprints, stories,
-               store, structure)
+               store, structure, tickets)
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -976,6 +976,31 @@ def skip_sprint(pid: str, sid: str) -> dict:
     store.save(p)
     store.git_commit(pid, f"sprint {sid} skipped")
     store.emit(pid, "sprint", f"Sprint {sid} skipped by you: the loop continues with the next sprint", sprint=sid)
+    return store.load(pid)
+
+
+def reopen_sprint(pid: str, sid: str) -> dict:
+    """Undo a carry-over: the sprint becomes the active one again and its failed tickets go back to QA (bugs to
+    READY), so the next run verifies and fixes it before any later sprint."""
+    if is_running(pid):
+        raise RuntimeError("stop the running job first")
+    p = store.load(pid)
+    plan_sprints = (p.get("plan") or {}).get("sprints") or []
+    sprint = next((s for s in plan_sprints if s["id"] == sid), None)
+    if sprint is None or sprint["status"] not in ("done", "carried"):
+        raise RuntimeError(f"{sid} is not a finished sprint")
+    for s in plan_sprints:
+        if s["status"] == "active" and s["id"] != sid:
+            s["status"] = "todo"  # a later sprint that had started waits again
+    sprint.update(status="active", carried=[])
+    for t in tickets.for_sprint(p, sid):
+        if t["status"] == "failed":
+            tickets.set_status(p, t["id"], "ready" if t["type"] == "bug" else "qa", "user", "sprint reopened")
+    lifecycle.log(p, "decision", f"Sprint {sid} reopened: it is verified and fixed again before the next sprint",
+                  "user")
+    store.save(p)
+    store.git_commit(pid, f"sprint {sid} reopened")
+    store.emit(pid, "sprint", f"Sprint {sid} reopened by you", sprint=sid)
     return store.load(pid)
 
 

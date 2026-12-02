@@ -236,3 +236,22 @@ def test_smoke_failures_do_not_block_sprints():
     assert out["passed"] is True and out["smoke_failed"] and "not blocking during sprints" in out["detail"]
     start = {"passed": False, "stage": "start", "detail": "the app exited during start-up"}
     assert pipeline.smoke_not_blocking(start) is start  # the app must still start and get ready
+
+
+def test_reopen_a_carried_sprint(project, monkeypatch):
+    from app import tickets
+    p = store.load(project)
+    p["plan"]["sprints"][0]["status"] = "carried"
+    p["plan"]["sprints"][1]["status"] = "active"
+    story = tickets.add(p, "S0", "skeleton", "task")
+    bug = tickets.add(p, "S0", "run gate fails", "bug")
+    for t in (story, bug):
+        tickets.set_status(p, t["id"], "failed", "scrum-master")
+    store.save(p)
+    pipeline.reopen_sprint(project, "S0")
+    p = store.load(project)
+    assert [s["status"] for s in p["plan"]["sprints"]] == ["active", "todo"]
+    assert [t["status"] for t in p["tickets"]] == ["qa", "ready"]
+    assert p["decisions"][-1]["text"].startswith("Sprint S0 reopened")
+    with pytest.raises(RuntimeError, match="not a finished sprint"):
+        pipeline.reopen_sprint(project, "S1")
