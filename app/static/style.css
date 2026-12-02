@@ -632,3 +632,5 @@ tr.gate-row:hover td { background: var(--panel2); }
 @media (max-width: 900px) { .code-view { grid-template-columns: 1fr; height: auto; } .code-side { max-height: 360px; } }
 .code-side > .seg { flex: none; display: flex; overflow: visible; }
 .code-side > .seg button { flex: 1; }
+.file-last { display: flex; gap: 10px; align-items: baseline; padding: 6px 10px; margin: 6px 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel2); }
+.file-last a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

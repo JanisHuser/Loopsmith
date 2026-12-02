@@ -25,6 +25,21 @@ function showFile(r) {
   $("#file-history").hidden = true;
   $("#file-history-btn").textContent = "History";
   showCodePane("file");
+  showLastCommit(r.path);
+}
+
+// Like GitHub: the latest commit that touched the file in one bar; the full list stays behind "History".
+async function showLastCommit(path) {
+  const bar = $("#file-last");
+  bar.hidden = true;
+  const rows = await api(`/api/projects/${state.pid}/git/log?ref=HEAD&n=1&path=${encodeURIComponent(path)}`).catch(() => []);
+  if (state.file !== path) return;  // another file was opened meanwhile
+  const c = rows[0];
+  bar.innerHTML = c ? `<span class="mono small">${esc(c.short)}</span><a href="#" class="grow" data-sha="${esc(c.hash)}">${esc(c.subject)}</a>
+      <span class="muted small">${esc(c.when)}</span>` : `<span class="muted small">Not committed yet.</span>`;
+  const a = $("#file-last [data-sha]");
+  if (a) a.onclick = (e) => { e.preventDefault(); window.showCommit(a.dataset.sha); };
+  bar.hidden = false;
 }
 
 $("#file-history-btn").onclick = guard(async () => {
