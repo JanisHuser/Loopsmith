@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
@@ -10,7 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import chat, config, github, guidance, llm, models, pipeline, quality, sandbox, store, usage
+from . import changes, chat, config, discovery, github, gitview, guidance, llm, models, notes, pipeline, quality, sandbox, store, usage
 from .tools import IGNORE_DIRS
 
 app = FastAPI(title="Loopsmith")
@@ -47,6 +48,8 @@ def _guard(fn, *a, **kw):
 def _proj(pid):
     p = _guard(store.load, pid)
     p["running"] = pipeline.is_running(pid)
+    p["activity"] = store.last_activity(pid)
+    p["changes"] = changes.all_(pid)
     return p
 
 
@@ -111,8 +114,16 @@ class ReqsIn(BaseModel):
     requirements: list[dict]
 
 
+def _queued(pid: str, target: str, items: list[dict]) -> dict:
+    """While the loop runs, edits wait for the next iteration boundary; the reply shows them as queued."""
+    _guard(changes.queue_edit, pid, target, items)
+    return {**_proj(pid), target: items, "queued": target}
+
+
 @app.put("/api/projects/{pid}/requirements")
 def put_reqs(pid: str, body: ReqsIn):
+    if pipeline.is_running(pid):
+        return _queued(pid, "requirements", body.requirements)
     _guard(pipeline.set_requirements, pid, body.requirements)
     store.git_commit(pid, "edit requirements")
     return _proj(pid)
@@ -122,6 +133,85 @@ def put_reqs(pid: str, body: ReqsIn):
 def draft(pid: str):
     _guard(pipeline.draft_requirements, pid)
     return {"ok": True}
+
+
+class StoriesIn(BaseModel):
+    stories: list[dict]
+
+
+@app.put("/api/projects/{pid}/stories")
+def put_stories(pid: str, body: StoriesIn):
+    if pipeline.is_running(pid):
+        return _queued(pid, "stories", body.stories)
+    _guard(pipeline.set_stories, pid, body.stories)
+    store.git_commit(pid, "edit user stories")
+    return _proj(pid)
+
+
+@app.post("/api/projects/{pid}/sprints/{sid}/skip")
+def skip_sprint(pid: str, sid: str):
+    return _guard(pipeline.skip_sprint, pid, sid)
+
+
+class ChangeIn(BaseModel):
+    text: str
+
+
+@app.post("/api/projects/{pid}/changes")
+def request_change(pid: str, body: ChangeIn):
+    """A change for the next iteration. While the loop runs it is applied at the next boundary; otherwise when the
+    loop starts."""
+    _guard(changes.request, pid, body.text)
+    return _proj(pid)
+
+
+@app.post("/api/projects/{pid}/changes/{cid}/cancel")
+def cancel_change(pid: str, cid: str):
+    _guard(changes.cancel, pid, cid)
+    return _proj(pid)
+
+
+@app.post("/api/projects/{pid}/environment")
+def reconfigure_environment(pid: str):
+    _guard(pipeline.reconfigure_environment, pid)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/sprints/{sid}/reopen")
+def reopen_sprint(pid: str, sid: str):
+    return _guard(pipeline.reopen_sprint, pid, sid)
+
+
+@app.post("/api/projects/{pid}/refine-requirements")
+def refine(pid: str):
+    _guard(pipeline.refine_requirements, pid)
+    return {"ok": True}
+
+
+@app.put("/api/projects/{pid}/concept")
+def put_concept(pid: str, body: dict):
+    store.update(pid, concept=discovery.normalize_concept(body))
+    store.git_commit(pid, "edit product concept")
+    return store.load(pid)
+
+
+class AnswerIn(BaseModel):
+    answer: str
+
+
+@app.post("/api/projects/{pid}/clarifications/{cid}")
+def answer_clarification(pid: str, cid: str, body: AnswerIn):
+    return _guard(pipeline.answer_clarification, pid, cid, body.answer)
+
+
+class DecisionIn(BaseModel):
+    approve: bool
+    feedback: str = ""
+
+
+@app.post("/api/projects/{pid}/approval")
+def approval(pid: str, body: DecisionIn):
+    return _guard(pipeline.resolve_approval, pid, body.approve, body.feedback)
 
 
 @app.post("/api/projects/{pid}/build")
@@ -186,6 +276,93 @@ def sandbox_screenshot(pid: str, q: int = 70):
     return Response(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+_URL_RE = re.compile(r"https?://[^\s'\"`]+")
+_HOST_RE = re.compile(r"\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})\b")
+_PORT_RE = re.compile(r"(?:--port[ =]|-p |\bPORT=)(\d{2,5})\b")
+
+
+def _guess_url(run: dict) -> str:
+    """Where a web app will listen, from the plan's run commands (ready first: it usually curls the app)."""
+    for key in ("ready", "smoke", "start"):
+        cmd = run.get(key) or ""
+        if m := _URL_RE.search(cmd):
+            u = m.group(0).replace("0.0.0.0", "localhost")
+            # a health/readiness endpoint is not a page: open the site root instead
+            return re.sub(r"(://[^/]+)(/[^?#]*)?/(health\w*|ready\w*|status|ping|alive)/?$", r"\1/", u)
+        if m := _HOST_RE.search(cmd):
+            return f"http://localhost:{m.group(1)}/"
+    if m := _PORT_RE.search(run.get("start") or ""):
+        return f"http://localhost:{m.group(1)}/"
+    return ""
+
+
+def _app_defaults(p: dict) -> dict:
+    """What Start app runs unless the user changed it: setup + run.start (web/GUI), or setup + run.smoke (CLI)."""
+    plan = p.get("plan") or {}
+    run = plan.get("run") or {}
+    start = run.get("start") or run.get("smoke") or ""
+    setup = plan.get("setup_command") or ""
+    web = bool(run.get("start"))
+    return {"command": f"{setup} && {start}" if setup and start else start,
+            "url": _guess_url(run) if web else "", "ready": (run.get("ready") or "") if web else ""}
+
+
+def _app_config(p: dict) -> dict:
+    d, o = _app_defaults(p), p.get("app_run") or {}
+    url = o.get("url", d["url"])
+    return {"command": o.get("command") or d["command"], "url": url,
+            "ready": d["ready"] if url == d["url"] else "",  # a custom URL is polled directly
+            "defaults": d, "custom": bool(o)}
+
+
+@app.get("/api/projects/{pid}/app")
+def app_info(pid: str):
+    p = _guard(store.load, pid)
+    return {**_app_config(p), "running": sandbox.app_running(pid)}
+
+
+class AppIn(BaseModel):
+    command: str | None = None  # None = keep; the plan's default value = forget the override
+    url: str | None = None
+
+
+@app.post("/api/projects/{pid}/app/start")
+def app_start(pid: str, body: AppIn):
+    p = _guard(store.load, pid)
+    if not sandbox.enabled():
+        raise HTTPException(400, "Start app needs per-project sandboxes (Settings → Sandbox)")
+    if pipeline.is_running(pid):
+        raise HTTPException(400, "stop the build loop first: it starts the app itself to verify it")
+    o, d = dict(p.get("app_run") or {}), _app_defaults(p)
+    for k in ("command", "url"):
+        v = getattr(body, k)
+        if v is None:
+            continue
+        v = v.strip()
+        if v == d[k] or (k == "command" and not v):
+            o.pop(k, None)
+        else:
+            o[k] = v
+    if o != (p.get("app_run") or {}):
+        p = store.update(pid, app_run=o)
+    cfg = _app_config(p)
+    if not cfg["command"]:
+        raise HTTPException(400, "no start command: the plan has no run.start / run.smoke yet, enter one")
+    try:
+        sandbox.app_start(pid, cfg["command"], cfg["url"], cfg["ready"])
+    except sandbox.SandboxError as e:
+        raise HTTPException(409, str(e))
+    store.emit(pid, "info", f"App started on the sandbox desktop: {cfg['command']}")
+    return {**cfg, "running": True}
+
+
+@app.post("/api/projects/{pid}/app/stop")
+def app_stop(pid: str):
+    _guard(store.load, pid)
+    sandbox.app_stop(pid)
+    return {"running": False}
+
+
 @app.websocket("/api/projects/{pid}/sandbox/vnc")
 async def sandbox_vnc(ws: WebSocket, pid: str):
     """noVNC <-> the sandbox's VNC server. Bytes are relayed unchanged in both directions."""
@@ -237,6 +414,7 @@ def desktop(pid: str):
 # --------------------------------------------------------------------------- files
 @app.get("/api/projects/{pid}/tree")
 def tree(pid: str):
+    notes.migrate(pid)  # older projects: notes move into the code, where this listing shows them
     ws = store.workspace(pid)
     out = []
     for f in sorted(ws.rglob("*")):
@@ -260,29 +438,29 @@ def file(pid: str, path: str):
     return {"path": path, "content": f.read_text(errors="replace")}
 
 
-# --------------------------------------------------------------------------- knowledge
+# --------------------------------------------------------------------------- notes (docs/notes/*.md, see notes.py)
 class KnowledgeIn(BaseModel):
     content: str
 
 
 @app.get("/api/projects/{pid}/knowledge")
 def knowledge(pid: str):
-    return store.list_knowledge(pid)
+    return notes.list_(pid)
 
 
 @app.get("/api/projects/{pid}/knowledge/{name}")
 def get_knowledge(pid: str, name: str):
-    return {"name": name, "content": _guard(store.read_knowledge, pid, name)}
+    return {"name": name, "content": _guard(notes.read, pid, name)}
 
 
 @app.put("/api/projects/{pid}/knowledge/{name}")
 def put_knowledge(pid: str, name: str, body: KnowledgeIn):
-    return {"name": store.write_knowledge(pid, name, body.content)}
+    return {"name": notes.write(pid, name, body.content)}
 
 
 @app.delete("/api/projects/{pid}/knowledge/{name}")
 def del_knowledge(pid: str, name: str):
-    store.delete_knowledge(pid, name)
+    notes.delete(pid, name)
     return {"ok": True}
 
 
@@ -355,6 +533,21 @@ def git_info(pid: str):
     return {"repo": p["repo"], "log": store.git_log(pid)}
 
 
+@app.get("/api/projects/{pid}/git/branches")
+def git_branches(pid: str):
+    return _guard(gitview.branches, store.workspace(pid))
+
+
+@app.get("/api/projects/{pid}/git/log")
+def git_branch_log(pid: str, ref: str, n: int = 200, path: str = ""):
+    return _guard(gitview.log, store.workspace(pid), ref, n, path)
+
+
+@app.get("/api/projects/{pid}/git/commit/{ref}")
+def git_commit_diff(pid: str, ref: str):
+    return _guard(gitview.commit, store.workspace(pid), ref)
+
+
 @app.post("/api/projects/{pid}/git/push")
 def git_push(pid: str):
     p = store.load(pid)
@@ -396,6 +589,11 @@ def git_pr(pid: str):
 @app.get("/api/settings")
 def get_settings():
     return config.public()
+
+
+@app.get("/api/settings/sections")
+def get_setting_sections():
+    return [{"name": n, "description": d, "groups": g} for n, (d, g) in config.SECTIONS.items()]
 
 
 @app.put("/api/settings")

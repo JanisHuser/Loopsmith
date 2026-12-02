@@ -5,8 +5,8 @@ project's git repo under .loopsmith/ so it travels with the code on GitHub:
 
   .loopsmith/requirements.json   REQUIREMENTS.md   plan.json   CONTRACT.md   REPORT.md
   .loopsmith/acceptance/         locked acceptance tests (verifier only)
-  .loopsmith/knowledge/*.md      project knowledge base
   .loopsmith/sessions/*.json     chat sessions
+  (notes are part of the code: docs/notes/*.md, see notes.py)
   .loopsmith/guidance.json       project overrides of the development guidance (structure, test, quality, run)
   .loopsmith/quality/            locked analyzer configs generated from the quality goals, baseline.json
 """
@@ -18,7 +18,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import github
+from . import config, github, stories
 from .config import PROJECTS_DIR
 
 _lock = threading.RLock()
@@ -77,7 +77,7 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
         raise
     subprocess.run(["git", "config", "user.email", "loopsmith@localhost"], cwd=ws)
     subprocess.run(["git", "config", "user.name", "Loopsmith"], cwd=ws)
-    for sub in ("acceptance", "knowledge", "sessions"):
+    for sub in ("acceptance", "sessions"):
         (ws / LS / sub).mkdir(parents=True, exist_ok=True)
         keep = ws / LS / sub / ".gitkeep"
         if not any((ws / LS / sub).iterdir()):
@@ -88,6 +88,7 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
         "id": pid, "name": name, "description": imported.get("description") or description,
         "status": "draft", "phase_detail": "", "questions": [], "answers": "",
         "requirements": imported.get("requirements", []), "plan": imported.get("plan"),
+        **({"stories": imported["stories"]} if "stories" in imported else {}),
         "built": bool(imported.get("plan")), "iteration": 0, "max_iterations": None,
         "history": [], "notes": imported.get("notes", []), "repo": repo_state,
         "guidance": imported.get("guidance", {}), "gates": {},
@@ -107,6 +108,8 @@ def _import_from_repo(ws: Path) -> dict:
         out["requirements"] = data.get("requirements", [])
         out["description"] = data.get("description", "")
         out["notes"] = data.get("notes", [])
+        if "stories" in data:
+            out["stories"] = data["stories"]
     f = ws / LS / "plan.json"
     if f.exists():
         out["plan"] = json.loads(f.read_text())
@@ -117,8 +120,15 @@ def _import_from_repo(ws: Path) -> dict:
 
 
 def load(pid: str) -> dict:
+    """The project, with older projects migrated to stories + requirements and the story links up to date."""
     with _lock:
-        return json.loads((project_dir(pid) / "project.json").read_text())
+        p = json.loads((project_dir(pid) / "project.json").read_text())
+    stories.migrate(p)
+    stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
+    if (p.get("plan") or {}).get("sprints"):
+        from .sprints import reconcile
+        reconcile(p["plan"], p.get("stories") or [], p.get("tickets") or [])
+    return p
 
 
 def save(p: dict) -> None:
@@ -139,8 +149,16 @@ def _mirror(p: dict) -> None:
     d.mkdir(exist_ok=True)
     (d / "requirements.json").write_text(json.dumps(
         {"name": p["name"], "description": p["description"], "notes": p.get("notes", []),
-         "requirements": p["requirements"]}, indent=2))
+         "stories": p.get("stories", []), "requirements": p["requirements"]}, indent=2))
     (d / "REQUIREMENTS.md").write_text(render_requirements_md(p))
+    if p.get("tickets"):
+        (d / "tickets.json").write_text(json.dumps(p["tickets"], indent=2))
+    if p.get("decisions"):
+        from .lifecycle import markdown
+        (d / "DECISIONS.md").write_text(markdown(p))
+    if p.get("concept"):
+        from .discovery import concept_text
+        (d / "CONCEPT.md").write_text(f"# Product concept: {p['name']}\n\n{concept_text(p['concept'])}\n")
     if p.get("plan"):
         (d / "plan.json").write_text(json.dumps(p["plan"], indent=2))
         plan = p["plan"]
@@ -159,11 +177,23 @@ def _mirror(p: dict) -> None:
 
 def render_requirements_md(p: dict) -> str:
     lines = [f"# {p['name']} — Requirements", "", p["description"], ""]
+    if p.get("stories"):
+        lines += ["# User stories", ""]
+        for st in p["stories"]:
+            lines += [f"## {st['id']}: {st['title']}", f"*{st.get('priority', 'must')} · {st.get('complexity') or '?'} "
+                      f"points · {'ready' if st.get('ready') else 'needs clarification'}*", "",
+                      stories.brief(st), ""]
+        lines += ["# Requirements", ""]
     for r in p["requirements"]:
         res = r.get("result") or {}
         state = "✅ verified" if res.get("passed") else ("❌ failing" if res else "⏳ not verified")
-        lines += [f"## {r['id']}: {r['title']}", f"*{r.get('priority', 'must')} · {r.get('verification')} · {state}*",
-                  "", r.get("description", ""), "", "**Acceptance criteria**"]
+        kind = "non-functional" if r.get("kind") == "non_functional" else "functional"
+        lines += [f"## {r['id']}: {r['title']}",
+                  f"*{kind} · {r.get('priority', 'must')} · {r.get('verification')} · {state}*",
+                  "", r.get("description", ""), ""]
+        if r.get("story_context"):
+            lines += [f"Part of: {', '.join(r.get('stories') or [])}", ""]
+        lines += ["**Acceptance criteria**"]
         lines += [f"- {c}" for c in r.get("acceptance_criteria", [])]
         if (r.get("check") or {}).get("command"):
             lines += ["", f"Check: `{r['check']['command']}`"]
@@ -206,6 +236,29 @@ def emit(pid: str, kind: str, text: str = "", **data) -> None:
             f.write(json.dumps(ev) + "\n")
 
 
+def last_activity(pid: str, tail_bytes: int = 200_000) -> dict[str, dict]:
+    """The latest event of every agent role (role prefix -> {role, kind, text, t}), from the end of the log."""
+    f = project_dir(pid) / "events.jsonl"
+    if not f.exists():
+        return {}
+    start = max(0, f.stat().st_size - tail_bytes)
+    with open(f, "rb") as fh:
+        fh.seek(start)
+        lines = fh.read().decode("utf-8", "replace").splitlines()[1 if start else 0:]  # a cut first line
+    out: dict[str, dict] = {}
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("role") and e.get("kind") in ("agent", "tool", "summary", "tool_result"):
+            text = e.get("text", "")
+            if e["kind"] == "tool_result":
+                continue  # outputs are noise for a status line
+            out[e["role"].split(":")[0]] = {"role": e["role"], "kind": e["kind"], "text": text[:240], "t": e["t"]}
+    return out
+
+
 def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
     f = project_dir(pid) / "events.jsonl"
     if not f.exists():
@@ -241,53 +294,6 @@ def git_log(pid: str, n: int = 30) -> list[dict]:
     r = subprocess.run(["git", "log", f"-{n}", "--pretty=format:%h\x1f%s\x1f%ar"], cwd=workspace(pid),
                        capture_output=True, text=True)
     return [dict(zip(("hash", "subject", "when"), l.split("\x1f"))) for l in r.stdout.splitlines() if l]
-
-
-# --------------------------------------------------------------------------- knowledge
-def _kname(name: str) -> str:
-    base = re.sub(r"[^a-zA-Z0-9._-]+", "-", name.strip()).strip("-.").lower()[:60] or "note"
-    return base if base.endswith(".md") else base + ".md"
-
-
-def list_knowledge(pid: str) -> list[dict]:
-    d = lsdir(pid) / "knowledge"
-    d.mkdir(parents=True, exist_ok=True)
-    return [{"name": f.name, "size": f.stat().st_size, "preview": f.read_text(errors="replace")[:160]}
-            for f in sorted(d.glob("*.md"))]
-
-
-def read_knowledge(pid: str, name: str) -> str:
-    return (lsdir(pid) / "knowledge" / _kname(name)).read_text()
-
-
-def write_knowledge(pid: str, name: str, content: str, commit: bool = True) -> str:
-    n = _kname(name)
-    f = lsdir(pid) / "knowledge" / n
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(content)
-    if commit:
-        git_commit(pid, f"knowledge: {n}")
-    return n
-
-
-def delete_knowledge(pid: str, name: str) -> None:
-    (lsdir(pid) / "knowledge" / _kname(name)).unlink(missing_ok=True)
-    git_commit(pid, f"knowledge: remove {_kname(name)}")
-
-
-def knowledge_context(pid: str, limit: int = 6000) -> str:
-    items = list_knowledge(pid)
-    if not items:
-        return ""
-    out, used = [], 0
-    for k in items:
-        body = read_knowledge(pid, k["name"])
-        if used + len(body) <= limit:
-            out.append(f"### {k['name']}\n{body}")
-            used += len(body)
-        else:
-            out.append(f"### {k['name']} (not inlined; read_file {LS}/knowledge/{k['name']})")
-    return "\n\nPROJECT KNOWLEDGE (decisions, conventions, domain facts — follow them):\n" + "\n\n".join(out)
 
 
 # --------------------------------------------------------------------------- chat sessions

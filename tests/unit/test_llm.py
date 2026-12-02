@@ -1,0 +1,110 @@
+import contextlib
+import json
+
+import httpx
+import pytest
+
+from app import config, llm
+
+
+class FakeResponse:
+    def __init__(self, lines=None, body=None, status=200):
+        self.status_code = status
+        self.headers = {"content-type": "text/event-stream" if lines is not None else "application/json"}
+        self._lines, self._body = lines or [], body
+
+    def iter_lines(self):
+        yield from self._lines
+
+    def read(self):
+        return b""
+
+    def json(self):
+        return self._body
+
+    @property
+    def text(self):
+        return json.dumps(self._body)
+
+
+def sse(*chunks):
+    return [f"data: {json.dumps(c)}" for c in chunks] + ["data: [DONE]"]
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """Queue of responses (or exceptions) returned by successive httpx.stream calls."""
+    queue, sent = [], []
+
+    @contextlib.contextmanager
+    def fake_stream(method, url, json=None, headers=None, timeout=None):
+        sent.append({"body": json, "timeout": timeout})
+        item = queue.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        yield item
+
+    monkeypatch.setattr(llm.httpx, "stream", fake_stream)
+    return queue, sent
+
+
+def test_stream_assembles_content_tool_calls_and_usage(server, monkeypatch):
+    queue, sent = server
+    queue.append(FakeResponse(sse(
+        {"choices": [{"delta": {"content": "Let me "}}]},
+        {"choices": [{"delta": {"content": "look.", "tool_calls": [
+            {"index": 0, "id": "c1", "function": {"name": "read_", "arguments": '{"pa'}}]}}]},
+        {"choices": [{"delta": {"tool_calls": [
+            {"index": 0, "function": {"name": "file", "arguments": 'th": "a"}'}}]}}]},
+        {"choices": [], "usage": {"prompt_tokens": 120, "completion_tokens": 9}},
+    )))
+    meter = {"pid": "p", "role": "builder:T1"}
+    recorded = []
+    monkeypatch.setattr(llm.usage, "record", lambda m, **kw: recorded.append(kw))
+    out = llm.chat([{"role": "user", "content": "hi"}], meter=meter)
+    assert out["content"] == "Let me look."
+    assert out["tool_calls"] == [{"id": "c1", "type": "function",
+                                  "function": {"name": "read_file", "arguments": '{"path": "a"}'}}]
+    assert sent[0]["body"]["stream"] is True and sent[0]["timeout"].read == config.LLM_STALL_TIMEOUT
+    assert recorded[0]["prompt"] == 120 and recorded[0]["completion"] == 9
+
+
+def test_server_that_ignores_stream_still_works(server):
+    queue, _ = server
+    queue.append(FakeResponse(body={"choices": [{"message": {"role": "assistant", "content": "plain"}}]}))
+    assert llm.chat([{"role": "user", "content": "hi"}])["content"] == "plain"
+
+
+def test_a_stalled_call_is_retried(server):
+    queue, sent = server
+    queue.extend([httpx.ReadTimeout("stuck"), FakeResponse(sse({"choices": [{"delta": {"content": "ok"}}]}))])
+    assert llm.chat([{"role": "user", "content": "hi"}])["content"] == "ok"
+    assert len(sent) == 2
+
+
+def test_repeated_stalls_raise(server):
+    queue, _ = server
+    queue.extend([httpx.ReadTimeout("stuck")] * (llm.STALL_RETRIES + 1))
+    with pytest.raises(llm.LLMError, match="stalled"):
+        llm.chat([{"role": "user", "content": "hi"}])
+
+
+def test_http_error_is_reported(server):
+    queue, _ = server
+    queue.append(FakeResponse(body={"error": "bad model"}, status=404))
+    with pytest.raises(llm.LLMError, match="404"):
+        llm.chat([{"role": "user", "content": "hi"}])
+
+
+def test_stall_timeout_zero_uses_a_plain_request(monkeypatch):
+    monkeypatch.setenv("LLM_STALL_TIMEOUT", "0")
+    seen = {}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        seen.update(json)
+        return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "x"}}]},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    assert llm.chat([{"role": "user", "content": "hi"}])["content"] == "x"
+    assert seen["stream"] is False

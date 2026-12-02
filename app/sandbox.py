@@ -92,7 +92,7 @@ def ensure_image():
 
 
 def _mounts(pid: str) -> list[dict]:
-    """The workspace read-write, plus .loopsmith/ (acceptance tests, spec, knowledge) READ-ONLY on top of it, so no
+    """The workspace read-write, plus .loopsmith/ (acceptance tests, spec, sessions) READ-ONLY on top of it, so no
     shell command run by an agent can edit or delete the locked checks. Loopsmith writes there from outside."""
     ws, ls = f"projects/{pid}/workspace", f"projects/{pid}/workspace/.loopsmith"
     if DATA_VOLUME:
@@ -108,6 +108,7 @@ def ensure(pid: str):
     """Return a running sandbox container for the project, creating it if needed."""
     import docker
     client = _docker()
+    created = False
     with _lock:
         try:
             c = client.containers.get(name(pid))
@@ -117,6 +118,7 @@ def ensure(pid: str):
                 c.remove(force=True)
                 raise docker.errors.NotFound("outdated sandbox")
         except docker.errors.NotFound:
+            created = True
             ensure_image()
             mem = config.SANDBOX_MEMORY
             c = client.containers.create(
@@ -128,7 +130,26 @@ def ensure(pid: str):
                 environment={"CI": "1", "TERM": "dumb", "HOME": "/root", "DISPLAY": DISPLAY})
         if c.status != "running":
             c.start()
+        if created:
+            _apply_env_script(pid, c)
         return c
+
+
+ENV_SCRIPT = "/workspace/.loopsmith/sandbox/setup.sh"
+
+
+def env_script_command() -> list[str]:
+    """Runs the DevOps agent's setup script if the project has one (a fresh container has none of its installs)."""
+    return ["bash", "-lc", f"[ ! -f {ENV_SCRIPT} ] || timeout -k 5 1800 bash {ENV_SCRIPT}"]
+
+
+def _apply_env_script(pid: str, c) -> None:
+    from . import store
+    res = c.exec_run(env_script_command(), workdir="/workspace", environment={"CI": "1", "TERM": "dumb"})
+    if res.exit_code:
+        out = (res.output or b"").decode("utf-8", "replace")
+        store.emit(pid, "warn", f"sandbox recreated, but the environment script failed (exit {res.exit_code}):\n"
+                                f"{out[-1500:]}")
 
 
 def run(pid: str, cmd: str, timeout: int) -> tuple[int, str]:
@@ -243,3 +264,63 @@ class VncStream:
                 s.close()
             except Exception:  # noqa: BLE001
                 pass
+
+
+# --------------------------------------------------------------------------- "Start app" on the desktop
+APP_PID_FILE = "/tmp/loopsmith-app.pid"
+
+# Runs detached in the sandbox. Stops the previous app (its whole process group), opens a terminal window on the
+# desktop that runs $APP_CMD, then - for web apps - waits until it answers and opens $APP_URL in the browser.
+_APP_SCRIPT = r"""
+pidf=%(pidf)s
+if [ -f "$pidf" ]; then
+  pg=$(cat "$pidf"); kill -TERM -- "-$pg" 2>/dev/null; sleep 1; kill -KILL -- "-$pg" 2>/dev/null; rm -f "$pidf"
+fi
+[ "$APP_STOP_ONLY" = 1 ] && exit 0
+cd /workspace
+i=0  # a sandbox that was just created may still be starting its X server
+while [ ! -S /tmp/.X11-unix/X99 ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
+setsid xterm -geometry 120x32+0+0 -T "Loopsmith app" -e bash -lc \
+  'echo "\$ $APP_CMD"; echo; eval "$APP_CMD"; c=$?; echo; echo "[app exited with code $c - press Enter to close]"; read _' \
+  >/tmp/loopsmith-app.log 2>&1 &
+echo $! >"$pidf"
+[ -z "$APP_URL" ] && exit 0
+i=0
+while [ $i -lt "$APP_WAIT" ]; do
+  kill -0 "$(cat "$pidf")" 2>/dev/null || exit 0
+  if [ -n "$APP_READY" ]; then sh -c "$APP_READY" >/dev/null 2>&1 && break
+  else curl -s -o /dev/null --max-time 2 "$APP_URL" && break; fi
+  sleep 1; i=$((i + 1))
+done
+browser "$APP_URL"
+""" % {"pidf": APP_PID_FILE}
+
+
+def app_start(pid: str, command: str, url: str = "", ready: str = "", wait: int = 300):
+    """Start the project's app in a terminal window on the sandbox desktop (replacing a running one)."""
+    if not command.strip():
+        raise SandboxError("no start command")
+    c = ensure(pid)
+    if c.labels.get("loopsmith.desktop") != "1":
+        raise SandboxError("this sandbox has no desktop yet: reset it")
+    c.exec_run(["bash", "-c", _APP_SCRIPT], detach=True, workdir="/workspace",
+               environment={"DISPLAY": DISPLAY, "APP_CMD": command, "APP_URL": url, "APP_READY": ready,
+                            "APP_WAIT": str(int(wait)), "APP_STOP_ONLY": "0"})
+
+
+def app_stop(pid: str):
+    """Stop the app started with app_start. No-op if the sandbox is not running."""
+    try:
+        c = _running(pid)
+    except SandboxError:
+        return
+    c.exec_run(["bash", "-c", _APP_SCRIPT], environment={"APP_STOP_ONLY": "1"})
+
+
+def app_running(pid: str) -> bool:
+    try:
+        c = _running(pid)
+    except Exception:  # noqa: BLE001
+        return False
+    res = c.exec_run(["sh", "-c", f'[ -f {APP_PID_FILE} ] && kill -0 "$(cat {APP_PID_FILE})"'])
+    return res.exit_code == 0

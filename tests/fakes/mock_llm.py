@@ -25,6 +25,28 @@ REQS = {"requirements": [
      "acceptance_criteria": ["README.md shows the add and sub commands"], "verification": "review", "priority": "should"},
 ], "questions": ["Should it support floats?", "Do you need multiplication or division?"]}
 
+CONCEPT = {"problem": "People need quick integer arithmetic on the command line.",
+           "goals": ["Add and subtract integers from a shell"], "functionality": ["add", "sub", "input validation"],
+           "constraints": ["Python 3 standard library only"], "open_questions": ["Should it support floats?"],
+           "decisions": ["CLI only, no GUI"]}
+
+# The Realist's version of REQS: complete user stories (all pass the completeness gate).
+# The Realist's answer: the four requirements (REQ-1..4, verifiable) and three user stories linking them.
+_SCORES = {"business_value": 4, "user_impact": 3, "clarity": 4, "risk": 1, "complexity": 1}
+STORIES = {"requirements": [{**r, "kind": "functional"} for r in REQS["requirements"]],
+           "stories": [
+               {"title": "Calculate", "story": {"as_a": "shell user", "i_want": "to add and subtract numbers",
+                                                "so_that": "I get results quickly"},
+                "requirements": ["REQ-1", "REQ-2"], "edge_cases": ["negative numbers"], "complexity": 2,
+                "scores": _SCORES},
+               {"title": "Safe input", "story": {"as_a": "shell user", "i_want": "clear errors for bad input",
+                                                 "so_that": "I notice typos"},
+                "requirements": ["REQ-3"], "depends_on": ["US-1"], "complexity": 1, "scores": _SCORES},
+               {"title": "Documentation", "story": {"as_a": "new user", "i_want": "a README with examples",
+                                                    "so_that": "I can start right away"},
+                "requirements": ["REQ-4"], "complexity": 1, "scores": _SCORES}],
+           "questions": REQS["questions"], "concerns": ["Integer-only input may surprise users"]}
+
 PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
         "test": {"command": ""},
         "run": {"start": "", "ready": "", "smoke": "python3 calc.py add 1 1"},
@@ -33,6 +55,19 @@ PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
                     "Prints the integer result to stdout, exit 0.\nInvalid numbers: message on stderr, exit 2.",
         "tasks": [{"title": "Implement calc.py", "details": "add + sub + validation", "requirements": ["REQ-1", "REQ-2", "REQ-3"]},
                   {"title": "Write README", "details": "usage", "requirements": ["REQ-4"]}]}
+
+# Sprint mode ("WORK IN SPRINTS" in the planning prompt): skeleton first, then two feature sprints.
+SPRINT_PLAN = {**PLAN,
+               "sprints": [{"id": "S0", "goal": "Architecture: calc.py CLI entry point", "stories": []},
+                           {"id": "S1", "goal": "Add and subtract", "stories": ["US-1"]},
+                           {"id": "S2", "goal": "Input validation and docs", "stories": ["US-2", "US-3"]}],
+               "tasks": [{"title": "Create calc.py skeleton", "details": "argument parsing", "requirements": [],
+                          "sprint": "S0"},
+                         {"title": "Implement calc.py add and sub", "details": "", "requirements": ["REQ-1", "REQ-2"],
+                          "sprint": "S1"},
+                         {"title": "Implement calc.py validation", "details": "", "requirements": ["REQ-3"],
+                          "sprint": "S2"},
+                         {"title": "Write README", "details": "usage", "requirements": ["REQ-4"], "sprint": "S2"}]}
 
 CALC = '''import sys
 
@@ -94,10 +129,41 @@ async def chat(req: Request):
     rid = (re.search(r"(REQ-\d+)", task.split("=== YOUR TASK ===")[-1].split("REQUIREMENT UNDER REVIEW:")[-1]
                      .split("Write the acceptance check for this requirement:")[-1]) or [None, "REQ-1"])[1]
 
-    if "Turn the user's idea" in system:
-        return reply("```json\n" + json.dumps(REQS) + "\n```", prompt=prompt)
+    if "You are the Thinker" in system and "interactive elicitation" not in system:
+        return reply(json.dumps(CONCEPT), prompt=prompt)
+    if "requested changes while the software is being built" in system:
+        # Keep everything (ids included) and add one requirement + story per change request.
+        asks = re.findall(r"^- (.+)$", task.split("CHANGE REQUESTS FROM THE USER:")[-1], re.M)
+        reqs = [{**r, "id": f"REQ-{i}"} for i, r in enumerate(STORIES["requirements"], 1)]
+        sts = [{**st, "id": f"US-{i}"} for i, st in enumerate(STORIES["stories"], 1)]
+        for a in asks:
+            rid, sid = f"REQ-{len(reqs) + 1}", f"US-{len(sts) + 1}"
+            reqs.append({"id": rid, "title": a[:60], "kind": "functional", "verification": "review",
+                         "acceptance_criteria": [f"{a} works"], "priority": "should"})
+            sts.append({"id": sid, "title": a[:60], "story": {"as_a": "shell user", "i_want": a[:80],
+                                                                "so_that": "it does what I asked"},
+                        "requirements": [rid], "complexity": 2, "scores": {"clarity": 4}})
+        return reply(json.dumps({"requirements": reqs, "stories": sts,
+                                 "summary": f"added {len(asks)} story/stories from the change requests"}), prompt=prompt)
+    if "You are the Realist" in system:
+        return reply("```json\n" + json.dumps(STORIES) + "\n```", prompt=prompt)
     if "implementation plan" in system:
-        return reply(json.dumps(PLAN), prompt=prompt)
+        return reply(json.dumps(SPRINT_PLAN if "WORK IN SPRINTS" in system else PLAN), prompt=prompt)
+    if "You are the DevOps engineer" in system:
+        seq = [tc("run_command", command="python3 --version"),
+               tc("write_env_script", content="#!/bin/bash\nset -e\npython3 --version\n"),
+               tc("finish", summary="python3 is already installed; nothing else needed for a stdlib CLI")]
+        return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
+    if "Scrum Master" in system:
+        # One ticket per planned task (story when it serves requirements), then finish.
+        planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)$", task, re.M)
+        if steps < len(planned):
+            title, reqs = planned[steps]
+            ids = [r.strip() for r in reqs.split(",") if r.strip()]
+            return reply("", [tc("create_ticket", title=title, type="story" if ids else "task",
+                                 description=f"Implement: {title}", acceptance=[f"{title} works"],
+                                 requirements=ids)], prompt)
+        return reply("", [tc("finish", summary="sprint backlog ready")], prompt)
     if "independent QA engineer" in system:
         if rid not in TESTS:
             return reply("", [tc("finish", summary="review-only")], prompt) if steps == 0 else reply("done", prompt=prompt)
@@ -118,20 +184,38 @@ async def chat(req: Request):
                                           "script aborts before it tests the exit code. The check is invalid.")], prompt)
         return reply("", [tc("submit_verdict", passed=True, evidence="Behaviour matches all acceptance criteria.")], prompt)
     if "interactive elicitation" in system:
+        if re.search(r"\b(ready|go ahead|hand (it )?over)\b", task, re.I):
+            if steps == 0:
+                return reply("", [tc("hand_over_to_realist", note="user is ready")], prompt)
+            last = msgs[-1].get("content") or ""
+            return reply("Handed over: the Realist is writing the user stories now." if last.startswith("Handed over")
+                         else f"I could not hand over yet: {last}", prompt=prompt)
         if steps == 0:
-            return reply("", [tc("upsert_requirement", title="Show help", acceptance_criteria=[
-                "`python3 calc.py` without args prints usage and exits 2"], verification="automated")], prompt)
-        return reply("I added **REQ-5: Show help**. Questions:\n1. Floats or integers only?\n2. Any other operations?", prompt=prompt)
+            return reply("", [tc("update_concept", problem=CONCEPT["problem"], goals="\n".join(CONCEPT["goals"]),
+                                 functionality="\n".join(CONCEPT["functionality"]),
+                                 open_questions="\n".join(CONCEPT["open_questions"]))], prompt)
+        if steps == 1:
+            return reply("", [tc("upsert_story", title="Show help", as_a="shell user", i_want="usage help",
+                                 so_that="I know the commands",
+                                 acceptance_criteria="`python3 calc.py` without args prints usage and exits 2")],
+                         prompt)
+        return reply("I wrote the concept and added **Show help**. Questions:\n1. Floats or integers only?\n"
+                     "2. Any other operations? Say *ready* to hand over to the Realist.", prompt=prompt)
     if "senior software engineer" in system:
         buggy = "fixer:" not in json.dumps(msgs[-1:]) and "FAILS verification" not in task
         if "Write README" in task:
-            seq = [tc("write_file", path="README.md", content="# calc\n\n    python3 calc.py add 2 3\n    python3 calc.py sub 7 2\n"),
-                   tc("finish", summary="README written")]
+            seq = [tc("ask_clarification", question="Should the README also explain installation?",
+                      assumption="No: it is a single standard-library script"),
+                   tc("write_file", path="README.md", content="# calc\n\n    python3 calc.py add 2 3\n    python3 calc.py sub 7 2\n"),
+                   tc("finish", summary="README written", tests_run=["cat README.md"], test_results="shows add and sub",
+                      known_limitations=["no installation section"])]
         else:
             sub = "a + b" if buggy else "a - b"  # deliberate bug on the first build
             seq = [tc("write_file", path="calc.py", content=CALC.replace("{SUB}", sub)),
                    tc("run_command", command="python3 calc.py add 2 3"),
-                   tc("finish", summary="calc.py " + ("implemented" if buggy else "subtraction fixed"))]
+                   tc("finish", summary="calc.py " + ("implemented" if buggy else "subtraction fixed"),
+                      tests_run=["python3 calc.py add 2 3"], test_results="prints 5",
+                      known_limitations=["integers only"], open_issues=[] if buggy else ["no floats yet"])]
         if "interactive session" in system:
             return reply("Done — nothing to change in mock mode.", prompt=prompt)
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)

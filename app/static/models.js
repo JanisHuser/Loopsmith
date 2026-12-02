@@ -247,35 +247,7 @@ $("#ollama-pull-form").onsubmit = guard(async (e) => {
   await api("/api/ollama/pull", { method: "POST", body: { name } }); $("#ollama-name").value = ""; refreshOllama();
 });
 
-// --------------------------------------------------------------- settings
-let settingsData = [];
-async function loadSettings() {
-  settingsData = await api("/api/settings");
-  const groups = {};
-  settingsData.forEach((f) => (groups[f.group] ||= []).push(f));
-  $("#settings-form").innerHTML = Object.entries(groups).map(([g, fields]) => `<div class="set-group"><h3>${esc(g)}</h3>` +
-    fields.map((f) => `<div class="set-row"><div class="lbl"><b>${esc(f.label)}</b><small class="mono">${esc(f.key)}</small>${f.help ? `<br><small>${esc(f.help)}</small>` : ""}</div>
-      <div>${fieldInput(f, f.value)}</div>
-      <div class="src">${esc(f.source)}${f.source === "settings" && f.type !== "secret" ? `<br><a href="#" data-reset="${f.key}">reset</a>` : ""}</div></div>`).join("") + "</div>").join("")
-    .replace('<div class="set-group"><h3>Guidance · Structure', `<h2 class="set-section">Development guidance</h2><p class="muted small">Defaults for every project: how code is
-      structured, tested, checked and run. Each project can override them in its Guidance tab.</p><div class="set-group"><h3>Guidance · Structure`);
-  $$("#settings-form [data-reset]").forEach((a) => a.onclick = guard(async (e) => {
-    e.preventDefault(); await api("/api/settings", { method: "PUT", body: { _reset: [a.dataset.reset] } }); loadSettings();
-  }));
-  $$("#settings-form input[type=checkbox]").forEach((c) => c.onchange = () => { c.nextSibling.textContent = c.checked ? " on" : " off"; });
-}
-window.loadSettings = loadSettings;
-$("#btn-save-settings").onclick = guard(async () => {
-  const changes = {};
-  $$("#settings-form [data-key]").forEach((el) => {
-    const f = settingsData.find((x) => x.key === el.dataset.key);
-    if (f.type === "secret") { if (el.value) changes[f.key] = el.value; }
-    else if (!sameValue(readField(el), f.value)) changes[f.key] = readField(el);
-  });
-  if (!Object.keys(changes).length) return toast("No changes");
-  await api("/api/settings", { method: "PUT", body: changes });
-  toast(`Saved ${Object.keys(changes).length} setting(s)`); loadSettings(); loadHealth();
-});
+// --------------------------------------------------------------- settings (the page itself: settings.js)
 $("#btn-test-conn").onclick = guard(async () => {
   const h = await api("/api/health");
   const host = await api("/api/modelhost/status").then(() => "ok").catch((e) => e.message);

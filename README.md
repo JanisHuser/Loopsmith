@@ -55,6 +55,11 @@ screenshot that refreshes every few seconds. Click it, or open `/desktop/<projec
 your browser through noVNC: you can click, type and resize. VNC traffic goes through Loopsmith and `docker exec`,
 so no port is opened. A sandbox created before this feature has no desktop; press **Reset** to recreate it.
 
+**▶ Start app** (same card) runs the plan's `setup_command` and `run.start` in a terminal window on that desktop.
+For a web app it waits until `run.ready` passes, then opens the app's URL (guessed from the run commands) in
+the sandbox's Chromium. For a CLI with no `run.start`, it runs `run.smoke` instead. Use ⚙ to change the command
+or URL; your values are saved per project. Starting a build loop stops the app first, so the run gate gets the port.
+
 ## Token usage and cost
 
 Every LLM call is metered (prompt and completion tokens, time, tok/s), broken down by phase, requirement,

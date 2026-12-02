@@ -7,11 +7,28 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import config
+from . import config, longrun
+from .stories import lines
 
 IGNORE_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache",
                ".mypy_cache", "target", ".next", ".idea", ".vscode"}
 PROTECTED = ".loopsmith"  # acceptance tests + checks live here; the builder may not touch them
+
+
+# List parameters are plain text on purpose: local models (qwen3-coder via Ollama) often emit broken XML for
+# array arguments, which the server cannot parse. Handlers accept real lists too (see lines() / id_list()).
+def _lines(description: str = "") -> dict:
+    return {"type": "string", "description": f"{description + ' ' if description else ''}(one item per line)"}
+
+
+def _ids(description: str) -> dict:
+    return {"type": "string", "description": f"{description} (comma-separated, e.g. REQ-1, REQ-2)"}
+
+
+def id_list(v) -> list[str]:
+    """'REQ-1, REQ-2' / 'REQ-1\nREQ-2' / ['REQ-1'] -> ['REQ-1', 'REQ-2']"""
+    items = v if isinstance(v, list) else re.split(r"[,\s]+", str(v or ""))
+    return [str(x).strip() for x in items if str(x).strip()]
 
 
 def _fn(name, description, props, required):
@@ -35,7 +52,9 @@ DEFS = {
                   {"pattern": {"type": "string"}, "path": {"type": "string"}}, ["pattern"]),
     "run_command": _fn("run_command",
                        "Run a shell command in the workspace root (bash). Use it to install deps, build, and run "
-                       "tests. Never start long-running servers in the foreground: background them and kill them. "
+                       "tests. Never start long-running servers in the foreground (they are stopped after a few "
+                       "seconds): use run_app, or start and query in one bounded command: "
+                       "`timeout 30 bash -c '<server> & sleep 3; curl -s localhost:PORT/'`. "
                        "GUI apps show on a virtual desktop the user can watch (DISPLAY is set); "
                        "`browser <url>` opens a page there.",
                        {"command": {"type": "string"},
@@ -53,8 +72,21 @@ DEFS = {
     "run_quality": _fn("run_quality",
                        "Static analysis against the quality goals and structure rules: lint, format, types, "
                        "complexity, function/file length, duplication, security, secrets, suppressions.", {}, []),
-    "finish": _fn("finish", "Call when your task is complete (or you are blocked). Summarise what you did.",
-                  {"summary": {"type": "string"}}, ["summary"]),
+    "finish": _fn("finish", "Call when your task is complete (or you are blocked). Summarise what you did; "
+                            "workers also report tests, results, limitations and open issues.",
+                  {"summary": {"type": "string", "description": "what changed and how it works"},
+                   "tests_run": _lines("commands you ran"),
+                   "test_results": {"type": "string", "description": "what they showed (pass/fail counts)"},
+                   "known_limitations": _lines(), "open_issues": _lines()},
+                  ["summary"]),
+    "ask_clarification": _fn("ask_clarification",
+                             "Report missing information instead of guessing. With an assumption you continue on it "
+                             "and the user can correct it later; without one your ticket waits for the user's answer "
+                             "(then call finish).",
+                             {"question": {"type": "string"},
+                              "assumption": {"type": "string",
+                                             "description": "what you assume meanwhile; omit when you cannot go on"}},
+                             ["question"]),
     "dispute_check": _fn("dispute_check",
                          "Use ONLY if an acceptance check is itself wrong (contradicts the requirement or contract). "
                          "An independent verifier will review it. You cannot edit checks yourself.",
@@ -65,8 +97,29 @@ DEFS = {
                           {"req_id": {"type": "string"},
                            "command": {"type": "string", "description": "Run from the workspace root"},
                            "description": {"type": "string"}}, ["req_id", "command"]),
-    "submit_verdict": _fn("submit_verdict", "Submit your verdict for the requirement under review.",
+    "create_ticket": _fn("create_ticket",
+                         "Add a ticket to this sprint's backlog. Returns its id (use it in depends_on of later tickets).",
+                         {"title": {"type": "string"},
+                          "type": {"type": "string", "enum": ["story", "task", "chore"]},
+                          "description": {"type": "string",
+                                          "description": "What to build and where: files, functions, contract parts"},
+                          "acceptance": _lines("Done when ... (observable outcomes)"),
+                          "story": {"type": "string", "description": "The user story id it belongs to (US-n)"},
+                          "requirements": _ids("Requirement ids this ticket serves"),
+                          "depends_on": _ids("Ticket ids that must be done first")},
+                         ["title", "type", "description"]),
+    "write_env_script": _fn("write_env_script",
+                            "Save the idempotent bash script that installs everything this project needs in the "
+                            "sandbox. It is re-run whenever the sandbox is recreated.",
+                            {"content": {"type": "string", "description": "the whole script"}}, ["content"]),
+    "list_tickets": _fn("list_tickets", "List the tickets of this sprint with their status.", {}, []),
+    "submit_verdict": _fn("submit_verdict",
+                          "Submit your verdict: PASS (passed=true), FAIL (passed=false), or NEEDS REVIEW "
+                          "(needs_review=true) when you cannot verify it for lack of information or environment.",
                           {"passed": {"type": "boolean"},
+                           "needs_review": {"type": "boolean"},
+                           "missing": {"type": "string", "description": "NEEDS REVIEW: what you would need to know"},
+                           "repro_steps": _lines("FAIL: steps that reproduce the defect"),
                            "evidence": {"type": "string", "description": "Concrete evidence: files, lines, outputs"},
                            "fix_instructions": {"type": "string",
                                                 "description": "If failed: precise instructions for the builder"},
@@ -79,24 +132,52 @@ DEFS.update({
     "list_requirements": _fn("list_requirements", "Show the current requirements specification.", {}, []),
     "upsert_requirement": _fn(
         "upsert_requirement",
-        "Create a requirement (omit id) or update an existing one (give its id; fields you omit stay unchanged). "
-        "acceptance_criteria is a JSON array with one concrete, observable criterion per element.",
+        "Create a requirement (a verifiable fact; omit id) or update one (give its id; fields you omit stay "
+        "unchanged). User stories are written with upsert_story. "
+        "acceptance_criteria: one concrete, observable criterion per line.",
         {"id": {"type": "string", "description": "e.g. REQ-3; omit to create"},
          "title": {"type": "string"}, "description": {"type": "string"},
-         "acceptance_criteria": {"type": "array", "items": {"type": "string"}},
+         "acceptance_criteria": _lines("concrete, observable criteria"),
          "verification": {"type": "string", "enum": ["automated", "review"]},
-         "priority": {"type": "string", "enum": ["must", "should", "could"]}},
+         "priority": {"type": "string", "enum": ["must", "should", "could"]},
+         "kind": {"type": "string", "enum": ["functional", "non_functional"]}},
         []),
     "delete_requirement": _fn("delete_requirement", "Delete a requirement by id.",
                               {"id": {"type": "string"}}, ["id"]),
+    "upsert_story": _fn("upsert_story",
+                        "Create a user story (omit id) or update one (give its id; fields you omit stay unchanged). "
+                        "acceptance_criteria creates a linked requirement holding them.",
+                        {"id": {"type": "string", "description": "e.g. US-2; omit to create"},
+                         "title": {"type": "string"}, "as_a": {"type": "string"}, "i_want": {"type": "string"},
+                         "so_that": {"type": "string"},
+                         "requirements": _ids("Existing requirement ids this story delivers"),
+                         "acceptance_criteria": _lines("for a new requirement linked to this story"),
+                         "edge_cases": _lines()},
+                        []),
+    "hand_over_to_realist": _fn("hand_over_to_realist",
+                                "Hand the product concept to the Realist, who turns it into scored user stories. "
+                                "Call it only after the user agreed that discovery is done.",
+                                {"note": {"type": "string",
+                                          "description": "what the user agreed, e.g. open questions they accept"}},
+                                []),
+    "update_concept": _fn("update_concept",
+                          "Update the product concept. Fields you give replace the current value; omit the rest.",
+                          {"problem": {"type": "string"},
+                           **{k: _lines() for k in ("goals", "functionality", "constraints", "open_questions",
+                                                    "decisions")}},
+                          []),
     "save_knowledge": _fn("save_knowledge",
-                          "Save a note to the project knowledge base (decisions, conventions, domain facts, "
+                          "Save a project note to docs/notes/<name>.md (decisions, conventions, domain facts, "
                           "glossary, constraints). All future agents read it. Same name overwrites.",
                           {"name": {"type": "string", "description": "short file name, e.g. 'auth-decision'"},
                            "content": {"type": "string", "description": "markdown"}}, ["name", "content"]),
 })
 
 TERMINAL = {"finish", "submit_verdict"}
+
+
+def _str_list(v) -> list[str]:
+    return lines(v)
 
 
 def _truncate(s: str, limit: int | None = None) -> str:
@@ -143,6 +224,7 @@ class ToolBox:
         self.names = names
         self.hooks = hooks or {}
         self.path_check = path_check  # (rel_path) -> warning text or "", e.g. structure rules
+        self.report: dict = {}  # structured finish report of the last run
 
     @property
     def schemas(self):
@@ -250,13 +332,25 @@ class ToolBox:
     def t_run_command(self, command: str, timeout: int | None = None):
         if self.mode == "reviewer" and re.search(r"(\brm\b|>|\bmv\b|\bgit\s+(commit|reset|checkout))", command):
             return "error: reviewer may only run read-only commands (tests, builds, inspection)"
-        code, out = run_shell(command, self.root, min(timeout or config.COMMAND_TIMEOUT, 1800))
-        return f"exit code: {code}\n{_truncate(out)}"
+        limit = min(timeout or config.COMMAND_TIMEOUT, 1800)
+        server = longrun.looks_like_server(command)
+        if server:
+            limit = min(limit, longrun.PROBE_SECONDS)
+        code, out = run_shell(command, self.root, limit)
+        note = longrun.probe_note(command, limit) if server and code == 124 else ""
+        return f"exit code: {code}\n{_truncate(out)}{note}"
 
-    def t_finish(self, summary: str):
+    def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,
+                 open_issues=None):
+        self.report = {"summary": str(summary), "tests_run": _str_list(tests_run), "test_results": str(test_results),
+                       "known_limitations": _str_list(known_limitations), "open_issues": _str_list(open_issues)}
         return summary
 
     def t_submit_verdict(self, passed: bool, evidence: str, fix_instructions: str = "",
-                         check_is_wrong: bool = False):
-        return json.dumps({"passed": bool(passed), "evidence": evidence,
-                           "fix_instructions": fix_instructions, "check_is_wrong": bool(check_is_wrong)})
+                         check_is_wrong: bool = False, needs_review: bool = False, missing: str = "",
+                         repro_steps=None):
+        needs = bool(needs_review) and not bool(passed)
+        return json.dumps({"passed": bool(passed) and not needs, "evidence": evidence,
+                           "fix_instructions": fix_instructions, "check_is_wrong": bool(check_is_wrong),
+                           "outcome": "NEEDS_REVIEW" if needs else ("PASS" if passed else "FAIL"),
+                           "missing": str(missing), "repro_steps": _str_list(repro_steps)})

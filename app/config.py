@@ -4,6 +4,7 @@ import json
 import os
 import threading
 from pathlib import Path
+from typing import Any
 
 DATA_DIR = Path(os.environ.get("LOOPSMITH_DATA", "./data")).resolve()
 PROJECTS_DIR = DATA_DIR / "projects"
@@ -12,14 +13,15 @@ SETTINGS_FILE = DATA_DIR / "settings.json"
 
 # key: (group, label, type, default, help[, options])
 # types: str, int, float, secret, text (multi-line), bool, select (options = allowed values)
-FIELDS = {
+FIELDS: dict[str, tuple[Any, ...]] = {
     "LLM_BASE_URL": ("Model", "OpenAI-compatible base URL", "str", "http://localhost:8080/v1",
                      "llama-server, Ollama (…:11434/v1), LM Studio, vLLM or a paid API"),
     "LLM_MODEL": ("Model", "Model name", "str", "local-model", "the name the server expects"),
     "LLM_API_KEY": ("Model", "API key", "secret", "local", "llama-server --api-key, or the provider's key"),
-    "REVIEW_MODEL": ("Model", "Legacy: reviewer + test-writer model", "str", "", "superseded by the per-role models below"),
-    "MODEL_REQUIREMENTS": ("Models per role", "Requirements (chat + drafts)", "str", "", "empty = default model"),
-    "MODEL_PLANNING": ("Models per role", "Planning (plan & contract)", "str", "", "few calls: use your strongest model"),
+    "REVIEW_MODEL": ("Models per role", "Legacy: reviewer + test-writer model", "str", "",
+                     "superseded by the per-role models below"),
+    "MODEL_REQUIREMENTS": ("Models per role", "Thinker + Realist (concept, user stories, chat)", "str", "", "empty = default model"),
+    "MODEL_PLANNING": ("Models per role", "Planning (plan, contract, sprint planning)", "str", "", "few calls: use your strongest model"),
     "MODEL_BUILDER": ("Models per role", "Builder (build, fix, build chats)", "str", "", "most tokens go here: fast + good at code"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
     "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "", "ideally a different model than the builder"),
@@ -27,14 +29,55 @@ FIELDS = {
     "LLM_TEMPERATURE": ("Model", "Temperature", "float", 0.3, ""),
     "LLM_MAX_TOKENS": ("Model", "Max output tokens per call", "int", 8192, ""),
     "LLM_TIMEOUT": ("Model", "Request timeout (s)", "int", 900, "slow local models need a long timeout"),
+    "LLM_STALL_TIMEOUT": ("Model", "Stall timeout (s)", "int", 180,
+                          "abort and retry a call that sends nothing for this long; 0 = no streaming"),
     "CONTEXT_BUDGET": ("Model", "Context budget (tokens)", "int", 48000, "keep below the server's context size"),
     "MODEL_HOST_URL": ("Model host", "Model host URL", "str", "", "e.g. http://gpu-pc:8079 — enables downloads"),
     "MODEL_HOST_TOKEN": ("Model host", "Model host token", "secret", "", "the --token of model_host.py"),
     "OLLAMA_URL": ("Model host", "Ollama URL", "str", "", "e.g. http://gpu-pc:11434 — alternative to the model host"),
+    "STORY_SCORING": ("Stories", "Scoring weights", "str",
+                      "business_value:3, user_impact:2, clarity:1, risk:-1, complexity:-1",
+                      "criteria the Realist scores 1-5 and their weights; the score orders the backlog"),
+    "STORY_MIN_CLARITY": ("Stories", "Minimum clarity", "int", 3,
+                          "stories with a lower clarity score are flagged for clarification"),
+    "STORY_GATE": ("Stories", "Completeness gate", "select", "warn",
+                   "warn = build anyway and list incomplete stories; block = only build when every story is ready",
+                   ["warn", "block"]),
+    "DEFINITION_OF_DONE": ("Stories", "Definition of Done", "text",
+                           "All acceptance criteria verified (locked acceptance test or reviewer)\n"
+                           "Unit tests added or updated, and passing\n"
+                           "No new lint, type or structure findings\n"
+                           "README updated when behaviour changes",
+                           "applies to every story, one item per line"),
+    "APPROVE_CONCEPT": ("Approvals", "Approve the product concept", "bool", False,
+                        "the loop waits for you before building from the Thinker's concept"),
+    "APPROVE_REQUIREMENTS": ("Approvals", "Approve the user stories", "bool", False,
+                             "the loop waits for you before planning"),
+    "APPROVE_ARCHITECTURE": ("Approvals", "Approve the architecture", "bool", False,
+                             "the loop waits after planning: contract, stack and sprints"),
+    "APPROVE_SCOPE": ("Approvals", "Approve scope changes", "bool", False,
+                      "user stories added after planning need your approval before they are built"),
+    "APPROVE_ACCEPTANCE": ("Approvals", "Accept the final implementation", "bool", False,
+                           "a verified project waits for your acceptance before it is completed"),
     "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
+    "BUILD_MODE": ("Sprints", "Build mode", "select", "sprints",
+                   "sprints = architecture sprint for the whole system, then one sprint per feature; "
+                   "all_at_once = build every task, then verify everything. Applies to new plans.",
+                   ["sprints", "all_at_once"]),
+    "TASK_MAX_RETRIES": ("Sprints", "Retries per ticket", "int", 1,
+                         "a worker run that does not finish goes back to READY this many times, then FAILED"),
+    "SPRINT_ON_FAIL": ("Sprints", "When a sprint fails QA", "select", "stop",
+                       "stop = the loop stops after the sprint's rounds and asks you (continue = more rounds, or "
+                       "skip the sprint); carry_over = move on to the next sprint automatically",
+                       ["stop", "carry_over"]),
+    "SPRINT_MAX_ITERATIONS": ("Sprints", "Verification rounds per sprint", "int", 3,
+                              "after this many rounds a sprint's failing requirements are carried over"),
     "COMMAND_TIMEOUT": ("Loop", "Shell command timeout (s)", "int", 300, ""),
     "TOOL_OUTPUT_LIMIT": ("Loop", "Tool output limit (chars)", "int", 8000, "longer outputs are truncated"),
+    "SANDBOX_ENV_AGENT": ("Sandbox", "DevOps agent sets up the sandbox", "select", "auto",
+                          "auto = when sandboxes are on (never installs into Loopsmith's own container); always; off",
+                          ["auto", "always", "off"]),
     "SANDBOX": ("Sandbox", "Command isolation", "str", "container",
                 "container = each project runs its commands in its own Docker container; off = inside Loopsmith"),
     "SANDBOX_IMAGE": ("Sandbox", "Sandbox image", "str", "loopsmith-sandbox:3", "built automatically from sandbox/Dockerfile"),
@@ -53,6 +96,28 @@ from .guidance_defaults import GUIDANCE_FIELDS  # noqa: E402
 
 FIELDS.update(GUIDANCE_FIELDS)
 GUIDANCE_KEYS = list(GUIDANCE_FIELDS)
+
+# The Settings page's table of contents: section -> (description, its groups in display order).
+SECTIONS: dict[str, tuple[str, list[str]]] = {
+    "Models": ("Which models the agents use and where they run.", ["Model", "Models per role", "Model host"]),
+    "Workflow": ("How the loop plans, builds and verifies, and where it waits for you.",
+                 ["Loop", "Sprints", "Stories", "Approvals"]),
+    "Development guidance": ("Defaults for every project: how code is structured, tested, checked and run. "
+                             "Each project can override them in its Guidance tab.",
+                             ["Guidance · Structure", "Guidance · Test", "Guidance · Quality", "Guidance · Run"]),
+    "Environment": ("Where project commands run and where code is pushed.", ["Sandbox", "GitHub"]),
+    "Cost": ("What a run costs: tokens and electricity.", ["Cost"]),
+}
+
+
+def section_of(group: str) -> str:
+    return next((s for s, (_, groups) in SECTIONS.items() if group in groups), "Other")
+
+
+def _display_order(key: str) -> tuple[int, int]:
+    group = FIELDS[key][0]
+    names = [g for _, groups in SECTIONS.values() for g in groups]
+    return (names.index(group) if group in names else len(names), list(FIELDS).index(key))
 
 _lock = threading.Lock()
 _cache = {"mtime": None, "data": {}}
@@ -93,12 +158,14 @@ def value(key: str):
 def public() -> list[dict]:
     """For the UI: secrets are reported as set / not set, never returned."""
     out = []
-    for k, spec in FIELDS.items():
+    for k in sorted(FIELDS, key=_display_order):
+        spec = FIELDS[k]
         group, label, kind, default, help_ = spec[:5]
         v = value(k)
         source = "settings" if k in _overrides() else ("env" if k in os.environ else "default")
         secret = kind == "secret"
-        row = {"key": k, "group": group, "label": label, "type": kind, "help": help_, "source": source,
+        row = {"key": k, "section": section_of(group), "group": group, "label": label, "type": kind, "help": help_,
+               "source": source,
                "value": "" if secret else v, "is_set": bool(v), "default": None if secret else default}
         if len(spec) > 5:
             row["options"] = list(spec[5])
@@ -148,7 +215,8 @@ def reset(key: str) -> None:
 
 
 ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_REQUIREMENTS",
-             "planning": "MODEL_PLANNING", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
+             "thinker": "MODEL_REQUIREMENTS", "realist": "MODEL_REQUIREMENTS",
+             "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "devops": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
              "chat-build": "MODEL_BUILDER", "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW",
              "chat-ask": "MODEL_ASK"}
 ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),

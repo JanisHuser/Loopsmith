@@ -35,13 +35,14 @@ function pipelineState(p, sessions) {
   else if (st === "verifying") { active = "verify"; mode = "active"; }
   else if (st === "done") { active = "done"; mode = "past"; }
   else if (st === "needs_attention") { active = "verify"; mode = "fail"; }
+  else if (st === "awaiting_approval") { mode = "wait"; }
   else if (st === "draft") { active = reqs.length ? "spec" : "chat"; mode = "wait"; }
   const sub = {
     chat: chatBusy ? "assistant working…" : chatWaiting ? "waiting for you" : chatDone ? "done ✓" : reqChats.length ? "draft" : "not started",
     spec: reqs.length ? `${reqs.length} requirements` : "empty",
     plan: p.plan ? ((p.plan.stack || "").length > 18 ? p.plan.stack.slice(0, 17) + "…" : p.plan.stack) : "—",
     checks: auto.length ? `${withCheck.length}/${auto.length} written` : "—",
-    build: tasks.length ? `${tasks.filter((t) => t.done).length}/${tasks.length} tasks` : "—",
+    build: sprintSub(p.plan) || (tasks.length ? `${tasks.filter((t) => t.done).length}/${tasks.length} tasks` : "—"),
     verify: p.history?.length ? `${passed}/${reqs.length} met` : "—",
     done: st === "done" ? "all verified ✓" : "",
     fix: p.iteration ? `iteration ${p.iteration}` : "fix failures",
@@ -49,105 +50,43 @@ function pipelineState(p, sessions) {
   return { active, mode, sub, order: STAGES.map((s) => s.id), iteration: p.iteration || 0 };
 }
 
-// usage phase -> pipeline stage
-const PHASE_STAGE = { "chat-requirements": "chat", requirements: "spec", planning: "plan", verifier: "checks",
-  builder: "build", reviewer: "verify", fixer: "fix" };
-function stageCost(usage) {
-  const out = {};
-  if (!usage) return out;
-  for (const [phase, a] of Object.entries(usage.by_phase || {})) {
-    const st = PHASE_STAGE[phase]; if (!st) continue;
-    const o = out[st] ||= { tokens: 0, secs: 0 };
-    o.tokens += a.tokens;
-    // real time from the step log where available (includes running tests); chats only have model time
-    o.secs += usage.phase_wall_s?.[phase] ?? a.ms / 1000;
-  }
-  return out;
+function sprintSub(plan) {
+  const sp = plan?.sprints; if (!sp) return "";
+  const finished = sp.filter((s) => s.status === "done" || s.status === "carried").length;
+  const cur = sp.find((s) => s.status === "active");
+  return cur ? `sprint ${cur.id} (${finished}/${sp.length})` : `${finished}/${sp.length} sprints`;
 }
-const fmtCost = (c) => c ? `${ktok(c.tokens)} tok · ${dur(c.secs)}` : "";
 
-function renderPipeline(p, sessions, usage) {
+function renderPipeline(p, sessions) {
   const ps = pipelineState(p, sessions);
-  const cost = stageCost(usage);
-  const W = 1000, nodeW = 124, nodeH = 70, y = 24, gap = (W - 20 - nodeW * STAGES.length) / (STAGES.length - 1);
-  const x = (i) => 10 + i * (nodeW + gap);
-  const idx = (id) => ps.order.indexOf(id);
-  const activeIdx = ps.active === "fix" ? idx("verify") : idx(ps.active);
-  const cls = (id) => {
-    const i = idx(id);
-    if (id === ps.active) return ps.mode;
-    if (ps.active === "fix" && id === "verify") return "past";
-    if (ps.mode === "past" || i < activeIdx) return "past";
-    return "idle";
-  };
-  const node = (id, label, sub, nx, ny, c) => `<g class="node ${c}" data-stage="${id}">
-      <title>${esc(label)}${cost[id] ? ` · ${num(cost[id].tokens)} tokens · ${dur(cost[id].secs)} real time` : ""}</title>
-      <rect x="${nx}" y="${ny}" width="${nodeW}" height="${nodeH}" rx="10"/>
-      <text x="${nx + nodeW / 2}" y="${ny + 22}" text-anchor="middle">${esc(label)}</text>
-      <text class="sub" x="${nx + nodeW / 2}" y="${ny + 39}" text-anchor="middle">${esc(sub)}</text>
-      <text class="sub cost" x="${nx + nodeW / 2}" y="${ny + 57}" text-anchor="middle">${esc(fmtCost(cost[id]))}</text></g>`;
-  const arrow = (x1, y1, x2, y2, c) => `<path class="edge ${c}" d="M${x1} ${y1} L${x2 - 7} ${y2}"/>
-      <polygon class="ah ${c}" points="${x2},${y2} ${x2 - 9},${y2 - 5} ${x2 - 9},${y2 + 5}"/>`;
-  let svg = "";
-  STAGES.forEach((s, i) => {
-    if (i < STAGES.length - 1) {
-      const c = i < activeIdx || ps.mode === "past" ? "past" : i === activeIdx && ps.mode === "active" ? "flow" : "";
-      svg += arrow(x(i) + nodeW, y + nodeH / 2, x(i + 1), y + nodeH / 2, c);
-    }
-  });
-  // fix loop under "Verify": verify -> fix -> verify
-  const vx = x(idx("verify")), fy = y + nodeH + 46, fx = vx;
-  const loopActive = ps.active === "fix" || (ps.active === "verify" && ps.iteration > 0);
-  const lc = loopActive ? (ps.mode === "active" ? "flow" : "loop") : ps.iteration ? "loop" : "";
-  svg += `<path class="edge ${lc}" d="M${vx + 30} ${y + nodeH} C ${vx + 30} ${y + nodeH + 24}, ${vx + 10} ${fy - 20}, ${vx + 24} ${fy - 3}"/>
-    <polygon class="ah ${lc}" points="${vx + 26},${fy} ${vx + 18},${fy - 9} ${vx + 29},${fy - 8}"/>
-    <path class="edge ${lc}" d="M${vx + nodeW - 30} ${fy} C ${vx + nodeW - 16} ${fy - 20}, ${vx + nodeW - 30} ${y + nodeH + 24}, ${vx + nodeW - 30} ${y + nodeH + 8}"/>
-    <polygon class="ah ${lc}" points="${vx + nodeW - 30},${y + nodeH + 1} ${vx + nodeW - 35},${y + nodeH + 10} ${vx + nodeW - 25},${y + nodeH + 10}"/>`;
-  svg += `<text class="looplabel" x="${vx - 10}" y="${fy + nodeH / 2 + 4}" text-anchor="end">⟲ ${ps.iteration ? `iteration ${ps.iteration}` : "loop until verified"}</text>`;
-  STAGES.forEach((s, i) => { svg += node(s.id, s.label, ps.sub[s.id], x(i), y, cls(s.id)); });
-  svg += node("fix", "Fix failures", ps.sub.fix, fx, fy, ps.active === "fix" ? ps.mode : ps.iteration ? "past" : "idle");
-  // "requirements chat" feeds back into spec when the user edits later
-  $("#pipe-flow").innerHTML = `<svg viewBox="0 0 ${W} ${fy + nodeH + 10}" role="img" aria-label="Pipeline: currently ${esc(ps.active)}">${svg}</svg>`;
-  $$("#pipe-flow [data-stage]").forEach((g) => g.onclick = () => {
-    const st = g.dataset.stage;
-    if (st === "chat") switchTab("chat");
-    else if (st === "plan") { $("#plan-box").open = true; $("#plan-box").scrollIntoView({ behavior: "smooth" }); }
-    else $("#req-pane").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-  $$("#pipe-flow [data-stage]").forEach((g) => g.style.cursor = "pointer");
   renderNextStep(p, ps, sessions);
   renderChart(p);
-}
-
-function renderTiles(p) {
-  if (!$("#pipe-tiles")) return;
-  const working = (p.running && (p.phase_detail || "").match(/REQ-\d+/)) ? p.phase_detail.match(/REQ-\d+/)[0] : null;
-  $("#pipe-tiles").innerHTML = p.requirements.map((r) => {
-    const st = r.result ? (r.result.passed ? "pass" : "fail") : "";
-    const what = r.result ? (r.result.passed ? "verified" : r.result.check && !r.result.check.passed ? "check fails" : "review fails")
-      : r.check?.command ? "check ready" : r.verification === "review" ? "review only" : "no check yet";
-    return `<div class="tile ${st} ${r.id === working ? "active" : ""}" title="${esc(r.title)}\n${esc(r.check?.command || "")}" data-req="${esc(r.id)}">
-      <b>${esc(r.id)}</b><span>${esc(r.title)}</span><small>${r.id === working ? "working…" : what}</small></div>`;
-  }).join("") || `<p class="muted">No requirements yet. Start a Requirements chat.</p>`;
-  $$("#pipe-tiles [data-req]").forEach((t) => t.onclick = () => switchTab("reqs"));
 }
 
 function renderNextStep(p, ps, sessions) {
   const reqs = p.requirements, failing = reqs.filter((r) => r.result && !r.result.passed);
   const chatBusy = (sessions || []).some((s) => s.status === "working");
   const waitingChat = (sessions || []).find((s) => s.status === "waiting");
-  const btn = (label, act, cls = "primary") => `<button class="${cls}" data-next="${act}">${label}</button>`;
+  const btn = (label, act, cls = "primary") => `<button class="btn ${cls === "ghost" ? "" : cls}" data-next="${act}">${label}</button>`;
   let title, text, actions = "";
-  if (p.running) {
-    title = "Working"; text = esc(p.phase_detail || "The loop is running.");
-    actions = btn("■ Stop", "stop", "danger");
+  if (window.renderApproval?.(p) || window.renderClarifications?.(p)) return;
+  let tone = "next";  // next: a suggestion · attention: something waits for you · ok: nothing to do
+  const openQs = p.concept?.open_questions?.length || 0;
+  if (p.running && openQs) {
+    tone = "attention";
+    title = `${openQs} discovery question${openQs === 1 ? "" : "s"} remain${openQs === 1 ? "s" : ""} open`;
+    text = "Review the product concept in Requirements when convenient. Work continues in the meantime.";
+    actions = btn("Review concept", "concept", "ghost");
+  } else if (p.running) {
+    tone = "ok"; title = "Nothing needs you right now";
+    text = "The loop is running. Queue a change below if you want something different.";
   } else if (chatBusy) {
-    title = "The assistant is answering"; text = "It is working on your last chat message.";
-    actions = btn("Open chat", "chat");
+    title = "The assistant is answering"; text = "It is working on your last message in Conversations.";
+    actions = btn("Open conversation", "chat");
   } else if (waitingChat && !(p.status === "needs_attention")) {
     title = "Waiting for your answer";
-    text = `The ${waitingChat.mode} chat “${esc(waitingChat.title.slice(0, 60))}” is waiting for your reply. Mark it done when nothing is left to discuss.`;
-    actions = btn("Open chat", `chat:${waitingChat.id}`);
+    text = `The ${waitingChat.mode} conversation “${esc(waitingChat.title.slice(0, 60))}” is waiting for your reply. Mark it done when nothing is left to discuss.`;
+    actions = btn("Open conversation", `chat:${waitingChat.id}`);
   } else if (!reqs.length) {
     title = "Describe what to build";
     text = "Start a requirements chat: the assistant interviews you and writes testable requirements as you go.";
@@ -161,6 +100,11 @@ function renderNextStep(p, ps, sessions) {
     title = `${open.length} requirement${open.length === 1 ? "" : "s"} not verified yet`;
     text = `${reqs.length - open.length} of ${reqs.length} met. ${open.map((r) => esc(r.id)).join(", ")} ${open.length === 1 ? "was" : "were"} added or changed after the last run.`;
     actions = btn("▶ Continue loop", "build") + btn(`Open ${esc(open[0].id)}`, `req:${open[0].id}`, "ghost");
+  } else if (p.status === "needs_attention" && (p.plan?.sprints || []).some((x) => x.status === "active")) {
+    const sp = p.plan.sprints.find((x) => x.status === "active");
+    title = `Sprint ${esc(sp.id)} fails QA`;
+    text = `${esc(p.phase_detail || "")} The next sprint only starts once this one passes, unless you skip it.`;
+    actions = btn("▶ Keep fixing", "build") + btn(`Skip sprint ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn("Open board", "board", "ghost");
   } else if (p.status === "needs_attention" && !failing.length) {
     title = "Requirements met, but gates still failing";
     text = `${esc(p.phase_detail || "")} Open the Quality tab for the findings, or relax the gate in the project's Guidance tab.`;
@@ -180,22 +124,35 @@ function renderNextStep(p, ps, sessions) {
   } else {
     title = "Review the requirements, then build";
     text = `${reqs.length} requirements. Check that every acceptance criterion is concrete, then start the loop. It plans, writes locked tests, builds and verifies until all pass.`;
-    actions = btn("▶ Run loop", "build") + btn("Refine in chat", "chat", "ghost");
+    actions = btn("▶ Run loop", "build") + btn("Refine in a conversation", "chat", "ghost");
   }
-  $("#next-step").innerHTML = `<div class="ns-label">Next step</div><h4>${title}</h4><p>${text}</p><div class="row gap wrap">${actions}</div>`;
+  if (waitingChat || ["needs_attention", "error"].includes(p.status)) tone = "attention";
+  if (tone === "ok") { setHtml($("#next-step"), ""); return; }  // running and nothing waits for you: no banner
+  setHtml($("#next-step"), `<div class="banner ${tone}"><div class="banner-copy">
+      <div class="banner-label">${tone === "attention" ? "Needs your attention" : "Next step"}</div>
+      <strong>${title}</strong><p>${text}</p></div>${actions ? `<div class="title-actions">${actions}</div>` : ""}</div>`);
   $$("#next-step [data-next]").forEach((b) => b.onclick = () => {
     const a = b.dataset.next;
     if (a === "build") $("#btn-build").click();
     else if (a === "stop") $("#btn-stop").click();
-    else if (a === "chat") switchTab("chat");
-    else if (a.startsWith("chat:")) { switchTab("chat"); window.loadSession?.(a.slice(5)); }
+    else if (a === "chat") switchTab("conversations");
+    else if (a.startsWith("chat:")) { switchTab("conversations"); window.loadSession?.(a.slice(5)); }
     else if (a === "newchat") window.newSession?.("requirements");
-    else if (a === "draft") $("#btn-draft").click();
-    else if (a === "files") switchTab("files");
+    else if (a === "draft") { switchTab("requirements"); $("#btn-draft").click(); }
+    else if (a === "files") switchTab("code");
     else if (a === "quality") switchTab("quality");
-    else if (a === "add") { $("#req-new-title").focus(); $("#req-new-title").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    else if (a === "add") { switchTab("requirements"); $("#btn-add-story").click(); }
     else if (a === "replan") $("#btn-replan").click();
     else if (a.startsWith("req:")) window.openReq?.(a.slice(4));
+    else if (a === "board") switchTab("work");
+    else if (a === "concept") { switchTab("requirements"); $("#concept-box").open = true; $("#concept-box").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    else if (a.startsWith("skip:")) {
+      const sid = a.slice(5);
+      if (!confirm(`Skip sprint ${sid}? Its open tickets are marked failed and the loop moves on to the next sprint.`)) return;
+      api(`/api/projects/${state.pid}/sprints/${sid}/skip`, { method: "POST" })
+        .then((pr) => { state.project = pr; toast(`Sprint ${sid} skipped: continue the loop`); window.refreshProject?.(true); })
+        .catch((e) => toast(e.message, true));
+    }
   });
 }
 
@@ -214,7 +171,7 @@ function renderChart(p) {
       <rect class="ok" x="${x0}" y="${H - pad - ok * sc}" width="${bw}" height="${ok * sc}" rx="2"><title>iteration ${it.iteration}: ${ok}/${ok + bad} met</title></rect>
       <text x="${x0 + bw / 2}" y="${H - pad + 14}" text-anchor="middle">${it.iteration}</text>`;
   });
-  $("#pipe-chart").innerHTML = `<div class="chart"><svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>`;
+  setHtml($("#pipe-chart"), `<div class="chart"><svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>`);
 }
 
 function setActivity(e) {

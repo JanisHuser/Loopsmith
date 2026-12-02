@@ -1,0 +1,42 @@
+// The approval banner on the Work tab (human in the loop) and the decision log (Guidance).
+// Uses helpers from app.js ($, $$, esc, api, guard, toast, state, md).
+
+function renderLifecycle() {
+  const p = state.project; if (!p) return;
+  renderDecisions(p);
+}
+
+// Shown instead of the usual next step while an approval is pending; returns true when it rendered.
+function renderApproval(p) {
+  const a = p.approval;
+  if (!a) return false;
+  setHtml($("#next-step"), `<div class="banner attention approval"><div class="banner-copy">
+      <div class="banner-label">Your approval is needed</div><strong>${esc(a.title)}</strong>
+      <details open class="approval-sum"><summary class="subtle">What you approve</summary><pre class="code">${esc(a.summary)}</pre></details>
+      <label class="small">Feedback <span class="muted">(required to reject; optional when approving)</span>
+        <textarea id="approval-feedback" rows="2" placeholder="What should change?"></textarea></label></div>
+    <div class="title-actions"><button class="btn danger" id="reject">Reject</button><button class="btn primary" id="approve">Approve</button></div></div>`);
+  const decide = (approve) => guard(async () => {
+    const feedback = $("#approval-feedback").value.trim();
+    if (!approve && !feedback) { $("#approval-feedback").focus(); return toast("Say what should change", true); }
+    state.project = await api(`/api/projects/${state.pid}/approval`, { method: "POST", body: { approve, feedback } });
+    toast(approve ? "Approved" : "Rejected: sent back"); window.refreshProject?.(true);
+  });
+  $("#approve").onclick = decide(true);
+  $("#reject").onclick = decide(false);
+  return true;
+}
+
+function renderDecisions(p) {
+  const rows = [...(p.decisions || [])].reverse();
+  $("#decisions-sum").textContent = rows.length ? `${rows.length}` : "";
+  if (!$("#decisions-box").open) return;
+  setHtml($("#decisions"), rows.length ? `<table class="small"><tr><th>When</th><th>Stage</th><th>Kind</th><th>By</th><th>Decision</th></tr>` +
+    rows.map((d) => `<tr class="dk-${esc(d.kind)}"><td class="muted">${new Date(d.t * 1000).toLocaleString()}</td><td>${esc(d.stage)}</td>
+      <td><span class="badge ${d.kind === "approval" ? "pass" : d.kind === "rejection" ? "fail" : ""}">${esc(d.kind)}</span></td>
+      <td class="mono">${esc(d.by)}</td><td>${esc(d.text)}</td></tr>`).join("") + "</table>"
+    : `<p class="muted small">No decisions yet.</p>`);
+}
+
+$("#decisions-box").addEventListener("toggle", () => state.project && renderDecisions(state.project));
+Object.assign(window, { renderLifecycle, renderApproval });

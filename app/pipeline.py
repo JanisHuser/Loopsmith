@@ -9,9 +9,11 @@
 """
 import json
 import threading
+import time
 import traceback
 
-from . import config, guidance, llm, phases, quality, store, structure
+from . import (branches, changes, clarify, config, discovery, environment, github, guidance, lifecycle, llm, notes,
+               phases, quality, sprints, stories, store, structure, tickets)
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -40,19 +42,34 @@ def _launch(pid: str, target, *args):
         try:
             target(pid, ev, *args)
         except _Stopped:
+            store.update(pid, orch=None)
             store.update(pid, status="stopped", phase_detail="stopped by user")
             store.emit(pid, "phase", "Stopped by user")
         except Exception as e:  # noqa: BLE001
-            store.update(pid, status="error", phase_detail=str(e))
+            store.update(pid, status="error", phase_detail=str(e), orch=None)
             store.emit(pid, "error", f"{e}\n{traceback.format_exc()[-2000:]}")
 
-    t = threading.Thread(target=wrapper, daemon=True)
+    def run():
+        wrapper()
+        if store.load(pid).get("orch"):
+            store.update(pid, orch=None)  # not running: the UI shows the status instead
+
+    t = threading.Thread(target=run, daemon=True)
     _threads[pid] = t
     t.start()
 
 
 class _Stopped(Exception):
     pass
+
+
+STEPS = ("thinker", "realist", "architect", "sprint_planning", "write_tests", "setup", "unit_tests", "acceptance_tests",
+         "static_analysis", "run_app", "review", "worker", "fixer", "dispute", "merge")
+
+
+def _step(pid, step: str, detail: str) -> None:
+    """The orchestrator's current step (what the UI shows as its state) and the human-readable detail."""
+    store.update(pid, orch={"step": step, "detail": detail, "since": round(time.time(), 1)}, phase_detail=detail)
 
 
 def _phase(pid, status, detail):
@@ -62,7 +79,14 @@ def _phase(pid, status, detail):
 
 def _req_brief(r: dict) -> str:
     crit = "\n".join(f"    - {c}" for c in r.get("acceptance_criteria", []))
-    return f"{r['id']} [{r.get('priority', 'must')}] {r['title']}\n  {r.get('description', '')}\n  Acceptance criteria:\n{crit}"
+    extra = "\n".join(x for x in (stories.requirement_lines(r), clarify.story_lines(r)) if x)
+    tag = r.get("priority", "must") + (", non-functional" if r.get("kind") == "non_functional" else "")
+    return (f"{r['id']} [{tag}] {r['title']}\n  {r.get('description', '')}\n"
+            f"{extra + chr(10) if extra else ''}  Acceptance criteria:\n{crit}")
+
+
+def _all_stories(p) -> str:
+    return "\n\n".join(stories.brief(s) for s in p.get("stories") or [])
 
 
 def _all_reqs(p) -> str:
@@ -80,24 +104,6 @@ def _notes(p) -> str:
 
 
 # --------------------------------------------------------------------------- 1. requirements
-REQ_SYSTEM = """You are a meticulous requirements engineer. Turn the user's idea into a complete, testable
-requirements specification. Each requirement must be atomic, unambiguous and verifiable.
-
-Rules:
-- Cover functional behaviour, inputs/outputs, error handling, edge cases, and how the software is run.
-- Acceptance criteria must be concrete and observable (commands, outputs, files, HTTP responses, exit codes).
-- verification = "automated" when a script/test can check it, "review" only when it truly needs judgement
-  (e.g. code quality, documentation clarity).
-- priority is one of must | should | could.
-- List open questions where the idea is ambiguous; still make a sensible assumption in the requirements
-  and state it.
-
-Reply with ONLY JSON:
-{"requirements":[{"id":"REQ-1","title":"...","description":"...","acceptance_criteria":["..."],
-  "verification":"automated","priority":"must"}],
- "questions":["..."]}"""
-
-
 def _validate_reqs(d):
     assert isinstance(d, dict) and isinstance(d.get("requirements"), list) and d["requirements"], \
         "need a non-empty 'requirements' list"
@@ -111,28 +117,23 @@ def _validate_reqs(d):
 
 
 def draft_requirements(pid: str):
-    _launch(pid, _draft_requirements)
+    """Thinker (product concept, when missing) + Realist (user stories)."""
+    _launch(pid, discovery.draft)
 
 
-def _draft_requirements(pid, stop_ev):
-    p = store.load(pid)
-    _phase(pid, "requirements", "Drafting requirements")
-    user = f"Project name: {p['name']}\n\nIdea:\n{p['description']}"
-    if p.get("answers"):
-        user += f"\n\nAnswers to earlier questions / extra details:\n{p['answers']}"
-    if p.get("requirements"):
-        user += "\n\nPrevious draft (improve it, keep what is good):\n" + _all_reqs(p)
-    user += store.knowledge_context(pid)
-    data = llm.ask_json(REQ_SYSTEM, user, _validate_reqs, meter={"pid": pid, "role": "requirements"})
-    reqs = [_fresh_req(r) for r in data["requirements"]]
-    store.update(pid, requirements=reqs, questions=data.get("questions", []), status="draft",
-                 phase_detail="Requirements drafted. Review, edit, then start the build.")
-    store.emit(pid, "phase", f"Drafted {len(reqs)} requirements", status="draft")
+def refine_requirements(pid: str):
+    """Realist again over the current concept and stories."""
+    def run(pid, stop_ev):
+        _phase(pid, "requirements", "Realist: refining the user stories")
+        _step(pid, "realist", "Realist: refining the user stories")
+        reqs = discovery.realize(pid)
+        store.update(pid, status="draft", phase_detail=f"{len(reqs)} user stories refined.")
+    _launch(pid, run)
 
 
 def _fresh_req(r):
     return {**{k: r[k] for k in ("id", "title", "description", "acceptance_criteria", "verification", "priority")},
-            "check": None, "result": None, "passed_review": False, "fail_streak": 0}
+            "kind": stories.kind(r.get("kind")), "check": None, "result": None, "passed_review": False, "fail_streak": 0}
 
 
 def normalize_criteria(v) -> list[str]:
@@ -152,7 +153,7 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
     """User edits. Changed requirements lose their check and verdict so they get re-verified."""
     p = store.load(pid)
     old = {r["id"]: r for r in p["requirements"]}
-    out = []
+    out, changed = [], []
     for i, r in enumerate(reqs, 1):
         r = dict(r)
         r["acceptance_criteria"] = normalize_criteria(r.get("acceptance_criteria"))
@@ -160,11 +161,13 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
         if not r["id"]:
             r["id"] = f"REQ-{i}"
         prev = old.get(r["id"])
-        same = prev and all(prev.get(k) == r.get(k) for k in ("title", "description", "acceptance_criteria", "verification"))
-        if same:
-            r = {**prev, "priority": r.get("priority", prev.get("priority"))}
+        same = prev and all((prev.get(k) or None) == (r.get(k) or None)  # missing and empty count as the same
+                            for k in ("title", "description", "acceptance_criteria", "verification"))
+        if same:  # the check stays valid; priority and kind may still change
+            r = {**prev, **{k: r[k] for k in ("priority", "kind") if k in r}}
         else:
             r = _fresh_req({**{"description": "", "verification": "automated", "priority": "must"}, **r})
+            changed.append(r["id"])
         out.append(r)
     # ensure unique ids
     seen = set()
@@ -175,6 +178,32 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
             r["id"] = f"REQ-{n}"
         seen.add(r["id"])
     p["requirements"] = out
+    stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
+    if changed and lifecycle.STAGES.index(lifecycle.stage(p)) > lifecycle.STAGES.index("requirements"):
+        lifecycle.set_stage(p, "requirements", f"requirements changed: {', '.join(changed)}", "user")
+    store.save(p)
+    return p
+
+
+def set_stories(pid: str, items: list[dict]) -> dict:
+    """User edits of the user stories (the planning layer; no acceptance test hangs on a story)."""
+    p = store.load(pid)
+    old = {s["id"]: s for s in p.get("stories") or []}
+    out: list[dict] = []
+    seen: set[str] = set()
+    for st in items:
+        st = {k: v for k, v in dict(st).items() if k not in stories.DERIVED}
+        if not st.get("id") or st["id"] in seen:
+            st["id"] = stories.next_id([*out, *old.values()], "US")
+        seen.add(st["id"])
+        out.append(st)
+    keys = ("story", "requirements")  # what the plan depends on
+    changed = [s["id"] for s in out
+               if s["id"] not in old or any(s.get(k) != old[s["id"]].get(k) for k in keys)]
+    p["stories"] = out
+    stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
+    if changed and lifecycle.STAGES.index(lifecycle.stage(p)) > lifecycle.STAGES.index("requirements"):
+        lifecycle.set_stage(p, "requirements", f"user stories changed: {', '.join(changed)}", "user")
     store.save(p)
     return p
 
@@ -190,7 +219,7 @@ The code runs inside a Linux container (Debian, python3, node/npm, git, build-es
 install more packages with pip/npm/apt-get in setup_command). Choose a stack that fits the requirements
 (prefer what the user asked for).
 
-Tasks are small, ordered steps (5-12 tasks). Each task lists the requirement ids it serves.
+Tasks are small, ordered steps (as many as the work needs). Each task lists the requirement ids it serves.
 setup_command installs all dependencies (including test frameworks, coverage and dev tools) idempotently; it is
 re-run before every verification round.
 
@@ -235,13 +264,19 @@ def _validate_plan(d):
 def _make_plan(pid, stop_ev):
     p = store.load(pid)
     _phase(pid, "planning", "Planning architecture and contract")
-    user = (f"Project: {p['name']}\n\n{p['description']}\n\nRequirements:\n{_all_reqs(p)}{_notes(p)}"
-            f"{store.knowledge_context(pid)}{guidance.prompt(p, 'planner')}")
+    _step(pid, "architect", "Architect: planning architecture, contract and sprints")
+    user = (f"Project: {p['name']}\n\n{p['description']}\n\nUser stories:\n{_all_stories(p) or '(none)'}"
+            f"\n\nRequirements:\n{_all_reqs(p)}{_notes(p)}"
+            f"{notes.context(pid)}{guidance.prompt(p, 'planner')}")
     tree = ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", 3)
     user += f"\n\nExisting files in the repository (build on them if present):\n{tree}"
+    if p.get("plan_feedback"):
+        user += f"\n\nTHE USER REJECTED THE PREVIOUS ARCHITECTURE. Their feedback (follow it):\n{p['plan_feedback']}"
+    in_sprints = config.BUILD_MODE == "sprints"
+    system = PLAN_SYSTEM + (sprints.PLAN_PROMPT if in_sprints else "")
     plan, feedback = None, ""
     for attempt in range(3):
-        plan = llm.ask_json(PLAN_SYSTEM, user + feedback, _validate_plan, meter={"pid": pid, "role": "planning"})
+        plan = llm.ask_json(system, user + feedback, _validate_plan, meter={"pid": pid, "role": "planning"})
         violations = _plan_violations(p, plan)
         if not violations:
             break
@@ -250,8 +285,16 @@ def _make_plan(pid, stop_ev):
                                 f"{structure.format_findings(violations, 15)}")
         feedback = (f"\n\nYOUR PREVIOUS PLAN BROKE THESE STRUCTURE RULES. Produce the whole plan again and fix the "
                     f"layout and contract:\n{structure.format_findings(violations, 40)}")
-    store.update(pid, plan=plan, plan_reqs=[r["id"] for r in p["requirements"]])
-    store.emit(pid, "plan", f"Plan: {plan['stack']} — {len(plan['tasks'])} tasks")
+    if in_sprints:
+        sprints.normalize(plan, [r["id"] for r in p["requirements"]], p.get("stories") or [])
+    else:
+        plan.pop("sprints", None)
+    p = store.load(pid)
+    p.update(plan=plan, plan_reqs=[r["id"] for r in p["requirements"]], plan_feedback="")
+    lifecycle.set_stage(p, "planning", f"architect planned {len(plan['tasks'])} tasks", "planner")
+    store.save(p)
+    store.emit(pid, "plan", f"Plan: {plan['stack']} — {len(plan['tasks'])} tasks"
+               + (f" in {len(plan['sprints'])} sprints:\n{sprints.summary(plan)}" if in_sprints else ""))
     store.git_commit(pid, "plan + contract")
 
 
@@ -301,7 +344,7 @@ def _write_check(pid, stop_ev, req, extra=""):
                                   "register_check", "finish"], hooks={"register_check": register_check})
     task = (f"Project: {p['name']}\nStack: {p['plan']['stack']}\nSetup command: {p['plan']['setup_command']}\n\n"
             f"CONTRACT:\n{p['plan']['contract']}\n\nWrite the acceptance check for this requirement:\n\n"
-            f"{_req_brief(req)}{extra}{store.knowledge_context(pid)}{_notes(p)}\n\n"
+            f"{_req_brief(req)}{extra}{notes.context(pid)}{_notes(p)}\n\n"
             f"REMINDER: write ONLY the test under {PROTECTED}/acceptance/ (never implementation code; it is expected "
             f"to be missing), run it once, register_check for {req['id']}, then finish.")
     res = run_agent(pid, f"verifier:{req['id']}", VERIFIER_SYSTEM, task, tb,
@@ -315,18 +358,21 @@ def _write_check(pid, stop_ev, req, extra=""):
     return registered
 
 
-def _ensure_checks(pid, stop_ev):
+def _ensure_checks(pid, stop_ev, only: set[str] | None = None):
+    """Write the missing acceptance checks (only for the requirements in `only`, when given)."""
     p = store.load(pid)
-    todo = [r for r in p["requirements"] if r["verification"] == "automated" and not r.get("check")]
+    todo = [r for r in p["requirements"] if r["verification"] == "automated" and not r.get("check")
+            and (only is None or r["id"] in only)]
     if not todo:
         return
     _phase(pid, "testing", f"Writing locked acceptance checks for {len(todo)} requirement(s)")
     setup = p["plan"].get("setup_command")
     if setup:
+        _step(pid, "setup", f"Setup: `{setup[:80]}`")
         code, out = run_shell(setup, store.workspace(pid), 900)
         store.emit(pid, "setup", f"setup exit {code}\n{out[-1500:]}")
     for req in todo:
-        store.update(pid, phase_detail=f"Writing acceptance check for {req['id']}")
+        _step(pid, "write_tests", f"QA: writing the acceptance test for {req['id']}")
         chk = _write_check(pid, stop_ev, req)
         _set_req(pid, req["id"], check=chk or {"command": "", "description": "no automated check"})
     store.git_commit(pid, "acceptance checks")
@@ -345,7 +391,8 @@ BUILDER_SYSTEM = f"""You are a senior software engineer working autonomously in 
 
 Work method (follow strictly):
 1. Look before you change: list_files / read_file the relevant code.
-2. Make small, complete changes. Write real, working code: no placeholders, TODOs, or stubs.
+2. Make small, complete changes. Write real, working code: no placeholders, TODOs, or stubs (only an
+   architecture sprint may leave clearly marked "not implemented yet" stubs for features of later sprints).
 3. Follow the CONTRACT exactly (names, paths, signatures, commands). Acceptance tests depend on it.
 4. TEST and RUN are separate steps:
    - TEST: run_tests runs the project's own unit tests; run the relevant acceptance check command with
@@ -356,20 +403,37 @@ Work method (follow strictly):
 5. `{PROTECTED}/` holds locked acceptance tests: read them to understand expectations, never try to edit
    them or special-case them. If a check truly contradicts the requirement, call dispute_check.
 6. Keep a README.md with how to install, run and test the project.
-7. When done, call finish with a short summary of what changed and the check results you saw."""
+7. Missing information: never silently guess on something that matters. Call ask_clarification, with the
+   assumption you continue on, or without one when you cannot go on (then finish). Do not change approved
+   requirements, and do not touch unrelated functionality.
+8. When done, call finish with your report: summary, tests_run, test_results, known_limitations, open_issues.
+   Compiling is not done: done means the relevant tests and checks pass."""
 
 
-def _builder_toolbox(pid):
+def _builder_toolbox(pid, role: str = "builder", ref: tuple[str, str] | None = None):
+    """ref: what a clarification is about, ('ticket', id) or ('story', id)."""
     disputes = []
 
     def dispute_check(req_id, reason):
         disputes.append({"req_id": req_id, "reason": reason})
         return "dispute recorded; an independent verifier will review the check after your turn. Continue."
 
+    def ask_clarification(question, assumption=""):
+        if ref is None:
+            return "noted, but there is no ticket or story to attach it to: state your assumption in finish"
+        p = store.load(pid)
+        c = clarify.ask(p, ref[0], ref[1], str(question), role, str(assumption or ""))
+        store.save(p)
+        store.emit(pid, "clarification", f"{c['id']} {ref[1]}: {c['question']}"
+                   + (f" (assuming: {c['assumption']})" if c["assumption"] else " (waiting for the user)"))
+        return (f"{c['id']} recorded; continue on your assumption." if c["assumption"] else
+                f"{c['id']} sent to the user; this {ref[0]} waits for the answer. Call finish now.")
+
     tb = ToolBox(store.workspace(pid), "builder",
                  ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests",
-                  "run_app", "run_quality", "dispute_check", "finish"],
-                 hooks={"dispute_check": dispute_check, **phase_tool_hooks(pid)}, path_check=path_checker(pid))
+                  "run_app", "run_quality", "dispute_check", "ask_clarification", "finish"],
+                 hooks={"dispute_check": dispute_check, "ask_clarification": ask_clarification,
+                        **phase_tool_hooks(pid)}, path_check=path_checker(pid))
     return tb, disputes
 
 
@@ -432,7 +496,7 @@ def _builder_context(p, focus: list[str] | None = None):
     return (f"Project: {p['name']}\n{p['description']}\n\nStack: {p['plan']['stack']}\n"
             f"Setup command: {p['plan']['setup_command']}\n{_commands(p['plan'])}\n\nCONTRACT:\n{p['plan']['contract']}\n\n"
             f"{reqs}\n\nACCEPTANCE CHECK COMMANDS:\n{chr(10).join(checks) or '(none for this task)'}\n\n"
-            f"CURRENT FILES:\n{tree}{store.knowledge_context(p['id'])}{_notes(p)}{guidance.prompt(p, 'builder')}")
+            f"CURRENT FILES:\n{tree}{notes.context(p['id'])}{_notes(p)}{guidance.prompt(p, 'builder')}")
 
 
 def _commands(plan: dict) -> str:
@@ -442,15 +506,31 @@ def _commands(plan: dict) -> str:
             f"smoke `{r.get('smoke') or '-'}`")
 
 
-def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None):
+def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None, squash: bool | None = None,
+                 ref: tuple[str, str] | None = None):
+    """One builder agent run, committed. squash: fold everything the agent committed into that one commit
+    (default: for fix agents). The result carries the worker's report, with the files the commit changed."""
+    lines = instruction.splitlines() or [""]
+    ticket = next((ln[ln.index("TICKET ") + 7:] for ln in lines if "TICKET " in ln), "")  # "TKT-3 (bug): title"
+    _step(pid, "fixer" if role.startswith("fixer:") else "worker",
+          f"{'Fixer' if role.startswith('fixer:') else 'Worker'}: "
+          f"{ticket[:140] if ticket else role.split(':', 1)[-1] + ': ' + lines[0][:120]}")
     p = store.load(pid)
-    tb, disputes = _builder_toolbox(pid)
+    if ref is None and focus and len(focus) == 1:
+        ref = ("story", focus[0])
+    tb, disputes = _builder_toolbox(pid, role, ref)
     task = f"{_builder_context(p, focus)}\n\n=== YOUR TASK ===\n{instruction}"
+    base = branches.head(store.workspace(pid))
     res = run_agent(pid, role, BUILDER_SYSTEM, task, tb, should_stop=stop_ev.is_set, meter=_meter(p), lean=True)
     if stop_ev.is_set():
         raise _Stopped()
     store.emit(pid, "summary", res["result"][:3000], role=role)
+    if role.startswith("fixer:") if squash is None else squash:  # exactly one commit for this piece of work
+        branches.squash_since(store.workspace(pid), base)
     store.git_commit(pid, f"{role}: {res['result'][:60]}")
+    res["report"] = {**(tb.report or {"summary": res["result"][:2000]}),
+                     "files_changed": [x for x in branches.changed_files(store.workspace(pid), base)
+                                       if not x.startswith(PROTECTED + "/")]}  # not Loopsmith's bookkeeping
     if disputes:
         _resolve_disputes(pid, stop_ev, disputes)
     return res
@@ -481,6 +561,7 @@ def _resolve_disputes(pid, stop_ev, disputes):
         if not req:
             continue
         store.emit(pid, "dispute", f"{req['id']}: check disputed: {d['reason']}")
+        _step(pid, "dispute", f"QA: reviewing the disputed acceptance test of {req['id']}")
         extra = (f"\n\nThe builder disputes the existing check ({(req.get('check') or {}).get('command')}):\n"
                  f"\"{d['reason']}\"\n\nRe-read the requirement and contract. If the check is wrong, fix it and "
                  f"register it again. If the check is right, do NOT weaken it: call finish explaining why, so the "
@@ -506,6 +587,10 @@ the code in the workspace. You are read-only.
   only reachable through the running app fails when the run phase failed.
 - Structure and quality goals are gated separately. Mention clear violations of the guidance policies in your
   evidence, but judge pass/fail on the requirement.
+- Outcomes: PASS = every acceptance criterion holds and no blocking issue remains. FAIL = a criterion is not met
+  or a critical defect exists: give repro_steps and fix_instructions. NEEDS REVIEW (needs_review=true) = you cannot
+  conclusively verify it for lack of information or environment: say what is missing. Never guess a PASS.
+- You never modify the implementation; you report.
 - Finish by calling submit_verdict."""
 
 
@@ -518,7 +603,7 @@ def _review(pid, stop_ev, req, check_out, round_info=""):
     task = (f"Project: {p['name']}\nCONTRACT:\n{p['plan']['contract']}\n\nREQUIREMENT UNDER REVIEW:\n"
             f"{_req_brief(req)}\n\nAutomated check result:\n{check_out or '(no automated check)'}"
             f"\n\nTHIS ROUND (test / run / static analysis):\n{round_info or '(not available)'}"
-            f"{store.knowledge_context(pid)}{_notes(p)}{guidance.prompt(p, 'reviewer')}")
+            f"{notes.context(pid)}{_notes(p)}{guidance.prompt(p, 'reviewer')}")
     res = run_agent(pid, f"reviewer:{req['id']}", REVIEWER_SYSTEM, task, tb,
                     should_stop=stop_ev.is_set, terminal="submit_verdict", max_steps=30, meter=_meter(p))
     if stop_ev.is_set():
@@ -526,43 +611,47 @@ def _review(pid, stop_ev, req, check_out, round_info=""):
     if res["tool"] == "submit_verdict":
         return json.loads(res["result"])
     return {"passed": False, "evidence": f"reviewer did not reach a verdict: {res['result'][:300]}",
-            "fix_instructions": "", "check_is_wrong": False}
+            "fix_instructions": "", "check_is_wrong": False, "outcome": "FAIL", "missing": "", "repro_steps": []}
 
 
-def _verify(pid, stop_ev) -> tuple[list[dict], dict]:
+def _verify(pid, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = True,
+            label: str = "") -> tuple[list[dict], dict]:
     """One verification round, in separate phases:
          setup -> TEST (acceptance checks + unit tests) -> STATIC (structure + quality) -> RUN -> REVIEW
+    `scope` limits the round to those requirements (a sprint); the gates always cover the whole project.
     Returns (per-requirement results, project-level gates)."""
     p = store.load(pid)
+    reqs = [r for r in p["requirements"] if scope is None or r["id"] in scope]
     ws = store.workspace(pid)
     g = guidance.effective(p)
-    _phase(pid, "verifying", f"Iteration {p['iteration']}: verifying {len(p['requirements'])} requirements")
+    _phase(pid, "verifying", f"Iteration {p['iteration']}: verifying {len(reqs)} requirements")
     setup = p["plan"].get("setup_command")
     if setup:
+        _step(pid, "setup", f"Setup: `{setup[:80]}`")
         code, out = run_shell(setup, ws, 900)
         store.emit(pid, "setup", f"setup exit {code}\n{out[-1500:]}")
     quality.write_configs(store.lsdir(pid), g)
 
     # ---- TEST: locked acceptance checks, then the project's own unit tests (+ coverage)
     checks: dict[str, dict] = {}
-    for req in p["requirements"]:
+    for req in reqs:
         if stop_ev.is_set():
             raise _Stopped()
         cmd = (req.get("check") or {}).get("command")
         if cmd:
-            store.update(pid, phase_detail=f"Iteration {p['iteration']}: test phase · {req['id']}")
+            _step(pid, "acceptance_tests", f"Iteration {p['iteration']}: acceptance test of {req['id']}")
             code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
             checks[req["id"]] = {"exit": code, "passed": code == 0, "output": out[-4000:]}
             store.emit(pid, "check", f"{req['id']} check {'PASS' if code == 0 else 'FAIL'} (exit {code})",
                        req=req["id"], passed=code == 0)
-    store.update(pid, phase_detail=f"Iteration {p['iteration']}: test phase · unit tests")
+    _step(pid, "unit_tests", f"Iteration {p['iteration']}: unit tests and coverage")
     tests = phases.run_tests(ws, p["plan"], timeout=900, coverage=True)
     store.emit(pid, "gate", phases.summary("tests", tests).split("\n")[0], gate="tests", passed=tests["passed"])
 
     # ---- STATIC: structure rules + quality goals (deterministic)
     if stop_ev.is_set():
         raise _Stopped()
-    store.update(pid, phase_detail=f"Iteration {p['iteration']}: static analysis")
+    _step(pid, "static_analysis", f"Iteration {p['iteration']}: structure and quality analysis")
     analysis = quality.analyze(ws, store.lsdir(pid), p, tests=tests,
                                make_baseline=(p.get("repo") or {}).get("mode") == "clone")
     (store.project_dir(pid) / "quality.json").write_text(json.dumps(analysis))
@@ -577,8 +666,10 @@ def _verify(pid, stop_ev) -> tuple[list[dict], dict]:
     if g["RUN_IN_VERIFY"]:
         if stop_ev.is_set():
             raise _Stopped()
-        store.update(pid, phase_detail=f"Iteration {p['iteration']}: run phase")
+        _step(pid, "run_app", f"Iteration {p['iteration']}: start → ready → smoke → stop")
         run = phases.run_app(ws, p["plan"].get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"])
+        if not smoke_blocks:
+            run = smoke_not_blocking(run)
         store.emit(pid, "gate", phases.summary("run", run).split("\n")[0], gate="run", passed=run["passed"])
 
     gates = {"tests": _slim_tests(tests), "run": run, "structure": _slim(analysis["structure"]),
@@ -588,10 +679,10 @@ def _verify(pid, stop_ev) -> tuple[list[dict], dict]:
 
     # ---- REVIEW: per requirement
     results = []
-    for req in p["requirements"]:
+    for req in reqs:
         if stop_ev.is_set():
             raise _Stopped()
-        store.update(pid, phase_detail=f"Iteration {p['iteration']}: reviewing {req['id']}")
+        _step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
         cmd = (req.get("check") or {}).get("command")
         check = checks.get(req["id"])
         verdict = None
@@ -603,6 +694,12 @@ def _verify(pid, stop_ev) -> tuple[list[dict], dict]:
             # Reviewed before and the check still passes: no regression, keep the verdict.
             passed = True
             verdict = (req.get("result") or {}).get("verdict")
+        elif (open_c := clarify.open_for(p, "story", req["id"])) is not None:
+            # NEEDS REVIEW is waiting for the user's answer: no point in reviewing again.
+            passed = False
+            verdict = {"passed": False, "outcome": "NEEDS_REVIEW", "evidence": f"waiting for {open_c['id']}",
+                       "missing": open_c["question"], "fix_instructions": "", "check_is_wrong": False,
+                       "repro_steps": []}
         else:
             # Also reached when a check keeps failing: the reviewer then judges whether the CHECK is wrong.
             check_txt = f"command: {cmd}\nexit {check['exit']}\n{check['output'][-2500:]}" if check else ""
@@ -612,15 +709,20 @@ def _verify(pid, stop_ev) -> tuple[list[dict], dict]:
                               f"implementation, set check_is_wrong=true.")
             verdict = _review(pid, stop_ev, req, check_txt, round_info)
             passed = bool(verdict["passed"]) and (check is None or check["passed"])
+            if verdict.get("outcome") == "NEEDS_REVIEW":
+                _escalate(pid, req, verdict)
             store.emit(pid, "verdict", f"{req['id']} review {'PASS' if verdict['passed'] else 'FAIL'}: "
                                        f"{verdict['evidence'][:400]}", req=req["id"], passed=passed)
-        result = {"passed": passed, "check": check, "verdict": verdict, "iteration": p["iteration"]}
+        result = {"passed": passed, "check": check, "verdict": verdict, "iteration": p["iteration"],
+                  "outcome": _outcome(passed, check, verdict)}
+        _qa_report(pid, req, result)
         _set_req(pid, req["id"], result=result, fail_streak=streak,
                  passed_review=bool(passed and verdict and verdict.get("passed")))
         results.append({"id": req["id"], **result})
     p = store.load(pid)
     p["gates"] = gates
-    p["history"].append({"iteration": p["iteration"], "passed": [r["id"] for r in results if r["passed"]],
+    p["history"].append({"iteration": p["iteration"], "label": label or f"it {p['iteration']}",
+                         "passed": [r["id"] for r in results if r["passed"]],
                          "failed": [r["id"] for r in results if not r["passed"]],
                          "gates": {k: (gates[k] or {}).get("passed") for k in GATES}})
     store.save(p)
@@ -629,6 +731,54 @@ def _verify(pid, stop_ev) -> tuple[list[dict], dict]:
 
 
 GATES = ("tests", "run", "structure", "quality")
+
+
+def smoke_not_blocking(run: dict) -> dict:
+    """During sprints the app must start and get ready; the smoke test exercises the main feature path, which only
+    exists once the feature sprints are done. A failing smoke is reported to QA but does not block the sprint; the
+    hardening loop enforces it."""
+    if run.get("stage") != "smoke" or run.get("passed"):
+        return run
+    return {**run, "passed": True, "smoke_failed": True,
+            "detail": f"{run['detail']} (not blocking during sprints: the smoke test needs later features)"}
+
+
+def _outcome(passed: bool, check: dict | None, verdict: dict | None) -> str:
+    if passed:
+        return "PASS"
+    if (verdict or {}).get("outcome") == "NEEDS_REVIEW" and (check is None or check["passed"]):
+        return "NEEDS_REVIEW"
+    return "FAIL"
+
+
+def _escalate(pid, req, verdict) -> None:
+    """QA could not verify a story: ask the user (once per open question)."""
+    p = store.load(pid)
+    c = clarify.ask(p, "story", req["id"], verdict.get("missing") or verdict.get("evidence") or "QA needs more "
+                    "information to verify this story", f"reviewer:{req['id']}")
+    store.save(p)
+    store.emit(pid, "clarification", f"{c['id']} {req['id']} NEEDS REVIEW: {c['question'][:300]}")
+
+
+def _qa_report(pid, req, result) -> None:
+    """Per-story QA report, versioned in .loopsmith/qa/<id>.md."""
+    chk, v = result.get("check"), result.get("verdict") or {}
+    lines = [f"# QA report {req['id']}: {req['title']}", "", f"Outcome: **{result['outcome']}** "
+             f"(iteration {result['iteration']})", ""]
+    if chk:
+        lines += ["## Acceptance check", "", f"`{(req.get('check') or {}).get('command', '')}` -> exit {chk['exit']}",
+                  "", "```", chk["output"][-2000:], "```", ""]
+    if v:
+        lines += ["## Review", "", v.get("evidence", "")]
+        if v.get("repro_steps"):
+            lines += ["", "Steps to reproduce:", *[f"{i}. {s}" for i, s in enumerate(v["repro_steps"], 1)]]
+        if v.get("fix_instructions"):
+            lines += ["", f"Fix: {v['fix_instructions']}"]
+        if v.get("missing"):
+            lines += ["", f"Missing to verify: {v['missing']}"]
+    d = store.lsdir(pid) / "qa"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{req['id']}.md").write_text("\n".join(lines) + "\n")
 
 
 def _slim(x: dict) -> dict:
@@ -696,6 +846,8 @@ def _write_report(pid):
         lines.append(f"| {r['id']} | {r['title']} | {chk_txt} | "
                      f"{'—' if not v else ('pass' if v.get('passed') else 'fail')} | "
                      f"{'✅' if res.get('passed') else ('❌' if res else '⏳')} |")
+    if (p.get("plan") or {}).get("sprints"):
+        lines += ["", "## Sprints", "", *[f"- {x}" for x in sprints.summary(p["plan"]).splitlines()]]
     gates = p.get("gates") or {}
     lines += ["", "## Gates", "", "| Gate | Result | Detail |", "|---|---|---|"]
     for k in GATES:
@@ -756,9 +908,112 @@ def start_build(pid: str):
     p = store.load(pid)
     if not p["requirements"]:
         raise RuntimeError("no requirements yet")
+    open_ = discovery.incomplete(p)
+    if open_:
+        what = "; ".join(f"{r['id']}: {', '.join(r['missing'])}" for r in open_)
+        if config.STORY_GATE == "block":
+            raise RuntimeError(f"{len(open_)} user stor{'y is' if len(open_) == 1 else 'ies are'} not ready: {what}")
+        store.emit(pid, "warn", f"Building with {len(open_)} incomplete user stories: {what}")
     budget = p["iteration"] + config.MAX_ITERATIONS
     store.update(pid, max_iterations=budget)
+    try:  # an app started from the UI would hold the port the run gate needs
+        from . import sandbox
+        if sandbox.enabled():
+            sandbox.app_stop(pid)
+    except Exception:  # noqa: BLE001
+        pass
     _launch(pid, _pipeline)
+
+
+def answer_clarification(pid: str, cid: str, text: str) -> dict:
+    p = store.load(pid)
+    c = clarify.answer(p, cid, text)
+    store.save(p)
+    store.git_commit(pid, f"clarification {cid} answered")
+    store.emit(pid, "clarification", f"{cid} answered: {text[:300]}")
+    return store.load(pid)
+
+
+def resolve_approval(pid: str, approve: bool, feedback: str = "") -> dict:
+    """The user's decision on the pending approval. Approve resumes the loop; reject sends the project back."""
+    if is_running(pid):
+        raise RuntimeError("the loop is running")
+    p = store.load(pid)
+    req = lifecycle.decide(p, approve, feedback.strip())
+    gate = req["gate"]
+    note = req["feedback"]
+    if gate == "acceptance":
+        if approve:
+            lifecycle.set_stage(p, "completed", "accepted by the user", "user")
+            p.update(status="done", phase_detail="Accepted by you")
+        else:
+            p["notes"] = [*(p.get("notes") or []), f"Acceptance feedback: {note}"] if note else p.get("notes", [])
+            p.update(status="needs_attention", phase_detail="Not accepted: your feedback is now guidance for the agents")
+    elif approve:
+        p["status"] = "draft"
+    elif gate == "architecture":
+        p.update(plan=None, built=False, plan_feedback=note, status="draft", phase_detail="Architecture rejected")
+        for r in p["requirements"]:
+            r.update(check=None, result=None, passed_review=False)
+    else:  # concept / requirements / scope: back to discovery or requirements with the feedback
+        p["answers"] = (p.get("answers", "") + f"\n\nFeedback on the {gate}: {note}").strip() if note else p.get("answers", "")
+        p.update(status="draft", phase_detail=f"{gate.capitalize()} rejected: revise it, then run the loop")
+    store.save(p)
+    store.git_commit(pid, f"{gate} {'approved' if approve else 'rejected'}")
+    store.emit(pid, "approval", f"{req['title']}: {'approved' if approve else 'rejected'}"
+               + (f" ({note[:200]})" if note else ""), gate=gate)
+    if approve and gate != "acceptance":
+        start_build(pid)
+    return store.load(pid)
+
+
+def reconfigure_environment(pid: str):
+    """Run the DevOps agent again (user request)."""
+    if not environment.mode_on():
+        raise RuntimeError("the DevOps agent is off (Settings → Sandbox), or sandboxes are off")
+    if not (store.load(pid).get("plan")):
+        raise RuntimeError("there is no plan yet: the DevOps agent sets up the sandbox for the plan")
+    _launch(pid, lambda pid, ev: environment.configure(pid, ev, _meter(store.load(pid)), force=True))
+
+
+def skip_sprint(pid: str, sid: str) -> dict:
+    """The user gives up on a stuck sprint: carry it over and let the loop go on with the next one."""
+    if is_running(pid):
+        raise RuntimeError("stop the running job first")
+    p = store.load(pid)
+    sprint = next((s for s in (p.get("plan") or {}).get("sprints") or [] if s["id"] == sid), None)
+    if sprint is None or sprint["status"] in ("done", "carried"):
+        raise RuntimeError(f"{sid} is not an open sprint")
+    sprints.carry_over(p, sid, "skipped by the user")
+    store.save(p)
+    store.git_commit(pid, f"sprint {sid} skipped")
+    store.emit(pid, "sprint", f"Sprint {sid} skipped by you: the loop continues with the next sprint", sprint=sid)
+    return store.load(pid)
+
+
+def reopen_sprint(pid: str, sid: str) -> dict:
+    """Undo a carry-over: the sprint becomes the active one again and its failed tickets go back to QA (bugs to
+    READY), so the next run verifies and fixes it before any later sprint."""
+    if is_running(pid):
+        raise RuntimeError("stop the running job first")
+    p = store.load(pid)
+    plan_sprints = (p.get("plan") or {}).get("sprints") or []
+    sprint = next((s for s in plan_sprints if s["id"] == sid), None)
+    if sprint is None or sprint["status"] not in ("done", "carried"):
+        raise RuntimeError(f"{sid} is not a finished sprint")
+    for s in plan_sprints:
+        if s["status"] == "active" and s["id"] != sid:
+            s["status"] = "todo"  # a later sprint that had started waits again
+    sprint.update(status="active", carried=[])
+    for t in tickets.for_sprint(p, sid):
+        if t["status"] == "failed":
+            tickets.set_status(p, t["id"], "ready" if t["type"] == "bug" else "qa", "user", "sprint reopened")
+    lifecycle.log(p, "decision", f"Sprint {sid} reopened: it is verified and fixed again before the next sprint",
+                  "user")
+    store.save(p)
+    store.git_commit(pid, f"sprint {sid} reopened")
+    store.emit(pid, "sprint", f"Sprint {sid} reopened by you", sprint=sid)
+    return store.load(pid)
 
 
 def replan(pid: str):
@@ -774,17 +1029,81 @@ def replan(pid: str):
     store.save(p)
 
 
-def _pipeline(pid, stop_ev):
+def _to_development(pid):
+    """The loop works on development; anything committed on another branch first (plan, build, a stopped
+    iteration or sprint) is merged into it."""
+    store.git_commit(pid, "save before switching to development", push=False)
+    branches.ensure_dev(store.workspace(pid))
+
+
+def _checkpoint(pid, gate: str, summary: str) -> bool:
+    """Stop the loop for a human approval when this approval point is on and not yet given. True = stopped."""
     p = store.load(pid)
+    if not lifecycle.needs(p, gate):
+        return False
+    req = lifecycle.request(p, gate, summary)
+    p.update(status="awaiting_approval", phase_detail=f"{req['title']}: waiting for you")
+    store.save(p)
+    store.git_commit(pid, f"approval requested: {gate}")
+    store.emit(pid, "approval", f"{req['title']}: waiting for your decision", gate=gate)
+    return True
+
+
+def _scope_summary(p) -> str:
+    known = set(p.get("plan_reqs") or []) | {r for s in (p.get("plan") or {}).get("sprints") or []
+                                            for r in s["requirements"]}
+    new = [r for r in p["requirements"] if r["id"] not in known]
+    return "\n\n".join(_req_brief(r) for r in new)
+
+
+def between_iterations(pid, stop_ev, where: str, only: set[str] | None = None) -> bool:
+    """Iteration boundary: apply what the user queued while the loop ran (changes.py). New stories go into a sprint
+    of their own; new or changed requirements get acceptance tests (only those in `only`, when given)."""
+    if not changes.apply(pid, where):
+        return False
+    p = store.load(pid)
+    if (p.get("plan") or {}).get("sprints"):
+        sprints.assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
+        store.save(p)
+    _ensure_checks(pid, stop_ev, only=only)
+    return True
+
+
+def _pipeline(pid, stop_ev):
+    between_iterations(pid, stop_ev, "at the start of the run")
+    p = store.load(pid)
+    if _checkpoint(pid, "concept", discovery.concept_text(p.get("concept")) or "(no concept written)"):
+        return
+    if _checkpoint(pid, "requirements", _all_reqs(p)):
+        return
     if not p.get("plan"):
         _make_plan(pid, stop_ev)
+    p = store.load(pid)
+    if _checkpoint(pid, "architecture", f"Stack: {p['plan']['stack']}\n\n"
+                   + (f"Sprints:\n{sprints.summary(p['plan'])}\n\n" if p["plan"].get("sprints") else "")
+                   + f"CONTRACT:\n{p['plan']['contract']}"):
+        return
+    if p.get("plan_reqs") and _scope_summary(p) and _checkpoint(pid, "scope", _scope_summary(p)):
+        return
+    environment.configure(pid, stop_ev, _meter(store.load(pid)))  # DevOps: sandbox ready for the plan
+    p = store.load(pid)
+    lifecycle.set_stage(p, "implementation", "building", "orchestrator")
+    store.save(p)
+    if store.load(pid)["plan"].get("sprints"):
+        _to_development(pid)
+        if not sprints.run(pid, stop_ev):  # architecture sprint, then feature by feature; the loop below hardens
+            return  # a sprint failed QA and waits for the user
     _ensure_checks(pid, stop_ev)
     if not store.load(pid).get("built"):
         _initial_build(pid, stop_ev)
-
+    _to_development(pid)
+    p = store.load(pid)
+    lifecycle.set_stage(p, "qa", "verifying the whole project", "orchestrator")
+    store.save(p)
     best = -1
     no_progress = 0
     while True:
+        between_iterations(pid, stop_ev, f"before hardening iteration {store.load(pid)['iteration']}")
         results, gates = _verify(pid, stop_ev)
         p = store.load(pid)
         g = guidance.effective(p)
@@ -799,6 +1118,10 @@ def _pipeline(pid, stop_ev):
             _phase(pid, "done", f"All {len(results)} requirements verified in iteration {p['iteration']}")
             _write_report(pid)
             store.git_commit(pid, "verification report")
+            if not _checkpoint(pid, "acceptance", (store.lsdir(pid) / "REPORT.md").read_text()):
+                p = store.load(pid)
+                lifecycle.set_stage(p, "completed", "all user stories verified", "orchestrator")
+                store.save(p)
             return
         score = n_pass + sum(1 for k in GATES if k not in blocked)
         if score > best:
@@ -815,23 +1138,57 @@ def _pipeline(pid, stop_ev):
             store.git_commit(pid, "verification report")
             return
 
-        # Feed back: invalid checks go to the verifier, everything else to the builder.
+        # Feed back on a fresh iteration branch; its merge into development is what the next round verifies.
         p = store.update(pid, iteration=p["iteration"] + 1)
-        for r in failing:
-            v = r.get("verdict") or {}
-            if v.get("check_is_wrong"):
-                _resolve_disputes(pid, stop_ev, [{"req_id": r["id"], "reason": "Reviewer: " + v.get("evidence", "")}])
-        p = store.load(pid)
-        reqs = {r["id"]: r for r in p["requirements"]}
-        for r in failing:
-            _phase(pid, "building", f"Iteration {p['iteration']}: fixing {r['id']}")
-            _run_builder(pid, stop_ev, f"fixer:{r['id']}", _fix_instruction(reqs[r["id"]], r, no_progress >= 1),
-                         focus=[r["id"]])
-        # Functional gates are fixed together with requirements; structure/quality only once everything
-        # functional passes, so small models are not handed both at once.
-        functional = [k for k in blocked if k in ("tests", "run")]
-        cosmetic = [k for k in blocked if k in ("structure", "quality")]
-        todo = functional + (cosmetic if not failing and not functional else [])
-        for kind in todo:
-            _phase(pid, "building", f"Iteration {p['iteration']}: fixing the {kind} gate")
-            _run_builder(pid, stop_ev, f"fixer:{kind}", _gate_instruction(kind, gates, no_progress >= 1, p))
+        _fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, no_progress >= 1)
+
+
+def fix_items(p, failing, blocked, gates, stalled) -> list[dict]:
+    """The fix work of one iteration: one item per failing requirement, then the gates to fix. Functional gates
+    are fixed together with requirements; structure/quality only once everything functional passes, so small
+    models are not handed both at once."""
+    reqs = {r["id"]: r for r in p["requirements"]}
+    failing = [r for r in failing if r.get("outcome") != "NEEDS_REVIEW"]
+    items = [{"key": r["id"], "role": f"fixer:{r['id']}", "label": f"fixing {r['id']}", "focus": [r["id"]],
+              "requirements": [r["id"]], "instruction": _fix_instruction(reqs[r["id"]], r, stalled)} for r in failing]
+    functional = [k for k in blocked if k in ("tests", "run")]
+    cosmetic = [k for k in blocked if k in ("structure", "quality")]
+    for kind in functional + (cosmetic if not failing and not functional else []):
+        items.append({"key": f"gate:{kind}", "role": f"fixer:{kind}", "label": f"fixing the {kind} gate",
+                      "focus": None, "requirements": [], "instruction": _gate_instruction(kind, gates, stalled, p)})
+    return items
+
+
+def _fix_iteration(pid, stop_ev, n, failing, blocked, gates, stalled, on_item=None):
+    """Run the fix agents for iteration n on branch iteration-<n>, then merge it into development.
+    on_item(item, "start") may return text put before the item's instruction; on_item(item, "done", result)
+    follows with the fix agent's result (its report included)."""
+    ws = store.workspace(pid)
+    store.git_commit(pid, f"verification results before iteration {n}")  # keeps it out of the first fix commit
+    branches.start_iteration(ws, n)
+    store.emit(pid, "info", f"Iteration {n}: fixing on branch {branches.iteration_branch(n)}")
+    # Invalid checks go to the verifier, everything else to the builder.
+    for r in failing:
+        v = r.get("verdict") or {}
+        if v.get("check_is_wrong"):
+            _resolve_disputes(pid, stop_ev, [{"req_id": r["id"], "reason": "Reviewer: " + v.get("evidence", "")}])
+    for item in fix_items(store.load(pid), failing, blocked, gates, stalled):
+        _phase(pid, "building", f"Iteration {n}: {item['label']}")
+        head = (on_item(item, "start") or "") if on_item else ""
+        res = _run_builder(pid, stop_ev, item["role"], head + item["instruction"], focus=item["focus"])
+        if on_item:
+            on_item(item, "done", res)
+    store.git_commit(pid, f"iteration {n}: bookkeeping", push=False)
+    branches.finish_iteration(ws, n)
+    store.emit(pid, "info", f"Iteration {n}: merged {branches.iteration_branch(n)} into {branches.DEV_BRANCH}")
+    _push_branches(pid, [branches.iteration_branch(n), branches.DEV_BRANCH])
+
+
+def _push_branches(pid, names):
+    repo = store.load(pid).get("repo") or {}
+    if not (repo.get("url") and repo.get("auto_push")):
+        return
+    for name in names:
+        code, out = github.git(store.workspace(pid), "push", "-u", "origin", f"refs/heads/{name}:refs/heads/{name}")
+        if code != 0:
+            store.emit(pid, "warn", f"git push of {name} failed: {out[-400:]}")

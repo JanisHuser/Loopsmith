@@ -1,5 +1,41 @@
-// Guidance tab (per-project overrides) and Quality tab (gates, goals, findings).
-// Uses helpers from app.js ($, $$, esc, api, guard, toast, state, fieldInput, readField, sameValue).
+// Guidance tab (what the agents follow: instructions, constraints, decisions, behaviour, development guidance) and
+// Quality tab (gates, goals, findings).
+// Uses helpers from app.js ($, $$, esc, api, guard, toast, state, fieldInput, readField, sameValue, setHtml, renderMeta).
+
+// --------------------------------------------------------------- guidance rows
+// Instructions and decisions every agent gets: the description, the concept's constraints and approved decisions
+// (Thinker, edited in Requirements → Product concept), the guidance lines for all agents, and open questions.
+function renderGuidanceRows(p) {
+  if (!p) return;
+  const c = p.concept || {}, list = (xs) => `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const questions = [...new Set([...(c.open_questions || []), ...(p.questions || [])])];  // the same question may be in both
+  const rows = [
+    ["Project instructions", p.description ? `<p>${esc(p.description)}</p>` : `<p class="muted">No description yet. Press Edit.</p>`,
+      p.description ? ["pass", "Active"] : ["", "Not set"]],
+    ["Technical constraints", (c.constraints || []).length ? list(c.constraints) : `<p class="muted">None recorded. The Thinker adds them to the product concept.</p>`,
+      ["", plural((c.constraints || []).length, "rule")]],
+    ["Approved decisions", (c.decisions || []).length ? list(c.decisions) : `<p class="muted">None yet. Answered questions and approvals become decisions.</p>`,
+      ["", plural((c.decisions || []).length, "decision")]],
+    ["Agent behaviour", (p.notes || []).length ? list(p.notes) : `<p class="muted">No extra instructions. ＋ Add guidance adds one for all agents.</p>`,
+      ["", plural((p.notes || []).length, "instruction")]],
+  ];
+  if (questions.length) rows.push(["Open questions", list(questions), ["wait", `${questions.length} open`]]);
+  setHtml($("#guidance-rows"), rows.map(([title, body, [cls, label]]) => `<article class="guidance-row"><h3>${title}</h3>
+    <div>${body}</div><span class="state ${cls}">${label}</span></article>`).join(""));
+}
+function openMetaForm(focus) {
+  window.renderMeta?.();
+  $("#desc-box").hidden = false;
+  const el = $(focus);
+  if (focus === "#p-notes" && el.value && !el.value.endsWith("\n")) el.value += "\n";
+  el.focus(); el.setSelectionRange(el.value.length, el.value.length);
+  $("#desc-box").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+$("#btn-edit-meta").onclick = () => openMetaForm("#p-desc");
+$("#btn-add-guidance").onclick = () => openMetaForm("#p-notes");
+$("#btn-cancel-meta").onclick = () => { $("#desc-box").hidden = true; };
+window.renderGuidanceRows = renderGuidanceRows;
 
 // --------------------------------------------------------------- guidance
 let guidanceData = null;
@@ -63,7 +99,7 @@ async function loadQuality() {
 function gateCard(name, r, detail) {
   const st = !r ? "" : r.skipped || r.passed == null ? "" : r.passed ? "pass" : "fail";
   const label = !r ? "not run" : r.skipped ? "skipped" : r.passed == null ? "off" : r.passed ? "pass" : "fail";
-  return `<div class="stat gate-card ${st}"><div class="l">${esc(name)}</div><div class="v">${label}</div><div class="l">${detail || ""}</div></div>`;
+  return `<article class="gate ${st || "skip"}"><small>${esc(name)}</small><strong>${label}</strong><p>${detail || ""}</p></article>`;
 }
 function renderQuality() {
   const { analysis, gates, baseline } = qualityData;
@@ -77,11 +113,12 @@ function renderQuality() {
   $("#q-baseline").textContent = baseline ? "Baseline active: only new findings count." : "";
   $("#btn-q-clear").hidden = !baseline;
   const goals = q?.goals || [];
-  $("#q-goals").innerHTML = goals.length ? `<table><tr><th>Goal</th><th>Target</th><th>Actual</th><th></th><th>Note</th></tr>` +
-    goals.map((g) => `<tr><td>${esc(g.label)}</td><td class="mono">${esc(g.target)}</td><td class="mono">${g.actual == null ? "—" : esc(g.actual)}</td>
-      <td>${g.skipped ? `<span class="badge">skipped</span>` : `<span class="badge ${g.passed ? "pass" : "fail"}">${g.passed ? "met" : "missed"}</span>`}</td>
-      <td class="muted small">${esc(g.note || "")}</td></tr>`).join("") + "</table>"
-    : `<p class="muted">${q?.gate === "off" ? "The quality gate is off." : "Appears after the first verification round, or press Analyse now."}</p>`;
+  $("#q-goal-count").textContent = goals.length ? `${goals.length} checks` : "";
+  $("#q-goals").innerHTML = goals.length ? `<table class="data-table"><thead><tr><th>Check</th><th>Target</th><th>Actual</th><th>Result</th><th>Note</th></tr></thead><tbody>` +
+    goals.map((g) => `<tr><td>${esc(g.label)}</td><td>${esc(g.target)}</td><td>${g.actual == null ? "—" : esc(g.actual)}</td>
+      <td>${g.skipped ? `<span class="result-pill skipped">Skipped</span>` : `<span class="result-pill ${g.passed ? "met" : "missed"}">${g.passed ? "Met" : "Missed"}</span>`}</td>
+      <td>${esc(g.note || "")}</td></tr>`).join("") + "</tbody></table>"
+    : `<p class="muted pad-box">${q?.gate === "off" ? "The quality gate is off." : "Appears after the first verification round, or press Analyse now."}</p>`;
   const all = [...(s?.findings || []), ...(q?.findings || [])];
   const cats = [...new Set(all.map((f) => f.category))];
   const cur = $("#q-cat").value;
@@ -90,20 +127,20 @@ function renderQuality() {
   renderFindings(all);
   const tools = q?.tools || {};
   $("#q-tools").innerHTML = Object.keys(tools).length ? Object.entries(tools).map(([k, v]) =>
-    `<span class="badge ${v === "ok" ? "pass" : v === "missing" ? "" : "fail"}">${esc(k)}: ${esc(v)}</span>`).join(" ")
-    + `<p class="muted small">Missing tools are skipped, not failed. The sandbox image ships all of them.</p>` : `<p class="muted">No analysis yet.</p>`;
+    `<span class="tool-chip ${v === "ok" ? "" : v === "missing" ? "missing" : "fail"}" title="${esc(v)}">${esc(k)}${v === "ok" ? "" : ` · ${esc(v)}`}</span>`).join("")
+    + `<p class="subtle wide">Missing tools are skipped, not failed. The sandbox image ships all of them.</p>` : `<p class="muted">No analysis yet.</p>`;
 }
 function renderFindings(all) {
   const cat = $("#q-cat").value, onlyNew = $("#q-new").checked;
   const rows = all.filter((f) => (!cat || f.category === cat) && (!onlyNew || f.new !== false));
   $("#q-count").textContent = `${rows.length} shown`;
-  $("#q-findings").innerHTML = rows.length ? `<table><tr><th>Category</th><th>File</th><th>Rule</th><th>Message</th><th>Tool</th></tr>` +
+  $("#q-findings").innerHTML = rows.length ? `<table class="data-table"><tr><th>Category</th><th>File</th><th>Rule</th><th>Message</th><th>Tool</th></tr>` +
     rows.slice(0, 500).map((f) => `<tr><td>${esc(CAT_LABEL[f.category] || f.category)}</td>
       <td class="mono"><a href="#" data-qfile="${esc(f.file)}">${esc(f.file)}${f.line ? `:${f.line}` : ""}</a></td>
       <td class="mono muted">${esc(f.rule)}</td><td>${esc(f.message)}</td><td class="muted small">${esc(f.tool || "")}</td></tr>`).join("") + "</table>"
-    : `<p class="muted">No findings.</p>`;
+    : `<div class="findings"><strong>0</strong><span>No findings${onlyNew ? " (new only)" : ""} in the latest analysis.</span></div>`;
   $$("#q-findings [data-qfile]").forEach((a) => a.onclick = (e) => {
-    e.preventDefault(); switchTab("files"); window.openFile?.(a.dataset.qfile);
+    e.preventDefault(); window.openFile?.(a.dataset.qfile);
   });
 }
 $("#q-cat").onchange = () => qualityData && renderQuality();

@@ -50,9 +50,21 @@ def status() -> dict:
         return {"configured": True, "ok": False, "error": str(e)}
 
 
+REPO_PREFIX = "loopsmith"
+
+
+def repo_name(name: str) -> str:
+    """Repositories Loopsmith creates are always named loopsmith-<name>, so they are easy to find on GitHub."""
+    name = name.strip().strip("-")
+    if name.lower() == REPO_PREFIX or name.lower().startswith(f"{REPO_PREFIX}-"):
+        return name
+    return f"{REPO_PREFIX}-{name}" if name else REPO_PREFIX
+
+
 def create_repo(name: str, private: bool = True, description: str = "") -> str:
     if not config.GITHUB_TOKEN:
         raise RuntimeError("GITHUB_TOKEN is not set")
+    name = repo_name(name)
     me = httpx.get(f"{API}/user", headers=_headers(), timeout=10).json().get("login")
     url = f"{API}/user/repos" if not config.GITHUB_OWNER or config.GITHUB_OWNER == me else f"{API}/orgs/{config.GITHUB_OWNER}/repos"
     r = httpx.post(url, headers=_headers(), timeout=30,
