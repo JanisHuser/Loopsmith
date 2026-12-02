@@ -25,18 +25,7 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
         body["tools"] = tools
         body["tool_choice"] = "auto"
     t0 = time.time()
-    try:
-        r = httpx.post(
-            f"{config.LLM_BASE_URL}/chat/completions",
-            json=body,
-            headers={"Authorization": f"Bearer {config.LLM_API_KEY}"},
-            timeout=config.LLM_TIMEOUT,
-        )
-    except httpx.HTTPError as e:
-        raise LLMError(f"cannot reach LLM at {config.LLM_BASE_URL}: {e}") from e
-    if r.status_code != 200:
-        raise LLMError(f"LLM HTTP {r.status_code}: {r.text[:500]}")
-    data = r.json()
+    data = _complete(body)
     if meter:
         u = data.get("usage") or {}
         prompt_toks = u.get("prompt_tokens") or sum(len(json.dumps(m)) for m in messages) // 3
@@ -54,6 +43,90 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
     if calls:
         out["tool_calls"] = calls
     return out
+
+
+class _Stalled(Exception):
+    pass
+
+
+STALL_RETRIES = 1  # a stalled call is aborted and sent again this many times
+
+
+def _complete(body: dict) -> dict:
+    """POST a chat completion; returns the response in non-streaming shape ({choices: [{message}], usage}).
+
+    With a stall timeout the call streams, so a server that stops producing output (a stuck local model) is cut
+    off after LLM_STALL_TIMEOUT seconds and the call is retried, instead of blocking for the full LLM_TIMEOUT."""
+    stall = config.LLM_STALL_TIMEOUT
+    for attempt in range(STALL_RETRIES + 1):
+        try:
+            return _post(body, stall)
+        except _Stalled as e:
+            if attempt == STALL_RETRIES:
+                raise LLMError(f"LLM stalled {attempt + 1} times: {e}") from e
+    raise AssertionError("unreachable")
+
+
+def _post(body: dict, stall: int) -> dict:
+    url = f"{config.LLM_BASE_URL}/chat/completions"
+    headers = {"Authorization": f"Bearer {config.LLM_API_KEY}"}
+    if stall <= 0:
+        try:
+            r = httpx.post(url, json=body, headers=headers, timeout=config.LLM_TIMEOUT)
+        except httpx.HTTPError as e:
+            raise LLMError(f"cannot reach LLM at {config.LLM_BASE_URL}: {e}") from e
+        return _json_response(r)
+    body = {**body, "stream": True, "stream_options": {"include_usage": True}}
+    deadline = time.time() + config.LLM_TIMEOUT
+    timeout = httpx.Timeout(connect=30, read=stall, write=60, pool=30)
+    try:
+        with httpx.stream("POST", url, json=body, headers=headers, timeout=timeout) as r:
+            if r.status_code != 200 or "text/event-stream" not in r.headers.get("content-type", ""):
+                r.read()  # an error, or a server that ignores `stream`: a plain JSON reply
+                return _json_response(r)
+            return _read_stream(r.iter_lines(), deadline)
+    except httpx.ReadTimeout as e:
+        raise _Stalled(f"no output for {stall}s") from e
+    except httpx.HTTPError as e:
+        raise LLMError(f"cannot reach LLM at {config.LLM_BASE_URL}: {e}") from e
+
+
+def _json_response(r: httpx.Response) -> dict:
+    if r.status_code != 200:
+        raise LLMError(f"LLM HTTP {r.status_code}: {r.text[:500]}")
+    return r.json()
+
+
+def _read_stream(lines, deadline: float) -> dict:
+    """Assemble OpenAI-style SSE chunks (content and tool-call deltas) into one non-streaming response."""
+    content: list[str] = []
+    calls: dict[int, dict] = {}
+    usage_: dict = {}
+    for line in lines:
+        if time.time() > deadline:
+            raise _Stalled(f"no complete reply within {config.LLM_TIMEOUT}s")
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            break
+        chunk = json.loads(payload)
+        usage_ = chunk.get("usage") or usage_
+        for choice in chunk.get("choices") or []:
+            delta = choice.get("delta") or {}
+            content.append(delta.get("content") or "")
+            for tc in delta.get("tool_calls") or []:
+                cur = calls.setdefault(tc.get("index", len(calls)),
+                                       {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                cur["id"] = tc.get("id") or cur["id"]
+                fn = tc.get("function") or {}
+                cur["function"]["name"] += fn.get("name") or ""
+                args = fn.get("arguments")
+                cur["function"]["arguments"] += args if isinstance(args, str) else json.dumps(args) if args else ""
+    msg: dict = {"role": "assistant", "content": "".join(content)}
+    if calls:
+        msg["tool_calls"] = [calls[i] if calls[i]["id"] else {**calls[i], "id": f"call_{i}"} for i in sorted(calls)]
+    return {"choices": [{"message": msg}], "usage": usage_}
 
 
 def _param_value(raw: str):

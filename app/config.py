@@ -27,6 +27,8 @@ FIELDS = {
     "LLM_TEMPERATURE": ("Model", "Temperature", "float", 0.3, ""),
     "LLM_MAX_TOKENS": ("Model", "Max output tokens per call", "int", 8192, ""),
     "LLM_TIMEOUT": ("Model", "Request timeout (s)", "int", 900, "slow local models need a long timeout"),
+    "LLM_STALL_TIMEOUT": ("Model", "Stall timeout (s)", "int", 180,
+                          "abort and retry a call that sends nothing for this long; 0 = no streaming"),
     "CONTEXT_BUDGET": ("Model", "Context budget (tokens)", "int", 48000, "keep below the server's context size"),
     "MODEL_HOST_URL": ("Model host", "Model host URL", "str", "", "e.g. http://gpu-pc:8079 — enables downloads"),
     "MODEL_HOST_TOKEN": ("Model host", "Model host token", "secret", "", "the --token of model_host.py"),

@@ -7,7 +7,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import config
+from . import config, longrun
 
 IGNORE_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache",
                ".mypy_cache", "target", ".next", ".idea", ".vscode"}
@@ -35,7 +35,9 @@ DEFS = {
                   {"pattern": {"type": "string"}, "path": {"type": "string"}}, ["pattern"]),
     "run_command": _fn("run_command",
                        "Run a shell command in the workspace root (bash). Use it to install deps, build, and run "
-                       "tests. Never start long-running servers in the foreground: background them and kill them. "
+                       "tests. Never start long-running servers in the foreground (they are stopped after a few "
+                       "seconds): use run_app, or start and query in one bounded command: "
+                       "`timeout 30 bash -c '<server> & sleep 3; curl -s localhost:PORT/'`. "
                        "GUI apps show on a virtual desktop the user can watch (DISPLAY is set); "
                        "`browser <url>` opens a page there.",
                        {"command": {"type": "string"},
@@ -250,8 +252,13 @@ class ToolBox:
     def t_run_command(self, command: str, timeout: int | None = None):
         if self.mode == "reviewer" and re.search(r"(\brm\b|>|\bmv\b|\bgit\s+(commit|reset|checkout))", command):
             return "error: reviewer may only run read-only commands (tests, builds, inspection)"
-        code, out = run_shell(command, self.root, min(timeout or config.COMMAND_TIMEOUT, 1800))
-        return f"exit code: {code}\n{_truncate(out)}"
+        limit = min(timeout or config.COMMAND_TIMEOUT, 1800)
+        server = longrun.looks_like_server(command)
+        if server:
+            limit = min(limit, longrun.PROBE_SECONDS)
+        code, out = run_shell(command, self.root, limit)
+        note = longrun.probe_note(command, limit) if server and code == 124 else ""
+        return f"exit code: {code}\n{_truncate(out)}{note}"
 
     def t_finish(self, summary: str):
         return summary
