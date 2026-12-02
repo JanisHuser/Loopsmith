@@ -6,7 +6,7 @@ Thinker  – works out what the user actually wants: problem, goals, functionali
 Realist  – challenges the concept and turns it into implementable user stories (see app/stories.py) with
            scores; what it cannot resolve goes back as questions. Re-run it with "Refine" after changes.
 """
-from . import config, llm, store, stories
+from . import config, lifecycle, llm, store, stories
 
 CONCEPT_KEYS = ("problem", "goals", "functionality", "constraints", "open_questions", "decisions")
 
@@ -82,7 +82,10 @@ def think(pid: str) -> dict:
     user += store.knowledge_context(pid)
     concept = normalize_concept(llm.ask_json(THINKER_SYSTEM, user, lambda d: None,
                                              meter={"pid": pid, "role": "thinker"}))
-    store.update(pid, concept=concept)
+    p = store.load(pid)
+    p["concept"] = concept
+    lifecycle.set_stage(p, "discovery", "Thinker wrote the product concept", "thinker")
+    store.save(p)
     store.emit(pid, "concept", f"Product concept: {concept['problem'][:300]}")
     return concept
 
@@ -105,7 +108,10 @@ def realize(pid: str) -> list[dict]:
     stories.evaluate(reqs, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     concept = normalize_concept(p.get("concept"))
     questions = list(dict.fromkeys(stories.lines(data.get("questions")) + concept["open_questions"]))
-    store.update(pid, requirements=reqs, questions=questions, concerns=stories.lines(data.get("concerns")))
+    p = store.load(pid)
+    p.update(requirements=reqs, questions=questions, concerns=stories.lines(data.get("concerns")))
+    lifecycle.set_stage(p, "requirements", f"Realist wrote {len(reqs)} user stories", "realist")
+    store.save(p)
     return reqs
 
 

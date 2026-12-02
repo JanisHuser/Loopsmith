@@ -9,7 +9,7 @@ import json
 import threading
 import traceback
 
-from . import config, discovery, guidance, pipeline, stories, store
+from . import config, discovery, guidance, lifecycle, pipeline, stories, store
 from .agent import loop
 from .tools import ToolBox
 
@@ -107,7 +107,11 @@ def _req_hooks(pid: str):
         for k, v in fields.items():
             if k in discovery.CONCEPT_KEYS and v not in (None, ""):
                 concept[k] = str(v).strip() if k == "problem" else stories.lines(v)
-        store.update(pid, concept=concept)
+        p = store.load(pid)
+        p["concept"] = concept
+        if lifecycle.stage(p) == "idea":
+            lifecycle.set_stage(p, "discovery", "Thinker started the product concept", "thinker")
+        store.save(p)
         store.emit(pid, "concept", "Product concept updated: " + ", ".join(k for k in fields if k in concept))
         return "concept saved:\n" + discovery.concept_text(concept)
 

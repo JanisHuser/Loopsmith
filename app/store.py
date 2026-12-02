@@ -143,6 +143,9 @@ def _mirror(p: dict) -> None:
     (d / "REQUIREMENTS.md").write_text(render_requirements_md(p))
     if p.get("tickets"):
         (d / "tickets.json").write_text(json.dumps(p["tickets"], indent=2))
+    if p.get("decisions"):
+        from .lifecycle import markdown
+        (d / "DECISIONS.md").write_text(markdown(p))
     if p.get("concept"):
         from .discovery import concept_text
         (d / "CONCEPT.md").write_text(f"# Product concept: {p['name']}\n\n{concept_text(p['concept'])}\n")

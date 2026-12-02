@@ -138,6 +138,16 @@ def put_concept(pid: str, body: dict):
     return store.load(pid)
 
 
+class DecisionIn(BaseModel):
+    approve: bool
+    feedback: str = ""
+
+
+@app.post("/api/projects/{pid}/approval")
+def approval(pid: str, body: DecisionIn):
+    return _guard(pipeline.resolve_approval, pid, body.approve, body.feedback)
+
+
 @app.post("/api/projects/{pid}/build")
 def build(pid: str):
     _guard(pipeline.start_build, pid)

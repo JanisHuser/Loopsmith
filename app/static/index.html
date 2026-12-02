@@ -32,6 +32,7 @@
         <h2 id="p-name"></h2>
         <div class="sub"><span id="p-status" class="badge"></span> <span id="p-detail"></span></div>
         <div class="progress head-progress" id="p-progress" hidden><div></div></div>
+        <div id="lifecycle" class="lifecycle"></div>
       </div>
       <div class="actions">
         <button id="btn-build" class="primary">▶ Run loop</button>
@@ -100,6 +101,10 @@
         <label>Guidance for all agents (one per line)<textarea id="p-notes" rows="3"
           placeholder="e.g. Use TypeScript strict mode&#10;No external database"></textarea></label>
         <button id="btn-save-meta">Save</button>
+      </details>
+      <details class="card fold" id="decisions-box">
+        <summary>Decision log <span class="muted small" id="decisions-sum"></span></summary>
+        <div id="decisions" class="scroll-x"></div>
       </details>
       <details class="card fold" id="plan-box">
         <summary>Plan &amp; contract</summary>
@@ -369,5 +374,6 @@
 <script src="/static/gitbrowser.js"></script>
 <script src="/static/board.js"></script>
 <script src="/static/stories.js"></script>
+<script src="/static/lifecycle.js"></script>
 </body>
 </html>

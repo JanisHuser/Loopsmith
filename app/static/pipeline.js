@@ -35,6 +35,7 @@ function pipelineState(p, sessions) {
   else if (st === "verifying") { active = "verify"; mode = "active"; }
   else if (st === "done") { active = "done"; mode = "past"; }
   else if (st === "needs_attention") { active = "verify"; mode = "fail"; }
+  else if (st === "awaiting_approval") { mode = "wait"; }
   else if (st === "draft") { active = reqs.length ? "spec" : "chat"; mode = "wait"; }
   const sub = {
     chat: chatBusy ? "assistant working…" : chatWaiting ? "waiting for you" : chatDone ? "done ✓" : reqChats.length ? "draft" : "not started",
@@ -145,6 +146,7 @@ function renderNextStep(p, ps, sessions) {
   const waitingChat = (sessions || []).find((s) => s.status === "waiting");
   const btn = (label, act, cls = "primary") => `<button class="${cls}" data-next="${act}">${label}</button>`;
   let title, text, actions = "";
+  if (window.renderApproval?.(p)) return;
   if (p.running) {
     title = "Working"; text = esc(p.phase_detail || "The loop is running.");
     actions = btn("■ Stop", "stop", "danger");

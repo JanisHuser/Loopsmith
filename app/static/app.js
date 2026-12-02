@@ -199,6 +199,7 @@ async function refreshProject(full = false) {
   $("#p-progress").title = `${passed} of ${total} requirements verified`;
   if (full || !rq.editing) renderReqs();
   window.renderConcept?.();
+  window.renderLifecycle?.();
   if (full) renderMeta();
   if (full || statusChanged || state.tab === "overview") renderLoop();
   window.renderBoard?.(state.tab !== "board");

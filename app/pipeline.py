@@ -11,7 +11,8 @@ import json
 import threading
 import traceback
 
-from . import branches, config, discovery, github, guidance, llm, phases, quality, sprints, stories, store, structure
+from . import (branches, config, discovery, github, guidance, lifecycle, llm, phases, quality, sprints, stories,
+               store, structure)
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -131,7 +132,7 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
     """User edits. Changed requirements lose their check and verdict so they get re-verified."""
     p = store.load(pid)
     old = {r["id"]: r for r in p["requirements"]}
-    out = []
+    out, changed = [], []
     for i, r in enumerate(reqs, 1):
         r = dict(r)
         r["acceptance_criteria"] = normalize_criteria(r.get("acceptance_criteria"))
@@ -144,6 +145,7 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
             r = {**prev, **{k: r[k] for k in ("priority", *stories.STORY_KEYS) if k in r}}
         else:
             r = _fresh_req({**{"description": "", "verification": "automated", "priority": "must"}, **r})
+            changed.append(r["id"])
         out.append(r)
     # ensure unique ids
     seen = set()
@@ -155,6 +157,8 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
         seen.add(r["id"])
     stories.evaluate(out, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     p["requirements"] = out
+    if changed and lifecycle.STAGES.index(lifecycle.stage(p)) > lifecycle.STAGES.index("requirements"):
+        lifecycle.set_stage(p, "requirements", f"user stories changed: {', '.join(changed)}", "user")
     store.save(p)
     return p
 
@@ -219,6 +223,8 @@ def _make_plan(pid, stop_ev):
             f"{store.knowledge_context(pid)}{guidance.prompt(p, 'planner')}")
     tree = ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", 3)
     user += f"\n\nExisting files in the repository (build on them if present):\n{tree}"
+    if p.get("plan_feedback"):
+        user += f"\n\nTHE USER REJECTED THE PREVIOUS ARCHITECTURE. Their feedback (follow it):\n{p['plan_feedback']}"
     in_sprints = config.BUILD_MODE == "sprints"
     system = PLAN_SYSTEM + (sprints.PLAN_PROMPT if in_sprints else "")
     plan, feedback = None, ""
@@ -236,7 +242,10 @@ def _make_plan(pid, stop_ev):
         sprints.normalize(plan, [r["id"] for r in p["requirements"]])
     else:
         plan.pop("sprints", None)
-    store.update(pid, plan=plan, plan_reqs=[r["id"] for r in p["requirements"]])
+    p = store.load(pid)
+    p.update(plan=plan, plan_reqs=[r["id"] for r in p["requirements"]], plan_feedback="")
+    lifecycle.set_stage(p, "planning", f"architect planned {len(plan['tasks'])} tasks", "planner")
+    store.save(p)
     store.emit(pid, "plan", f"Plan: {plan['stack']} — {len(plan['tasks'])} tasks"
                + (f" in {len(plan['sprints'])} sprints:\n{sprints.summary(plan)}" if in_sprints else ""))
     store.git_commit(pid, "plan + contract")
@@ -772,6 +781,39 @@ def start_build(pid: str):
     _launch(pid, _pipeline)
 
 
+def resolve_approval(pid: str, approve: bool, feedback: str = "") -> dict:
+    """The user's decision on the pending approval. Approve resumes the loop; reject sends the project back."""
+    if is_running(pid):
+        raise RuntimeError("the loop is running")
+    p = store.load(pid)
+    req = lifecycle.decide(p, approve, feedback.strip())
+    gate = req["gate"]
+    note = req["feedback"]
+    if gate == "acceptance":
+        if approve:
+            lifecycle.set_stage(p, "completed", "accepted by the user", "user")
+            p.update(status="done", phase_detail="Accepted by you")
+        else:
+            p["notes"] = [*(p.get("notes") or []), f"Acceptance feedback: {note}"] if note else p.get("notes", [])
+            p.update(status="needs_attention", phase_detail="Not accepted: your feedback is now guidance for the agents")
+    elif approve:
+        p["status"] = "draft"
+    elif gate == "architecture":
+        p.update(plan=None, built=False, plan_feedback=note, status="draft", phase_detail="Architecture rejected")
+        for r in p["requirements"]:
+            r.update(check=None, result=None, passed_review=False)
+    else:  # concept / requirements / scope: back to discovery or requirements with the feedback
+        p["answers"] = (p.get("answers", "") + f"\n\nFeedback on the {gate}: {note}").strip() if note else p.get("answers", "")
+        p.update(status="draft", phase_detail=f"{gate.capitalize()} rejected: revise it, then run the loop")
+    store.save(p)
+    store.git_commit(pid, f"{gate} {'approved' if approve else 'rejected'}")
+    store.emit(pid, "approval", f"{req['title']}: {'approved' if approve else 'rejected'}"
+               + (f" ({note[:200]})" if note else ""), gate=gate)
+    if approve and gate != "acceptance":
+        start_build(pid)
+    return store.load(pid)
+
+
 def replan(pid: str):
     if is_running(pid):
         raise RuntimeError("stop the running job first")
@@ -792,10 +834,44 @@ def _to_development(pid):
     branches.ensure_dev(store.workspace(pid))
 
 
+def _checkpoint(pid, gate: str, summary: str) -> bool:
+    """Stop the loop for a human approval when this approval point is on and not yet given. True = stopped."""
+    p = store.load(pid)
+    if not lifecycle.needs(p, gate):
+        return False
+    req = lifecycle.request(p, gate, summary)
+    p.update(status="awaiting_approval", phase_detail=f"{req['title']}: waiting for you")
+    store.save(p)
+    store.git_commit(pid, f"approval requested: {gate}")
+    store.emit(pid, "approval", f"{req['title']}: waiting for your decision", gate=gate)
+    return True
+
+
+def _scope_summary(p) -> str:
+    known = set(p.get("plan_reqs") or []) | {r for s in (p.get("plan") or {}).get("sprints") or []
+                                            for r in s["requirements"]}
+    new = [r for r in p["requirements"] if r["id"] not in known]
+    return "\n\n".join(_req_brief(r) for r in new)
+
+
 def _pipeline(pid, stop_ev):
     p = store.load(pid)
+    if _checkpoint(pid, "concept", discovery.concept_text(p.get("concept")) or "(no concept written)"):
+        return
+    if _checkpoint(pid, "requirements", _all_reqs(p)):
+        return
     if not p.get("plan"):
         _make_plan(pid, stop_ev)
+    p = store.load(pid)
+    if _checkpoint(pid, "architecture", f"Stack: {p['plan']['stack']}\n\n"
+                   + (f"Sprints:\n{sprints.summary(p['plan'])}\n\n" if p["plan"].get("sprints") else "")
+                   + f"CONTRACT:\n{p['plan']['contract']}"):
+        return
+    if p.get("plan_reqs") and _scope_summary(p) and _checkpoint(pid, "scope", _scope_summary(p)):
+        return
+    p = store.load(pid)
+    lifecycle.set_stage(p, "implementation", "building", "orchestrator")
+    store.save(p)
     if store.load(pid)["plan"].get("sprints"):
         _to_development(pid)
         sprints.run(pid, stop_ev)  # architecture sprint, then feature by feature; the loop below hardens
@@ -803,6 +879,9 @@ def _pipeline(pid, stop_ev):
     if not store.load(pid).get("built"):
         _initial_build(pid, stop_ev)
     _to_development(pid)
+    p = store.load(pid)
+    lifecycle.set_stage(p, "qa", "verifying the whole project", "orchestrator")
+    store.save(p)
     best = -1
     no_progress = 0
     while True:
@@ -820,6 +899,10 @@ def _pipeline(pid, stop_ev):
             _phase(pid, "done", f"All {len(results)} requirements verified in iteration {p['iteration']}")
             _write_report(pid)
             store.git_commit(pid, "verification report")
+            if not _checkpoint(pid, "acceptance", (store.lsdir(pid) / "REPORT.md").read_text()):
+                p = store.load(pid)
+                lifecycle.set_stage(p, "completed", "all user stories verified", "orchestrator")
+                store.save(p)
             return
         score = n_pass + sum(1 for k in GATES if k not in blocked)
         if score > best:
