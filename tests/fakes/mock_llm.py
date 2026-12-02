@@ -131,6 +131,20 @@ async def chat(req: Request):
 
     if "You are the Thinker" in system and "interactive elicitation" not in system:
         return reply(json.dumps(CONCEPT), prompt=prompt)
+    if "requested changes while the software is being built" in system:
+        # Keep everything (ids included) and add one requirement + story per change request.
+        asks = re.findall(r"^- (.+)$", task.split("CHANGE REQUESTS FROM THE USER:")[-1], re.M)
+        reqs = [{**r, "id": f"REQ-{i}"} for i, r in enumerate(STORIES["requirements"], 1)]
+        sts = [{**st, "id": f"US-{i}"} for i, st in enumerate(STORIES["stories"], 1)]
+        for a in asks:
+            rid, sid = f"REQ-{len(reqs) + 1}", f"US-{len(sts) + 1}"
+            reqs.append({"id": rid, "title": a[:60], "kind": "functional", "verification": "review",
+                         "acceptance_criteria": [f"{a} works"], "priority": "should"})
+            sts.append({"id": sid, "title": a[:60], "story": {"as_a": "shell user", "i_want": a[:80],
+                                                                "so_that": "it does what I asked"},
+                        "requirements": [rid], "complexity": 2, "scores": {"clarity": 4}})
+        return reply(json.dumps({"requirements": reqs, "stories": sts,
+                                 "summary": f"added {len(asks)} story/stories from the change requests"}), prompt=prompt)
     if "You are the Realist" in system:
         return reply("```json\n" + json.dumps(STORIES) + "\n```", prompt=prompt)
     if "implementation plan" in system:

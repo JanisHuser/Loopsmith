@@ -200,6 +200,7 @@ async function refreshProject(full = false) {
   if (full || !rq.editing) renderReqs();
   window.renderConcept?.();
   window.renderLifecycle?.();
+  window.renderChanges?.(p);
   if (full) renderMeta();
   if (full || statusChanged || state.tab === "overview") renderLoop();
   window.renderBoard?.(state.tab !== "board");
@@ -399,7 +400,7 @@ async function flushReq() {
   if (!rq.dirty) return;
   rq.dirty = false;
   state.project = await api(`/api/projects/${state.pid}/requirements`, { method: "PUT", body: { requirements: state.project.requirements } });
-  const el = $("#req-saved"); if (el) el.textContent = "saved ✓";
+  const el = $("#req-saved"); if (el) el.textContent = state.project.queued ? "queued for the next iteration" : "saved ✓";
   if (!rq.editing) renderReqs();
 }
 async function saveReqs() { rq.dirty = true; await flushReq(); }

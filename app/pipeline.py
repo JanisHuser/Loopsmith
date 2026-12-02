@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 
-from . import (branches, clarify, config, discovery, github, guidance, lifecycle, llm, phases, quality, sprints, stories,
+from . import (branches, changes, clarify, config, discovery, github, guidance, lifecycle, llm, phases, quality, sprints, stories,
                store, structure, tickets)
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
@@ -161,7 +161,8 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
         if not r["id"]:
             r["id"] = f"REQ-{i}"
         prev = old.get(r["id"])
-        same = prev and all(prev.get(k) == r.get(k) for k in ("title", "description", "acceptance_criteria", "verification"))
+        same = prev and all((prev.get(k) or None) == (r.get(k) or None)  # missing and empty count as the same
+                            for k in ("title", "description", "acceptance_criteria", "verification"))
         if same:  # the check stays valid; priority and kind may still change
             r = {**prev, **{k: r[k] for k in ("priority", "kind") if k in r}}
         else:
@@ -1044,7 +1045,21 @@ def _scope_summary(p) -> str:
     return "\n\n".join(_req_brief(r) for r in new)
 
 
+def between_iterations(pid, stop_ev, where: str, only: set[str] | None = None) -> bool:
+    """Iteration boundary: apply what the user queued while the loop ran (changes.py). New stories go into a sprint
+    of their own; new or changed requirements get acceptance tests (only those in `only`, when given)."""
+    if not changes.apply(pid, where):
+        return False
+    p = store.load(pid)
+    if (p.get("plan") or {}).get("sprints"):
+        sprints.assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
+        store.save(p)
+    _ensure_checks(pid, stop_ev, only=only)
+    return True
+
+
 def _pipeline(pid, stop_ev):
+    between_iterations(pid, stop_ev, "at the start of the run")
     p = store.load(pid)
     if _checkpoint(pid, "concept", discovery.concept_text(p.get("concept")) or "(no concept written)"):
         return
@@ -1076,6 +1091,7 @@ def _pipeline(pid, stop_ev):
     best = -1
     no_progress = 0
     while True:
+        between_iterations(pid, stop_ev, f"before hardening iteration {store.load(pid)['iteration']}")
         results, gates = _verify(pid, stop_ev)
         p = store.load(pid)
         g = guidance.effective(p)

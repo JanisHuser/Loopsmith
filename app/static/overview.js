@@ -200,3 +200,31 @@ function renderClarifications(p) {
 }
 
 Object.assign(window, { renderAgents, renderClarifications, clarificationsHtml, bindClarifications });
+
+// ---- change requests: queued while the loop runs, applied by the orchestrator at the next iteration boundary
+const CHANGE_ST = { pending: ["building", "queued"], applied: ["pass", "applied"], failed: ["fail", "failed"],
+  cancelled: ["", "cancelled"], replaced: ["", "replaced"] };
+function renderChanges(p) {
+  const list = (p.changes || []).slice().reverse().slice(0, 8);
+  $("#changes-hint").textContent = p.running ? "applied at the next iteration (sprint start, QA round)" : "applied when the loop starts";
+  setHtml($("#changes"), list.map((c) => {
+    const [cls, label] = CHANGE_ST[c.status] || ["", c.status];
+    return `<li><span class="badge ${cls}">${label}</span> <span class="mono small">${esc(c.id)}</span>
+      ${c.kind === "edit" ? `<span class="muted">${esc(c.text)}</span>` : esc(c.text)}
+      ${c.note ? `<span class="muted small">· ${esc(c.note)}</span>` : ""}
+      ${c.status === "pending" ? `<button class="ghost small" data-cancel="${esc(c.id)}">Cancel</button>` : ""}</li>`;
+  }).join(""));
+  $$("#changes [data-cancel]").forEach((b) => b.onclick = guard(async () => {
+    state.project = await api(`/api/projects/${state.pid}/changes/${b.dataset.cancel}/cancel`, { method: "POST" });
+    renderChanges(state.project);
+  }));
+}
+$("#change-form").onsubmit = guard(async (e) => {
+  e.preventDefault();
+  const text = $("#change-text").value.trim(); if (!text) return $("#change-text").focus();
+  state.project = await api(`/api/projects/${state.pid}/changes`, { method: "POST", body: { text } });
+  $("#change-text").value = "";
+  toast(state.project.running ? "Queued: the Realist folds it in at the next iteration" : "Queued: applied when the loop starts");
+  renderChanges(state.project);
+});
+window.renderChanges = renderChanges;

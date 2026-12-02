@@ -58,6 +58,14 @@
         <div id="next-step" class="card next-step"></div>
         <div id="sprint-strip" class="card sprint-strip"></div>
       </div>
+      <section class="card changes-card">
+        <div class="row gap"><div class="ns-label grow">Request a change</div>
+          <span class="muted small" id="changes-hint"></span></div>
+        <form id="change-form" class="row gap">
+          <textarea id="change-text" rows="2" class="grow" placeholder="e.g. Also support sin, cos and tan · Plot two functions in different colours"></textarea>
+          <button class="primary">Queue</button></form>
+        <ul id="changes" class="changes"></ul>
+      </section>
 
       <details class="card fold" id="concept-box">
         <summary>Product concept <span class="muted small">· Thinker · <span id="concept-sum"></span></span></summary>

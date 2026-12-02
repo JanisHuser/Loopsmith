@@ -45,7 +45,7 @@ async function flushStories() {
   sq.dirty = false;
   const stories = state.project.stories.map(({ score, ready, missing, ...rest }) => rest);
   state.project = await api(`/api/projects/${state.pid}/stories`, { method: "PUT", body: { stories } });
-  const el = $("#req-saved"); if (el) el.textContent = "saved ✓";
+  const el = $("#req-saved"); if (el) el.textContent = state.project.queued ? "queued for the next iteration" : "saved ✓";
   if (!rq.editing) renderReqs();
 }
 

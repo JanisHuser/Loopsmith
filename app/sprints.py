@@ -183,6 +183,8 @@ def run(pid: str, stop_ev) -> bool:
     ran: set[str] = set()
     while (todo := [x for x in pending(store.load(pid)["plan"]) if x["id"] not in ran]):  # re-read: changes may add
         ran.add(todo[0]["id"])                                                          # sprints on the way
+        from . import pipeline as pl
+        pl.between_iterations(pid, stop_ev, f"before sprint {todo[0]['id']}")
         if not _run_sprint(pid, stop_ev, todo[0]["id"]):
             return False
     p = store.load(pid)
@@ -320,6 +322,10 @@ def _verify_fix(pid: str, stop_ev, sid: str, label: str) -> bool:
     for round_no in range(1, budget + 1):
         p = store.load(pid)
         sprint = next(s for s in p["plan"]["sprints"] if s["id"] == sid)
+        if pl.between_iterations(pid, stop_ev, f"before QA round {round_no} of sprint {sid}",
+                                 only=scope(p["plan"], sprint)):
+            p = store.load(pid)
+            sprint = next(s for s in p["plan"]["sprints"] if s["id"] == sid)
         results, gates = pl._verify(pid, stop_ev, scope=scope(p["plan"], sprint), smoke_blocks=False)
         failing = [r for r in results if not r["passed"]]
         blocked = [k for k in pl.failing_gates(gates, guidance.effective(p)) if k in FUNCTIONAL_GATES]

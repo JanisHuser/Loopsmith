@@ -162,3 +162,62 @@ def draft(pid: str, stop_ev) -> None:
 def incomplete(p: dict) -> list[dict]:
     """Stories that do not pass the completeness gate (p comes from store.load, so it is evaluated)."""
     return [st for st in p.get("stories") or [] if not st.get("ready")]
+
+
+CHANGE_SYSTEM = """You are the Realist. The user requested changes while the software is being built. Update the
+user stories and requirements so they include the changes, as precisely as possible:
+- Keep the id of everything that stays. Leave its text exactly unchanged when the change does not touch it: changed
+  requirement text means its acceptance test is rewritten.
+- Change what the request changes; add new requirements and stories with new ids (the next free REQ-n / US-n);
+  drop only what the request removes. Keep links between stories and requirements consistent.
+- Same fields as always: requirements {id,title,kind,description,acceptance_criteria,verification,priority};
+  stories {id,title,story{as_a,i_want,so_that},description,requirements,edge_cases,depends_on,priority,complexity,
+  scores{{criteria}},dod}.
+Reply with ONLY JSON: {"requirements":[...all of them...],"stories":[...all of them...],
+ "summary":"one sentence: what changed"}"""
+
+
+def _keep_ids(items: list, prefix: str) -> None:
+    """Keep the model's REQ-n / US-n ids when they are valid and unique; give the rest the next free ones."""
+    import re
+    seen: set[str] = set()
+    for x in items:
+        xid = str(x.get("id") or "")
+        if re.fullmatch(rf"{prefix}-\d+", xid) and xid not in seen:
+            seen.add(xid)
+            x["id"] = xid
+        else:
+            x["id"] = ""
+    for x in items:
+        if not x["id"]:
+            x["id"] = stories.next_id([{"id": i} for i in seen], prefix)
+            seen.add(x["id"])
+
+
+def _validate_changes(d):
+    from .pipeline import normalize_criteria
+    assert isinstance(d, dict) and isinstance(d.get("requirements"), list) and isinstance(d.get("stories"), list), \
+        "need 'requirements' and 'stories' lists"
+    for i, r in enumerate(d["requirements"], 1):
+        r["acceptance_criteria"] = normalize_criteria(r.get("acceptance_criteria"))
+        assert r.get("title") and r["acceptance_criteria"], f"requirement {i} needs title and acceptance_criteria"
+    for i, st in enumerate(d["stories"], 1):
+        assert isinstance(st, dict) and st.get("title"), f"story {i} needs a title"
+    _keep_ids(d["requirements"], "REQ")
+    _keep_ids(d["stories"], "US")
+
+
+def apply_changes(pid: str, requests: list[str]) -> str:
+    """Realist folds the user's change requests into the stories and requirements. Unchanged requirements keep their
+    acceptance tests (pipeline.set_requirements). Returns the Realist's one-line summary."""
+    from .pipeline import _all_reqs, _all_stories, set_requirements, set_stories
+    p = store.load(pid)
+    user = (f"Project: {p['name']}\n{p['description']}\n\nCURRENT USER STORIES:\n{_all_stories(p) or '(none)'}\n\n"
+            f"CURRENT REQUIREMENTS:\n{_all_reqs(p) or '(none)'}\n\nCHANGE REQUESTS FROM THE USER:\n"
+            + "\n".join(f"- {t}" for t in requests))
+    data = llm.ask_json(CHANGE_SYSTEM.replace("{criteria}", ", ".join(_criteria())), user, _validate_changes,
+                        meter={"pid": pid, "role": "realist"})
+    keep = {"description": "", "verification": "automated", "priority": "must"}
+    set_requirements(pid, [{**keep, **r} for r in data["requirements"]])
+    set_stories(pid, data["stories"])
+    return str(data.get("summary") or f"{len(requests)} change request(s) applied")[:300]

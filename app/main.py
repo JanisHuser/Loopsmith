@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import chat, config, discovery, github, gitview, guidance, llm, models, pipeline, quality, sandbox, store, usage
+from . import changes, chat, config, discovery, github, gitview, guidance, llm, models, pipeline, quality, sandbox, store, usage
 from .tools import IGNORE_DIRS
 
 app = FastAPI(title="Loopsmith")
@@ -49,6 +49,7 @@ def _proj(pid):
     p = _guard(store.load, pid)
     p["running"] = pipeline.is_running(pid)
     p["activity"] = store.last_activity(pid)
+    p["changes"] = changes.all_(pid)
     return p
 
 
@@ -113,8 +114,16 @@ class ReqsIn(BaseModel):
     requirements: list[dict]
 
 
+def _queued(pid: str, target: str, items: list[dict]) -> dict:
+    """While the loop runs, edits wait for the next iteration boundary; the reply shows them as queued."""
+    _guard(changes.queue_edit, pid, target, items)
+    return {**_proj(pid), target: items, "queued": target}
+
+
 @app.put("/api/projects/{pid}/requirements")
 def put_reqs(pid: str, body: ReqsIn):
+    if pipeline.is_running(pid):
+        return _queued(pid, "requirements", body.requirements)
     _guard(pipeline.set_requirements, pid, body.requirements)
     store.git_commit(pid, "edit requirements")
     return _proj(pid)
@@ -132,14 +141,34 @@ class StoriesIn(BaseModel):
 
 @app.put("/api/projects/{pid}/stories")
 def put_stories(pid: str, body: StoriesIn):
-    p = _guard(pipeline.set_stories, pid, body.stories)
+    if pipeline.is_running(pid):
+        return _queued(pid, "stories", body.stories)
+    _guard(pipeline.set_stories, pid, body.stories)
     store.git_commit(pid, "edit user stories")
-    return p
+    return _proj(pid)
 
 
 @app.post("/api/projects/{pid}/sprints/{sid}/skip")
 def skip_sprint(pid: str, sid: str):
     return _guard(pipeline.skip_sprint, pid, sid)
+
+
+class ChangeIn(BaseModel):
+    text: str
+
+
+@app.post("/api/projects/{pid}/changes")
+def request_change(pid: str, body: ChangeIn):
+    """A change for the next iteration. While the loop runs it is applied at the next boundary; otherwise when the
+    loop starts."""
+    _guard(changes.request, pid, body.text)
+    return _proj(pid)
+
+
+@app.post("/api/projects/{pid}/changes/{cid}/cancel")
+def cancel_change(pid: str, cid: str):
+    _guard(changes.cancel, pid, cid)
+    return _proj(pid)
 
 
 @app.post("/api/projects/{pid}/sprints/{sid}/reopen")
