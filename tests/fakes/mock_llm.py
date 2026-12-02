@@ -156,10 +156,21 @@ async def chat(req: Request):
                                           "script aborts before it tests the exit code. The check is invalid.")], prompt)
         return reply("", [tc("submit_verdict", passed=True, evidence="Behaviour matches all acceptance criteria.")], prompt)
     if "interactive elicitation" in system:
+        if re.search(r"\b(ready|go ahead|hand (it )?over)\b", task, re.I):
+            if steps == 0:
+                return reply("", [tc("hand_over_to_realist", note="user is ready")], prompt)
+            last = msgs[-1].get("content") or ""
+            return reply("Handed over: the Realist is writing the user stories now." if last.startswith("Handed over")
+                         else f"I could not hand over yet: {last}", prompt=prompt)
         if steps == 0:
+            return reply("", [tc("update_concept", problem=CONCEPT["problem"], goals="\n".join(CONCEPT["goals"]),
+                                 functionality="\n".join(CONCEPT["functionality"]),
+                                 open_questions="\n".join(CONCEPT["open_questions"]))], prompt)
+        if steps == 1:
             return reply("", [tc("upsert_requirement", title="Show help", acceptance_criteria=[
                 "`python3 calc.py` without args prints usage and exits 2"], verification="automated")], prompt)
-        return reply("I added **REQ-5: Show help**. Questions:\n1. Floats or integers only?\n2. Any other operations?", prompt=prompt)
+        return reply("I wrote the concept and added **Show help**. Questions:\n1. Floats or integers only?\n"
+                     "2. Any other operations? Say *ready* to hand over to the Realist.", prompt=prompt)
     if "senior software engineer" in system:
         buggy = "fixer:" not in json.dumps(msgs[-1:]) and "FAILS verification" not in task
         if "Write README" in task:

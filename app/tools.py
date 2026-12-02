@@ -141,6 +141,12 @@ DEFS.update({
         []),
     "delete_requirement": _fn("delete_requirement", "Delete a requirement by id.",
                               {"id": {"type": "string"}}, ["id"]),
+    "hand_over_to_realist": _fn("hand_over_to_realist",
+                                "Hand the product concept to the Realist, who turns it into scored user stories. "
+                                "Call it only after the user agreed that discovery is done.",
+                                {"note": {"type": "string",
+                                          "description": "what the user agreed, e.g. open questions they accept"}},
+                                []),
     "update_concept": _fn("update_concept",
                           "Update the product concept. Fields you give replace the current value; omit the rest.",
                           {"problem": {"type": "string"},

@@ -33,7 +33,11 @@ How to work:
   judgement calls. The Realist later scores and completes the stories.
 - Save lasting decisions, constraints and domain facts with save_knowledge.
 - If the project already has code, inspect it with the file tools before asking about things you can read.
-- After changes, briefly summarise what changed and ask the next questions."""
+- After changes, briefly summarise what changed and ask the next questions.
+- Handover: once the problem, goals and functionality are clear and every open question is answered or the user
+  explicitly accepts it as open, ask the user whether to hand the concept over to the Realist. When they agree
+  ("ready", "go ahead", "yes"), call hand_over_to_realist right away, then tell them what happens next. Never
+  hand over without their agreement, and do not keep asking questions once they say they are ready."""
 
 ASK_CHAT = """You are an expert engineer answering questions about this project. You have read-only access to the
 workspace and may run read-only commands (tests, builds, inspection). Be concrete; cite files and lines.
@@ -115,7 +119,23 @@ def _req_hooks(pid: str):
         store.emit(pid, "concept", "Product concept updated: " + ", ".join(k for k in fields if k in concept))
         return "concept saved:\n" + discovery.concept_text(concept)
 
-    return {"list_requirements": list_requirements, "upsert_requirement": upsert_requirement,
+    def hand_over_to_realist(note=""):
+        p = store.load(pid)
+        if not any(discovery.normalize_concept(p.get("concept")).values()):
+            return "error: there is no product concept yet. Write it with update_concept first."
+        if pipeline.is_running(pid):
+            return "error: a job is already running for this project; hand over when it has finished."
+        lifecycle.log(p, "decision", "Thinker hands the product concept to the Realist"
+                      + (f": {note}" if note else ""), "thinker")
+        store.save(p)
+        pipeline.refine_requirements(pid)  # the Realist runs in the background
+        store.emit(pid, "concept", "Thinker → Realist: the product concept is handed over")
+        return ("Handed over. The Realist is now turning the product concept into scored user stories in the "
+                "background; they appear in the story list in a moment. Tell the user that, and that the next step "
+                "is to review the stories and then run the loop. Do not call more tools.")
+
+    return {"hand_over_to_realist": hand_over_to_realist,
+            "list_requirements": list_requirements, "upsert_requirement": upsert_requirement,
             "delete_requirement": delete_requirement, "update_concept": update_concept}
 
 
@@ -124,9 +144,9 @@ def _toolbox(pid: str, mode: str) -> ToolBox:
     ws = store.workspace(pid)
     if mode == "requirements":
         hooks.update(_req_hooks(pid))
-        return ToolBox(ws, "reviewer", ["update_concept", "list_requirements", "upsert_requirement",
-                                        "delete_requirement", "save_knowledge", "list_files", "read_file", "search"],
-                       hooks)
+        return ToolBox(ws, "reviewer", ["update_concept", "hand_over_to_realist", "list_requirements",
+                                        "upsert_requirement", "delete_requirement", "save_knowledge", "list_files",
+                                        "read_file", "search"], hooks)
     if mode == "ask":
         return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "run_command", "save_knowledge"], hooks)
     hooks.update(pipeline.phase_tool_hooks(pid))
