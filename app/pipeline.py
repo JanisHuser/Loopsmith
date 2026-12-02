@@ -452,7 +452,9 @@ def _commands(plan: dict) -> str:
             f"smoke `{r.get('smoke') or '-'}`")
 
 
-def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None):
+def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None, squash: bool | None = None):
+    """One builder agent run, committed. squash: fold everything the agent committed into that one commit
+    (default: for fix agents)."""
     p = store.load(pid)
     tb, disputes = _builder_toolbox(pid)
     task = f"{_builder_context(p, focus)}\n\n=== YOUR TASK ===\n{instruction}"
@@ -461,7 +463,7 @@ def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None
     if stop_ev.is_set():
         raise _Stopped()
     store.emit(pid, "summary", res["result"][:3000], role=role)
-    if role.startswith("fixer:"):  # a fix agent's work is exactly one commit on the iteration branch
+    if role.startswith("fixer:") if squash is None else squash:  # exactly one commit for this piece of work
         branches.squash_since(store.workspace(pid), base)
     store.git_commit(pid, f"{role}: {res['result'][:60]}")
     if disputes:
@@ -853,8 +855,24 @@ def _pipeline(pid, stop_ev):
         _fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, no_progress >= 1)
 
 
-def _fix_iteration(pid, stop_ev, n, failing, blocked, gates, stalled):
-    """Run the fix agents for iteration n on branch iteration-<n>, then merge it into development."""
+def fix_items(p, failing, blocked, gates, stalled) -> list[dict]:
+    """The fix work of one iteration: one item per failing requirement, then the gates to fix. Functional gates
+    are fixed together with requirements; structure/quality only once everything functional passes, so small
+    models are not handed both at once."""
+    reqs = {r["id"]: r for r in p["requirements"]}
+    items = [{"key": r["id"], "role": f"fixer:{r['id']}", "label": f"fixing {r['id']}", "focus": [r["id"]],
+              "requirements": [r["id"]], "instruction": _fix_instruction(reqs[r["id"]], r, stalled)} for r in failing]
+    functional = [k for k in blocked if k in ("tests", "run")]
+    cosmetic = [k for k in blocked if k in ("structure", "quality")]
+    for kind in functional + (cosmetic if not failing and not functional else []):
+        items.append({"key": f"gate:{kind}", "role": f"fixer:{kind}", "label": f"fixing the {kind} gate",
+                      "focus": None, "requirements": [], "instruction": _gate_instruction(kind, gates, stalled, p)})
+    return items
+
+
+def _fix_iteration(pid, stop_ev, n, failing, blocked, gates, stalled, on_item=None):
+    """Run the fix agents for iteration n on branch iteration-<n>, then merge it into development.
+    on_item(item, "start") may return text put before the item's instruction; on_item(item, "done") follows."""
     ws = store.workspace(pid)
     store.git_commit(pid, f"verification results before iteration {n}")  # keeps it out of the first fix commit
     branches.start_iteration(ws, n)
@@ -864,20 +882,13 @@ def _fix_iteration(pid, stop_ev, n, failing, blocked, gates, stalled):
         v = r.get("verdict") or {}
         if v.get("check_is_wrong"):
             _resolve_disputes(pid, stop_ev, [{"req_id": r["id"], "reason": "Reviewer: " + v.get("evidence", "")}])
-    p = store.load(pid)
-    reqs = {r["id"]: r for r in p["requirements"]}
-    for r in failing:
-        _phase(pid, "building", f"Iteration {n}: fixing {r['id']}")
-        _run_builder(pid, stop_ev, f"fixer:{r['id']}", _fix_instruction(reqs[r["id"]], r, stalled), focus=[r["id"]])
-    # Functional gates are fixed together with requirements; structure/quality only once everything
-    # functional passes, so small models are not handed both at once.
-    functional = [k for k in blocked if k in ("tests", "run")]
-    cosmetic = [k for k in blocked if k in ("structure", "quality")]
-    todo = functional + (cosmetic if not failing and not functional else [])
-    for kind in todo:
-        _phase(pid, "building", f"Iteration {n}: fixing the {kind} gate")
-        _run_builder(pid, stop_ev, f"fixer:{kind}", _gate_instruction(kind, gates, stalled, p))
-    store.git_commit(pid, f"iteration {n}: leftovers", push=False)
+    for item in fix_items(store.load(pid), failing, blocked, gates, stalled):
+        _phase(pid, "building", f"Iteration {n}: {item['label']}")
+        head = (on_item(item, "start") or "") if on_item else ""
+        _run_builder(pid, stop_ev, item["role"], head + item["instruction"], focus=item["focus"])
+        if on_item:
+            on_item(item, "done")
+    store.git_commit(pid, f"iteration {n}: bookkeeping", push=False)
     branches.finish_iteration(ws, n)
     store.emit(pid, "info", f"Iteration {n}: merged {branches.iteration_branch(n)} into {branches.DEV_BRANCH}")
     _push_branches(pid, [branches.iteration_branch(n), branches.DEV_BRANCH])

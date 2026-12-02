@@ -200,6 +200,7 @@ async function refreshProject(full = false) {
   if (full || !rq.editing) renderReqs();
   if (full) renderMeta();
   if (full || statusChanged || state.tab === "overview") renderLoop();
+  window.renderBoard?.(state.tab !== "board");
   if (statusChanged) loadProjects();
 }
 
@@ -210,7 +211,7 @@ function switchTab(tab) {
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
   if (tab === "overview") loadSandbox();
-  ({ chat: loadSessions, overview: renderLoop, knowledge: loadKnowledge, files: loadFiles, usage: loadUsage, repo: loadRepo,
+  ({ board: () => window.renderBoard?.(), chat: loadSessions, overview: renderLoop, knowledge: loadKnowledge, files: loadFiles, usage: loadUsage, repo: loadRepo,
      guidance: () => window.loadGuidance?.(), quality: () => window.loadQuality?.() }[tab] || (() => {}))();
   syncHash();
 }

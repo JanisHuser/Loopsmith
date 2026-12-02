@@ -57,7 +57,7 @@ function sprintSub(plan) {
 }
 
 // usage phase -> pipeline stage
-const PHASE_STAGE = { "chat-requirements": "chat", requirements: "spec", planning: "plan", verifier: "checks",
+const PHASE_STAGE = { "chat-requirements": "chat", requirements: "spec", planning: "plan", scrum: "build", verifier: "checks",
   builder: "build", reviewer: "verify", fixer: "fix" };
 function stageCost(usage) {
   const out = {};

@@ -8,11 +8,15 @@ harness, run commands). Each feature sprint S1..Sn then, on top of it:
      at most SPRINT_MAX_ITERATIONS verification rounds; what still fails is carried over.
 After the last sprint the normal whole-project loop runs as hardening (all requirements, all gates).
 
+Work inside a sprint runs through the ticket pool (app/tickets.py): the Scrum Master agent (app/scrum.py) plans
+the sprint into tickets, builders take them one at a time (one commit each), QA files a bug ticket for every
+failing requirement or gate, fixers take the bugs, and what is not done when the sprint ends is failed.
+
 The pure helpers (normalize, assign_new, scope, ...) hold the rules; run() drives the pipeline.
 """
 from typing import Any
 
-from . import branches, config, guidance, store
+from . import branches, config, guidance, scrum, store, tickets
 
 ARCH_ID = "S0"
 FUNCTIONAL_GATES = ("tests", "run")
@@ -111,9 +115,10 @@ def number(sprint: dict) -> int:
     return int(sprint["id"][1:])
 
 
-def task_instruction(plan: dict, sprint: dict, task: dict) -> str:
+def task_instruction(plan: dict, sprint: dict, work: str) -> str:
+    """Builder instruction for one ticket (`work` is its brief) within its sprint."""
     n_features = len(plan["sprints"]) - 1
-    head = f"{task['id']}: {task['title']}\n{task.get('details', '')}"
+    head = work
     if sprint["id"] == ARCH_ID:
         later = "\n".join(f"- {s['id']}: {s['goal']} ({', '.join(s['requirements'])})" for s in plan["sprints"][1:])
         return (f"ARCHITECTURE SPRINT (S0 of {n_features} feature sprints). {head}\n\n"
@@ -177,26 +182,84 @@ def _run_sprint(pid: str, stop_ev, sid: str) -> None:
 
 
 def _build(pid: str, stop_ev, sprint: dict, label: str) -> None:
+    """Sprint planning (Scrum Master), then builders take the sprint's tickets one by one on sprint-<n>."""
     from . import pipeline as pl
-    tasks = [t for t in store.load(pid)["plan"]["tasks"] if t["sprint"] == sprint["id"] and not t.get("done")]
-    if not tasks:
-        return
+    sid = sprint["id"]
+    p = store.load(pid)
+    if not tickets.for_sprint(p, sid):
+        pl._phase(pid, "planning", f"{label} · sprint planning")
+        scrum.plan_sprint(pid, stop_ev, sprint, pl._meter(p))
+        if stop_ev.is_set():
+            raise pl._Stopped()
     ws = store.workspace(pid)
-    store.git_commit(pid, f"before sprint {sprint['id']}", push=False)
+    store.git_commit(pid, f"sprint {sid} planned", push=False)
     name = branches.start(ws, branches.sprint_branch(number(sprint)))
-    for t in tasks:
-        pl._phase(pid, "building", f"{label} · {t['id']}: {t['title']}")
-        p = store.load(pid)
-        pl._run_builder(pid, stop_ev, f"builder:{t['id']}", task_instruction(p["plan"], sprint, t),
-                        focus=sprint["requirements"] or None)
-        p = store.load(pid)
-        for tt in p["plan"]["tasks"]:
-            if tt["id"] == t["id"]:
-                tt["done"] = True
-        store.save(p)
-    store.git_commit(pid, f"sprint {sprint['id']}: leftovers", push=False)
+    while (t := _mutate(pid, lambda p: tickets.take(p, sid, "worker-1"))) is not None:
+        _work(pid, stop_ev, sprint, t, label)
+    p = store.load(pid)
+    for task in p["plan"]["tasks"]:
+        if task.get("sprint") == sid:
+            task["done"] = True
+    tickets.to_qa(p, sid)
+    store.save(p)
+    store.git_commit(pid, f"sprint {sid}: bookkeeping", push=False)
     branches.finish(ws, name)
     store.emit(pid, "info", f"{label}: merged {name} into {branches.DEV_BRANCH}")
+
+
+def _work(pid: str, stop_ev, sprint: dict, t: dict, label: str) -> None:
+    """One worker run on one ticket: IN_PROGRESS, then REVIEW (submitted) or back to READY / FAILED."""
+    from . import pipeline as pl
+    role = f"builder:{t['id']}"
+    _mutate(pid, lambda p: tickets.set_status(p, t["id"], "in_progress", role))
+    pl._phase(pid, "building", f"{label} · {t['id']}: {t['title']}")
+    res = pl._run_builder(pid, stop_ev, role, task_instruction(store.load(pid)["plan"], sprint, tickets.brief(t)),
+                          focus=t["requirements"] or sprint["requirements"] or None, squash=True)
+    if res.get("ok"):
+        _mutate(pid, lambda p: tickets.submit(p, t["id"], role, {"summary": res["result"][:2000]}))
+    else:
+        _mutate(pid, lambda p: tickets.retry(p, t["id"], role, res["result"][:200], config.TASK_MAX_RETRIES))
+
+
+def _mutate(pid: str, fn):
+    """Load, change and save the project in one step; returns what fn returned."""
+    p = store.load(pid)
+    out = fn(p)
+    store.save(p)
+    return out
+
+
+def _qa(pid: str, sid: str, results: list[dict], blocked: list[str], gates: dict, stalled: bool,
+        round_no: int) -> None:
+    """QA verdicts per story after a verification round: PASS -> DONE, FAIL -> REWORK plus a bug ticket with the
+    defect; bugs whose failure is gone are DONE."""
+    from . import pipeline as pl
+    p = store.load(pid)
+    failing = [r for r in results if not r["passed"]]
+    failed = {r["id"] for r in failing} | {f"gate:{k}" for k in blocked}
+    tickets.apply_qa(p, sid, {r["id"] for r in results if r["passed"]}, failed, not blocked, round_no)
+    for item in pl.fix_items(p, failing, blocked, gates, stalled):
+        what = item["key"].replace("gate:", "the ") + (" gate" if item["key"].startswith("gate:") else "")
+        tickets.file_bug(p, sid, item["key"], f"{what} fails QA", item["instruction"], item["requirements"],
+                         round_no)
+    store.save(p)
+
+
+def _bug_hook(pid: str, sid: str):
+    """Fix agents work on the bug ticket of their failure: in progress while fixing, done when committed."""
+    def on_item(item: dict, phase: str) -> str:
+        p = store.load(pid)
+        bug = next((t for t in tickets.for_sprint(p, sid) if t["type"] == "bug" and t["key"] == item["key"]), None)
+        if bug is None:
+            return ""
+        if phase == "start":
+            tickets.set_status(p, bug["id"], "assigned", item["role"])
+            tickets.set_status(p, bug["id"], "in_progress", item["role"])
+        else:
+            tickets.set_status(p, bug["id"], "qa", item["role"], "fix committed; QA verifies it next round")
+        store.save(p)
+        return f"You are working on bug ticket {bug['id']}.\n\n" if phase == "start" else ""
+    return on_item
 
 
 def _verify_fix(pid: str, stop_ev, sid: str, label: str) -> None:
@@ -214,15 +277,19 @@ def _verify_fix(pid: str, stop_ev, sid: str, label: str) -> None:
         store.emit(pid, "iteration", f"{label} · round {round_no}/{budget}: {n_pass}/{len(results)} requirements met"
                    + (f" · failing gates: {', '.join(blocked)}" if blocked else ""),
                    passed=n_pass, total=len(results), gates=blocked, sprint=sid)
+        score = n_pass + sum(1 for k in FUNCTIONAL_GATES if k not in blocked)
+        stalled, best = score <= best, max(best, score)
+        _qa(pid, sid, results, blocked, gates, stalled, round_no)
         if not failing and not blocked:
+            _mutate(pid, lambda p: tickets.close_sprint(p, sid))
             _save_sprint(pid, sid, status="done", rounds=round_no, carried=[])
             return
         if round_no == budget:
+            _mutate(pid, lambda p: tickets.close_sprint(p, sid))
             _save_sprint(pid, sid, status="carried", rounds=round_no,
                          carried=[r["id"] for r in failing] + [f"gate:{k}" for k in blocked])
             return
-        score = n_pass + sum(1 for k in FUNCTIONAL_GATES if k not in blocked)
-        stalled, best = score <= best, max(best, score)
         p = store.update(pid, iteration=p["iteration"] + 1)
         _save_sprint(pid, sid, rounds=round_no)
-        pl._fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, stalled)
+        pl._fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, stalled,
+                          on_item=_bug_hook(pid, sid))

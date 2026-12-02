@@ -19,7 +19,7 @@ FIELDS = {
     "LLM_API_KEY": ("Model", "API key", "secret", "local", "llama-server --api-key, or the provider's key"),
     "REVIEW_MODEL": ("Model", "Legacy: reviewer + test-writer model", "str", "", "superseded by the per-role models below"),
     "MODEL_REQUIREMENTS": ("Models per role", "Requirements (chat + drafts)", "str", "", "empty = default model"),
-    "MODEL_PLANNING": ("Models per role", "Planning (plan & contract)", "str", "", "few calls: use your strongest model"),
+    "MODEL_PLANNING": ("Models per role", "Planning (plan, contract, sprint planning)", "str", "", "few calls: use your strongest model"),
     "MODEL_BUILDER": ("Models per role", "Builder (build, fix, build chats)", "str", "", "most tokens go here: fast + good at code"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
     "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "", "ideally a different model than the builder"),
@@ -39,6 +39,8 @@ FIELDS = {
                    "sprints = architecture sprint for the whole system, then one sprint per feature; "
                    "all_at_once = build every task, then verify everything. Applies to new plans.",
                    ["sprints", "all_at_once"]),
+    "TASK_MAX_RETRIES": ("Loop", "Retries per ticket", "int", 1,
+                         "a worker run that does not finish goes back to READY this many times, then FAILED"),
     "SPRINT_MAX_ITERATIONS": ("Loop", "Verification rounds per sprint", "int", 3,
                               "after this many rounds a sprint's failing requirements are carried over"),
     "COMMAND_TIMEOUT": ("Loop", "Shell command timeout (s)", "int", 300, ""),
@@ -156,7 +158,7 @@ def reset(key: str) -> None:
 
 
 ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_REQUIREMENTS",
-             "planning": "MODEL_PLANNING", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
+             "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
              "chat-build": "MODEL_BUILDER", "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW",
              "chat-ask": "MODEL_ASK"}
 ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),

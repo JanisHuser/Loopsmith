@@ -40,6 +40,7 @@
     </header>
     <nav class="tabs" id="tabs">
       <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="board">Board <span id="board-count" class="count" hidden></span></button>
       <button data-tab="chat">Chat <span id="chat-waiting" class="count" hidden></span></button>
       <button data-tab="knowledge">Knowledge</button>
       <button data-tab="guidance">Guidance</button>
@@ -186,6 +187,16 @@
           <span id="q-count" class="muted grow"></span></div>
         <div id="q-findings" class="scroll-x"></div>
         <h4>Tools</h4><div id="q-tools" class="small"></div>
+      </section>
+    </div>
+
+    <!-- BOARD: sprint tickets -->
+    <div class="tab" id="tab-board" hidden>
+      <section class="panel">
+        <div class="note-head"><h3>Sprint board</h3><span class="spacer"></span>
+          <label class="small muted">Sprint <select id="board-sprint"></select></label></div>
+        <div id="board-goal" class="small muted"></div>
+        <div id="board" class="board"></div>
       </section>
     </div>
 
@@ -350,5 +361,6 @@
 <script src="/static/setup.js"></script>
 <script src="/static/guidance.js"></script>
 <script src="/static/gitbrowser.js"></script>
+<script src="/static/board.js"></script>
 </body>
 </html>

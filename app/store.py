@@ -141,6 +141,8 @@ def _mirror(p: dict) -> None:
         {"name": p["name"], "description": p["description"], "notes": p.get("notes", []),
          "requirements": p["requirements"]}, indent=2))
     (d / "REQUIREMENTS.md").write_text(render_requirements_md(p))
+    if p.get("tickets"):
+        (d / "tickets.json").write_text(json.dumps(p["tickets"], indent=2))
     if p.get("plan"):
         (d / "plan.json").write_text(json.dumps(p["plan"], indent=2))
         plan = p["plan"]

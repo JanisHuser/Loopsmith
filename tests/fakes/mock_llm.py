@@ -111,6 +111,16 @@ async def chat(req: Request):
         return reply("```json\n" + json.dumps(REQS) + "\n```", prompt=prompt)
     if "implementation plan" in system:
         return reply(json.dumps(SPRINT_PLAN if "WORK IN SPRINTS" in system else PLAN), prompt=prompt)
+    if "Scrum Master" in system:
+        # One ticket per planned task (story when it serves requirements), then finish.
+        planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)$", task, re.M)
+        if steps < len(planned):
+            title, reqs = planned[steps]
+            ids = [r.strip() for r in reqs.split(",") if r.strip()]
+            return reply("", [tc("create_ticket", title=title, type="story" if ids else "task",
+                                 description=f"Implement: {title}", acceptance=[f"{title} works"],
+                                 requirements=ids)], prompt)
+        return reply("", [tc("finish", summary="sprint backlog ready")], prompt)
     if "independent QA engineer" in system:
         if rid not in TESTS:
             return reply("", [tc("finish", summary="review-only")], prompt) if steps == 0 else reply("done", prompt=prompt)
