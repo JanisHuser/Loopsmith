@@ -17,7 +17,7 @@ MODES = ("requirements", "ask", "build")
 
 REQ_CHAT = """You are the Thinker: product discovery in an interactive elicitation session with the user.
 Goal: understand what the user actually wants to achieve, before anyone jumps into implementation, and capture
-it as a product concept plus user stories.
+it as a product concept plus user stories (value for a user) with their requirements (verifiable facts).
 
 How to work:
 - Discuss and refine the idea. Find the underlying problem and goals. Challenge assumptions constructively and
@@ -27,10 +27,11 @@ How to work:
 - Keep the product concept current with update_concept: problem, goals, functionality, constraints,
   open_questions, and decisions. A decision goes in ONLY when the user made or approved it. Never silently decide
   important product questions: ask, or list them under open_questions.
-- When a piece of functionality is clear, write it as a user story with upsert_requirement: title, story
-  (as_a / i_want / so_that), concrete observable acceptance criteria (commands, outputs, exit codes, HTTP
-  responses, files), edge cases. verification = automated whenever a script can check it; review only for
-  judgement calls. The Realist later scores and completes the stories.
+- When a piece of functionality is clear, write it as a user story with upsert_story: title, as_a / i_want /
+  so_that, edge cases, and acceptance_criteria (concrete and observable: commands, outputs, exit codes, HTTP
+  responses, files), which become a requirement linked to the story. Qualities that apply across features
+  (performance, security, platforms) are requirements of their own: upsert_requirement with
+  kind=non_functional. The Realist later completes, splits and scores everything.
 - Save lasting decisions, constraints and domain facts with save_knowledge.
 - If the project already has code, inspect it with the file tools before asking about things you can read.
 - After changes, briefly summarise what changed and ask the next questions.
@@ -55,28 +56,61 @@ def _context(p: dict) -> str:
     ws = store.workspace(p["id"])
     tree = ToolBox(ws, "reviewer", ["list_files"]).t_list_files(".", 2)
     reqs = pipeline._all_reqs(p) or "(none yet)"
+    sts = pipeline._all_stories(p) or "(none yet)"
     concept = discovery.concept_text(p.get("concept")) or "(none yet)"
     plan = ""
     if p.get("plan"):
         plan = f"\n\nSTACK: {p['plan'].get('stack')}\nCONTRACT:\n{p['plan']['contract'][:4000]}"
     status = f"\n\nSTATUS: {p['status']} — {p.get('phase_detail', '')} (iteration {p['iteration']})"
-    return (f"PROJECT: {p['name']}\n{p['description']}\n\nPRODUCT CONCEPT:\n{concept}\n\nUSER STORIES:\n{reqs}{plan}{status}"
+    return (f"PROJECT: {p['name']}\n{p['description']}\n\nPRODUCT CONCEPT:\n{concept}\n\nUSER STORIES:\n{sts}\n\nREQUIREMENTS:\n{reqs}{plan}{status}"
             f"{store.knowledge_context(p['id'])}{pipeline._notes(p)}{guidance.prompt(p, 'builder')}\n\nFILES:\n{tree}")
 
 
 def _req_hooks(pid: str):
     def list_requirements():
-        return pipeline._all_reqs(store.load(pid)) or "(no requirements yet)"
+        p = store.load(pid)
+        out = [f"USER STORIES:\n{pipeline._all_stories(p) or '(none yet)'}",
+               f"REQUIREMENTS:\n{pipeline._all_reqs(p) or '(none yet)'}"]
+        return "\n\n".join(out)
+
+    def upsert_story(id=None, title=None, as_a=None, i_want=None, so_that=None, requirements=None,
+                     acceptance_criteria=None, edge_cases=None):
+        p = store.load(pid)
+        sts = [dict(x) for x in p.get("stories") or []]
+        cur = next((x for x in sts if x["id"] == id), None) if id else None
+        if cur is None and not (title or i_want):
+            return "error: a new story needs a title (or i_want)"
+        links = stories.ids(requirements) if requirements is not None else list((cur or {}).get("requirements") or [])
+        crit = pipeline.normalize_criteria(acceptance_criteria) if acceptance_criteria else []
+        if crit:  # a new requirement holding the acceptance criteria, linked to the story
+            rid = stories.next_id(p["requirements"], "REQ")
+            pipeline.set_requirements(pid, [*p["requirements"], {"id": rid, "title": title or (cur or {}).get(
+                "title") or i_want, "acceptance_criteria": crit, "verification": "automated", "priority": "must"}])
+            links.append(rid)
+        st = cur or {"id": "", "story": {}}
+        if cur is None:
+            sts.append(st)
+        given = {"as_a": as_a, "i_want": i_want, "so_that": so_that}
+        st["story"] = {**(st.get("story") or {}), **{k: v for k, v in given.items() if v}}
+        if title:
+            st["title"] = title
+        if edge_cases is not None:
+            st["edge_cases"] = stories.lines(edge_cases)
+        st["requirements"] = list(dict.fromkeys(links))
+        p = pipeline.set_stories(pid, sts)
+        saved = next((x for x in p["stories"] if x["id"] == id), None) if id else p["stories"][-1]
+        store.emit(pid, "requirements", f"{saved['id']} saved: {saved['title']}")
+        return (f"saved {saved['id']} (requirements: {', '.join(saved['requirements']) or 'none'}"
+                + (f"; still missing: {', '.join(saved['missing'])}" if saved.get("missing") else "") + ")")
 
     def upsert_requirement(title=None, acceptance_criteria=None, id=None, description=None, verification=None,
-                           priority=None, story=None, edge_cases=None):
+                           priority=None, kind=None):
         p = store.load(pid)
         reqs = [dict(r) for r in p["requirements"]]
         given = {"title": title, "description": description, "verification": verification, "priority": priority,
                  "acceptance_criteria": pipeline.normalize_criteria(acceptance_criteria)
                  if acceptance_criteria is not None else None,
-                 "story": story if isinstance(story, dict) else None,
-                 "edge_cases": stories.lines(edge_cases) if edge_cases is not None else None}
+                 "kind": stories.kind(kind) if kind else None}
         given = {k: v for k, v in given.items() if v not in (None, "", [])}
         if verification is not None and verification not in ("automated", "review"):
             return "error: verification must be 'automated' or 'review'"
@@ -134,7 +168,7 @@ def _req_hooks(pid: str):
                 "background; they appear in the story list in a moment. Tell the user that, and that the next step "
                 "is to review the stories and then run the loop. Do not call more tools.")
 
-    return {"hand_over_to_realist": hand_over_to_realist,
+    return {"hand_over_to_realist": hand_over_to_realist, "upsert_story": upsert_story,
             "list_requirements": list_requirements, "upsert_requirement": upsert_requirement,
             "delete_requirement": delete_requirement, "update_concept": update_concept}
 
@@ -145,8 +179,8 @@ def _toolbox(pid: str, mode: str) -> ToolBox:
     if mode == "requirements":
         hooks.update(_req_hooks(pid))
         return ToolBox(ws, "reviewer", ["update_concept", "hand_over_to_realist", "list_requirements",
-                                        "upsert_requirement", "delete_requirement", "save_knowledge", "list_files",
-                                        "read_file", "search"], hooks)
+                                        "upsert_story", "upsert_requirement", "delete_requirement", "save_knowledge",
+                                        "list_files", "read_file", "search"], hooks)
     if mode == "ask":
         return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "run_command", "save_knowledge"], hooks)
     hooks.update(pipeline.phase_tool_hooks(pid))

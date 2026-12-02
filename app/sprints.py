@@ -16,7 +16,7 @@ The pure helpers (normalize, assign_new, scope, ...) hold the rules; run() drive
 """
 from typing import Any
 
-from . import branches, config, guidance, scrum, store, tickets
+from . import branches, config, guidance, scrum, store, stories, tickets
 
 ARCH_ID = "S0"
 FUNCTIONAL_GATES = ("tests", "run")
@@ -28,39 +28,54 @@ WORK IN SPRINTS (like Scrum). The contract still covers the COMPLETE system, but
   wiring between components, setup, the unit test harness with a first passing test, and working run commands.
   S0 serves no requirement on its own.
 - Then as many feature sprints S1..Sn as the system needs: each delivers ONE coherent, demoable feature,
-  ordered so that each builds on the ones before. Prefer more, smaller sprints over a few big ones. Every
-  requirement belongs to exactly one feature sprint.
+  ordered so that each builds on the ones before. Prefer more, smaller sprints over a few big ones. Sprints are
+  planned in USER STORIES: every story belongs to exactly one feature sprint, and its requirements are built and
+  verified there. Requirements that no story covers go to the sprint where they fit ("requirements").
 - Every task names its sprint ("sprint": "S0", "S1", ...). Keep tasks small; a sprint has as many as it needs.
-Add to the JSON: "sprints":[{"id":"S0","goal":"Architecture: ...","requirements":[]},
- {"id":"S1","goal":"...","requirements":["REQ-1"]}] and "sprint" on every task."""
+Add to the JSON: "sprints":[{"id":"S0","goal":"Architecture: ...","stories":[],"requirements":[]},
+ {"id":"S1","goal":"...","stories":["US-1"],"requirements":[]}] and "sprint" on every task."""
 
 
 # --------------------------------------------------------------------------- plan rules (pure)
-def normalize(plan: dict, req_ids: list[str]) -> None:
-    """Make the planner's sprints consistent, in place: S0 first, ids S0..Sn in order, every requirement in exactly
-    one feature sprint, every task in an existing sprint, every sprint with at least one task."""
-    raw = [s for s in plan.get("sprints") or [] if isinstance(s, dict)]
-    arch = next((s for s in raw if str(s.get("id")) == ARCH_ID), None)
-    features = [s for s in raw if s is not arch]
-    seen: set[str] = set()
+def normalize(plan: dict, req_ids: list[str], story_list: list[dict] | None = None) -> None:
+    """Make the planner's sprints consistent, in place: S0 first, ids S0..Sn in order, every user story in exactly
+    one feature sprint, every requirement in exactly one sprint (with its first story), every task in an existing
+    sprint, every sprint with at least one task. Without stories, sprints list requirements directly."""
+    story_reqs = {st["id"]: [r for r in st.get("requirements") or [] if r in req_ids] for st in story_list or []}
+    raw = [x for x in plan.get("sprints") or [] if isinstance(x, dict)]
+    arch = next((x for x in raw if str(x.get("id")) == ARCH_ID), None)
+    seen_s: set[str] = set()
+    seen_r: set[str] = set()
     arch_goal = str((arch or {}).get("goal") or "Architecture: skeleton of the whole system")
-    sprints: list[dict[str, Any]] = [{"id": ARCH_ID, "goal": arch_goal, "requirements": []}]
-    for s in features:
-        reqs = [r for r in s.get("requirements") or [] if r in req_ids and r not in seen]
-        seen.update(reqs)
-        if reqs:
-            sprints.append({"id": "", "goal": str(s.get("goal") or ", ".join(reqs)), "requirements": reqs,
-                            "_old": str(s.get("id"))})
-    rest = [r for r in req_ids if r not in seen]
-    if rest:
-        sprints.append({"id": "", "goal": "Remaining requirements", "requirements": rest, "_old": ""})
-    for i, s in enumerate(sprints):
-        s.update(id=f"S{i}", status="todo", rounds=0, carried=[])
+    sprints: list[dict[str, Any]] = [{"id": ARCH_ID, "goal": arch_goal, "stories": [], "requirements": []}]
+
+    def add(goal: str, sts: list[str], extra: list[str], old: str) -> None:
+        sts = [x for x in dict.fromkeys(sts) if x in story_reqs and x not in seen_s]
+        reqs = [r for r in dict.fromkeys([*(r for x in sts for r in story_reqs[x]), *extra])
+                if r in req_ids and r not in seen_r]
+        seen_s.update(sts)
+        seen_r.update(reqs)
+        if sts or reqs:
+            sprints.append({"id": "", "goal": goal or ", ".join(sts or reqs), "stories": sts, "requirements": reqs,
+                            "_old": old})
+
+    for x in raw:
+        if x is not arch:
+            add(str(x.get("goal") or ""), stories.ids(x.get("stories")), stories.ids(x.get("requirements")),
+                str(x.get("id")))
+    add("Remaining stories", [x for x in story_reqs if x not in seen_s], [], "")
+    rest = [r for r in req_ids if r not in seen_r]
+    if rest and len(sprints) > 1 and story_reqs:
+        sprints[-1]["requirements"] += rest  # requirements no story covers: with the last feature sprint
+        seen_r.update(rest)
+    add("Remaining requirements", [], rest, "")
+    for i, x in enumerate(sprints):
+        x.update(id=f"S{i}", status="todo", rounds=0, carried=[])
     renamed = {ARCH_ID: ARCH_ID}  # planner's sprint id -> new id
-    for s in sprints[1:]:
-        old = s.pop("_old")
+    for x in sprints[1:]:
+        old = x.pop("_old")
         if old:
-            renamed[old] = s["id"]
+            renamed[old] = x["id"]
     _assign_tasks(plan, sprints, renamed)
     plan["sprints"] = sprints
 
@@ -84,13 +99,18 @@ def _assign_tasks(plan: dict, sprints: list[dict], renamed: dict) -> None:
         t["id"] = f"T{i}"
 
 
-def assign_new(plan: dict, req_ids: list[str]) -> list[str]:
-    """Requirements added after planning get a sprint of their own at the end. Returns their ids."""
+def assign_new(plan: dict, req_ids: list[str], story_list: list[dict] | None = None) -> list[str]:
+    """Stories and requirements added after planning get a sprint of their own at the end. Returns the new
+    requirement ids."""
     known = {r for s in plan["sprints"] for r in s["requirements"]}
-    new = [r for r in req_ids if r not in known]
-    if new:
+    known_s = {x for s in plan["sprints"] for x in s.get("stories") or []}
+    new_s = [st["id"] for st in story_list or [] if st["id"] not in known_s]
+    new = list(dict.fromkeys([*(r for st in story_list or [] if st["id"] in new_s for r in st.get("requirements") or []
+                                if r in req_ids and r not in known),
+                              *(r for r in req_ids if r not in known)]))
+    if new or new_s:
         sid = f"S{len(plan['sprints'])}"
-        plan["sprints"].append({"id": sid, "goal": "Requirements added later", "requirements": new,
+        plan["sprints"].append({"id": sid, "goal": "Stories added later", "stories": new_s, "requirements": new,
                                 "status": "todo", "rounds": 0, "carried": []})
         plan["tasks"].append({"id": f"T{len(plan['tasks']) + 1}", "title": f"Implement {', '.join(new)}",
                               "details": "", "requirements": new, "sprint": sid, "done": False})
@@ -137,7 +157,7 @@ def task_instruction(plan: dict, sprint: dict, work: str) -> str:
 def summary(plan: dict) -> str:
     marks = {"done": "✅", "carried": "⚠️", "active": "▶", "todo": "⬜"}
     return "\n".join(f"{marks.get(s['status'], '⬜')} {s['id']} {s['goal']}"
-                     + (f" ({', '.join(s['requirements'])})" if s["requirements"] else "")
+                     + (f" ({', '.join(s.get('stories') or s['requirements'])})" if s["requirements"] else "")
                      + (f" · carried over: {', '.join(s['carried'])}" if s.get("carried") else "")
                      for s in plan.get("sprints") or [])
 
@@ -155,7 +175,9 @@ def _save_sprint(pid: str, sid: str, **fields) -> dict:
 def run(pid: str, stop_ev) -> None:
     """Run every sprint that is not finished yet, then hand over to the hardening loop."""
     p = store.load(pid)
-    if assign_new(p["plan"], [r["id"] for r in p["requirements"]]):
+    before = len(p["plan"]["sprints"])
+    assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
+    if len(p["plan"]["sprints"]) > before:
         store.save(p)
     for sprint in pending(store.load(pid)["plan"]):
         _run_sprint(pid, stop_ev, sprint["id"])

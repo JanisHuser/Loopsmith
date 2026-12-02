@@ -577,3 +577,13 @@ tr.gate-row:hover td { background: var(--panel2); }
 .orch-state.wait { background: var(--warn); color: #fff; } .orch-state.ok { background: var(--ok-bg); color: var(--ok); }
 .orch-state.bad { background: var(--bad-bg); color: var(--bad); } .orch-state.idle { color: var(--muted); }
 .orch-detail { font-size: 13px; }
+.tk-li { cursor: pointer; } .tk-li:hover { color: var(--accent); }
+.tk-li.in_progress, .tk-li.assigned { font-weight: 600; color: var(--accent); }
+.tk-li.failed, .tk-li.blocked, .tk-li.rework { color: var(--bad); }
+
+/* stories + requirements list */
+.req-item.nested { margin-left: 18px; border-left: 2px solid var(--border); border-radius: 0 6px 6px 0; }
+.story-item .ttl { font-weight: 600; }
+.grp { cursor: default; padding-top: 10px; text-transform: uppercase; font-size: 11px; letter-spacing: .04em; }
+.nfr { font-size: 10px; padding: 0 5px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
+.story-reqs { list-style: none; padding-left: 0; } .story-reqs li { padding: 3px 0; }

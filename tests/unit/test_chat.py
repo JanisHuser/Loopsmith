@@ -36,3 +36,22 @@ def test_no_handover_while_a_job_runs(project, monkeypatch):
     monkeypatch.setattr(pipeline, "is_running", lambda pid: True)
     store.update(project, concept=discovery.normalize_concept({"problem": "p"}))
     assert chat._req_hooks(project)["hand_over_to_realist"]().startswith("error: a job is already running")
+
+
+def test_upsert_story_creates_a_linked_requirement_and_updates(project):
+    hooks = chat._req_hooks(project)
+    out = hooks["upsert_story"](title="Plot", as_a="student", i_want="to plot f(x)", so_that="I see the curve",
+                                acceptance_criteria="- typing x^2 draws a parabola\n- axes are labelled")
+    p = store.load(project)
+    st, r = p["stories"][0], p["requirements"][0]
+    assert out.startswith("saved US-1 (requirements: REQ-1") and st["requirements"] == ["REQ-1"]
+    assert r["acceptance_criteria"] == ["typing x^2 draws a parabola", "axes are labelled"] and r["stories"] == ["US-1"]
+    hooks["upsert_requirement"](title="Fast", acceptance_criteria=["renders < 100 ms"], kind="non_functional")
+    hooks["upsert_story"](id="US-1", requirements="REQ-1, REQ-2", edge_cases="- empty input")
+    p = store.load(project)
+    assert p["stories"][0]["requirements"] == ["REQ-1", "REQ-2"] and p["stories"][0]["edge_cases"] == ["empty input"]
+    assert p["stories"][0]["story"]["as_a"] == "student"  # untouched fields stay
+    assert p["requirements"][1]["kind"] == "non_functional"
+    listing = hooks["list_requirements"]()
+    assert "USER STORIES:\nUS-1 Plot: As a student" in listing and "REQ-2 [must, non-functional] Fast" in listing
+    assert hooks["upsert_story"]().startswith("error: a new story needs a title")

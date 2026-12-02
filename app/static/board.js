@@ -68,18 +68,32 @@ function renderSprintHead(p, sp, mine) {
       ${sp.carried?.length ? ` · <span style="color:var(--bad)">not finished: ${esc(sp.carried.join(", "))}</span>` : ""}</div>`;
 }
 
-function laneTitle(p, rid) {
-  if (!rid) return { title: "Technical", sub: "architecture, setup and tasks without a story", st: "" };
-  const r = p.requirements.find((x) => x.id === rid);
+// A lane is a user story (or, for sprints planned without stories, a requirement); "" is the technical lane.
+function laneTitle(p, id) {
+  if (!id) return { title: "Technical", sub: "architecture, setup and tasks without a story", st: "" };
+  const st = (p.stories || []).find((x) => x.id === id);
+  if (st) {
+    const rs = p.requirements.filter((r) => st.requirements.includes(r.id));
+    const out = rs.length && rs.every((r) => r.result?.passed) ? "PASS" : rs.some((r) => r.result && !r.result.passed) ? "FAIL" : "";
+    return { title: `${id} ${st.title}`, sub: `${st.requirements.join(", ")}${st.story?.as_a ? ` · As a ${st.story.as_a}, I want ${st.story.i_want}` : ""}`, st: out };
+  }
+  const r = p.requirements.find((x) => x.id === id);
   const out = r?.result ? (r.result.outcome || (r.result.passed ? "PASS" : "FAIL")) : "";
-  return { title: `${rid} ${r ? r.title : ""}`, sub: r?.story?.as_a ? `As a ${r.story.as_a}, I want ${r.story.i_want}` : "", st: out };
+  return { title: `${id} ${r ? r.title : ""}`, sub: "", st: out };
 }
 
 function renderLanes(p, sp, mine) {
-  const lanes = [...sp.requirements];
-  mine.forEach((t) => t.requirements.forEach((r) => { if (!lanes.includes(r)) lanes.push(r); }));
-  const laneOf = (t) => t.requirements.find((r) => lanes.includes(r)) || "";
-  const rows = [...lanes, ""].filter((rid) => mine.some((t) => laneOf(t) === rid) || (rid && sp.requirements.includes(rid)));
+  const sts = (p.stories || []).filter((x) => (sp.stories || []).includes(x.id));
+  let lanes, laneOf;
+  if (sts.length) {  // swimlanes per user story: by the ticket's story, else by its requirements
+    lanes = sts.map((x) => x.id);
+    laneOf = (t) => (lanes.includes(t.story) ? t.story : sts.find((x) => t.requirements.some((r) => x.requirements.includes(r)))?.id) || "";
+  } else {
+    lanes = [...sp.requirements];
+    mine.forEach((t) => t.requirements.forEach((r) => { if (!lanes.includes(r)) lanes.push(r); }));
+    laneOf = (t) => t.requirements.find((r) => lanes.includes(r)) || "";
+  }
+  const rows = [...lanes, ""].filter((id) => mine.some((t) => laneOf(t) === id) || (id && lanes.includes(id)));
   const head = `<div class="sb-corner"></div>` + COLUMNS.map(([sts, label]) =>
     `<div class="sb-colhead">${label} <span class="muted">${mine.filter((t) => sts.includes(t.status)).length}</span></div>`).join("");
   const body = rows.map((rid) => {
@@ -125,5 +139,7 @@ function renderDrawer(p) {
 }
 
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && board.open) { board.open = ""; renderBoard(); } });
+function openTicket(sprint, id) { board.open = id; showSprint(sprint); }
+window.openTicket = openTicket;
 window.renderBoard = renderBoard;
 window.showSprint = showSprint;

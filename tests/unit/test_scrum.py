@@ -38,6 +38,7 @@ def test_scrum_master_tickets_are_stored(project, monkeypatch):
     assert ids == ["TKT-1", "TKT-2"] and t[1]["depends_on"] == ["TKT-1"] and t[0]["sprint"] == "S1"
     assert seen["role"] == "scrum:S1" and "create_ticket" in seen["tools"]
     assert "PLANNED TASK T2: Addition: add (REQ-1)" in seen["task"] and "LATER SPRINTS" in seen["task"]
+    assert "USER STORIES OF THIS SPRINT:" in seen["task"] and "REQUIREMENTS OF THIS SPRINT" in seen["task"]
 
 
 def test_without_tickets_the_planned_tasks_become_tickets(project, monkeypatch):

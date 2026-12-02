@@ -45,7 +45,7 @@ def _num(t: dict) -> int:
 
 def add(p: dict, sprint: str, title: str, kind: str = "task", description: str = "",
         acceptance: list[str] | None = None, requirements: list[str] | None = None,
-        depends_on: list[str] | None = None, by: str = "scrum-master", key: str = "") -> dict:
+        depends_on: list[str] | None = None, by: str = "scrum-master", key: str = "", story: str = "") -> dict:
     tickets = all_(p)
     n = max((_num(t) for t in tickets), default=0) + 1
     known = {t["id"] for t in tickets}
@@ -54,6 +54,7 @@ def add(p: dict, sprint: str, title: str, kind: str = "task", description: str =
         "id": f"TKT-{n}", "sprint": sprint, "type": kind if kind in TYPES else "task", "title": title.strip()[:200],
         "description": description.strip(), "acceptance": [str(a) for a in acceptance or [] if str(a).strip()],
         "requirements": [r for r in requirements or [] if r in req_ids],
+        "story": story if story in {s["id"] for s in p.get("stories") or []} else "",
         "depends_on": [d for d in depends_on or [] if d in known], "status": "backlog", "key": key,
         "created_by": by, "assignee": "", "attempts": 0, "report": None, "waiting_on": "",
         "history": [{"t": _now(), "status": "backlog", "by": by, "note": "created"}]}

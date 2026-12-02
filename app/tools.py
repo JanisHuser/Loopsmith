@@ -104,6 +104,7 @@ DEFS = {
                           "description": {"type": "string",
                                           "description": "What to build and where: files, functions, contract parts"},
                           "acceptance": _lines("Done when ... (observable outcomes)"),
+                          "story": {"type": "string", "description": "The user story id it belongs to (US-n)"},
                           "requirements": _ids("Requirement ids this ticket serves"),
                           "depends_on": _ids("Ticket ids that must be done first")},
                          ["title", "type", "description"]),
@@ -127,20 +128,28 @@ DEFS.update({
     "list_requirements": _fn("list_requirements", "Show the current requirements specification.", {}, []),
     "upsert_requirement": _fn(
         "upsert_requirement",
-        "Create a requirement (omit id) or update an existing one (give its id; fields you omit stay unchanged). "
+        "Create a requirement (a verifiable fact; omit id) or update one (give its id; fields you omit stay "
+        "unchanged). User stories are written with upsert_story. "
         "acceptance_criteria: one concrete, observable criterion per line.",
         {"id": {"type": "string", "description": "e.g. REQ-3; omit to create"},
          "title": {"type": "string"}, "description": {"type": "string"},
          "acceptance_criteria": _lines("concrete, observable criteria"),
          "verification": {"type": "string", "enum": ["automated", "review"]},
          "priority": {"type": "string", "enum": ["must", "should", "could"]},
-         "story": {"type": "object", "description": "user story",
-                   "properties": {"as_a": {"type": "string"}, "i_want": {"type": "string"},
-                                  "so_that": {"type": "string"}}},
-         "edge_cases": _lines()},
+         "kind": {"type": "string", "enum": ["functional", "non_functional"]}},
         []),
     "delete_requirement": _fn("delete_requirement", "Delete a requirement by id.",
                               {"id": {"type": "string"}}, ["id"]),
+    "upsert_story": _fn("upsert_story",
+                        "Create a user story (omit id) or update one (give its id; fields you omit stay unchanged). "
+                        "acceptance_criteria creates a linked requirement holding them.",
+                        {"id": {"type": "string", "description": "e.g. US-2; omit to create"},
+                         "title": {"type": "string"}, "as_a": {"type": "string"}, "i_want": {"type": "string"},
+                         "so_that": {"type": "string"},
+                         "requirements": _ids("Existing requirement ids this story delivers"),
+                         "acceptance_criteria": _lines("for a new requirement linked to this story"),
+                         "edge_cases": _lines()},
+                        []),
     "hand_over_to_realist": _fn("hand_over_to_realist",
                                 "Hand the product concept to the Realist, who turns it into scored user stories. "
                                 "Call it only after the user agreed that discovery is done.",

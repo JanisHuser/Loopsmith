@@ -18,7 +18,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import github, stories
+from . import config, github, stories
 from .config import PROJECTS_DIR
 
 _lock = threading.RLock()
@@ -88,6 +88,7 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
         "id": pid, "name": name, "description": imported.get("description") or description,
         "status": "draft", "phase_detail": "", "questions": [], "answers": "",
         "requirements": imported.get("requirements", []), "plan": imported.get("plan"),
+        **({"stories": imported["stories"]} if "stories" in imported else {}),
         "built": bool(imported.get("plan")), "iteration": 0, "max_iterations": None,
         "history": [], "notes": imported.get("notes", []), "repo": repo_state,
         "guidance": imported.get("guidance", {}), "gates": {},
@@ -107,6 +108,8 @@ def _import_from_repo(ws: Path) -> dict:
         out["requirements"] = data.get("requirements", [])
         out["description"] = data.get("description", "")
         out["notes"] = data.get("notes", [])
+        if "stories" in data:
+            out["stories"] = data["stories"]
     f = ws / LS / "plan.json"
     if f.exists():
         out["plan"] = json.loads(f.read_text())
@@ -117,8 +120,12 @@ def _import_from_repo(ws: Path) -> dict:
 
 
 def load(pid: str) -> dict:
+    """The project, with older projects migrated to stories + requirements and the story links up to date."""
     with _lock:
-        return json.loads((project_dir(pid) / "project.json").read_text())
+        p = json.loads((project_dir(pid) / "project.json").read_text())
+    stories.migrate(p)
+    stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
+    return p
 
 
 def save(p: dict) -> None:
@@ -139,7 +146,7 @@ def _mirror(p: dict) -> None:
     d.mkdir(exist_ok=True)
     (d / "requirements.json").write_text(json.dumps(
         {"name": p["name"], "description": p["description"], "notes": p.get("notes", []),
-         "requirements": p["requirements"]}, indent=2))
+         "stories": p.get("stories", []), "requirements": p["requirements"]}, indent=2))
     (d / "REQUIREMENTS.md").write_text(render_requirements_md(p))
     if p.get("tickets"):
         (d / "tickets.json").write_text(json.dumps(p["tickets"], indent=2))
@@ -167,13 +174,22 @@ def _mirror(p: dict) -> None:
 
 def render_requirements_md(p: dict) -> str:
     lines = [f"# {p['name']} — Requirements", "", p["description"], ""]
+    if p.get("stories"):
+        lines += ["# User stories", ""]
+        for st in p["stories"]:
+            lines += [f"## {st['id']}: {st['title']}", f"*{st.get('priority', 'must')} · {st.get('complexity') or '?'} "
+                      f"points · {'ready' if st.get('ready') else 'needs clarification'}*", "",
+                      stories.brief(st), ""]
+        lines += ["# Requirements", ""]
     for r in p["requirements"]:
         res = r.get("result") or {}
         state = "✅ verified" if res.get("passed") else ("❌ failing" if res else "⏳ not verified")
-        lines += [f"## {r['id']}: {r['title']}", f"*{r.get('priority', 'must')} · {r.get('verification')} · {state}*",
+        kind = "non-functional" if r.get("kind") == "non_functional" else "functional"
+        lines += [f"## {r['id']}: {r['title']}",
+                  f"*{kind} · {r.get('priority', 'must')} · {r.get('verification')} · {state}*",
                   "", r.get("description", ""), ""]
-        if stories.brief(r):
-            lines += ["```", stories.brief(r), "```", ""]
+        if r.get("story_context"):
+            lines += [f"Part of: {', '.join(r.get('stories') or [])}", ""]
         lines += ["**Acceptance criteria**"]
         lines += [f"- {c}" for c in r.get("acceptance_criteria", [])]
         if (r.get("check") or {}).get("command"):

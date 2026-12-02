@@ -1,24 +1,31 @@
-"""User stories: the Realist's structure on top of a requirement, scoring and the completeness gate (no LLM).
+"""User stories and requirements: two layers (pure functions, no LLM, no I/O).
 
-A requirement is a user story. Besides title, description, acceptance criteria, verification and priority it has
-  story           {"as_a", "i_want", "so_that"}
-  functional      functional requirements
-  non_functional  non-functional requirements (performance, security, usability, ...)
-  edge_cases      edge cases and failure scenarios
-  depends_on      ids of stories that must be built first
-  complexity      story points 1, 2, 3, 5, 8, 13
-  scores          criteria from STORY_SCORING, each 1..5 (business_value, user_impact, complexity, risk, clarity)
-  dod             story-specific Definition of Done (the global DEFINITION_OF_DONE always applies too)
-evaluate() adds the derived fields: score (weighted, for prioritising), ready and missing (completeness gate).
+Requirements (p["requirements"], REQ-n) are what gets verified: acceptance criteria, a locked acceptance test, a QA
+verdict. kind is "functional" or "non_functional" (performance, security, usability, ...). A non-functional
+requirement is project-wide: it is verified with the first sprint whose stories need it and re-checked after that.
+
+User stories (p["stories"], US-n) are the planning layer: value for a user, sized for a sprint.
+  story          {"as_a", "i_want", "so_that"}
+  requirements   ids of the requirements this story delivers (many-to-many: a requirement can serve several stories)
+  edge_cases     edge cases and failure scenarios
+  depends_on     ids of stories that must be built first
+  priority       must | should | could;  complexity: story points 1, 2, 3, 5, 8, 13
+  scores         criteria from STORY_SCORING, each 1..5 (business_value, user_impact, complexity, risk, clarity)
+  dod            story-specific Definition of Done (the global DEFINITION_OF_DONE always applies too)
+evaluate() adds score / ready / missing (the completeness gate) to stories, and to every requirement the ids of the
+stories it serves plus their text (story_context), which goes into every agent's brief of that requirement.
+A story is done when all its requirements pass.
 """
 import re
 from typing import Any
 
-LIST_KEYS = ("functional", "non_functional", "edge_cases", "dod")
-STORY_KEYS = ("story", *LIST_KEYS, "depends_on", "complexity", "scores")
-DERIVED = ("score", "ready", "missing")
-POINTS = (1, 2, 3, 5, 8, 13)
 PARTS = ("as_a", "i_want", "so_that")
+POINTS = (1, 2, 3, 5, 8, 13)
+PRIORITIES = ("must", "should", "could")
+DERIVED = ("score", "ready", "missing")
+# Story fields that lived on requirements before the two layers existed (migrated by migrate()).
+LEGACY_KEYS = ("story", "functional", "non_functional", "edge_cases", "depends_on", "complexity", "scores", "dod",
+               "score", "ready", "missing")
 
 
 def lines(v: Any) -> list[str]:
@@ -31,6 +38,12 @@ def lines(v: Any) -> list[str]:
             if line:
                 out.append(line)
     return out
+
+
+def ids(v: Any) -> list[str]:
+    """'REQ-1, REQ-2' / ['REQ-1'] -> ['REQ-1', 'REQ-2']"""
+    items = v if isinstance(v, list) else re.split(r"[,\s]+", str(v or ""))
+    return [str(x).strip() for x in items if str(x).strip()]
 
 
 def weights(spec: str) -> dict[str, float]:
@@ -55,47 +68,57 @@ def _number(v: Any) -> float | None:
         return None
 
 
-def normalize(r: dict, req_ids: list[str] | None = None, criteria: list[str] | None = None) -> dict:
-    """Clean the story fields of one requirement in place (missing fields become empty)."""
-    raw_story = r.get("story")
+def kind(v: Any) -> str:
+    return "non_functional" if str(v or "").lower().replace("-", "_") in ("non_functional", "nfr", "nonfunctional") \
+        else "functional"
+
+
+def normalize_story(s: dict, req_ids: list[str] | None = None, story_ids: list[str] | None = None,
+                    criteria: list[str] | None = None) -> dict:
+    """Clean one story in place (missing fields become empty)."""
+    raw_story = s.get("story")
     st: dict = raw_story if isinstance(raw_story, dict) else {}
-    r["story"] = {k: str(st.get(k) or "").strip() for k in PARTS}
-    for k in LIST_KEYS:
-        r[k] = lines(r.get(k))
-    deps = r.get("depends_on") or []
-    deps = [d.strip() for d in (deps.split(",") if isinstance(deps, str) else deps) if str(d).strip()]
-    r["depends_on"] = [d for d in deps if d != r.get("id") and (req_ids is None or d in req_ids)]
-    c = _number(r.get("complexity"))
-    r["complexity"] = None if c is None else min(POINTS, key=lambda pt: abs(pt - c))
-    raw_scores = r.get("scores")
-    raw: dict = raw_scores if isinstance(raw_scores, dict) else {}
-    scores = {}
-    for k, v in raw.items():
+    s["story"] = {k: str(st.get(k) or "").strip() for k in PARTS}
+    s["title"] = str(s.get("title") or s["story"]["i_want"] or "").strip()[:200]
+    s["description"] = str(s.get("description") or "").strip()
+    s["requirements"] = [r for r in dict.fromkeys(ids(s.get("requirements"))) if req_ids is None or r in req_ids]
+    s["edge_cases"] = lines(s.get("edge_cases"))
+    s["dod"] = lines(s.get("dod"))
+    s["depends_on"] = [d for d in ids(s.get("depends_on"))
+                       if d != s.get("id") and (story_ids is None or d in story_ids)]
+    s["priority"] = s.get("priority") if s.get("priority") in PRIORITIES else "must"
+    c = _number(s.get("complexity"))
+    s["complexity"] = None if c is None else min(POINTS, key=lambda pt: abs(pt - c))
+    raw_scores = s.get("scores")
+    scores: dict[str, int] = {}
+    for k, v in (raw_scores if isinstance(raw_scores, dict) else {}).items():
         n = _number(v)
         if n is not None and (criteria is None or k in criteria):
             scores[k] = max(1, min(5, round(n)))
-    r["scores"] = scores
-    return r
+    s["scores"] = scores
+    return s
 
 
-def score(r: dict, w: dict[str, float]) -> float | None:
-    s = r.get("scores") or {}
-    if not s or not w:
+def score(s: dict, w: dict[str, float]) -> float | None:
+    sc = s.get("scores") or {}
+    if not sc or not w:
         return None
-    return round(sum(w[k] * s[k] for k in w if k in s), 1)
+    return round(sum(w[k] * sc[k] for k in w if k in sc), 1)
 
 
-def missing(r: dict, min_clarity: int) -> list[str]:
+def missing(s: dict, reqs: dict[str, dict], min_clarity: int) -> list[str]:
     """What keeps a story from being ready for implementation."""
     out = []
-    st = r.get("story") or {}
+    st = s.get("story") or {}
     if not all(st.get(k) for k in PARTS):
         out.append("story (As a / I want / So that)")
-    if not r.get("acceptance_criteria"):
-        out.append("acceptance criteria")
-    if not r.get("complexity"):
+    if not s.get("requirements"):
+        out.append("requirements (none linked)")
+    out += [f"acceptance criteria of {r}" for r in s.get("requirements") or []
+            if r in reqs and not reqs[r].get("acceptance_criteria")]
+    if not s.get("complexity"):
         out.append("complexity")
-    clarity = (r.get("scores") or {}).get("clarity")
+    clarity = (s.get("scores") or {}).get("clarity")
     if clarity is None:
         out.append("clarity score")
     elif clarity < min_clarity:
@@ -103,27 +126,79 @@ def missing(r: dict, min_clarity: int) -> list[str]:
     return out
 
 
-def evaluate(reqs: list[dict], weight_spec: str, min_clarity: int) -> None:
-    """Add score / ready / missing to every requirement (in place)."""
-    w = weights(weight_spec)
-    ids = [r["id"] for r in reqs]
-    for r in reqs:
-        normalize(r, ids)
-        r["score"] = score(r, w)
-        r["missing"] = missing(r, min_clarity)
-        r["ready"] = not r["missing"]
-
-
-def brief(r: dict) -> str:
-    """Story lines for agent prompts (empty for plain requirements)."""
-    st = r.get("story") or {}
-    out = []
+def story_line(s: dict) -> str:
+    st = s.get("story") or {}
     if all(st.get(k) for k in PARTS):
-        out.append(f"  As a {st['as_a']}, I want {st['i_want']}, so that {st['so_that']}.")
-    for key, label in (("functional", "Functional"), ("non_functional", "Non-functional"),
-                       ("edge_cases", "Edge cases"), ("dod", "Definition of Done")):
-        if r.get(key):
-            out.append(f"  {label}:\n" + "\n".join(f"    - {x}" for x in r[key]))
-    if r.get("depends_on"):
-        out.append(f"  Depends on: {', '.join(r['depends_on'])}")
+        return f"{s['id']} {s['title']}: As a {st['as_a']}, I want {st['i_want']}, so that {st['so_that']}."
+    return f"{s['id']} {s['title']}"
+
+
+def evaluate(p: dict, weight_spec: str, min_clarity: int) -> None:
+    """Normalise stories and requirements, add the derived story fields and link requirements to their stories."""
+    reqs = {r["id"]: r for r in p.get("requirements") or []}
+    stories = p.setdefault("stories", [])
+    story_ids = [s.get("id") for s in stories]
+    w = weights(weight_spec)
+    for s in stories:
+        normalize_story(s, list(reqs), story_ids)
+        s["score"] = score(s, w)
+        s["missing"] = missing(s, reqs, min_clarity)
+        s["ready"] = not s["missing"]
+    for r in reqs.values():
+        r["kind"] = kind(r.get("kind"))
+        mine = [s for s in stories if r["id"] in s["requirements"]]
+        r["stories"] = [s["id"] for s in mine]
+        r["story_context"] = "\n".join(story_line(s) for s in mine)
+
+
+def brief(s: dict) -> str:
+    """A story for agent prompts."""
+    out = [story_line(s)]
+    if s.get("description"):
+        out.append(f"  {s['description']}")
+    if s.get("requirements"):
+        out.append(f"  Requirements: {', '.join(s['requirements'])}")
+    for key, label in (("edge_cases", "Edge cases"), ("dod", "Definition of Done")):
+        if s.get(key):
+            out.append(f"  {label}:\n" + "\n".join(f"    - {x}" for x in s[key]))
+    if s.get("depends_on"):
+        out.append(f"  Depends on: {', '.join(s['depends_on'])}")
     return "\n".join(out)
+
+
+def requirement_lines(r: dict) -> str:
+    """The stories a requirement serves, for its brief (empty when it serves none)."""
+    ctx = r.get("story_context") or ""
+    return "  Part of the user stor" + ("ies" if "\n" in ctx else "y") + ":\n" + \
+        "\n".join(f"    {x}" for x in ctx.splitlines()) if ctx else ""
+
+
+def next_id(items: list[dict], prefix: str) -> str:
+    nums = [int(x["id"].split("-")[1]) for x in items if str(x.get("id", "")).startswith(prefix + "-")
+            and str(x["id"]).split("-")[1].isdigit()]
+    return f"{prefix}-{max(nums, default=0) + 1}"
+
+
+def migrate(p: dict) -> bool:
+    """Projects from before the two layers: story fields on requirements become stories (one per requirement,
+    linked to it). Plain requirements without any story data get no story. Returns whether anything changed."""
+    if "stories" in p:
+        return False
+    stories: list[dict] = []
+    for r in p.get("requirements") or []:
+        legacy = {k: r.pop(k) for k in LEGACY_KEYS if k in r}
+        r["kind"] = kind(r.get("kind"))
+        if not any(legacy.get(k) for k in ("story", "scores", "complexity", "edge_cases", "functional")):
+            continue
+        notes = [*(f"Functional: {x}" for x in lines(legacy.get("functional"))),
+                 *(f"Non-functional: {x}" for x in lines(legacy.get("non_functional")))]
+        stories.append({"id": f"US-{len(stories) + 1}", "title": r.get("title", ""), "story": legacy.get("story"),
+                        "description": "\n".join(notes), "requirements": [r["id"]],
+                        "edge_cases": legacy.get("edge_cases"), "depends_on": ids(legacy.get("depends_on")),
+                        "priority": r.get("priority"), "complexity": legacy.get("complexity"),
+                        "scores": legacy.get("scores"), "dod": legacy.get("dod")})
+    by_req = {s["requirements"][0]: s["id"] for s in stories}  # old dependencies pointed at requirement ids
+    for s in stories:
+        s["depends_on"] = [by_req[d] for d in s["depends_on"] if d in by_req]
+    p["stories"] = stories
+    return True

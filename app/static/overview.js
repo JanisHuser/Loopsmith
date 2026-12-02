@@ -48,7 +48,10 @@ function agentFacts(p) {
   const reqs = p.requirements || [], plan = p.plan, sprints = plan?.sprints || [], tickets = p.tickets || [];
   const c = p.concept || {};
   const hasConcept = !!(c.problem || c.goals?.length || c.functionality?.length);
-  const ready = reqs.filter((r) => r.ready).length, passed = reqs.filter((r) => r.result?.passed).length;
+  const sts = p.stories || [], ready = sts.filter((s) => s.ready).length;
+  const passed = reqs.filter((r) => r.result?.passed).length;
+  const storiesDone = sts.filter((s) => s.requirements.length && s.requirements.every((id) =>
+    reqs.find((r) => r.id === id)?.result?.passed)).length;
   const finished = sprints.filter((s) => s.status === "done" || s.status === "carried").length;
   const cur = sprints.find((s) => s.status === "active");
   const bugs = tickets.filter((t) => t.type === "bug" && OPEN_TICKET.includes(t.status)).length;
@@ -56,15 +59,15 @@ function agentFacts(p) {
   const active = tickets.find((t) => t.status === "in_progress");
   return {
     thinker: { done: hasConcept, line: hasConcept ? `${c.open_questions?.length || 0} open question(s)` : "no concept yet" },
-    realist: { done: reqs.length > 0 && ready === reqs.length, warn: reqs.length > 0 && ready < reqs.length,
-      line: reqs.length ? `${reqs.length} stories · ${ready} ready` : "no stories yet" },
+    realist: { done: sts.length > 0 && ready === sts.length, warn: sts.length > 0 && ready < sts.length,
+      line: sts.length ? `${sts.length} stories (${ready} ready) · ${reqs.length} reqs` : reqs.length ? `${reqs.length} requirements` : "no stories yet" },
     architect: { done: !!plan, line: plan ? `${(plan.stack || "").slice(0, 28)}${sprints.length ? ` · ${sprints.length} sprints` : ""}` : "no plan yet" },
     scrum: { done: sprints.length > 0 && finished === sprints.length,
       line: sprints.length ? (cur ? `sprint ${cur.id} · ${finished}/${sprints.length} done` : `${finished}/${sprints.length} sprints done`) : "sprints off" },
     workers: { done: tickets.length > 0 && doneT === tickets.length && finished === sprints.length,
       line: active ? `on ${active.id}: ${active.title}` : tickets.length ? `${doneT}/${tickets.length} tickets done` : p.built ? "built" : "idle" },
     qa: { done: p.status === "done", warn: p.status === "needs_attention",
-      line: p.history?.length ? `${passed}/${reqs.length} stories pass${bugs ? ` · ${bugs} open bug(s)` : ""}` : "nothing verified yet" },
+      line: p.history?.length ? `${passed}/${reqs.length} reqs pass${sts.length ? ` · ${storiesDone}/${sts.length} stories` : ""}${bugs ? ` · ${bugs} bug(s)` : ""}` : "nothing verified yet" },
   };
 }
 

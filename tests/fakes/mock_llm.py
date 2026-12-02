@@ -31,12 +31,21 @@ CONCEPT = {"problem": "People need quick integer arithmetic on the command line.
            "decisions": ["CLI only, no GUI"]}
 
 # The Realist's version of REQS: complete user stories (all pass the completeness gate).
-STORIES = {**REQS, "requirements": [
-    {**r, "story": {"as_a": "shell user", "i_want": r["title"].lower(), "so_that": "I get results quickly"},
-     "functional": [r["description"]], "edge_cases": ["negative numbers"] if i < 2 else [],
-     "complexity": 2, "scores": {"business_value": 4, "user_impact": 3, "clarity": 4, "risk": 1, "complexity": 1},
-     "depends_on": ["REQ-1"] if i == 2 else []}
-    for i, r in enumerate(REQS["requirements"])], "concerns": ["Integer-only input may surprise users"]}
+# The Realist's answer: the four requirements (REQ-1..4, verifiable) and three user stories linking them.
+_SCORES = {"business_value": 4, "user_impact": 3, "clarity": 4, "risk": 1, "complexity": 1}
+STORIES = {"requirements": [{**r, "kind": "functional"} for r in REQS["requirements"]],
+           "stories": [
+               {"title": "Calculate", "story": {"as_a": "shell user", "i_want": "to add and subtract numbers",
+                                                "so_that": "I get results quickly"},
+                "requirements": ["REQ-1", "REQ-2"], "edge_cases": ["negative numbers"], "complexity": 2,
+                "scores": _SCORES},
+               {"title": "Safe input", "story": {"as_a": "shell user", "i_want": "clear errors for bad input",
+                                                 "so_that": "I notice typos"},
+                "requirements": ["REQ-3"], "depends_on": ["US-1"], "complexity": 1, "scores": _SCORES},
+               {"title": "Documentation", "story": {"as_a": "new user", "i_want": "a README with examples",
+                                                    "so_that": "I can start right away"},
+                "requirements": ["REQ-4"], "complexity": 1, "scores": _SCORES}],
+           "questions": REQS["questions"], "concerns": ["Integer-only input may surprise users"]}
 
 PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
         "test": {"command": ""},
@@ -49,9 +58,9 @@ PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
 
 # Sprint mode ("WORK IN SPRINTS" in the planning prompt): skeleton first, then two feature sprints.
 SPRINT_PLAN = {**PLAN,
-               "sprints": [{"id": "S0", "goal": "Architecture: calc.py CLI entry point", "requirements": []},
-                           {"id": "S1", "goal": "Add and subtract", "requirements": ["REQ-1", "REQ-2"]},
-                           {"id": "S2", "goal": "Input validation and docs", "requirements": ["REQ-3", "REQ-4"]}],
+               "sprints": [{"id": "S0", "goal": "Architecture: calc.py CLI entry point", "stories": []},
+                           {"id": "S1", "goal": "Add and subtract", "stories": ["US-1"]},
+                           {"id": "S2", "goal": "Input validation and docs", "stories": ["US-2", "US-3"]}],
                "tasks": [{"title": "Create calc.py skeleton", "details": "argument parsing", "requirements": [],
                           "sprint": "S0"},
                          {"title": "Implement calc.py add and sub", "details": "", "requirements": ["REQ-1", "REQ-2"],
@@ -167,8 +176,10 @@ async def chat(req: Request):
                                  functionality="\n".join(CONCEPT["functionality"]),
                                  open_questions="\n".join(CONCEPT["open_questions"]))], prompt)
         if steps == 1:
-            return reply("", [tc("upsert_requirement", title="Show help", acceptance_criteria=[
-                "`python3 calc.py` without args prints usage and exits 2"], verification="automated")], prompt)
+            return reply("", [tc("upsert_story", title="Show help", as_a="shell user", i_want="usage help",
+                                 so_that="I know the commands",
+                                 acceptance_criteria="`python3 calc.py` without args prints usage and exits 2")],
+                         prompt)
         return reply("I wrote the concept and added **Show help**. Questions:\n1. Floats or integers only?\n"
                      "2. Any other operations? Say *ready* to hand over to the Realist.", prompt=prompt)
     if "senior software engineer" in system:

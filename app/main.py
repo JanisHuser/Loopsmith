@@ -126,6 +126,17 @@ def draft(pid: str):
     return {"ok": True}
 
 
+class StoriesIn(BaseModel):
+    stories: list[dict]
+
+
+@app.put("/api/projects/{pid}/stories")
+def put_stories(pid: str, body: StoriesIn):
+    p = _guard(pipeline.set_stories, pid, body.stories)
+    store.git_commit(pid, "edit user stories")
+    return p
+
+
 @app.post("/api/projects/{pid}/refine-requirements")
 def refine(pid: str):
     _guard(pipeline.refine_requirements, pid)

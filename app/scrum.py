@@ -1,5 +1,5 @@
 """The Scrum Master agent: sprint planning. Turns one sprint into the tickets the builder agents then take."""
-from . import store, tickets
+from . import store, stories, tickets
 from .agent import run_agent
 from .stories import lines
 from .tools import ToolBox, id_list
@@ -9,7 +9,8 @@ planning you turn ONE sprint into a sprint backlog: tickets that builder agents 
 
 - Read the current code first (list_files / read_file / search) and plan against what exists.
 - Each ticket fits one focused builder session: one component, one behaviour or one piece of wiring.
-  Types: story = user-visible behaviour (name the requirement ids), task = technical work, chore = setup/docs/config.
+  Types: story = user-visible behaviour (name its user story and requirement ids), task = technical work,
+  chore = setup/docs/config.
 - Write a precise description (files, functions, which part of the contract) and acceptance notes ("Done when").
 - Use depends_on only for real ordering constraints, with ticket ids create_ticket returned.
 - Cover every requirement and planned task of THIS sprint. Never plan work that belongs to a later sprint.
@@ -26,8 +27,10 @@ def _context(p: dict, sprint: dict) -> str:
         f"Project: {p['name']}\nStack: {p['plan']['stack']}\n\nCONTRACT:\n{p['plan']['contract']}", "",
         f"SPRINT TO PLAN: {sprint['id']}: {sprint['goal']}"
         + (" (architecture sprint: the skeleton of the whole system)" if sprint["id"] == "S0" else ""), "",
-        "REQUIREMENTS OF THIS SPRINT:", *([_req_brief(reqs[r]) for r in sprint["requirements"] if r in reqs]
-                                         or ["(none: technical sprint)"]), "",
+        "USER STORIES OF THIS SPRINT:", *([stories.brief(st) for st in p.get("stories") or []
+                                           if st["id"] in (sprint.get("stories") or [])] or ["(none)"]), "",
+        "REQUIREMENTS OF THIS SPRINT (each is verified by its own acceptance test):",
+        *([_req_brief(reqs[r]) for r in sprint["requirements"] if r in reqs] or ["(none: technical sprint)"]), "",
         "PLANNED TASKS (from the architect; refine them into tickets):",
         *[f"PLANNED TASK {t['id']}: {t['title']}: {t.get('details', '')} ({', '.join(t['requirements'])})"
           for t in planned], "",
@@ -40,11 +43,11 @@ def plan_sprint(pid: str, stop_ev, sprint: dict, meter: dict) -> list[str]:
     sid = sprint["id"]
     created: list[str] = []
 
-    def create_ticket(title, description="", acceptance=None, requirements=None, depends_on=None, **kw):
+    def create_ticket(title, description="", acceptance=None, requirements=None, depends_on=None, story="", **kw):
         p = store.load(pid)
         kind = str(kw.get("type") or "task")  # the tool argument is called `type`
         t = tickets.add(p, sid, str(title), kind, str(description), lines(acceptance), id_list(requirements),
-                        id_list(depends_on))
+                        id_list(depends_on), story=str(story or "").strip())
         store.save(p)
         created.append(t["id"])
         return f"created {t['id']}"

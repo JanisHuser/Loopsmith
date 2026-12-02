@@ -57,7 +57,8 @@ def fingerprint(p: dict, gate: str) -> str:
     if gate == "concept":
         data = p.get("concept") or {}
     elif gate in ("requirements", "scope"):
-        data = [[r["id"], r["title"], r.get("acceptance_criteria"), r.get("story")] for r in p["requirements"]]
+        data = [[r["id"], r["title"], r.get("acceptance_criteria"), r.get("kind")] for r in p["requirements"]] + \
+            [[s["id"], s.get("story"), s.get("requirements")] for s in p.get("stories") or []]
     elif gate == "architecture":
         plan = p.get("plan") or {}
         sprints = [[s["id"], s["requirements"]] for s in plan.get("sprints") or []]

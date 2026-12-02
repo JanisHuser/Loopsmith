@@ -1,56 +1,110 @@
-from app import stories
+from app import sprints, stories
 
 
-def story(**kw):
-    base = {"id": "REQ-1", "title": "Add", "acceptance_criteria": ["2+3 prints 5"],
-            "story": {"as_a": "user", "i_want": "to add", "so_that": "I save time"},
-            "complexity": 3, "scores": {"clarity": 4, "business_value": 5, "risk": 2}}
+def req(rid, crit=("works",), **kw):
+    return {"id": rid, "title": rid, "acceptance_criteria": list(crit), **kw}
+
+
+def story(sid="US-1", reqs=("REQ-1",), **kw):
+    base = {"id": sid, "title": "Add", "story": {"as_a": "user", "i_want": "to add", "so_that": "I save time"},
+            "requirements": list(reqs), "complexity": 3, "scores": {"clarity": 4, "business_value": 5, "risk": 2}}
     return {**base, **kw}
 
 
-def test_lines_splits_bullets():
+def test_lines_and_ids():
     assert stories.lines("- a\n* b\n1. c\n\n") == ["a", "b", "c"]
     assert stories.lines(["x", "  "]) == ["x"] and stories.lines(None) == []
+    assert stories.ids("REQ-1, REQ-2\nREQ-3") == ["REQ-1", "REQ-2", "REQ-3"] == stories.ids(["REQ-1", "REQ-2",
+                                                                                           "REQ-3"])
 
 
 def test_weights_parse_and_ignore_garbage():
     assert stories.weights("business_value:3, risk:-1, bad, x:y, :2") == {"business_value": 3.0, "risk": -1.0}
 
 
-def test_normalize_cleans_every_field():
-    r = stories.normalize({"id": "REQ-2", "story": {"as_a": " user "}, "functional": "- one\n- two",
-                           "depends_on": "REQ-1, REQ-2, REQ-9", "complexity": "4",
-                           "scores": {"clarity": 9, "risk": "0", "junk": "x"}}, ["REQ-1", "REQ-2"])
-    assert r["story"] == {"as_a": "user", "i_want": "", "so_that": ""}
-    assert r["functional"] == ["one", "two"] and r["edge_cases"] == [] and r["dod"] == []
-    assert r["depends_on"] == ["REQ-1"]  # no self, no unknown ids
-    assert r["complexity"] in (3, 5) and r["scores"] == {"clarity": 5, "risk": 1}
-    assert stories.normalize({"complexity": "lots"})["complexity"] is None
+def test_kind():
+    assert stories.kind("non-functional") == stories.kind("NFR") == "non_functional"
+    assert stories.kind(None) == stories.kind("whatever") == "functional"
 
 
-def test_score_is_weighted_sum_of_known_scores():
-    assert stories.score(story(), {"business_value": 3, "risk": -1, "user_impact": 2}) == 13.0
-    assert stories.score({"scores": {}}, {"clarity": 1}) is None
+def test_normalize_story_cleans_every_field():
+    s = stories.normalize_story({"id": "US-2", "story": {"as_a": " user "}, "requirements": "REQ-1, REQ-9",
+                                 "depends_on": "US-1, US-2, US-7", "complexity": "4", "edge_cases": "- a\n- b",
+                                 "scores": {"clarity": 9, "risk": "0", "junk": "x"}, "priority": "urgent"},
+                                ["REQ-1"], ["US-1", "US-2"])
+    assert s["story"] == {"as_a": "user", "i_want": "", "so_that": ""} and s["title"] == ""
+    assert s["requirements"] == ["REQ-1"] and s["depends_on"] == ["US-1"] and s["edge_cases"] == ["a", "b"]
+    assert s["complexity"] in (3, 5) and s["priority"] == "must"
+    assert s["scores"] == {"clarity": 5, "risk": 1}  # "x" is not a number
 
 
-def test_missing_lists_what_blocks_readiness():
-    assert stories.missing(story(), 3) == []
-    r = story(story={"as_a": "user"}, acceptance_criteria=[], complexity=None, scores={"clarity": 2})
-    assert stories.missing(r, 3) == ["story (As a / I want / So that)", "acceptance criteria", "complexity",
-                                     "clarity 2 < 3: needs clarification"]
-    assert stories.missing(story(scores={}), 3) == ["clarity score"]
+def test_evaluate_links_both_ways_and_gates():
+    p = {"requirements": [req("REQ-1"), req("REQ-2", crit=()), req("REQ-3", kind="nfr")],
+         "stories": [story(), story("US-2", ("REQ-1", "REQ-2", "REQ-3"), scores={"clarity": 2})]}
+    stories.evaluate(p, "clarity:1, business_value:2", 3)
+    us1, us2 = p["stories"]
+    assert (us1["ready"], us1["score"]) == (True, 14.0)
+    assert us2["missing"] == ["acceptance criteria of REQ-2", "clarity 2 < 3: needs clarification"]
+    r1, r2, r3 = p["requirements"]
+    assert r1["stories"] == ["US-1", "US-2"] and r3["kind"] == "non_functional" and r2["stories"] == ["US-2"]
+    assert "US-1 Add: As a user, I want to add, so that I save time." in r1["story_context"]
+    assert stories.requirement_lines(r1).startswith("  Part of the user stories:")
+    assert stories.requirement_lines({"story_context": ""}) == ""
 
 
-def test_evaluate_adds_derived_fields():
-    reqs = [story(), story(id="REQ-2", scores={"clarity": 1}, depends_on=["REQ-1"])]
-    stories.evaluate(reqs, "clarity:1, business_value:2", 3)
-    assert (reqs[0]["ready"], reqs[0]["score"]) == (True, 14.0)
-    assert reqs[1]["ready"] is False and reqs[1]["missing"] == ["clarity 1 < 3: needs clarification"]
-    assert reqs[1]["depends_on"] == ["REQ-1"]
+def test_story_without_requirements_is_not_ready():
+    p = {"requirements": [], "stories": [story(reqs=())]}
+    stories.evaluate(p, "", 3)
+    assert p["stories"][0]["missing"] == ["requirements (none linked)"]
 
 
-def test_brief_renders_the_story_for_agents():
-    text = stories.brief(story(edge_cases=["negative numbers"], depends_on=["REQ-0"]))
-    assert "As a user, I want to add, so that I save time." in text
-    assert "Edge cases:\n    - negative numbers" in text and "Depends on: REQ-0" in text
-    assert stories.brief({"title": "plain"}) == ""
+def test_brief_renders_a_story_for_agents():
+    text = stories.brief(stories.normalize_story(story(edge_cases=["negative numbers"], depends_on=["US-0"])))
+    assert text.startswith("US-1 Add: As a user, I want to add, so that I save time.")
+    assert "Requirements: REQ-1" in text and "Edge cases:\n    - negative numbers" in text
+    assert "Depends on: US-0" in text
+
+
+def test_next_id():
+    assert stories.next_id([{"id": "US-1"}, {"id": "US-7"}, {"id": "x"}], "US") == "US-8"
+    assert stories.next_id([], "REQ") == "REQ-1"
+
+
+def test_migrate_one_layer_projects():
+    p = {"requirements": [
+        {"id": "REQ-1", "title": "Add", "acceptance_criteria": ["c"], "story": {"as_a": "u", "i_want": "add",
+                                                                                "so_that": "s"},
+         "functional": ["adds"], "non_functional": ["fast"], "edge_cases": ["neg"], "complexity": 2,
+         "scores": {"clarity": 4}, "score": 8, "ready": True, "missing": []},
+        {"id": "REQ-2", "title": "Sub", "acceptance_criteria": ["c"], "story": {"as_a": "u", "i_want": "sub",
+                                                                                "so_that": "s"},
+         "depends_on": ["REQ-1"], "complexity": 3, "scores": {"clarity": 4}},
+        {"id": "REQ-3", "title": "plain", "acceptance_criteria": ["c"]}]}
+    assert stories.migrate(p) and not stories.migrate(p)
+    us1, us2 = p["stories"]
+    assert (us1["id"], us1["requirements"], us1["edge_cases"]) == ("US-1", ["REQ-1"], ["neg"])
+    assert us1["description"] == "Functional: adds\nNon-functional: fast"
+    assert us2["depends_on"] == ["US-1"]  # REQ-1 -> the story that now holds it
+    assert all(k not in r for r in p["requirements"] for k in stories.LEGACY_KEYS)
+    assert all(r["kind"] == "functional" for r in p["requirements"])
+    stories.evaluate(p, "clarity:1", 3)
+    assert p["requirements"][2]["stories"] == []  # plain requirements keep no story
+
+
+def test_migrate_plain_projects_get_no_stories():
+    p = {"requirements": [{"id": "REQ-1", "title": "a", "acceptance_criteria": ["c"]}]}
+    assert stories.migrate(p) and p["stories"] == []
+
+
+def test_sprints_plan_stories_and_derive_requirements():
+    sts = [{"id": "US-1", "requirements": ["REQ-1", "REQ-3"]}, {"id": "US-2", "requirements": ["REQ-2", "REQ-3"]},
+           {"id": "US-3", "requirements": ["REQ-4"]}]
+    plan = {"tasks": [], "sprints": [{"id": "S0", "goal": "arch"}, {"id": "A", "goal": "a", "stories": ["US-2"]},
+                                     {"id": "B", "goal": "b", "stories": "US-1"}]}
+    sprints.normalize(plan, ["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5"], sts)
+    got = [(s["id"], s["stories"], s["requirements"]) for s in plan["sprints"]]
+    assert got == [("S0", [], []), ("S1", ["US-2"], ["REQ-2", "REQ-3"]), ("S2", ["US-1"], ["REQ-1"]),
+                   ("S3", ["US-3"], ["REQ-4", "REQ-5"])]  # REQ-5 has no story: with the last feature sprint
+    new = sprints.assign_new(plan, ["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5", "REQ-6"],
+                             [*sts, {"id": "US-4", "requirements": ["REQ-6"]}])
+    assert new == ["REQ-6"] and plan["sprints"][-1]["stories"] == ["US-4"]

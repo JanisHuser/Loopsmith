@@ -6,9 +6,12 @@ from app import discovery, llm, pipeline, store
 
 CONCEPT = {"problem": "Slow math", "goals": ["fast"], "functionality": "- add\n- sub", "constraints": [],
            "open_questions": ["floats?"], "decisions": ["CLI only"]}
-STORY = {"title": "Add", "acceptance_criteria": ["2+3 prints 5"], "verification": "automated", "priority": "must",
-         "story": {"as_a": "user", "i_want": "to add", "so_that": "speed"}, "complexity": 2,
-         "scores": {"clarity": 4, "business_value": 5}, "edge_cases": ["negatives"]}
+REQS = [{"title": "Adds", "kind": "functional", "acceptance_criteria": ["2+3 prints 5"], "verification": "automated",
+         "priority": "must"},
+        {"title": "Fast", "kind": "non_functional", "acceptance_criteria": ["answers in < 50 ms"]}]
+STORY = {"title": "Add", "story": {"as_a": "user", "i_want": "to add", "so_that": "speed"}, "requirements": ["REQ-1",
+                                                                                                         "REQ-2"],
+         "complexity": 2, "scores": {"clarity": 4, "business_value": 5}, "edge_cases": ["negatives"]}
 
 
 @pytest.fixture
@@ -25,8 +28,9 @@ def model(monkeypatch):
 
     def ask_json(system, user, validate, **kw):
         calls.append((kw["meter"]["role"], user))
-        data = dict(CONCEPT) if "Thinker" in system else {"requirements": [dict(r) for r in answers["stories"]],
-                                                           "questions": ["units?"], "concerns": ["too vague"]}
+        data = dict(CONCEPT) if "Thinker" in system else {
+            "requirements": [dict(r) for r in REQS], "stories": [dict(x) for x in answers["stories"]],
+            "questions": ["units?"], "concerns": ["too vague"]}
         validate(data)
         return data
 
@@ -41,8 +45,11 @@ def test_draft_runs_thinker_then_realist(project, model):
     assert [c[0] for c in calls] == ["thinker", "realist"]
     assert p["concept"]["functionality"] == ["add", "sub"] and "Problem: Slow math" in calls[1][1]
     assert [r["id"] for r in p["requirements"]] == ["REQ-1", "REQ-2"]
-    assert p["requirements"][0]["ready"] and p["requirements"][0]["score"] is not None
-    assert p["requirements"][1]["missing"] == ["clarity 1 < 3: needs clarification"]
+    assert [r["kind"] for r in p["requirements"]] == ["functional", "non_functional"]
+    assert [x["id"] for x in p["stories"]] == ["US-1", "US-2"]
+    assert p["stories"][0]["ready"] and p["stories"][0]["score"] is not None
+    assert p["stories"][1]["missing"] == ["clarity 1 < 3: needs clarification"]
+    assert p["requirements"][1]["stories"] == ["US-1", "US-2"]
     assert p["questions"] == ["units?", "floats?"] and p["concerns"] == ["too vague"]
     assert (store.workspace(project) / ".loopsmith" / "CONCEPT.md").read_text().startswith("# Product concept")
 
@@ -54,24 +61,37 @@ def test_existing_concept_skips_the_thinker(project, model):
     assert [c[0] for c in calls] == ["realist"]
 
 
-def test_story_edits_survive_when_the_check_stays_valid(project, model):
+def test_edits_keep_the_check_and_story_edits_never_touch_it(project, model):
     discovery.draft(project, threading.Event())
     p = store.load(project)
     p["requirements"][0]["check"] = {"command": "bash t.sh"}  # written by the verifier
     store.save(p)
     reqs = [dict(r) for r in store.load(project)["requirements"]]
-    reqs[0]["edge_cases"] = ["zero"]
-    reqs[0]["scores"] = {"clarity": 2}
+    reqs[0]["kind"] = "non_functional"  # kind and priority do not invalidate the test
     pipeline.set_requirements(project, reqs)
-    r = store.load(project)["requirements"][0]
-    assert r["check"] == {"command": "bash t.sh"} and r["edge_cases"] == ["zero"] and not r["ready"]
+    sts = [dict(x) for x in store.load(project)["stories"]]
+    sts[0]["edge_cases"] = ["zero"]
+    sts[0]["scores"] = {"clarity": 2}
+    pipeline.set_stories(project, sts)
+    p = store.load(project)
+    r, st = p["requirements"][0], p["stories"][0]
+    assert r["check"] == {"command": "bash t.sh"} and r["kind"] == "non_functional"
+    assert st["edge_cases"] == ["zero"] and not st["ready"] and "score" in st
+
+
+def test_set_stories_assigns_ids_and_drops_derived_fields(project, model):
+    discovery.draft(project, threading.Event())
+    sts = [dict(x) for x in store.load(project)["stories"]]
+    pipeline.set_stories(project, [*sts, {"title": "New", "ready": True, "missing": []}])
+    p = store.load(project)
+    assert p["stories"][-1]["id"] == "US-3" and p["stories"][-1]["ready"] is False
 
 
 def test_gate_blocks_or_warns(project, model, monkeypatch):
     discovery.draft(project, threading.Event())
     monkeypatch.setattr(pipeline, "_launch", lambda *a: None)
     monkeypatch.setenv("STORY_GATE", "block")
-    with pytest.raises(RuntimeError, match="REQ-2: clarity 1 < 3"):
+    with pytest.raises(RuntimeError, match="US-2: clarity 1 < 3"):
         pipeline.start_build(project)
     monkeypatch.setenv("STORY_GATE", "warn")
     pipeline.start_build(project)
@@ -95,3 +115,15 @@ def test_last_activity_keeps_the_latest_event_per_role(project):
     act = store.last_activity(project)
     assert act["builder"]["role"] == "builder:TKT-2" and act["builder"]["text"] == "read_file(x)"
     assert act["reviewer"]["text"] == "done" and set(act) == {"builder", "reviewer"}
+
+
+def test_one_layer_projects_are_migrated_on_load(project):
+    p = store.load(project)
+    p.pop("stories", None)
+    p["requirements"] = [{"id": "REQ-1", "title": "Add", "acceptance_criteria": ["c"], "verification": "automated",
+                          "priority": "must", "story": {"as_a": "u", "i_want": "add", "so_that": "s"},
+                          "complexity": 2, "scores": {"clarity": 4}}]
+    (store.project_dir(project) / "project.json").write_text(__import__("json").dumps(p))
+    p = store.load(project)
+    assert [x["id"] for x in p["stories"]] == ["US-1"] and p["stories"][0]["ready"]
+    assert "story" not in p["requirements"][0] and p["requirements"][0]["stories"] == ["US-1"]

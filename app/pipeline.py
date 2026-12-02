@@ -79,9 +79,14 @@ def _phase(pid, status, detail):
 
 def _req_brief(r: dict) -> str:
     crit = "\n".join(f"    - {c}" for c in r.get("acceptance_criteria", []))
-    extra = "\n".join(x for x in (stories.brief(r), clarify.story_lines(r)) if x)
-    return (f"{r['id']} [{r.get('priority', 'must')}] {r['title']}\n  {r.get('description', '')}\n"
+    extra = "\n".join(x for x in (stories.requirement_lines(r), clarify.story_lines(r)) if x)
+    tag = r.get("priority", "must") + (", non-functional" if r.get("kind") == "non_functional" else "")
+    return (f"{r['id']} [{tag}] {r['title']}\n  {r.get('description', '')}\n"
             f"{extra + chr(10) if extra else ''}  Acceptance criteria:\n{crit}")
+
+
+def _all_stories(p) -> str:
+    return "\n\n".join(stories.brief(s) for s in p.get("stories") or [])
 
 
 def _all_reqs(p) -> str:
@@ -128,8 +133,7 @@ def refine_requirements(pid: str):
 
 def _fresh_req(r):
     return {**{k: r[k] for k in ("id", "title", "description", "acceptance_criteria", "verification", "priority")},
-            **{k: r[k] for k in stories.STORY_KEYS if k in r},
-            "check": None, "result": None, "passed_review": False, "fail_streak": 0}
+            "kind": stories.kind(r.get("kind")), "check": None, "result": None, "passed_review": False, "fail_streak": 0}
 
 
 def normalize_criteria(v) -> list[str]:
@@ -158,8 +162,8 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
             r["id"] = f"REQ-{i}"
         prev = old.get(r["id"])
         same = prev and all(prev.get(k) == r.get(k) for k in ("title", "description", "acceptance_criteria", "verification"))
-        if same:  # the check stays valid; story fields and priority may still change
-            r = {**prev, **{k: r[k] for k in ("priority", *stories.STORY_KEYS) if k in r}}
+        if same:  # the check stays valid; priority and kind may still change
+            r = {**prev, **{k: r[k] for k in ("priority", "kind") if k in r}}
         else:
             r = _fresh_req({**{"description": "", "verification": "automated", "priority": "must"}, **r})
             changed.append(r["id"])
@@ -172,8 +176,31 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
             n += 1
             r["id"] = f"REQ-{n}"
         seen.add(r["id"])
-    stories.evaluate(out, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     p["requirements"] = out
+    stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
+    if changed and lifecycle.STAGES.index(lifecycle.stage(p)) > lifecycle.STAGES.index("requirements"):
+        lifecycle.set_stage(p, "requirements", f"requirements changed: {', '.join(changed)}", "user")
+    store.save(p)
+    return p
+
+
+def set_stories(pid: str, items: list[dict]) -> dict:
+    """User edits of the user stories (the planning layer; no acceptance test hangs on a story)."""
+    p = store.load(pid)
+    old = {s["id"]: s for s in p.get("stories") or []}
+    out: list[dict] = []
+    seen: set[str] = set()
+    for st in items:
+        st = {k: v for k, v in dict(st).items() if k not in stories.DERIVED}
+        if not st.get("id") or st["id"] in seen:
+            st["id"] = stories.next_id([*out, *old.values()], "US")
+        seen.add(st["id"])
+        out.append(st)
+    keys = ("story", "requirements")  # what the plan depends on
+    changed = [s["id"] for s in out
+               if s["id"] not in old or any(s.get(k) != old[s["id"]].get(k) for k in keys)]
+    p["stories"] = out
+    stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     if changed and lifecycle.STAGES.index(lifecycle.stage(p)) > lifecycle.STAGES.index("requirements"):
         lifecycle.set_stage(p, "requirements", f"user stories changed: {', '.join(changed)}", "user")
     store.save(p)
@@ -237,7 +264,8 @@ def _make_plan(pid, stop_ev):
     p = store.load(pid)
     _phase(pid, "planning", "Planning architecture and contract")
     _step(pid, "architect", "Architect: planning architecture, contract and sprints")
-    user = (f"Project: {p['name']}\n\n{p['description']}\n\nRequirements:\n{_all_reqs(p)}{_notes(p)}"
+    user = (f"Project: {p['name']}\n\n{p['description']}\n\nUser stories:\n{_all_stories(p) or '(none)'}"
+            f"\n\nRequirements:\n{_all_reqs(p)}{_notes(p)}"
             f"{store.knowledge_context(pid)}{guidance.prompt(p, 'planner')}")
     tree = ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", 3)
     user += f"\n\nExisting files in the repository (build on them if present):\n{tree}"
@@ -257,7 +285,7 @@ def _make_plan(pid, stop_ev):
         feedback = (f"\n\nYOUR PREVIOUS PLAN BROKE THESE STRUCTURE RULES. Produce the whole plan again and fix the "
                     f"layout and contract:\n{structure.format_findings(violations, 40)}")
     if in_sprints:
-        sprints.normalize(plan, [r["id"] for r in p["requirements"]])
+        sprints.normalize(plan, [r["id"] for r in p["requirements"]], p.get("stories") or [])
     else:
         plan.pop("sprints", None)
     p = store.load(pid)

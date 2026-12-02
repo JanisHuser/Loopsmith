@@ -119,3 +119,9 @@ def test_brief_and_listing(p):
     assert tickets.listing(p, "S1").splitlines() == ["TKT-1 [backlog] story: Parse (REQ-1)",
                                                      "TKT-2 [backlog] task: CLI after TKT-1"]
     assert tickets.listing(p, "S9") == "(none)"
+
+
+def test_ticket_story_must_exist(p):
+    p["stories"] = [{"id": "US-1"}]
+    assert tickets.add(p, "S1", "a", story="US-1")["story"] == "US-1"
+    assert tickets.add(p, "S1", "b", story="US-9")["story"] == ""

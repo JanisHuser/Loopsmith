@@ -259,27 +259,51 @@ function setHtmlKeepScroll(el, html) {
   el.innerHTML = html;
   el.scrollTop = top;
 }
+const ICON = { working: "◐", pass: "✓", fail: "✕", "": "○" };
+// A story's state follows its requirements: verified when all pass, failing when one fails.
+function storyStatus(st, reqs, working) {
+  const mine = reqs.filter((r) => st.requirements.includes(r.id));
+  if (mine.some((r) => r.id === working)) return "working";
+  if (mine.length && mine.every((r) => r.result?.passed)) return "pass";
+  return mine.some((r) => r.result && !r.result.passed) ? "fail" : "";
+}
+function reqItem(r, working, nested) {
+  const st = r.id === working ? "working" : reqStatus(r);
+  return `<li data-id="${esc(r.id)}" class="req-item ${st} ${nested ? "nested" : ""} ${r.id === rq.cur ? "active" : ""}">
+    <span class="ricon">${ICON[st]}</span><span class="ttl"><span class="rid">${esc(r.id)}</span> ${esc(r.title)}${r.kind === "non_functional" ? ` <span class="nfr">NFR</span>` : ""}</span>
+    <small>${r.id === working ? "working…" : esc(reqLine(r))}</small></li>`;
+}
 function renderReqs() {
-  const reqs = state.project.requirements, working = workingReq();
+  const p = state.project, reqs = p.requirements, sts = p.stories || [], working = workingReq();
   const passed = reqs.filter((r) => r.result?.passed).length, failing = reqs.filter((r) => r.result && !r.result.passed).length;
-  $("#reqs-summary").textContent = reqs.length ? `${reqs.length} · ${passed} verified${failing ? ` · ${failing} failing` : ""}` : "";
-  if (!rq.cur || !reqs.some((r) => r.id === rq.cur)) rq.cur = (reqs.find((r) => r.result && !r.result.passed) || reqs[0])?.id || null;
-  setHtmlKeepScroll($("#req-list"), reqs.map((r) => {
-    const st = r.id === working ? "working" : reqStatus(r);
-    const icon = { working: "◐", pass: "✓", fail: "✕", "": "○" }[st];
-    return `<li data-id="${esc(r.id)}" class="req-item ${st} ${r.id === rq.cur ? "active" : ""}">
-      <span class="ricon">${icon}</span><span class="ttl"><span class="rid">${esc(r.id)}</span> ${esc(r.title)}</span>
-      <small>${r.id === working ? "working…" : esc(reqLine(r))}</small></li>`;
-  }).join("") || `<li class="muted small">No requirements yet</li>`);
-  $$("#req-list li[data-id]").forEach((li) => li.onclick = guard(async () => { await flushReq(); rq.cur = li.dataset.id; rq.editing = false; renderReqs(); }));
+  $("#reqs-summary").textContent = reqs.length || sts.length ? `${sts.length} stories · ${reqs.length} requirements · ${passed} verified${failing ? ` · ${failing} failing` : ""}` : "";
+  const ids = [...sts.map((x) => x.id), ...reqs.map((r) => r.id)];
+  if (!rq.cur || !ids.includes(rq.cur)) rq.cur = (reqs.find((r) => r.result && !r.result.passed) || sts[0] || reqs[0])?.id || null;
+  const byId = Object.fromEntries(reqs.map((r) => [r.id, r]));
+  const loose = reqs.filter((r) => !(r.stories || []).length);
+  const html = sts.map((st) => {
+    const s = storyStatus(st, reqs, working);
+    const done = st.requirements.filter((id) => byId[id]?.result?.passed).length;
+    return `<li data-id="${esc(st.id)}" class="story-item ${s} ${st.id === rq.cur ? "active" : ""}">
+      <span class="ricon">${ICON[s]}</span><span class="ttl"><span class="rid">${esc(st.id)}</span> ${esc(st.title)}</span>
+      <small>${st.requirements.length} requirement(s) · ${done} verified${st.ready === false ? ` · <span style="color:var(--bad)">needs clarification</span>` : ""}</small></li>`
+      + st.requirements.map((id) => byId[id] ? reqItem(byId[id], working, true) : "").join("");
+  }).join("") + (loose.length ? `<li class="grp muted small">Not part of a story</li>` + loose.map((r) => reqItem(r, working, false)).join("") : "");
+  setHtmlKeepScroll($("#req-list"), html || `<li class="muted small">No stories or requirements yet</li>`);
+  $$("#req-list li[data-id]").forEach((li) => li.onclick = guard(async () => {
+    await flushReq(); await window.flushStories?.(); rq.cur = li.dataset.id; rq.editing = false; renderReqs();
+  }));
   if (!rq.editing) renderReqPane();
 }
 function renderReqPane() {
-  const p = state.project, r = p.requirements.find((x) => x.id === rq.cur);
+  const p = state.project;
+  const story = (p.stories || []).find((x) => x.id === rq.cur);
+  if (story && window.renderStoryPane) return window.renderStoryPane(story);
+  const r = p.requirements.find((x) => x.id === rq.cur);
   if (!r) {
-    $("#req-pane").innerHTML = `<div class="note-empty muted">No requirements yet.<br><br>
+    $("#req-pane").innerHTML = `<div class="note-empty muted">No user stories yet.<br><br>
       <button class="primary" data-go-chat>+ Requirements chat</button><br><br>
-      or type one on the left, or press ✨ Draft to generate them from the description.</div>`;
+      or type one on the left, or press ✨ Draft to generate stories and requirements from the description.</div>`;
     $("#req-pane [data-go-chat]").onclick = () => newSession("requirements");
     return;
   }
@@ -294,11 +318,12 @@ function renderReqPane() {
   let body;
   if (!rq.editing) {
     body = `<div class="note-view req-view">
-      ${window.storyView ? storyView(r) : ""}
+      <div class="row gap wrap small"><span class="badge">${r.kind === "non_functional" ? "non-functional" : "functional"}</span>
+        ${(r.stories || []).length ? `Part of ${r.stories.map((id) => `<a href="#" data-open="${esc(id)}" class="mono">${esc(id)}</a>`).join(", ")}`
+          : `<span class="muted">not part of a user story</span>`}</div>
       ${r.description ? `<p>${esc(r.description)}</p>` : `<p class="muted">No description.</p>`}
       <h4>Acceptance criteria</h4>
       <ul class="crit ${st}">${(r.acceptance_criteria || []).map((c) => `<li>${esc(c)}</li>`).join("") || `<li class="muted">None yet: add them in Edit.</li>`}</ul>
-      ${window.storyDetails ? storyDetails(r) : ""}
       <h4>Verification</h4>
       <p class="small">${r.verification === "review" ? "Judged by the independent reviewer (needs judgement or a browser)." :
         r.check?.command ? `Locked test: <span class="mono">${esc(r.check.command)}</span>` : "A locked test is written on the next run."}
@@ -315,8 +340,8 @@ function renderReqPane() {
       <label>Description<textarea data-f="description" rows="3">${esc(r.description || "")}</textarea></label>
       <label>Acceptance criteria <span class="muted">(one per line, concrete and checkable)</span>
         <textarea data-f="acceptance_criteria" rows="${Math.min(14, Math.max(4, (r.acceptance_criteria || []).length + 2))}">${esc((r.acceptance_criteria || []).join("\n"))}</textarea></label>
-      ${window.storyEdit ? storyEdit(r) : ""}
       <div class="row gap wrap">
+        <label class="inline">Kind <select data-f="kind">${[["functional", "functional"], ["non_functional", "non-functional"]].map(([x, l]) => `<option value="${x}" ${x === (r.kind || "functional") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         <label class="inline">Priority <select data-f="priority">${["must", "should", "could"].map((x) => `<option ${x === r.priority ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <label class="inline">Verified by <select data-f="verification">${[["automated", "locked test"], ["review", "reviewer"]].map(([x, l]) => `<option value="${x}" ${x === r.verification ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       </div>
@@ -339,8 +364,7 @@ function renderReqPane() {
     await flushReq(); rq.editing = m === "edit"; renderReqPane();
     if (rq.editing) $("#req-pane [data-f=title]")?.focus();
   }));
-  const changed = () => { rq.dirty = true; $("#req-saved").textContent = "editing…"; clearTimeout(rq.timer); rq.timer = setTimeout(flushReq, 1200); };
-  if (rq.editing) window.bindStoryEdit?.(r, changed);
+  $$("#req-pane [data-open]").forEach((a) => a.onclick = (e) => { e.preventDefault(); openReq(a.dataset.open); });
   $$("#req-pane [data-f]").forEach((el) => el.oninput = el.onchange = () => {
     r[el.dataset.f] = el.dataset.f === "acceptance_criteria" ? el.value.split("\n").map((s) => s.trim()).filter(Boolean) : el.value;
     rq.dirty = true; $("#req-saved").textContent = "editing…";
@@ -357,17 +381,24 @@ async function flushReq() {
   if (!rq.editing) renderReqs();
 }
 async function saveReqs() { rq.dirty = true; await flushReq(); }
-$("#req-new-form").onsubmit = guard(async (e) => {
-  e.preventDefault();
-  const title = $("#req-new-title").value.trim(); if (!title) return $("#req-new-title").focus();
+// New requirement (optionally linked to a story); returns its id.
+async function addRequirement(title, storyId = "", kind = "functional") {
   await flushReq();
   const before = new Set(state.project.requirements.map((r) => r.id));
-  state.project.requirements.push({ id: "", title, description: "", acceptance_criteria: [], verification: "automated", priority: "must" });
+  state.project.requirements.push({ id: "", title, description: "", acceptance_criteria: [], verification: "automated", priority: "must", kind });
   state.project = await api(`/api/projects/${state.pid}/requirements`, { method: "PUT", body: { requirements: state.project.requirements } });
-  $("#req-new-title").value = "";
-  rq.cur = state.project.requirements.find((r) => !before.has(r.id))?.id; rq.editing = true;
-  renderReqs(); renderReqPane();
+  const id = state.project.requirements.find((r) => !before.has(r.id))?.id;
+  if (storyId && id) await window.linkRequirement?.(storyId, id);
+  rq.cur = id; rq.editing = true; renderReqs(); renderReqPane();
   $("#req-pane [data-f=acceptance_criteria]")?.focus();
+  return id;
+}
+window.addRequirement = addRequirement;
+$("#req-new-form").onsubmit = guard(async (e) => {  // a new user story; requirements are added inside it
+  e.preventDefault();
+  const title = $("#req-new-title").value.trim(); if (!title) return $("#req-new-title").focus();
+  $("#req-new-title").value = "";
+  await window.createStory(title);
 });
 function openReq(id) {
   if (state.tab !== "overview") switchTab("overview");
@@ -528,11 +559,11 @@ function renderLoop() {
   if (!p.requirements.length) { $("#matrix").innerHTML = `<p class="muted">No requirements yet.</p>`; }
   else {
     const its = hist.slice(-12);
-    $("#matrix").innerHTML = `<table><tr><th>Req</th><th>Title</th><th>Check</th>${its.map((h) => `<th class="c">it ${h.iteration}</th>`).join("")}<th>Now</th></tr>` +
+    $("#matrix").innerHTML = `<table><tr><th>Story</th><th>Req</th><th>Title</th><th>Check</th>${its.map((h) => `<th class="c">it ${h.iteration}</th>`).join("")}<th>Now</th></tr>` +
       p.requirements.map((r) => {
         const cells = its.map((h) => `<td class="c">${h.passed.includes(r.id) ? "✅" : h.failed.includes(r.id) ? "❌" : "·"}</td>`).join("");
         const st = reqStatus(r);
-        return `<tr><td class="mono">${esc(r.id)}</td><td>${esc(r.title)}</td><td class="mono muted">${r.check ? (r.check.command ? "auto" : "review") : "—"}</td>${cells}
+        return `<tr><td class="mono muted">${esc((r.stories || []).join(", ") || "—")}</td><td class="mono">${esc(r.id)}</td><td>${esc(r.title)}${r.kind === "non_functional" ? ` <span class="nfr">NFR</span>` : ""}</td><td class="mono muted">${r.check ? (r.check.command ? "auto" : "review") : "—"}</td>${cells}
           <td>${st ? `<span class="badge ${st}">${st}</span>` : "—"}</td></tr>`;
       }).join("") + gateRows(p, its) + "</table>";
   }
@@ -542,7 +573,7 @@ function renderLoop() {
       <div class="mono muted">test: ${esc(plan.test?.command || "—")}</div>
       <div class="mono muted">run: start ${esc(plan.run?.start || "—")} · ready ${esc(plan.run?.ready || "—")} · smoke ${esc(plan.run?.smoke || "—")}</div>
       <div class="mono muted">structure: ${esc(plan.structure?.preset || "—")}${plan.structure?.layout?.length ? ` · ${plan.structure.layout.length} planned paths` : ""}</div>
-      ${plan.sprints ? sprintList(plan) : `<ol>${plan.tasks.map(taskItem).join("")}</ol>`}
+      ${plan.sprints ? sprintList(plan, p.tickets || []) : `<ol>${plan.tasks.map(taskItem).join("")}</ol>`}
       <details><summary>Contract</summary><pre class="code">${esc(plan.contract)}</pre></details></div>`
     : `<p class="muted">No plan yet. It is created when you run the loop.</p>`;
   const added = plan && p.plan_reqs ? p.requirements.filter((r) => r.id && !p.plan_reqs.includes(r.id)) : [];
@@ -550,28 +581,38 @@ function renderLoop() {
     planning (${added.map((r) => esc(r.id)).join(", ")}). The loop handles them; start over only if they change the architecture.</p>` : "";
 }
 const taskItem = (t) => `<li>${t.done ? "✅" : "⬜"} ${esc(t.title)} <span class="muted">(${esc(t.requirements.join(", ") || "—")})</span></li>`;
+// Once the Scrum Master planned a sprint, its tickets are what the workers build: show them with live status.
+const TICKET_ICON = { done: "✅", in_progress: "▶", assigned: "▶", review: "🔍", qa: "🔍", rework: "↻", blocked: "⚠", failed: "✕", cancelled: "–" };
+const ticketItem = (t) => `<li class="tk-li ${esc(t.status)}" data-ticket="${esc(t.id)}" data-sprint="${esc(t.sprint)}">${TICKET_ICON[t.status] || "⬜"}
+  <span class="mono small">${esc(t.id)}</span> ${esc(t.title)} <span class="muted small">${esc(t.status.replace("_", " "))}${t.type === "bug" ? " · bug" : ""}</span></li>`;
 const SPRINT_BADGE = { done: ["pass", "done"], carried: ["fail", "carried over"], active: ["building", "in progress"], todo: ["", "planned"] };
-function sprintList(plan) {
+function sprintList(plan, tickets = []) {
   return `<div class="sprints">` + plan.sprints.slice().reverse().map((sp) => {  // newest first
     const [cls, label] = SPRINT_BADGE[sp.status] || SPRINT_BADGE.todo;
-    const tasks = plan.tasks.filter((t) => t.sprint === sp.id);
+    const mine = tickets.filter((t) => t.sprint === sp.id);
+    const items = mine.length ? mine.map(ticketItem).join("") : plan.tasks.filter((t) => t.sprint === sp.id).map(taskItem).join("");
     return `<div class="sprint ${esc(sp.status)}"><div class="sprint-head"><b class="mono">${esc(sp.id)}</b> ${esc(sp.goal)}
         <span class="badge ${cls}">${label}${sp.rounds ? ` · ${sp.rounds} round${sp.rounds > 1 ? "s" : ""}` : ""}</span></div>
-      ${sp.requirements.length ? `<div class="small muted mono">${esc(sp.requirements.join(", "))}</div>` : ""}
+      ${(sp.stories || []).length ? `<div class="small muted mono">${esc(sp.stories.join(", "))}</div>` : sp.requirements.length ? `<div class="small muted mono">${esc(sp.requirements.join(", "))}</div>` : ""}
       ${sp.carried?.length ? `<div class="small" style="color:var(--bad)">carried over: ${esc(sp.carried.join(", "))}</div>` : ""}
-      <ol>${tasks.map(taskItem).join("")}</ol></div>`;
+      <div class="small muted">${mine.length ? `tickets (${mine.filter((t) => t.status === "done").length}/${mine.length} done)` : "planned tasks (the Scrum Master turns them into tickets when the sprint starts)"}</div>
+      <ol>${items}</ol></div>`;
   }).join("") + `</div>`;
 }
+document.addEventListener("click", (e) => {  // a ticket in the plan opens it on the board
+  const li = e.target.closest("[data-ticket]");
+  if (li && li.closest("#plan")) window.openTicket?.(li.dataset.sprint, li.dataset.ticket);
+});
 // Project-level gates under the requirements: TESTS · RUN · STRUCTURE · QUALITY.
 const GATE_LABEL = { tests: ["TESTS", "unit tests"], run: ["RUN", "start · ready · smoke"], structure: ["STRUCTURE", "layout rules"], quality: ["QUALITY", "quality goals"] };
 function gateState(r) { return !r || r.skipped || r.passed == null ? "" : r.passed ? "pass" : "fail"; }
 function gateRows(p, its) {
   const g = p.gates || {};
   if (!its.some((h) => h.gates) && !Object.keys(g).length) return "";
-  return `<tr class="gate-sep"><td colspan="${its.length + 4}">Gates</td></tr>` + Object.entries(GATE_LABEL).map(([k, [name, what]]) => {
+  return `<tr class="gate-sep"><td colspan="${its.length + 5}">Gates</td></tr>` + Object.entries(GATE_LABEL).map(([k, [name, what]]) => {
     const cells = its.map((h) => { const v = h.gates?.[k]; return `<td class="c">${v === true ? "✅" : v === false ? "❌" : "·"}</td>`; }).join("");
     const st = gateState(g[k]);
-    return `<tr class="gate-row" data-gate="${k}"><td class="mono">${name}</td><td>${what}</td><td class="mono muted">${k === "structure" || k === "quality" ? esc(g[k]?.gate || "") : "auto"}</td>${cells}
+    return `<tr class="gate-row" data-gate="${k}"><td></td><td class="mono">${name}</td><td>${what}</td><td class="mono muted">${k === "structure" || k === "quality" ? esc(g[k]?.gate || "") : "auto"}</td>${cells}
       <td>${st ? `<span class="badge ${st}">${st}</span>` : "—"}</td></tr>`;
   }).join("");
 }
