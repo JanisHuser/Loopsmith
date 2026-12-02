@@ -1,9 +1,13 @@
-// Board tab: the scrum board of one sprint. Columns follow the task lifecycle
-//   BACKLOG -> READY -> ASSIGNED -> IN_PROGRESS -> REVIEW -> QA -> DONE (+ BLOCKED, REWORK, FAILED, CANCELLED);
-// rows are swimlanes per user story plus a technical lane. A card opens a drawer with the full ticket.
+// Board tab, two views:
+//   Backlog       the active sprint, the upcoming sprints, the unplanned backlog and the completed sprints as
+//                 sections; user stories as rows with their tickets underneath.
+//   Sprint board  one sprint across the task lifecycle columns
+//                 BACKLOG -> READY -> ASSIGNED -> IN_PROGRESS -> REVIEW -> QA -> DONE (+ BLOCKED, REWORK, FAILED,
+//                 CANCELLED), swimlanes per user story plus a technical lane.
+// A ticket opens a drawer with the full ticket.
 // Uses helpers from app.js ($, $$, esc, state) and overview.js (clarificationsHtml, bindClarifications).
 
-const board = { sprint: "", picked: false, pid: "", open: "" };
+const board = { sprint: "", picked: false, pid: "", open: "", view: (() => { try { return localStorage.getItem("board-view") || "board"; } catch (e) { return "board"; } })(), shut: new Set() };
 const COLUMNS = [[["backlog", "ready"], "Backlog · Ready"], [["assigned", "in_progress"], "In progress"],
   [["review", "qa"], "Review · QA"], [["blocked", "rework", "failed", "cancelled"], "Blocked · Rework"], [["done"], "Done"]];
 const TERMINAL = ["done", "failed", "cancelled"];
@@ -14,7 +18,11 @@ function defaultSprint(p) {
   return (sp.find((s) => s.status === "active") || [...sp].reverse().find((s) => withTickets(s.id)) || sp[0] || {}).id || "";
 }
 
-function showSprint(id) { board.sprint = id; board.picked = true; window.switchTab?.("board"); renderBoard(); }
+function showSprint(id) { board.sprint = id; board.picked = true; setView("board"); window.switchTab?.("board"); renderBoard(); }
+function setView(v) {
+  board.view = v;
+  try { localStorage.setItem("board-view", v); } catch (e) { /* storage blocked: keep it for this page */ }
+}
 
 function renderBoard(countOnly = false) {
   const p = state.project; if (!p) return;
@@ -27,12 +35,18 @@ function renderBoard(countOnly = false) {
   $("#board-questions").innerHTML = window.clarificationsHtml?.(p) || "";
   window.bindClarifications?.("#board-questions");
   if (!sprints.length) {
-    $("#board-sprints").innerHTML = ""; $("#board-head").innerHTML = "";
+    $("#board-bar").innerHTML = ""; $("#board-head").innerHTML = "";
     $("#board").innerHTML = `<p class="muted">No sprints. The board is used by the sprint build mode (Settings → Loop → Build mode) for new plans.</p>`;
     return;
   }
   if (!board.picked || !sprints.some((s) => s.id === board.sprint)) board.sprint = defaultSprint(p);
-  renderSprintChips(p, sprints, tickets);
+  renderBar(sprints);
+  if (board.view === "backlog") {
+    $("#board-head").innerHTML = "";
+    renderBacklog(p, sprints, tickets);
+    renderDrawer(p);
+    return;
+  }
   const sp = sprints.find((s) => s.id === board.sprint);
   const mine = tickets.filter((t) => t.sprint === sp.id);
   renderSprintHead(p, sp, mine);
@@ -44,15 +58,99 @@ function renderBoard(countOnly = false) {
   renderDrawer(p);
 }
 
-function renderSprintChips(p, sprints, tickets) {
-  $("#board-sprints").innerHTML = sprints.slice().reverse().map((s) => {  // newest first
-    const mine = tickets.filter((t) => t.sprint === s.id), done = mine.filter((t) => t.status === "done").length;
-    const icon = { done: "✓", carried: "!", active: "▶", todo: "" }[s.status] || "";
-    return `<button class="schip ${esc(s.status)} ${s.id === board.sprint ? "cur" : ""}" data-sprint="${esc(s.id)}" title="${esc(s.goal)}">
-      <b>${icon} ${esc(s.id)}</b><span>${esc(s.goal.slice(0, 28))}</span><span>${mine.length ? `${done}/${mine.length} done` : "not planned"}</span>
-      <i style="width:${mine.length ? Math.round(done / mine.length * 100) : 0}%"></i></button>`;
-  }).join("");
-  $$("#board-sprints [data-sprint]").forEach((b) => b.onclick = () => showSprint(b.dataset.sprint));
+function renderBar(sprints) {
+  const label = (x) => `${x.id} · ${x.goal.slice(0, 50)}${x.status === "active" ? " (active)" : x.status === "done" ? " ✓" : ""}`;
+  $("#board-bar").innerHTML = `<div class="seg"><button data-view="board" class="${board.view === "board" ? "on" : ""}">Sprint board</button>
+      <button data-view="backlog" class="${board.view === "backlog" ? "on" : ""}">Backlog</button></div>
+    ${board.view === "board" ? `<select id="board-sprint-pick">${sprints.map((x) => `<option value="${esc(x.id)}" ${x.id === board.sprint ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>` : ""}`;
+  $$("#board-bar [data-view]").forEach((b) => b.onclick = () => { setView(b.dataset.view); renderBoard(); });
+  const pick = $("#board-sprint-pick");
+  if (pick) pick.onchange = () => { board.sprint = pick.value; board.picked = true; renderBoard(); };
+}
+
+// ---- backlog view
+const SPRINT_STATE = { active: ["building", "active"], todo: ["", "upcoming"], done: ["pass", "done"], carried: ["fail", "finished with open stories"] };
+
+function storyState(p, st) {
+  const rs = p.requirements.filter((r) => st.requirements.includes(r.id));
+  if (rs.length && rs.every((r) => r.result?.passed)) return ["pass", "done"];
+  if (rs.some((r) => r.result && !r.result.passed)) return ["fail", "failing"];
+  return (p.tickets || []).some((t) => t.story === st.id || t.requirements.some((r) => st.requirements.includes(r)))
+    ? ["building", "in progress"] : ["", "to do"];
+}
+
+function ticketRow(t) {
+  return `<div class="bl-ticket ${t.id === board.open ? "sel" : ""}" data-tid="${esc(t.id)}" tabindex="0" role="button">
+    <span class="tk-type ${esc(t.type)}">${esc(t.type)}</span><span class="mono small">${esc(t.id)}</span>
+    <span class="grow">${esc(t.title)}</span><span class="tk-st ${esc(t.status)}">${esc(t.status.replace("_", " "))}</span></div>`;
+}
+
+function storyRow(p, st, tickets) {
+  const [cls, label] = storyState(p, st);
+  const mine = tickets.filter((t) => t.story === st.id || (!t.story && t.requirements.some((r) => st.requirements.includes(r))));
+  return `<div class="bl-story"><div class="bl-row" data-story="${esc(st.id)}" tabindex="0" role="button">
+      <span class="mono">${esc(st.id)}</span><b class="grow">${esc(st.title)}</b>
+      ${st.ready === false ? `<span class="badge fail" title="${esc((st.missing || []).join(", "))}">needs clarification</span>` : ""}
+      <span class="muted small">${esc(st.priority || "must")}</span>
+      <span class="pts" title="story points">${st.complexity || "–"}</span>
+      <span class="badge ${cls}">${label}</span></div>
+    ${mine.length ? `<div class="bl-tickets">${mine.map(ticketRow).join("")}</div>` : ""}</div>`;
+}
+
+function sprintSection(p, x, tickets) {
+  const sts = (p.stories || []).filter((st) => (x.stories || []).includes(st.id));
+  const mine = tickets.filter((t) => t.sprint === x.id);
+  const done = mine.filter((t) => t.status === "done").length;
+  const pts = sts.reduce((a, st) => a + (st.complexity || 0), 0);
+  const [cls, label] = SPRINT_STATE[x.status] || SPRINT_STATE.todo;
+  const shut = board.shut.has(x.id) || (x.status === "done" && !board.shut.has(`open:${x.id}`));
+  // Without stories (older plans, the architecture sprint) the sprint's own tickets / requirements are the rows.
+  const loose = mine.filter((t) => !sts.some((st) => t.story === st.id || (!t.story && t.requirements.some((r) => st.requirements.includes(r)))));
+  const body = sts.map((st) => storyRow(p, st, mine)).join("")
+    + (loose.length ? `<div class="bl-story"><div class="bl-row muted small">${sts.length ? "Technical" : "Tickets"}</div><div class="bl-tickets">${loose.map(ticketRow).join("")}</div></div>` : "")
+    || `<p class="muted small">${x.requirements.length ? `Requirements: ${esc(x.requirements.join(", "))} · tickets are planned when the sprint starts.` : "Planned when the sprint starts."}</p>`;
+  return `<section class="bl-sprint ${esc(x.status)}">
+    <div class="bl-head" data-toggle="${esc(x.id)}"><span class="caret">${shut ? "▸" : "▾"}</span>
+      <b class="mono">${esc(x.id)}</b><span class="grow">${esc(x.goal)}</span>
+      <span class="muted small">${sts.length} stories · ${pts} pts · ${mine.length ? `${done}/${mine.length} tickets` : "not planned"}</span>
+      <span class="badge ${cls}">${label}</span>
+      <button class="ghost small" data-board="${esc(x.id)}">Board →</button></div>
+    ${mine.length ? `<div class="progress"><div style="width:${Math.round(done / mine.length * 100)}%"></div></div>` : ""}
+    ${shut ? "" : `<div class="bl-body">${body}</div>`}</section>`;
+}
+
+function renderBacklog(p, sprints, tickets) {
+  const planned = new Set(sprints.flatMap((x) => x.stories || []));
+  const inSprint = new Set(sprints.flatMap((x) => x.requirements));
+  const backlogStories = (p.stories || []).filter((st) => !planned.has(st.id));
+  const backlogReqs = p.requirements.filter((r) => !inSprint.has(r.id) && !(r.stories || []).length);
+  const active = sprints.filter((x) => x.status === "active");
+  const upcoming = sprints.filter((x) => x.status === "todo");
+  const finished = sprints.filter((x) => x.status === "done" || x.status === "carried").reverse();  // newest first
+  const backlog = `<section class="bl-sprint backlog"><div class="bl-head"><span class="caret"></span><b>Backlog</b>
+      <span class="grow muted small">not planned into a sprint yet; the next run puts new stories into a sprint of their own</span>
+      <span class="muted small">${backlogStories.length} stories${backlogReqs.length ? ` · ${backlogReqs.length} requirements` : ""}</span></div>
+    <div class="bl-body">${backlogStories.map((st) => storyRow(p, st, [])).join("")
+      + backlogReqs.map((r) => `<div class="bl-story"><div class="bl-row" data-req="${esc(r.id)}" tabindex="0" role="button"><span class="mono">${esc(r.id)}</span><span class="grow">${esc(r.title)}</span><span class="muted small">requirement</span></div></div>`).join("")
+      || `<p class="muted small">Empty: every story is planned.</p>`}</div></section>`;
+  const head = (t) => `<h4 class="bl-group">${t}</h4>`;
+  $("#board").innerHTML = `<div class="backlog">
+    ${active.length ? head("Active sprint") + active.map((x) => sprintSection(p, x, tickets)).join("") : ""}
+    ${upcoming.length ? head("Upcoming sprints") + upcoming.map((x) => sprintSection(p, x, tickets)).join("") : ""}
+    ${head("Product backlog")}${backlog}
+    ${finished.length ? head("Completed sprints") + finished.map((x) => sprintSection(p, x, tickets)).join("") : ""}</div>`;
+  $$("#board [data-toggle]").forEach((h) => h.onclick = (e) => {
+    if (e.target.closest("[data-board]")) return;
+    const id = h.dataset.toggle, x = sprints.find((y) => y.id === id);
+    const shut = board.shut.has(id) || (x.status === "done" && !board.shut.has(`open:${id}`));
+    if (x.status === "done") { if (shut) board.shut.add(`open:${id}`); else board.shut.delete(`open:${id}`); }
+    else if (shut) board.shut.delete(id); else board.shut.add(id);
+    renderBoard();
+  });
+  $$("#board [data-board]").forEach((b) => b.onclick = () => showSprint(b.dataset.board));
+  $$("#board [data-tid]").forEach((el) => el.onclick = () => { board.open = el.dataset.tid; renderDrawer(state.project); });
+  $$("#board [data-story]").forEach((el) => el.onclick = () => window.openReq?.(el.dataset.story));
+  $$("#board [data-req]").forEach((el) => el.onclick = () => window.openReq?.(el.dataset.req));
 }
 
 function renderSprintHead(p, sp, mine) {
@@ -135,7 +233,7 @@ function renderDrawer(p) {
     <h4>History</h4><ol class="tk-hist small">${t.history.map((h) => `<li><span class="muted">${new Date(h.t * 1000).toLocaleTimeString()}</span>
       <b>${esc(h.status.replace("_", " "))}</b> · ${esc(h.by)}${h.note ? `: ${esc(h.note)}` : ""}</li>`).join("")}</ol>`;
   $("[data-close]", dr).onclick = () => { board.open = ""; renderBoard(); };
-  $$("#board .tcard").forEach((c) => c.classList.toggle("sel", c.dataset.tid === board.open));
+  $$("#board [data-tid]").forEach((c) => c.classList.toggle("sel", c.dataset.tid === board.open));
 }
 
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && board.open) { board.open = ""; renderBoard(); } });
