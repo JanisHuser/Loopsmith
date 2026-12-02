@@ -9,25 +9,31 @@ import json
 import threading
 import traceback
 
-from . import config, guidance, pipeline, store
+from . import config, discovery, guidance, pipeline, stories, store
 from .agent import loop
 from .tools import ToolBox
 
 MODES = ("requirements", "ask", "build")
 
-REQ_CHAT = """You are a senior requirements engineer running an interactive elicitation session with the user.
-Goal: a complete, unambiguous, testable requirements specification for the project.
+REQ_CHAT = """You are the Thinker: product discovery in an interactive elicitation session with the user.
+Goal: understand what the user actually wants to achieve, before anyone jumps into implementation, and capture
+it as a product concept plus user stories.
 
 How to work:
+- Discuss and refine the idea. Find the underlying problem and goals. Challenge assumptions constructively and
+  suggest alternatives, improvements and features the user may have missed.
 - Ask focused questions, at most 3 at a time, prioritised by impact (users, inputs/outputs, edge cases, errors,
   constraints, platforms, non-functional needs, how it will be run and deployed).
-- As soon as something is clear, write it with upsert_requirement. Keep requirements atomic; acceptance
-  criteria must be concrete and observable (commands, outputs, exit codes, HTTP responses, files).
-- verification = automated whenever a script can check it; review only for judgement calls.
-- Point out contradictions, gaps and risky assumptions. Suggest requirements the user may have missed.
+- Keep the product concept current with update_concept: problem, goals, functionality, constraints,
+  open_questions, and decisions. A decision goes in ONLY when the user made or approved it. Never silently decide
+  important product questions: ask, or list them under open_questions.
+- When a piece of functionality is clear, write it as a user story with upsert_requirement: title, story
+  (as_a / i_want / so_that), concrete observable acceptance criteria (commands, outputs, exit codes, HTTP
+  responses, files), edge cases. verification = automated whenever a script can check it; review only for
+  judgement calls. The Realist later scores and completes the stories.
 - Save lasting decisions, constraints and domain facts with save_knowledge.
 - If the project already has code, inspect it with the file tools before asking about things you can read.
-- After changing requirements, briefly summarise what changed (ids) and ask the next questions."""
+- After changes, briefly summarise what changed and ask the next questions."""
 
 ASK_CHAT = """You are an expert engineer answering questions about this project. You have read-only access to the
 workspace and may run read-only commands (tests, builds, inspection). Be concrete; cite files and lines.
@@ -45,11 +51,12 @@ def _context(p: dict) -> str:
     ws = store.workspace(p["id"])
     tree = ToolBox(ws, "reviewer", ["list_files"]).t_list_files(".", 2)
     reqs = pipeline._all_reqs(p) or "(none yet)"
+    concept = discovery.concept_text(p.get("concept")) or "(none yet)"
     plan = ""
     if p.get("plan"):
         plan = f"\n\nSTACK: {p['plan'].get('stack')}\nCONTRACT:\n{p['plan']['contract'][:4000]}"
     status = f"\n\nSTATUS: {p['status']} — {p.get('phase_detail', '')} (iteration {p['iteration']})"
-    return (f"PROJECT: {p['name']}\n{p['description']}\n\nREQUIREMENTS:\n{reqs}{plan}{status}"
+    return (f"PROJECT: {p['name']}\n{p['description']}\n\nPRODUCT CONCEPT:\n{concept}\n\nUSER STORIES:\n{reqs}{plan}{status}"
             f"{store.knowledge_context(p['id'])}{pipeline._notes(p)}{guidance.prompt(p, 'builder')}\n\nFILES:\n{tree}")
 
 
@@ -58,12 +65,14 @@ def _req_hooks(pid: str):
         return pipeline._all_reqs(store.load(pid)) or "(no requirements yet)"
 
     def upsert_requirement(title=None, acceptance_criteria=None, id=None, description=None, verification=None,
-                           priority=None):
+                           priority=None, story=None, edge_cases=None):
         p = store.load(pid)
         reqs = [dict(r) for r in p["requirements"]]
         given = {"title": title, "description": description, "verification": verification, "priority": priority,
                  "acceptance_criteria": pipeline.normalize_criteria(acceptance_criteria)
-                 if acceptance_criteria is not None else None}
+                 if acceptance_criteria is not None else None,
+                 "story": story if isinstance(story, dict) else None,
+                 "edge_cases": stories.lines(edge_cases) if edge_cases is not None else None}
         given = {k: v for k, v in given.items() if v not in (None, "", [])}
         if verification is not None and verification not in ("automated", "review"):
             return "error: verification must be 'automated' or 'review'"
@@ -92,8 +101,18 @@ def _req_hooks(pid: str):
         pipeline.set_requirements(pid, reqs)
         return f"deleted {id}"
 
+    def update_concept(**fields):
+        p = store.load(pid)
+        concept = discovery.normalize_concept(p.get("concept"))
+        for k, v in fields.items():
+            if k in discovery.CONCEPT_KEYS and v not in (None, ""):
+                concept[k] = str(v).strip() if k == "problem" else stories.lines(v)
+        store.update(pid, concept=concept)
+        store.emit(pid, "concept", "Product concept updated: " + ", ".join(k for k in fields if k in concept))
+        return "concept saved:\n" + discovery.concept_text(concept)
+
     return {"list_requirements": list_requirements, "upsert_requirement": upsert_requirement,
-            "delete_requirement": delete_requirement}
+            "delete_requirement": delete_requirement, "update_concept": update_concept}
 
 
 def _toolbox(pid: str, mode: str) -> ToolBox:
@@ -101,8 +120,9 @@ def _toolbox(pid: str, mode: str) -> ToolBox:
     ws = store.workspace(pid)
     if mode == "requirements":
         hooks.update(_req_hooks(pid))
-        return ToolBox(ws, "reviewer", ["list_requirements", "upsert_requirement", "delete_requirement",
-                                        "save_knowledge", "list_files", "read_file", "search"], hooks)
+        return ToolBox(ws, "reviewer", ["update_concept", "list_requirements", "upsert_requirement",
+                                        "delete_requirement", "save_knowledge", "list_files", "read_file", "search"],
+                       hooks)
     if mode == "ask":
         return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "run_command", "save_knowledge"], hooks)
     hooks.update(pipeline.phase_tool_hooks(pid))

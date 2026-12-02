@@ -55,15 +55,21 @@
       <div id="pipe-flow" class="card pipe"></div>
       <div id="next-step" class="card next-step"></div>
 
+      <details class="card fold" id="concept-box">
+        <summary>Product concept <span class="muted small">· Thinker · <span id="concept-sum"></span></span></summary>
+        <div id="concept"></div>
+      </details>
+
       <!-- requirements: list + detail, same pattern as Knowledge -->
       <div class="notes reqs-app">
         <aside class="notes-list">
           <form id="req-new-form" class="row gap">
-            <input id="req-new-title" placeholder="New requirement…" autocomplete="off">
+            <input id="req-new-title" placeholder="New user story…" autocomplete="off">
             <button class="primary" title="Add requirement">+</button>
           </form>
           <div class="row gap small"><span id="reqs-summary" class="muted grow"></span>
-            <button id="btn-draft" class="ghost" title="Draft requirements from the project description">✨ Draft</button></div>
+            <button id="btn-draft" class="ghost" title="Thinker writes the product concept (if missing), then the Realist drafts user stories">✨ Draft</button>
+            <button id="btn-refine" class="ghost" title="Realist reviews, completes and scores the current user stories">Refine</button></div>
           <ul id="req-list" class="items"></ul>
         </aside>
         <section class="note-pane" id="req-pane"></section>
@@ -362,5 +368,6 @@
 <script src="/static/guidance.js"></script>
 <script src="/static/gitbrowser.js"></script>
 <script src="/static/board.js"></script>
+<script src="/static/stories.js"></script>
 </body>
 </html>

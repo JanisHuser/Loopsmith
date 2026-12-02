@@ -93,7 +93,8 @@ def refresh(p: dict, sid: str) -> None:
 def ready(p: dict, sid: str) -> list[dict]:
     """READY tickets of a sprint: bugs first, then in creation order."""
     refresh(p, sid)
-    return sorted((t for t in for_sprint(p, sid) if t["status"] == "ready"), key=lambda t: (t["type"] != "bug", _num(t)))
+    out = [t for t in for_sprint(p, sid) if t["status"] == "ready"]
+    return sorted(out, key=lambda t: (t["type"] != "bug", _num(t)))
 
 
 def take(p: dict, sid: str, worker: str) -> dict | None:

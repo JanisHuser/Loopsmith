@@ -18,7 +18,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import github
+from . import github, stories
 from .config import PROJECTS_DIR
 
 _lock = threading.RLock()
@@ -143,6 +143,9 @@ def _mirror(p: dict) -> None:
     (d / "REQUIREMENTS.md").write_text(render_requirements_md(p))
     if p.get("tickets"):
         (d / "tickets.json").write_text(json.dumps(p["tickets"], indent=2))
+    if p.get("concept"):
+        from .discovery import concept_text
+        (d / "CONCEPT.md").write_text(f"# Product concept: {p['name']}\n\n{concept_text(p['concept'])}\n")
     if p.get("plan"):
         (d / "plan.json").write_text(json.dumps(p["plan"], indent=2))
         plan = p["plan"]
@@ -165,7 +168,10 @@ def render_requirements_md(p: dict) -> str:
         res = r.get("result") or {}
         state = "✅ verified" if res.get("passed") else ("❌ failing" if res else "⏳ not verified")
         lines += [f"## {r['id']}: {r['title']}", f"*{r.get('priority', 'must')} · {r.get('verification')} · {state}*",
-                  "", r.get("description", ""), "", "**Acceptance criteria**"]
+                  "", r.get("description", ""), ""]
+        if stories.brief(r):
+            lines += ["```", stories.brief(r), "```", ""]
+        lines += ["**Acceptance criteria**"]
         lines += [f"- {c}" for c in r.get("acceptance_criteria", [])]
         if (r.get("check") or {}).get("command"):
             lines += ["", f"Check: `{r['check']['command']}`"]

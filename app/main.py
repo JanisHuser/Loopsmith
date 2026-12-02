@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import chat, config, github, gitview, guidance, llm, models, pipeline, quality, sandbox, store, usage
+from . import chat, config, discovery, github, gitview, guidance, llm, models, pipeline, quality, sandbox, store, usage
 from .tools import IGNORE_DIRS
 
 app = FastAPI(title="Loopsmith")
@@ -123,6 +123,19 @@ def put_reqs(pid: str, body: ReqsIn):
 def draft(pid: str):
     _guard(pipeline.draft_requirements, pid)
     return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/refine-requirements")
+def refine(pid: str):
+    _guard(pipeline.refine_requirements, pid)
+    return {"ok": True}
+
+
+@app.put("/api/projects/{pid}/concept")
+def put_concept(pid: str, body: dict):
+    store.update(pid, concept=discovery.normalize_concept(body))
+    store.git_commit(pid, "edit product concept")
+    return store.load(pid)
 
 
 @app.post("/api/projects/{pid}/build")

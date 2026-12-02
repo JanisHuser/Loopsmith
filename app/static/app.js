@@ -198,6 +198,7 @@ async function refreshProject(full = false) {
   $("#p-progress > div").style.width = `${total ? (passed / total) * 100 : 0}%`;
   $("#p-progress").title = `${passed} of ${total} requirements verified`;
   if (full || !rq.editing) renderReqs();
+  window.renderConcept?.();
   if (full) renderMeta();
   if (full || statusChanged || state.tab === "overview") renderLoop();
   window.renderBoard?.(state.tab !== "board");
@@ -232,8 +233,9 @@ function renderMeta() {
   $("#p-desc").value = p.description || "";
   $("#p-answers").value = p.answers || "";
   $("#p-notes").value = (p.notes || []).join("\n");
-  $("#questions").innerHTML = p.questions?.length
-    ? `<div class="muted">Open questions from the last draft:</div><ul>${p.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : "";
+  $("#questions").innerHTML = (p.questions?.length
+    ? `<div class="muted">Open questions (Thinker / Realist):</div><ul>${p.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : "")
+    + (p.concerns?.length ? `<div class="muted">Realist concerns:</div><ul>${p.concerns.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : "");
 }
 function reqStatus(r) { return r.result ? (r.result.passed ? "pass" : "fail") : ""; }
 function workingReq() {
@@ -291,9 +293,11 @@ function renderReqPane() {
   let body;
   if (!rq.editing) {
     body = `<div class="note-view req-view">
+      ${window.storyView ? storyView(r) : ""}
       ${r.description ? `<p>${esc(r.description)}</p>` : `<p class="muted">No description.</p>`}
       <h4>Acceptance criteria</h4>
       <ul class="crit ${st}">${(r.acceptance_criteria || []).map((c) => `<li>${esc(c)}</li>`).join("") || `<li class="muted">None yet: add them in Edit.</li>`}</ul>
+      ${window.storyDetails ? storyDetails(r) : ""}
       <h4>Verification</h4>
       <p class="small">${r.verification === "review" ? "Judged by the independent reviewer (needs judgement or a browser)." :
         r.check?.command ? `Locked test: <span class="mono">${esc(r.check.command)}</span>` : "A locked test is written on the next run."}
@@ -310,6 +314,7 @@ function renderReqPane() {
       <label>Description<textarea data-f="description" rows="3">${esc(r.description || "")}</textarea></label>
       <label>Acceptance criteria <span class="muted">(one per line, concrete and checkable)</span>
         <textarea data-f="acceptance_criteria" rows="${Math.min(14, Math.max(4, (r.acceptance_criteria || []).length + 2))}">${esc((r.acceptance_criteria || []).join("\n"))}</textarea></label>
+      ${window.storyEdit ? storyEdit(r) : ""}
       <div class="row gap wrap">
         <label class="inline">Priority <select data-f="priority">${["must", "should", "could"].map((x) => `<option ${x === r.priority ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <label class="inline">Verified by <select data-f="verification">${[["automated", "locked test"], ["review", "reviewer"]].map(([x, l]) => `<option value="${x}" ${x === r.verification ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -333,6 +338,8 @@ function renderReqPane() {
     await flushReq(); rq.editing = m === "edit"; renderReqPane();
     if (rq.editing) $("#req-pane [data-f=title]")?.focus();
   }));
+  const changed = () => { rq.dirty = true; $("#req-saved").textContent = "editing…"; clearTimeout(rq.timer); rq.timer = setTimeout(flushReq, 1200); };
+  if (rq.editing) window.bindStoryEdit?.(r, changed);
   $$("#req-pane [data-f]").forEach((el) => el.oninput = el.onchange = () => {
     r[el.dataset.f] = el.dataset.f === "acceptance_criteria" ? el.value.split("\n").map((s) => s.trim()).filter(Boolean) : el.value;
     rq.dirty = true; $("#req-saved").textContent = "editing…";

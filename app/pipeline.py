@@ -11,7 +11,7 @@ import json
 import threading
 import traceback
 
-from . import branches, config, github, guidance, llm, phases, quality, sprints, store, structure
+from . import branches, config, discovery, github, guidance, llm, phases, quality, sprints, stories, store, structure
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -62,7 +62,9 @@ def _phase(pid, status, detail):
 
 def _req_brief(r: dict) -> str:
     crit = "\n".join(f"    - {c}" for c in r.get("acceptance_criteria", []))
-    return f"{r['id']} [{r.get('priority', 'must')}] {r['title']}\n  {r.get('description', '')}\n  Acceptance criteria:\n{crit}"
+    story = stories.brief(r)
+    return (f"{r['id']} [{r.get('priority', 'must')}] {r['title']}\n  {r.get('description', '')}\n"
+            f"{story + chr(10) if story else ''}  Acceptance criteria:\n{crit}")
 
 
 def _all_reqs(p) -> str:
@@ -80,24 +82,6 @@ def _notes(p) -> str:
 
 
 # --------------------------------------------------------------------------- 1. requirements
-REQ_SYSTEM = """You are a meticulous requirements engineer. Turn the user's idea into a complete, testable
-requirements specification. Each requirement must be atomic, unambiguous and verifiable.
-
-Rules:
-- Cover functional behaviour, inputs/outputs, error handling, edge cases, and how the software is run.
-- Acceptance criteria must be concrete and observable (commands, outputs, files, HTTP responses, exit codes).
-- verification = "automated" when a script/test can check it, "review" only when it truly needs judgement
-  (e.g. code quality, documentation clarity).
-- priority is one of must | should | could.
-- List open questions where the idea is ambiguous; still make a sensible assumption in the requirements
-  and state it.
-
-Reply with ONLY JSON:
-{"requirements":[{"id":"REQ-1","title":"...","description":"...","acceptance_criteria":["..."],
-  "verification":"automated","priority":"must"}],
- "questions":["..."]}"""
-
-
 def _validate_reqs(d):
     assert isinstance(d, dict) and isinstance(d.get("requirements"), list) and d["requirements"], \
         "need a non-empty 'requirements' list"
@@ -111,27 +95,22 @@ def _validate_reqs(d):
 
 
 def draft_requirements(pid: str):
-    _launch(pid, _draft_requirements)
+    """Thinker (product concept, when missing) + Realist (user stories)."""
+    _launch(pid, discovery.draft)
 
 
-def _draft_requirements(pid, stop_ev):
-    p = store.load(pid)
-    _phase(pid, "requirements", "Drafting requirements")
-    user = f"Project name: {p['name']}\n\nIdea:\n{p['description']}"
-    if p.get("answers"):
-        user += f"\n\nAnswers to earlier questions / extra details:\n{p['answers']}"
-    if p.get("requirements"):
-        user += "\n\nPrevious draft (improve it, keep what is good):\n" + _all_reqs(p)
-    user += store.knowledge_context(pid)
-    data = llm.ask_json(REQ_SYSTEM, user, _validate_reqs, meter={"pid": pid, "role": "requirements"})
-    reqs = [_fresh_req(r) for r in data["requirements"]]
-    store.update(pid, requirements=reqs, questions=data.get("questions", []), status="draft",
-                 phase_detail="Requirements drafted. Review, edit, then start the build.")
-    store.emit(pid, "phase", f"Drafted {len(reqs)} requirements", status="draft")
+def refine_requirements(pid: str):
+    """Realist again over the current concept and stories."""
+    def run(pid, stop_ev):
+        _phase(pid, "requirements", "Realist: refining the user stories")
+        reqs = discovery.realize(pid)
+        store.update(pid, status="draft", phase_detail=f"{len(reqs)} user stories refined.")
+    _launch(pid, run)
 
 
 def _fresh_req(r):
     return {**{k: r[k] for k in ("id", "title", "description", "acceptance_criteria", "verification", "priority")},
+            **{k: r[k] for k in stories.STORY_KEYS if k in r},
             "check": None, "result": None, "passed_review": False, "fail_streak": 0}
 
 
@@ -161,8 +140,8 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
             r["id"] = f"REQ-{i}"
         prev = old.get(r["id"])
         same = prev and all(prev.get(k) == r.get(k) for k in ("title", "description", "acceptance_criteria", "verification"))
-        if same:
-            r = {**prev, "priority": r.get("priority", prev.get("priority"))}
+        if same:  # the check stays valid; story fields and priority may still change
+            r = {**prev, **{k: r[k] for k in ("priority", *stories.STORY_KEYS) if k in r}}
         else:
             r = _fresh_req({**{"description": "", "verification": "automated", "priority": "must"}, **r})
         out.append(r)
@@ -174,6 +153,7 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
             n += 1
             r["id"] = f"REQ-{n}"
         seen.add(r["id"])
+    stories.evaluate(out, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     p["requirements"] = out
     store.save(p)
     return p
@@ -775,6 +755,12 @@ def start_build(pid: str):
     p = store.load(pid)
     if not p["requirements"]:
         raise RuntimeError("no requirements yet")
+    open_ = discovery.incomplete(p)
+    if open_:
+        what = "; ".join(f"{r['id']}: {', '.join(r['missing'])}" for r in open_)
+        if config.STORY_GATE == "block":
+            raise RuntimeError(f"{len(open_)} user stor{'y is' if len(open_) == 1 else 'ies are'} not ready: {what}")
+        store.emit(pid, "warn", f"Building with {len(open_)} incomplete user stories: {what}")
     budget = p["iteration"] + config.MAX_ITERATIONS
     store.update(pid, max_iterations=budget)
     try:  # an app started from the UI would hold the port the run gate needs

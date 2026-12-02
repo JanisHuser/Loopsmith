@@ -25,6 +25,19 @@ REQS = {"requirements": [
      "acceptance_criteria": ["README.md shows the add and sub commands"], "verification": "review", "priority": "should"},
 ], "questions": ["Should it support floats?", "Do you need multiplication or division?"]}
 
+CONCEPT = {"problem": "People need quick integer arithmetic on the command line.",
+           "goals": ["Add and subtract integers from a shell"], "functionality": ["add", "sub", "input validation"],
+           "constraints": ["Python 3 standard library only"], "open_questions": ["Should it support floats?"],
+           "decisions": ["CLI only, no GUI"]}
+
+# The Realist's version of REQS: complete user stories (all pass the completeness gate).
+STORIES = {**REQS, "requirements": [
+    {**r, "story": {"as_a": "shell user", "i_want": r["title"].lower(), "so_that": "I get results quickly"},
+     "functional": [r["description"]], "edge_cases": ["negative numbers"] if i < 2 else [],
+     "complexity": 2, "scores": {"business_value": 4, "user_impact": 3, "clarity": 4, "risk": 1, "complexity": 1},
+     "depends_on": ["REQ-1"] if i == 2 else []}
+    for i, r in enumerate(REQS["requirements"])], "concerns": ["Integer-only input may surprise users"]}
+
 PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
         "test": {"command": ""},
         "run": {"start": "", "ready": "", "smoke": "python3 calc.py add 1 1"},
@@ -107,8 +120,10 @@ async def chat(req: Request):
     rid = (re.search(r"(REQ-\d+)", task.split("=== YOUR TASK ===")[-1].split("REQUIREMENT UNDER REVIEW:")[-1]
                      .split("Write the acceptance check for this requirement:")[-1]) or [None, "REQ-1"])[1]
 
-    if "Turn the user's idea" in system:
-        return reply("```json\n" + json.dumps(REQS) + "\n```", prompt=prompt)
+    if "You are the Thinker" in system and "interactive elicitation" not in system:
+        return reply(json.dumps(CONCEPT), prompt=prompt)
+    if "You are the Realist" in system:
+        return reply("```json\n" + json.dumps(STORIES) + "\n```", prompt=prompt)
     if "implementation plan" in system:
         return reply(json.dumps(SPRINT_PLAN if "WORK IN SPRINTS" in system else PLAN), prompt=prompt)
     if "Scrum Master" in system:

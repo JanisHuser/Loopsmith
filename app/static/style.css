@@ -510,3 +510,9 @@ tr.gate-row:hover td { background: var(--panel2); }
 .tk-st { font-size: 10px; text-transform: uppercase; padding: 0 5px; border-radius: 8px; border: 1px solid var(--border); color: var(--muted); }
 .tk-st.done { color: var(--ok); border-color: var(--ok); } .tk-st.failed, .tk-st.rework, .tk-st.blocked { color: var(--bad); border-color: var(--bad); }
 .tk-st.in_progress, .tk-st.assigned, .tk-st.qa, .tk-st.review { color: var(--warn); border-color: var(--warn); }
+
+/* product concept + user stories */
+.cpt { margin: 4px 0 8px; } .cpt p, .cpt ul { margin: 2px 0; }
+.story { border-left: 3px solid var(--accent); padding: 4px 10px; margin-bottom: 8px; background: var(--panel2); border-radius: 4px; }
+.story-line { margin: 2px 0 6px; }
+.story-edit label { min-width: 160px; }

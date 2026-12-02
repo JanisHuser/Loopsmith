@@ -18,7 +18,7 @@ FIELDS = {
     "LLM_MODEL": ("Model", "Model name", "str", "local-model", "the name the server expects"),
     "LLM_API_KEY": ("Model", "API key", "secret", "local", "llama-server --api-key, or the provider's key"),
     "REVIEW_MODEL": ("Model", "Legacy: reviewer + test-writer model", "str", "", "superseded by the per-role models below"),
-    "MODEL_REQUIREMENTS": ("Models per role", "Requirements (chat + drafts)", "str", "", "empty = default model"),
+    "MODEL_REQUIREMENTS": ("Models per role", "Thinker + Realist (concept, user stories, chat)", "str", "", "empty = default model"),
     "MODEL_PLANNING": ("Models per role", "Planning (plan, contract, sprint planning)", "str", "", "few calls: use your strongest model"),
     "MODEL_BUILDER": ("Models per role", "Builder (build, fix, build chats)", "str", "", "most tokens go here: fast + good at code"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
@@ -33,6 +33,20 @@ FIELDS = {
     "MODEL_HOST_URL": ("Model host", "Model host URL", "str", "", "e.g. http://gpu-pc:8079 — enables downloads"),
     "MODEL_HOST_TOKEN": ("Model host", "Model host token", "secret", "", "the --token of model_host.py"),
     "OLLAMA_URL": ("Model host", "Ollama URL", "str", "", "e.g. http://gpu-pc:11434 — alternative to the model host"),
+    "STORY_SCORING": ("Stories", "Scoring weights", "str",
+                      "business_value:3, user_impact:2, clarity:1, risk:-1, complexity:-1",
+                      "criteria the Realist scores 1-5 and their weights; the score orders the backlog"),
+    "STORY_MIN_CLARITY": ("Stories", "Minimum clarity", "int", 3,
+                          "stories with a lower clarity score are flagged for clarification"),
+    "STORY_GATE": ("Stories", "Completeness gate", "select", "warn",
+                   "warn = build anyway and list incomplete stories; block = only build when every story is ready",
+                   ["warn", "block"]),
+    "DEFINITION_OF_DONE": ("Stories", "Definition of Done", "text",
+                           "All acceptance criteria verified (locked acceptance test or reviewer)\n"
+                           "Unit tests added or updated, and passing\n"
+                           "No new lint, type or structure findings\n"
+                           "README updated when behaviour changes",
+                           "applies to every story, one item per line"),
     "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
     "BUILD_MODE": ("Loop", "Build mode", "select", "sprints",
@@ -158,6 +172,7 @@ def reset(key: str) -> None:
 
 
 ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_REQUIREMENTS",
+             "thinker": "MODEL_REQUIREMENTS", "realist": "MODEL_REQUIREMENTS",
              "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
              "chat-build": "MODEL_BUILDER", "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW",
              "chat-ask": "MODEL_ASK"}
