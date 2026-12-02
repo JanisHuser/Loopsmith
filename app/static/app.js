@@ -58,7 +58,7 @@ async function loadProjects() {
   const list = await api("/api/projects");
   $("#project-list").innerHTML = list.map((p) =>
     `<li data-id="${esc(p.id)}" class="${p.id === state.pid ? "active" : ""}" title="${esc(p.status)}">
-       <span class="sdot ${esc(p.status)}"></span><span class="pname">${esc(p.name)}</span>
+       <span class="sdot ${statusTone(p.status)}"></span><span class="pname">${esc(p.name)}</span>
        ${p.waiting ? `<span class="needs-you" title="${p.waiting} thing(s) waiting for your input">${p.waiting}</span>` : ""}
        <small class="muted">${p.total ? `${p.passed}/${p.total}` : esc(p.status)}</small></li>`).join("")
     || `<li class="muted small">No projects yet</li>`;
@@ -138,8 +138,9 @@ async function loadHealth() {
   if (!h) return;
   const dot = (ok) => `<span class="dot" style="background:${ok ? "var(--ok)" : "var(--bad)"}"></span>`;
   $("#health").innerHTML =
-    `<div>${dot(h.llm.ok)}LLM: ${esc(h.llm.model)}</div><div class="muted" title="${esc(h.llm.error || "")}">${esc(h.llm.base_url)}</div>` +
-    `<div>${dot(h.github.ok)}GitHub: ${h.github.configured ? esc(h.github.login || "error") : "no token"}</div>`;
+    `<div title="${esc(h.llm.error || h.llm.base_url)}">${dot(h.llm.ok)}<strong>LLM ${h.llm.ok ? "connected" : "unreachable"}</strong></div>
+     <div class="health-sub mono">${esc(h.llm.model)}</div>` +
+    `<div>${dot(h.github.ok)}<strong>GitHub</strong> · ${h.github.configured ? esc(h.github.login || "error") : "no token"}</div>`;
   state.health = h;
 }
 
@@ -187,16 +188,7 @@ async function refreshProject(full = false) {
   const p = await api(`/api/projects/${state.pid}`);
   const statusChanged = state.project && (state.project.status !== p.status || state.project.iteration !== p.iteration);
   state.project = p;
-  $("#p-name").textContent = p.name;
-  $("#p-status").textContent = p.status; $("#p-status").className = `badge ${p.status}`;
-  $("#p-detail").textContent = `${p.phase_detail || ""}${p.iteration ? ` · iteration ${p.iteration}` : ""}`;
-  $("#btn-build").disabled = p.running || !p.requirements.length;
-  $("#btn-build").textContent = p.status === "done" || p.iteration ? "▶ Continue loop" : "▶ Run loop";
-  $("#btn-stop").hidden = !p.running;
-  const total = p.requirements.length, passed = p.requirements.filter((r) => r.result?.passed).length;
-  $("#p-progress").hidden = !p.history?.length;
-  $("#p-progress > div").style.width = `${total ? (passed / total) * 100 : 0}%`;
-  $("#p-progress").title = `${passed} of ${total} requirements verified`;
+  renderHeader(p);
   if (full || !rq.editing) renderReqs();
   window.renderConcept?.();
   window.renderLifecycle?.();
@@ -208,13 +200,42 @@ async function refreshProject(full = false) {
   if (statusChanged) loadProjects();
 }
 
+// Header: breadcrumb, name + status pill, the description's first sentence, and the overall progress card.
+const STATUS_LABEL = { building: "Building", planning: "Planning", testing: "Testing", verifying: "Verifying",
+  requirements: "Requirements", awaiting_approval: "Waiting for you", needs_attention: "Needs attention", done: "Done",
+  error: "Error", stopped: "Stopped", draft: "Draft", idle: "Idle" };
+const statusTone = (s) => ["done"].includes(s) ? "ok" : ["needs_attention", "error"].includes(s) ? "bad"
+  : s === "awaiting_approval" ? "wait" : ["building", "planning", "testing", "verifying", "requirements"].includes(s) ? "run" : "idle";
+function renderHeader(p) {
+  $("#p-name").textContent = $("#p-crumb").textContent = p.name;
+  const st = $("#p-status");
+  st.textContent = `● ${STATUS_LABEL[p.status] || p.status.replace(/_/g, " ")}`;
+  st.className = `status ${statusTone(p.status)}`;
+  const desc = (p.description || "").trim().split(/\n|(?<=\.)\s/)[0];
+  $("#p-subtitle").textContent = desc.length > 180 ? `${desc.slice(0, 177)}…` : desc;
+  $("#btn-build").disabled = p.running || !p.requirements.length;
+  $("#btn-build").textContent = p.status === "done" || p.iteration ? "▶ Continue loop" : "▶ Run loop";
+  $("#btn-stop").hidden = !p.running;
+  const stage = (LIFECYCLE_STAGES.find(([k]) => k === (p.stage || "idea")) || [0, "Idea"])[1];
+  $("#p-detail").textContent = `${stage}${p.iteration ? ` · Iteration ${p.iteration}` : ""}`;
+  const total = p.requirements.length, passed = p.requirements.filter((r) => r.result?.passed).length;
+  $("#p-big").innerHTML = total ? `${passed} <small>of ${total} requirement${total === 1 ? "" : "s"} verified</small>`
+    : `0 <small>requirements yet</small>`;
+  $("#p-progress > i").style.width = `${total ? (passed / total) * 100 : 0}%`;
+  $("#p-progress").title = `${passed} of ${total} requirements verified`;
+}
+
 // --------------------------------------------------------------- tabs
+const TAB_TITLE = { overview: "Project overview", board: "Sprint board", chat: "Chat", knowledge: "Knowledge",
+  guidance: "Development guidance", quality: "Gates & quality", code: "Code", usage: "Usage", history: "Status history" };
 function switchTab(tab) {
   if (["loop", "reqs"].includes(tab)) tab = "overview";
   if (["files", "repo"].includes(tab)) tab = "code";  // merged into one view
   state.tab = tab;
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
+  $("#project .summary").hidden = tab !== "overview";  // progress + next step belong to the overview
+  $("#project .eyebrow").textContent = TAB_TITLE[tab] || "Project";
   if (tab === "overview") loadSandbox();
   ({ history: renderHistory, board: () => window.renderBoard?.(), chat: loadSessions, overview: renderLoop, knowledge: loadKnowledge, code: () => { loadFiles(); loadRepo(); }, usage: loadUsage,
      guidance: () => window.loadGuidance?.(), quality: () => window.loadQuality?.() }[tab] || (() => {}))();
@@ -227,6 +248,11 @@ $("#btn-build").onclick = guard(async () => {
   await api(`/api/projects/${state.pid}/build`, { method: "POST" });
   toast("Loop started"); switchTab("overview"); refreshProject();
 });
+$("#btn-logs").onclick = () => {  // the live log lives on the overview, under "Activity & details"
+  switchTab("overview");
+  $("#log-box").open = true;
+  $("#log-box").scrollIntoView({ behavior: "smooth", block: "center" });
+};
 $("#btn-stop").onclick = guard(async () => {
   await api(`/api/projects/${state.pid}/stop`, { method: "POST" }); toast("Stopping after the current step…");
 });

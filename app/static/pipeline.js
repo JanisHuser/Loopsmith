@@ -84,9 +84,16 @@ function renderNextStep(p, ps, sessions) {
   const btn = (label, act, cls = "primary") => `<button class="${cls}" data-next="${act}">${label}</button>`;
   let title, text, actions = "";
   if (window.renderApproval?.(p) || window.renderClarifications?.(p)) return;
-  if (p.running) {
-    title = "Working"; text = esc(p.phase_detail || "The loop is running.");
-    actions = btn("■ Stop", "stop", "danger");
+  let tone = "next";  // next: a suggestion · attention: something waits for you · ok: nothing to do
+  const openQs = p.concept?.open_questions?.length || 0;
+  if (p.running && openQs) {
+    tone = "attention";
+    title = `${openQs} discovery question${openQs === 1 ? "" : "s"} remain${openQs === 1 ? "s" : ""} open`;
+    text = "Review the product concept when convenient. Work continues in the meantime.";
+    actions = btn("Review concept", "concept", "ghost");
+  } else if (p.running) {
+    tone = "ok"; title = "Nothing needs you right now";
+    text = "The loop is running. Queue a change below if you want something different.";
   } else if (chatBusy) {
     title = "The assistant is answering"; text = "It is working on your last chat message.";
     actions = btn("Open chat", "chat");
@@ -133,7 +140,11 @@ function renderNextStep(p, ps, sessions) {
     text = `${reqs.length} requirements. Check that every acceptance criterion is concrete, then start the loop. It plans, writes locked tests, builds and verifies until all pass.`;
     actions = btn("▶ Run loop", "build") + btn("Refine in chat", "chat", "ghost");
   }
-  setHtml($("#next-step"), `<div class="ns-label">Next step</div><h4>${title}</h4><p>${text}</p><div class="row gap wrap">${actions}</div>`);
+  if (waitingChat || ["needs_attention", "error"].includes(p.status)) tone = "attention";
+  const head = { attention: ["Needs your attention", "1 item", "!"], next: ["Next step", "", "→"], ok: ["Needs your attention", "all clear", "✓"] }[tone];
+  setHtml($("#next-step"), `<div class="card-top"><span class="card-title">${head[0]}</span>${head[1] ? `<span class="pill">${head[1]}</span>` : ""}</div>
+    <div class="alert ${tone}"><div class="alert-icon">${head[2]}</div><div><strong>${title}</strong><p>${text}</p>
+      ${actions ? `<div class="row gap wrap">${actions}</div>` : ""}</div></div>`);
   $$("#next-step [data-next]").forEach((b) => b.onclick = () => {
     const a = b.dataset.next;
     if (a === "build") $("#btn-build").click();
@@ -148,6 +159,7 @@ function renderNextStep(p, ps, sessions) {
     else if (a === "replan") $("#btn-replan").click();
     else if (a.startsWith("req:")) window.openReq?.(a.slice(4));
     else if (a === "board") switchTab("board");
+    else if (a === "concept") window.expandConcept?.();
     else if (a.startsWith("skip:")) {
       const sid = a.slice(5);
       if (!confirm(`Skip sprint ${sid}? Its open tickets are marked failed and the loop moves on to the next sprint.`)) return;

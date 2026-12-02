@@ -1,4 +1,5 @@
-// Overview: the agent pipeline (who does what right now), the sprint strip and questions from agents.
+// Overview: the agent pipeline, the current task and sprint cards, the stories and concept at a glance, and questions
+// from agents.
 // Uses helpers from app.js ($, $$, esc, api, guard, toast, state, switchTab, num, dur, ktok).
 
 const AGENTS = [  // roles: agent role prefixes in events/usage; by: names in the decision log
@@ -101,71 +102,146 @@ function lastActivity(p, agent) {
   return { ...a, ago: ago < 60 ? "just now" : ago < 3600 ? `${Math.round(ago / 60)} min ago` : `${Math.round(ago / 3600)} h ago` };
 }
 
+const AGENT_STATE = { working: "● Working now", warn: "! Attention", done: "✓ Complete", idle: "○ Idle" };
+
 function renderAgents(p) {
   const working = workingAgent(p), facts = agentFacts(p);
   const waiting = p.status === "awaiting_approval" || (p.clarifications || []).some((c) => c.status === "open");
   const o = orchState(p);
-  const banner = `<div class="orch"><b>Orchestrator</b><span class="orch-state ${o.cls}">${o.cls === "run" ? "● " : ""}${esc(o.label)}</span>
-    <span class="grow orch-detail" title="${esc(o.detail)}">${esc(o.detail)}${o.since ? ` <span class="muted">· ${o.since}</span>` : ""}</span>
-    <span class="muted small">stage <b>${esc(p.stage || "idea")}</b>${p.iteration ? ` · iteration ${p.iteration}` : ""}</span>
-    ${waiting && o.cls !== "wait" ? `<span class="badge waitme">waiting for you</span>` : ""}</div>`;
-  const completed = !p.running && p.status === "done";  // nothing is current: no "last agent" lines
-  const cards = AGENTS.map((a, i) => {
-    const f = facts[a.id], act = lastActivity(p, a), cost = agentCost(a.roles);
+  const stage = (LIFECYCLE_STAGES.find(([k]) => k === (p.stage || "idea")) || [0, "Idea"])[1];
+  const top = `<div class="pipeline-top"><strong>Orchestrator <span class="orch-state ${o.cls}">· ${esc(o.label)}${o.cls === "run" && o.label !== "Working" ? " active" : ""}</span></strong>
+      ${waiting && o.cls !== "wait" ? `<span class="badge waitme">waiting for you</span>` : ""}
+      <span class="muted small">Current stage: ${esc(stage)}${p.iteration ? ` · iteration ${p.iteration}` : ""}</span></div>
+    ${o.detail ? `<div class="orch-detail" title="${esc(o.detail)}">${esc(o.detail)}${o.since ? ` <span class="muted">· ${o.since}</span>` : ""}</div>` : ""}`;
+  const completed = !p.running && p.status === "done";  // nothing is current: no "last agent" in the tooltips
+  const cards = AGENTS.map((a) => {
+    const f = facts[a.id], act = completed ? null : lastActivity(p, a), cost = agentCost(a.roles);
     const st = a.id === working ? "working" : f.warn ? "warn" : f.done ? "done" : "idle";
-    const label = { working: "working", warn: "attention", done: "done", idle: "idle" }[st];
-    return `${i ? `<div class="agent-arrow ${a.id === working ? "flow" : ""}">→</div>` : ""}
-      <div class="agent ${st}" data-agent="${a.id}" tabindex="0" role="button">
-        <div class="agent-top"><b>${a.name}</b><span class="agent-st ${st}">${label}</span></div>
-        <div class="agent-job">${a.job}</div>
-        <div class="agent-line">${esc(f.line)}</div>
-        ${completed ? "" : `<div class="agent-act" title="${esc(act?.text || "")}">${act ? `<span class="mono">${esc(act.role)}</span> ${esc(shortText(act).slice(0, 90))} <span class="muted">· ${act.ago}</span>` : `<span class="muted">no activity yet</span>`}</div>`}
-        <div class="agent-cost">${esc(cost)}</div>
-      </div>`;
+    const tip = [a.job, act ? `Last: ${act.role} ${shortText(act).slice(0, 120)} (${act.ago})` : "", cost].filter(Boolean).join("\n");
+    return `<div class="agent ${st}" data-agent="${a.id}" tabindex="0" role="button" title="${esc(tip)}">
+        <div class="agent-name">${a.name}</div>
+        <div class="agent-state">${AGENT_STATE[st]}</div>
+        <div class="agent-desc">${esc(f.line)}</div></div>`;
   }).join("");
-  setHtml($("#pipe-flow"), banner + `<div class="agents-row">${cards}</div>`);
+  setHtml($("#pipe-flow"), top + `<div class="agents">${cards}</div>`);
   $$("#pipe-flow [data-agent]").forEach((el) => el.onclick = el.onkeydown = (e) => {
     if (e.type === "keydown" && e.key !== "Enter") return;
     openAgent(el.dataset.agent);
   });
+  $("#pipe-updated").textContent = `Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
   renderSprintStrip(p);
+  renderCurrentTask(p);
+  renderStoryCard(p);
+  renderConceptCard(p);
 }
 
 function openAgent(id) {
   const open = (box) => { $(box).open = true; $(box).scrollIntoView({ behavior: "smooth", block: "start" }); };
-  if (id === "thinker") open("#concept-box");
-  else if (id === "realist") $("#req-pane").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (id === "thinker") expandConcept();
+  else if (id === "realist") $("#stories-head").scrollIntoView({ behavior: "smooth", block: "start" });
   else if (id === "architect") open("#plan-box");
+  else if (id === "devops") $("#sandbox-bar").scrollIntoView({ behavior: "smooth", block: "center" });
   else if (id === "scrum" || id === "workers") switchTab("board");
   else if (id === "qa") open("#matrix-box");
+}
+
+const pill = (text, cls = "") => `<span class="pill ${cls}">${esc(text)}</span>`;
+
+// What is being worked on right now: the worker's ticket, else the orchestrator's step, else what comes next.
+function renderCurrentTask(p) {
+  const t = (p.tickets || []).find((x) => x.status === "in_progress") || (p.tickets || []).find((x) => x.status === "assigned");
+  const o = orchState(p);
+  let html;
+  if (t && p.running) {
+    const story = (p.stories || []).find((s) => s.id === t.story);
+    const desc = (t.description || "").replace(/\s+/g, " ").trim();
+    html = `<div class="task-label">Current task · ${esc(t.id)}</div><h3>${esc(t.title)}</h3>
+      <p>${esc(desc.length > 260 ? `${desc.slice(0, 257)}…` : desc || "The worker implements this ticket; QA verifies it when the sprint's tickets are built.")}</p>
+      <div class="task-meta">${pill(`Sprint ${t.sprint}`)}${pill(t.type)}${story ? pill(`${story.id} · ${story.title}`) : ""}
+        ${t.attempts ? pill(`attempt ${t.attempts + 1}`, "warn") : ""}${o.since ? pill(`Running · ${o.since}`, "run") : ""}</div>
+      <div class="task-foot"><button class="ghost tiny" data-ticket="${esc(t.id)}" data-sprint="${esc(t.sprint)}">Open ticket →</button></div>`;
+  } else if (p.running) {
+    html = `<div class="task-label">Current step</div><h3>${esc(o.label)}</h3><p>${esc(o.detail || "The orchestrator is working.")}</p>
+      <div class="task-meta">${o.since ? pill(`Running · ${o.since}`, "run") : ""}</div>`;
+  } else {
+    html = `<div class="task-label">Current task</div><h3>${esc(o.label)}</h3><p>${esc(o.detail || "Nothing is running.")}</p>`;
+  }
+  setHtml($("#current-task"), html);
+  const b = $("#current-task [data-ticket]");
+  if (b) b.onclick = () => { switchTab("board"); window.openTicket?.(b.dataset.sprint, b.dataset.ticket); };
 }
 
 function renderSprintStrip(p) {
   const sprints = p.plan?.sprints || [], tickets = p.tickets || [];
   if (!sprints.length) {
     const tasks = p.plan?.tasks || [];
-    setHtml($("#sprint-strip"), `<div class="ns-label">Build</div><p class="small muted">${p.plan ? `All-at-once build · ${tasks.filter((t) => t.done).length}/${tasks.length} tasks` : "No plan yet. The Architect plans when you run the loop."}</p>`);
+    setHtml($("#sprint-strip"), `<div class="card-top"><span class="card-title">Build</span></div>
+      <p class="small muted">${p.plan ? `All-at-once build · ${tasks.filter((t) => t.done).length}/${tasks.length} tasks` : "No plan yet. The Architect plans when you run the loop."}</p>`);
     return;
   }
   const cur = sprints.find((s) => s.status === "active") || sprints.find((s) => s.status === "todo") || sprints[sprints.length - 1];
-  const chips = sprints.slice().reverse().map((s) => {  // newest first
-    const mine = tickets.filter((t) => t.sprint === s.id), done = mine.filter((t) => t.status === "done").length;
-    const icon = { done: "✓", carried: "!", active: "▶", todo: "" }[s.status] || "";
-    return `<button class="schip ${esc(s.status)} ${s.id === cur.id ? "cur" : ""}" data-sprint="${esc(s.id)}" title="${esc(s.goal)}">
-      <b>${icon} ${esc(s.id)}</b><span>${mine.length ? `${done}/${mine.length}` : "—"}</span>
-      <i style="width:${mine.length ? Math.round(done / mine.length * 100) : 0}%"></i></button>`;
-  }).join("");
-  const mine = tickets.filter((t) => t.sprint === cur.id);
+  const mine = tickets.filter((t) => t.sprint === cur.id), done = mine.filter((t) => t.status === "done").length;
   const count = (sts) => mine.filter((t) => sts.includes(t.status)).length;
-  const cols = [["Backlog · Ready", ["backlog", "ready"]], ["In progress", ["assigned", "in_progress"]], ["Review · QA", ["review", "qa"]],
-    ["Blocked · Rework", ["blocked", "rework", "failed"]], ["Done", ["done"]]];
-  setHtml($("#sprint-strip"), `<div class="row gap"><div class="ns-label grow">Sprints</div><button class="ghost small" data-open-board>Open board →</button></div>
-    <div class="schips">${chips}</div>
-    <div class="small"><b>${esc(cur.id)}</b> ${esc(cur.goal)}</div>
-    <div class="scounts">${cols.map(([l, s]) => `<div><b>${count(s)}</b><span>${l}</span></div>`).join("")}</div>`);
-  $$("#sprint-strip [data-sprint]").forEach((b) => b.onclick = () => { window.showSprint?.(b.dataset.sprint); });
-  $("#sprint-strip [data-open-board]").onclick = () => switchTab("board");
+  const label = { active: "In progress", todo: "Up next", done: "Done", carried: "Carried over" }[cur.status] || cur.status;
+  const finished = sprints.filter((s) => s.status === "done" || s.status === "carried").length;
+  const stats = [["Ready", ["backlog", "ready"]], ["In progress", ["assigned", "in_progress", "review", "qa"]],
+    ["Blocked / rework", ["blocked", "rework", "failed"]], ["Done", ["done"]]];
+  setHtml($("#sprint-strip"), `<div class="card-top"><span class="card-title" title="${esc(cur.goal)}">Sprint ${esc(cur.id)} · ${esc(cur.goal)}</span>
+      <button class="ghost tiny" data-open-board>Open board →</button></div>
+    <div class="ov-sprint-row"><strong>${done} of ${mine.length} task${mine.length === 1 ? "" : "s"} complete</strong><span>${esc(label)} · sprint ${sprints.indexOf(cur) + 1} of ${sprints.length} · ${finished} finished</span></div>
+    <div class="sprintbar"><i style="width:${mine.length ? Math.round(done / mine.length * 100) : 0}%"></i></div>
+    <div class="sprint-stats">${stats.map(([l, s]) => `<div class="sstat"><b>${count(s)}</b><span>${l}</span></div>`).join("")}</div>`);
+  $("#sprint-strip [data-open-board]").onclick = () => { switchTab("board"); window.showSprint?.(cur.id); };
 }
+
+// The stories at a glance, failing and in-progress ones first; the full editor is further down.
+function renderStoryCard(p) {
+  const reqs = p.requirements || [], sts = p.stories || [], working = workingReq();
+  const END = { pass: "Verified", fail: "Failing", working: "In progress", "": "Pending" };
+  const rank = { working: 0, fail: 1, "": 2, pass: 3 };
+  let rows;
+  if (sts.length) {
+    rows = sts.map((s) => {
+      const st = storyStatus(s, reqs, working), mine = reqs.filter((r) => s.requirements.includes(r.id));
+      const ok = mine.filter((r) => r.result?.passed).length;
+      const sub = mine.length ? `${mine.length} requirement${mine.length === 1 ? "" : "s"} · ${ok} verified` : "no requirements linked";
+      return { id: s.id, title: s.title, st, sub };
+    });
+  } else {
+    rows = reqs.map((r) => ({ id: r.id, title: r.title, st: r.id === working ? "working" : reqStatus(r), sub: reqLine(r) }));
+  }
+  const verified = rows.filter((r) => r.st === "pass").length;
+  const shown = [...rows].sort((x, y) => rank[x.st] - rank[y.st]).slice(0, 6);
+  setHtml($("#ov-stories"), `<div class="ov-req-head"><div><h2>${sts.length ? "User stories" : "Requirements"}</h2>
+      <div class="muted small">${rows.length} ${sts.length ? "user stories" : "requirements"} · ${verified} verified</div></div>
+      <button class="ghost tiny" data-all>View all →</button></div>
+    <div class="ov-req-list">${shown.map((r) => `<div class="ov-req ${r.st}" data-open="${esc(r.id)}" tabindex="0" role="button">
+        <span class="check ${r.st || "todo"}">${ICON[r.st]}</span>
+        <div class="grow"><div class="ov-req-name"><span class="ov-req-id">${esc(r.id)}</span>${esc(r.title)}</div><small>${esc(r.sub)}</small></div>
+        <span class="end">${END[r.st]}</span></div>`).join("") || `<p class="muted small pad">No user stories yet. Start a Requirements chat or press ✨ Draft below.</p>`}
+      ${rows.length > shown.length ? `<div class="ov-req more muted small" data-all>+ ${rows.length - shown.length} more</div>` : ""}</div>`);
+  $$("#ov-stories [data-all]").forEach((b) => b.onclick = () => $("#stories-head").scrollIntoView({ behavior: "smooth", block: "start" }));
+  $$("#ov-stories [data-open]").forEach((el) => el.onclick = () => {
+    window.openReq?.(el.dataset.open); $("#stories-head").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+}
+
+// Product concept: the problem and counts; "Expand" shows the full concept (and its editor) from stories.js.
+function renderConceptCard(p) {
+  const c = p.concept || {}, n = (k) => (c[k] || []).length, qs = n("open_questions");
+  const rows = [["Goals", n("goals") ? `${n("goals")} defined` : "none yet"],
+    ["Proposed functionality", n("functionality") ? `${n("functionality")} items` : "none yet"],
+    ["Open questions", qs ? `<span class="warn-text">${qs} open</span>` : "none"]];
+  setHtml($("#concept-brief"), `<p>${esc(c.problem || "The Thinker writes the concept: chat with it (Chat → Requirements) or press ✨ Draft.")}</p>
+    ${rows.map(([k, v]) => `<div class="concept-row"><strong>${k}</strong><span>${v}</span></div>`).join("")}`);
+}
+
+function expandConcept(show = true) {
+  $("#concept-box").hidden = !show;
+  $("#concept-toggle").textContent = show ? "Collapse ↑" : "Expand ↓";
+  if (show) $("#concept-card").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+$("#concept-toggle").onclick = () => expandConcept($("#concept-box").hidden);
 
 // Questions from agents (blocking ones and assumptions to check), shown as the next step and on the board.
 function clarificationsHtml(p) {
@@ -202,14 +278,15 @@ function renderClarifications(p) {
   return true;
 }
 
-Object.assign(window, { renderAgents, renderClarifications, clarificationsHtml, bindClarifications });
+Object.assign(window, { renderAgents, renderClarifications, clarificationsHtml, bindClarifications, expandConcept });
 
 // ---- change requests: queued while the loop runs, applied by the orchestrator at the next iteration boundary
 const CHANGE_ST = { pending: ["building", "queued"], applied: ["pass", "applied"], failed: ["fail", "failed"],
   cancelled: ["", "cancelled"], replaced: ["", "replaced"] };
 function renderChanges(p) {
   const list = (p.changes || []).slice().reverse().slice(0, 8);
-  $("#changes-hint").textContent = p.running ? "applied at the next iteration (sprint start, QA round)" : "applied when the loop starts";
+  $("#changes-hint").textContent = p.running ? "Changes are queued for the next iteration (sprint start or QA round)."
+    : "Changes are queued and applied when the loop starts.";
   setHtml($("#changes"), list.map((c) => {
     const [cls, label] = CHANGE_ST[c.status] || ["", c.status];
     return `<li><span class="badge ${cls}">${label}</span> <span class="mono small">${esc(c.id)}</span>

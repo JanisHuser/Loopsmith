@@ -8,12 +8,16 @@
 </head>
 <body>
 <aside id="sidebar">
-  <div class="brand">⟲ Loopsmith</div>
-  <button class="primary wide" id="btn-new">+ New project</button>
-  <ul id="project-list"></ul>
-  <div class="col gap">
-    <button class="ghost wide left" id="nav-models">⬇ Models</button>
-    <button class="ghost wide left" id="nav-settings">⚙ Settings</button>
+  <div class="brand"><span>⟲</span>Loopsmith</div>
+  <button class="primary wide" id="btn-new">＋ New project</button>
+  <div class="side-sec grow">
+    <div class="section-label">Projects</div>
+    <ul id="project-list"></ul>
+  </div>
+  <div class="side-sec">
+    <div class="section-label">Workspace</div>
+    <button class="nav-item" id="nav-models">⬇ Models</button>
+    <button class="nav-item" id="nav-settings">⚙ Settings</button>
   </div>
   <div id="health" class="health"></div>
 </aside>
@@ -27,18 +31,30 @@
   </div>
 
   <section id="project" hidden>
-    <header class="proj-head">
-      <div class="grow">
-        <h2 id="p-name"></h2>
-        <div class="sub"><span id="p-status" class="badge"></span> <span id="p-detail"></span></div>
-        <div class="progress head-progress" id="p-progress" hidden><div></div></div>
-        <div id="lifecycle" class="lifecycle"></div>
-      </div>
+    <div class="topline">
+      <div class="crumb">Projects<span class="sep">/</span><span id="p-crumb"></span></div>
       <div class="actions">
-        <button id="btn-build" class="primary">▶ Run loop</button>
+        <button id="btn-logs" class="ghost">View logs</button>
         <button id="btn-stop" class="danger">■ Stop</button>
+        <button id="btn-build" class="primary">▶ Run loop</button>
       </div>
+    </div>
+    <header class="heading">
+      <div class="eyebrow">Project overview</div>
+      <h1><span id="p-name"></span><span id="p-status" class="status"></span></h1>
+      <div class="subtitle" id="p-subtitle"></div>
     </header>
+    <div class="summary">
+      <section class="card progress-card">
+        <div class="card-top"><span class="card-title">Overall progress</span><span class="muted small" id="p-detail"></span></div>
+        <div>
+          <div class="big-number" id="p-big"></div>
+          <div class="bar" id="p-progress"><i></i></div>
+          <div id="lifecycle" class="milestones"></div>
+        </div>
+      </section>
+      <section id="next-step" class="card attention"></section>
+    </div>
     <nav class="tabs" id="tabs">
       <button data-tab="overview" class="active">Overview</button>
       <button data-tab="board">Board <span id="board-count" class="count" hidden></span></button>
@@ -52,25 +68,37 @@
 
     <!-- OVERVIEW: who is doing what (agents), what needs you, sprint progress, then the stories -->
     <div class="tab" id="tab-overview">
-      <div id="pipe-flow" class="card agents"></div>
-      <div class="ov-row">
-        <div id="next-step" class="card next-step"></div>
-        <div id="sprint-strip" class="card sprint-strip"></div>
+      <div class="section-head"><div><h2>Agent pipeline</h2>
+        <p>Who's done, who's active and what's next. Click an agent for its details.</p></div>
+        <span class="muted small" id="pipe-updated"></span></div>
+      <section id="pipe-flow" class="card pipeline"></section>
+      <div class="work-grid">
+        <section id="current-task" class="card task"></section>
+        <section id="sprint-strip" class="card sprint-card"></section>
       </div>
-      <section class="card changes-card">
-        <div class="row gap"><div class="ns-label grow">Request a change</div>
-          <span class="muted small" id="changes-hint"></span></div>
-        <form id="change-form" class="row gap">
-          <textarea id="change-text" rows="2" class="grow" placeholder="e.g. Also support sin, cos and tan · Plot two functions in different colours"></textarea>
-          <button class="primary">Queue</button></form>
-        <ul id="changes" class="changes"></ul>
-      </section>
+      <div class="lower">
+        <section class="card requirements" id="ov-stories"></section>
+        <div class="side-stack">
+          <section class="card change">
+            <h2>Request a change</h2>
+            <p id="changes-hint"></p>
+            <form id="change-form">
+              <textarea id="change-text" rows="3" placeholder="Describe what you'd like to change… e.g. Also support sin, cos and tan"></textarea>
+              <div class="change-actions"><button class="primary">Queue change</button></div>
+            </form>
+            <ul id="changes" class="changes"></ul>
+          </section>
+          <section class="card concept" id="concept-card">
+            <div class="card-top"><h2>Product concept</h2>
+              <button class="ghost tiny" id="concept-toggle">Expand ↓</button></div>
+            <div id="concept-brief"></div>
+            <div id="concept-box" hidden><span id="concept-sum" hidden></span><div id="concept"></div></div>
+          </section>
+        </div>
+      </div>
 
-      <details class="card fold" id="concept-box">
-        <summary>Product concept <span class="muted small">· Thinker · <span id="concept-sum"></span></span></summary>
-        <div id="concept"></div>
-      </details>
-
+      <div class="section-head" id="stories-head"><div><h2>User stories &amp; requirements</h2>
+        <p>Stories plan the work; requirements are what QA verifies. Edits save automatically.</p></div></div>
       <!-- requirements: list + detail, same pattern as Knowledge -->
       <div class="notes reqs-app">
         <aside class="notes-list">
@@ -86,11 +114,13 @@
         <section class="note-pane" id="req-pane"></section>
       </div>
 
+      <div class="section-head"><div><h2>Activity &amp; details</h2>
+        <p>Live log, progress over the rounds, the sandbox, and everything the agents decided.</p></div></div>
       <div class="ov-cards">
         <div class="card">
           <h4>Now</h4>
           <div id="pipe-activity" class="activity muted">Idle.</div>
-          <details class="fold-inline"><summary class="muted small">Live log</summary>
+          <details class="fold-inline" id="log-box"><summary class="muted small">Live log</summary>
             <label class="inline small"><input type="checkbox" id="log-hide-chat" checked> hide chat events</label>
             <div id="log"></div>
           </details>
