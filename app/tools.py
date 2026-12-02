@@ -55,8 +55,22 @@ DEFS = {
     "run_quality": _fn("run_quality",
                        "Static analysis against the quality goals and structure rules: lint, format, types, "
                        "complexity, function/file length, duplication, security, secrets, suppressions.", {}, []),
-    "finish": _fn("finish", "Call when your task is complete (or you are blocked). Summarise what you did.",
-                  {"summary": {"type": "string"}}, ["summary"]),
+    "finish": _fn("finish", "Call when your task is complete (or you are blocked). Summarise what you did; "
+                            "workers also report tests, results, limitations and open issues.",
+                  {"summary": {"type": "string", "description": "what changed and how it works"},
+                   "tests_run": {"type": "array", "items": {"type": "string"}, "description": "commands you ran"},
+                   "test_results": {"type": "string", "description": "what they showed (pass/fail counts)"},
+                   "known_limitations": {"type": "array", "items": {"type": "string"}},
+                   "open_issues": {"type": "array", "items": {"type": "string"}}},
+                  ["summary"]),
+    "ask_clarification": _fn("ask_clarification",
+                             "Report missing information instead of guessing. With an assumption you continue on it "
+                             "and the user can correct it later; without one your ticket waits for the user's answer "
+                             "(then call finish).",
+                             {"question": {"type": "string"},
+                              "assumption": {"type": "string",
+                                             "description": "what you assume meanwhile; omit when you cannot go on"}},
+                             ["question"]),
     "dispute_check": _fn("dispute_check",
                          "Use ONLY if an acceptance check is itself wrong (contradicts the requirement or contract). "
                          "An independent verifier will review it. You cannot edit checks yourself.",
@@ -81,8 +95,14 @@ DEFS = {
                                          "description": "Ticket ids that must be done first"}},
                          ["title", "type", "description"]),
     "list_tickets": _fn("list_tickets", "List the tickets of this sprint with their status.", {}, []),
-    "submit_verdict": _fn("submit_verdict", "Submit your verdict for the requirement under review.",
+    "submit_verdict": _fn("submit_verdict",
+                          "Submit your verdict: PASS (passed=true), FAIL (passed=false), or NEEDS REVIEW "
+                          "(needs_review=true) when you cannot verify it for lack of information or environment.",
                           {"passed": {"type": "boolean"},
+                           "needs_review": {"type": "boolean"},
+                           "missing": {"type": "string", "description": "NEEDS REVIEW: what you would need to know"},
+                           "repro_steps": {"type": "array", "items": {"type": "string"},
+                                           "description": "FAIL: steps that reproduce the defect"},
                            "evidence": {"type": "string", "description": "Concrete evidence: files, lines, outputs"},
                            "fix_instructions": {"type": "string",
                                                 "description": "If failed: precise instructions for the builder"},
@@ -123,6 +143,11 @@ DEFS.update({
 })
 
 TERMINAL = {"finish", "submit_verdict"}
+
+
+def _str_list(v) -> list[str]:
+    items = v if isinstance(v, list) else [v] if v else []
+    return [str(x).strip() for x in items if str(x).strip()]
 
 
 def _truncate(s: str, limit: int | None = None) -> str:
@@ -169,6 +194,7 @@ class ToolBox:
         self.names = names
         self.hooks = hooks or {}
         self.path_check = path_check  # (rel_path) -> warning text or "", e.g. structure rules
+        self.report: dict = {}  # structured finish report of the last run
 
     @property
     def schemas(self):
@@ -284,10 +310,17 @@ class ToolBox:
         note = longrun.probe_note(command, limit) if server and code == 124 else ""
         return f"exit code: {code}\n{_truncate(out)}{note}"
 
-    def t_finish(self, summary: str):
+    def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,
+                 open_issues=None):
+        self.report = {"summary": str(summary), "tests_run": _str_list(tests_run), "test_results": str(test_results),
+                       "known_limitations": _str_list(known_limitations), "open_issues": _str_list(open_issues)}
         return summary
 
     def t_submit_verdict(self, passed: bool, evidence: str, fix_instructions: str = "",
-                         check_is_wrong: bool = False):
-        return json.dumps({"passed": bool(passed), "evidence": evidence,
-                           "fix_instructions": fix_instructions, "check_is_wrong": bool(check_is_wrong)})
+                         check_is_wrong: bool = False, needs_review: bool = False, missing: str = "",
+                         repro_steps=None):
+        needs = bool(needs_review) and not bool(passed)
+        return json.dumps({"passed": bool(passed) and not needs, "evidence": evidence,
+                           "fix_instructions": fix_instructions, "check_is_wrong": bool(check_is_wrong),
+                           "outcome": "NEEDS_REVIEW" if needs else ("PASS" if passed else "FAIL"),
+                           "missing": str(missing), "repro_steps": _str_list(repro_steps)})

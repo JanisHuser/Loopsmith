@@ -214,9 +214,12 @@ def _work(pid: str, stop_ev, sprint: dict, t: dict, label: str) -> None:
     _mutate(pid, lambda p: tickets.set_status(p, t["id"], "in_progress", role))
     pl._phase(pid, "building", f"{label} · {t['id']}: {t['title']}")
     res = pl._run_builder(pid, stop_ev, role, task_instruction(store.load(pid)["plan"], sprint, tickets.brief(t)),
-                          focus=t["requirements"] or sprint["requirements"] or None, squash=True)
+                          focus=t["requirements"] or sprint["requirements"] or None, squash=True,
+                          ref=("ticket", t["id"]))
+    if (tickets.get(store.load(pid), t["id"]) or {}).get("waiting_on"):
+        return  # the worker asked the user; the ticket stays BLOCKED until the answer
     if res.get("ok"):
-        _mutate(pid, lambda p: tickets.submit(p, t["id"], role, {"summary": res["result"][:2000]}))
+        _mutate(pid, lambda p: tickets.submit(p, t["id"], role, res.get("report")))
     else:
         _mutate(pid, lambda p: tickets.retry(p, t["id"], role, res["result"][:200], config.TASK_MAX_RETRIES))
 
@@ -235,7 +238,7 @@ def _qa(pid: str, sid: str, results: list[dict], blocked: list[str], gates: dict
     defect; bugs whose failure is gone are DONE."""
     from . import pipeline as pl
     p = store.load(pid)
-    failing = [r for r in results if not r["passed"]]
+    failing = [r for r in results if not r["passed"]]  # FAIL and NEEDS_REVIEW (no bug for the latter)
     failed = {r["id"] for r in failing} | {f"gate:{k}" for k in blocked}
     tickets.apply_qa(p, sid, {r["id"] for r in results if r["passed"]}, failed, not blocked, round_no)
     for item in pl.fix_items(p, failing, blocked, gates, stalled):

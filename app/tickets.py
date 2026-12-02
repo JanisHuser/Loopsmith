@@ -55,7 +55,7 @@ def add(p: dict, sprint: str, title: str, kind: str = "task", description: str =
         "description": description.strip(), "acceptance": [str(a) for a in acceptance or [] if str(a).strip()],
         "requirements": [r for r in requirements or [] if r in req_ids],
         "depends_on": [d for d in depends_on or [] if d in known], "status": "backlog", "key": key,
-        "created_by": by, "assignee": "", "attempts": 0, "report": None,
+        "created_by": by, "assignee": "", "attempts": 0, "report": None, "waiting_on": "",
         "history": [{"t": _now(), "status": "backlog", "by": by, "note": "created"}]}
     tickets.append(t)
     return t
@@ -80,7 +80,7 @@ def refresh(p: dict, sid: str) -> None:
     """BACKLOG -> READY once dependencies are delivered; BLOCKED while one of them failed or was cancelled."""
     status = {t["id"]: t["status"] for t in all_(p)}
     for t in for_sprint(p, sid):
-        if t["status"] not in ("backlog", "blocked"):
+        if t["status"] not in ("backlog", "blocked") or t.get("waiting_on"):  # waiting for the user's answer
             continue
         deps = [status.get(d) for d in t["depends_on"]]
         if any(s in ("failed", "cancelled") for s in deps):

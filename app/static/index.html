@@ -51,10 +51,13 @@
       <button data-tab="repo">Repo</button>
     </nav>
 
-    <!-- OVERVIEW: pipeline + requirements with live status, side by side -->
+    <!-- OVERVIEW: who is doing what (agents), what needs you, sprint progress, then the stories -->
     <div class="tab" id="tab-overview">
-      <div id="pipe-flow" class="card pipe"></div>
-      <div id="next-step" class="card next-step"></div>
+      <div id="pipe-flow" class="card agents"></div>
+      <div class="ov-row">
+        <div id="next-step" class="card next-step"></div>
+        <div id="sprint-strip" class="card sprint-strip"></div>
+      </div>
 
       <details class="card fold" id="concept-box">
         <summary>Product concept <span class="muted small">· Thinker · <span id="concept-sum"></span></span></summary>
@@ -117,7 +120,7 @@
           <button id="btn-replan" class="ghost danger">Start over with a new plan</button>
         </div>
       </details>
-      <details class="card fold">
+      <details class="card fold" id="matrix-box">
         <summary>Traceability matrix</summary>
         <div id="matrix" class="scroll-x"></div>
       </details>
@@ -203,12 +206,15 @@
 
     <!-- BOARD: sprint tickets -->
     <div class="tab" id="tab-board" hidden>
-      <section class="panel">
-        <div class="note-head"><h3>Sprint board</h3><span class="spacer"></span>
-          <label class="small muted">Sprint <select id="board-sprint"></select></label></div>
-        <div id="board-goal" class="small muted"></div>
-        <div id="board" class="board"></div>
-      </section>
+      <div id="board-sprints" class="schips board-chips"></div>
+      <div id="board-questions"></div>
+      <div class="board-wrap">
+        <section class="panel board-main">
+          <div id="board-head"></div>
+          <div id="board" class="scroll-x"></div>
+        </section>
+        <aside id="ticket-drawer" class="panel drawer" hidden></aside>
+      </div>
     </div>
 
     <!-- FILES -->
@@ -375,5 +381,6 @@
 <script src="/static/board.js"></script>
 <script src="/static/stories.js"></script>
 <script src="/static/lifecycle.js"></script>
+<script src="/static/overview.js"></script>
 </body>
 </html>

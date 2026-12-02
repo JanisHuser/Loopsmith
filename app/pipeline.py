@@ -11,7 +11,7 @@ import json
 import threading
 import traceback
 
-from . import (branches, config, discovery, github, guidance, lifecycle, llm, phases, quality, sprints, stories,
+from . import (branches, clarify, config, discovery, github, guidance, lifecycle, llm, phases, quality, sprints, stories,
                store, structure)
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
@@ -63,9 +63,9 @@ def _phase(pid, status, detail):
 
 def _req_brief(r: dict) -> str:
     crit = "\n".join(f"    - {c}" for c in r.get("acceptance_criteria", []))
-    story = stories.brief(r)
+    extra = "\n".join(x for x in (stories.brief(r), clarify.story_lines(r)) if x)
     return (f"{r['id']} [{r.get('priority', 'must')}] {r['title']}\n  {r.get('description', '')}\n"
-            f"{story + chr(10) if story else ''}  Acceptance criteria:\n{crit}")
+            f"{extra + chr(10) if extra else ''}  Acceptance criteria:\n{crit}")
 
 
 def _all_reqs(p) -> str:
@@ -355,20 +355,37 @@ Work method (follow strictly):
 5. `{PROTECTED}/` holds locked acceptance tests: read them to understand expectations, never try to edit
    them or special-case them. If a check truly contradicts the requirement, call dispute_check.
 6. Keep a README.md with how to install, run and test the project.
-7. When done, call finish with a short summary of what changed and the check results you saw."""
+7. Missing information: never silently guess on something that matters. Call ask_clarification, with the
+   assumption you continue on, or without one when you cannot go on (then finish). Do not change approved
+   requirements, and do not touch unrelated functionality.
+8. When done, call finish with your report: summary, tests_run, test_results, known_limitations, open_issues.
+   Compiling is not done: done means the relevant tests and checks pass."""
 
 
-def _builder_toolbox(pid):
+def _builder_toolbox(pid, role: str = "builder", ref: tuple[str, str] | None = None):
+    """ref: what a clarification is about, ('ticket', id) or ('story', id)."""
     disputes = []
 
     def dispute_check(req_id, reason):
         disputes.append({"req_id": req_id, "reason": reason})
         return "dispute recorded; an independent verifier will review the check after your turn. Continue."
 
+    def ask_clarification(question, assumption=""):
+        if ref is None:
+            return "noted, but there is no ticket or story to attach it to: state your assumption in finish"
+        p = store.load(pid)
+        c = clarify.ask(p, ref[0], ref[1], str(question), role, str(assumption or ""))
+        store.save(p)
+        store.emit(pid, "clarification", f"{c['id']} {ref[1]}: {c['question']}"
+                   + (f" (assuming: {c['assumption']})" if c["assumption"] else " (waiting for the user)"))
+        return (f"{c['id']} recorded; continue on your assumption." if c["assumption"] else
+                f"{c['id']} sent to the user; this {ref[0]} waits for the answer. Call finish now.")
+
     tb = ToolBox(store.workspace(pid), "builder",
                  ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests",
-                  "run_app", "run_quality", "dispute_check", "finish"],
-                 hooks={"dispute_check": dispute_check, **phase_tool_hooks(pid)}, path_check=path_checker(pid))
+                  "run_app", "run_quality", "dispute_check", "ask_clarification", "finish"],
+                 hooks={"dispute_check": dispute_check, "ask_clarification": ask_clarification,
+                        **phase_tool_hooks(pid)}, path_check=path_checker(pid))
     return tb, disputes
 
 
@@ -441,11 +458,14 @@ def _commands(plan: dict) -> str:
             f"smoke `{r.get('smoke') or '-'}`")
 
 
-def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None, squash: bool | None = None):
+def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None, squash: bool | None = None,
+                 ref: tuple[str, str] | None = None):
     """One builder agent run, committed. squash: fold everything the agent committed into that one commit
-    (default: for fix agents)."""
+    (default: for fix agents). The result carries the worker's report, with the files the commit changed."""
     p = store.load(pid)
-    tb, disputes = _builder_toolbox(pid)
+    if ref is None and focus and len(focus) == 1:
+        ref = ("story", focus[0])
+    tb, disputes = _builder_toolbox(pid, role, ref)
     task = f"{_builder_context(p, focus)}\n\n=== YOUR TASK ===\n{instruction}"
     base = branches.head(store.workspace(pid))
     res = run_agent(pid, role, BUILDER_SYSTEM, task, tb, should_stop=stop_ev.is_set, meter=_meter(p), lean=True)
@@ -455,6 +475,9 @@ def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None
     if role.startswith("fixer:") if squash is None else squash:  # exactly one commit for this piece of work
         branches.squash_since(store.workspace(pid), base)
     store.git_commit(pid, f"{role}: {res['result'][:60]}")
+    res["report"] = {**(tb.report or {"summary": res["result"][:2000]}),
+                     "files_changed": [x for x in branches.changed_files(store.workspace(pid), base)
+                                       if not x.startswith(PROTECTED + "/")]}  # not Loopsmith's bookkeeping
     if disputes:
         _resolve_disputes(pid, stop_ev, disputes)
     return res
@@ -510,6 +533,10 @@ the code in the workspace. You are read-only.
   only reachable through the running app fails when the run phase failed.
 - Structure and quality goals are gated separately. Mention clear violations of the guidance policies in your
   evidence, but judge pass/fail on the requirement.
+- Outcomes: PASS = every acceptance criterion holds and no blocking issue remains. FAIL = a criterion is not met
+  or a critical defect exists: give repro_steps and fix_instructions. NEEDS REVIEW (needs_review=true) = you cannot
+  conclusively verify it for lack of information or environment: say what is missing. Never guess a PASS.
+- You never modify the implementation; you report.
 - Finish by calling submit_verdict."""
 
 
@@ -530,7 +557,7 @@ def _review(pid, stop_ev, req, check_out, round_info=""):
     if res["tool"] == "submit_verdict":
         return json.loads(res["result"])
     return {"passed": False, "evidence": f"reviewer did not reach a verdict: {res['result'][:300]}",
-            "fix_instructions": "", "check_is_wrong": False}
+            "fix_instructions": "", "check_is_wrong": False, "outcome": "FAIL", "missing": "", "repro_steps": []}
 
 
 def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], dict]:
@@ -609,6 +636,12 @@ def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], di
             # Reviewed before and the check still passes: no regression, keep the verdict.
             passed = True
             verdict = (req.get("result") or {}).get("verdict")
+        elif (open_c := clarify.open_for(p, "story", req["id"])) is not None:
+            # NEEDS REVIEW is waiting for the user's answer: no point in reviewing again.
+            passed = False
+            verdict = {"passed": False, "outcome": "NEEDS_REVIEW", "evidence": f"waiting for {open_c['id']}",
+                       "missing": open_c["question"], "fix_instructions": "", "check_is_wrong": False,
+                       "repro_steps": []}
         else:
             # Also reached when a check keeps failing: the reviewer then judges whether the CHECK is wrong.
             check_txt = f"command: {cmd}\nexit {check['exit']}\n{check['output'][-2500:]}" if check else ""
@@ -618,9 +651,13 @@ def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], di
                               f"implementation, set check_is_wrong=true.")
             verdict = _review(pid, stop_ev, req, check_txt, round_info)
             passed = bool(verdict["passed"]) and (check is None or check["passed"])
+            if verdict.get("outcome") == "NEEDS_REVIEW":
+                _escalate(pid, req, verdict)
             store.emit(pid, "verdict", f"{req['id']} review {'PASS' if verdict['passed'] else 'FAIL'}: "
                                        f"{verdict['evidence'][:400]}", req=req["id"], passed=passed)
-        result = {"passed": passed, "check": check, "verdict": verdict, "iteration": p["iteration"]}
+        result = {"passed": passed, "check": check, "verdict": verdict, "iteration": p["iteration"],
+                  "outcome": _outcome(passed, check, verdict)}
+        _qa_report(pid, req, result)
         _set_req(pid, req["id"], result=result, fail_streak=streak,
                  passed_review=bool(passed and verdict and verdict.get("passed")))
         results.append({"id": req["id"], **result})
@@ -635,6 +672,44 @@ def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], di
 
 
 GATES = ("tests", "run", "structure", "quality")
+
+
+def _outcome(passed: bool, check: dict | None, verdict: dict | None) -> str:
+    if passed:
+        return "PASS"
+    if (verdict or {}).get("outcome") == "NEEDS_REVIEW" and (check is None or check["passed"]):
+        return "NEEDS_REVIEW"
+    return "FAIL"
+
+
+def _escalate(pid, req, verdict) -> None:
+    """QA could not verify a story: ask the user (once per open question)."""
+    p = store.load(pid)
+    c = clarify.ask(p, "story", req["id"], verdict.get("missing") or verdict.get("evidence") or "QA needs more "
+                    "information to verify this story", f"reviewer:{req['id']}")
+    store.save(p)
+    store.emit(pid, "clarification", f"{c['id']} {req['id']} NEEDS REVIEW: {c['question'][:300]}")
+
+
+def _qa_report(pid, req, result) -> None:
+    """Per-story QA report, versioned in .loopsmith/qa/<id>.md."""
+    chk, v = result.get("check"), result.get("verdict") or {}
+    lines = [f"# QA report {req['id']}: {req['title']}", "", f"Outcome: **{result['outcome']}** "
+             f"(iteration {result['iteration']})", ""]
+    if chk:
+        lines += ["## Acceptance check", "", f"`{(req.get('check') or {}).get('command', '')}` -> exit {chk['exit']}",
+                  "", "```", chk["output"][-2000:], "```", ""]
+    if v:
+        lines += ["## Review", "", v.get("evidence", "")]
+        if v.get("repro_steps"):
+            lines += ["", "Steps to reproduce:", *[f"{i}. {s}" for i, s in enumerate(v["repro_steps"], 1)]]
+        if v.get("fix_instructions"):
+            lines += ["", f"Fix: {v['fix_instructions']}"]
+        if v.get("missing"):
+            lines += ["", f"Missing to verify: {v['missing']}"]
+    d = store.lsdir(pid) / "qa"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{req['id']}.md").write_text("\n".join(lines) + "\n")
 
 
 def _slim(x: dict) -> dict:
@@ -779,6 +854,15 @@ def start_build(pid: str):
     except Exception:  # noqa: BLE001
         pass
     _launch(pid, _pipeline)
+
+
+def answer_clarification(pid: str, cid: str, text: str) -> dict:
+    p = store.load(pid)
+    c = clarify.answer(p, cid, text)
+    store.save(p)
+    store.git_commit(pid, f"clarification {cid} answered")
+    store.emit(pid, "clarification", f"{cid} answered: {text[:300]}")
+    return store.load(pid)
 
 
 def resolve_approval(pid: str, approve: bool, feedback: str = "") -> dict:
@@ -929,6 +1013,7 @@ def fix_items(p, failing, blocked, gates, stalled) -> list[dict]:
     are fixed together with requirements; structure/quality only once everything functional passes, so small
     models are not handed both at once."""
     reqs = {r["id"]: r for r in p["requirements"]}
+    failing = [r for r in failing if r.get("outcome") != "NEEDS_REVIEW"]
     items = [{"key": r["id"], "role": f"fixer:{r['id']}", "label": f"fixing {r['id']}", "focus": [r["id"]],
               "requirements": [r["id"]], "instruction": _fix_instruction(reqs[r["id"]], r, stalled)} for r in failing]
     functional = [k for k in blocked if k in ("tests", "run")]

@@ -134,7 +134,7 @@ def test_sprint_carries_over_after_its_budget(project, monkeypatch):
 def test_run_builds_sprints_in_order_on_sprint_branches(project, monkeypatch):
     built = []
 
-    def builder(pid, stop_ev, role, instruction, focus=None, squash=None):
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
         sid = "S0" if "ARCHITECTURE" in instruction else "S1"
         (store.workspace(pid) / f"{sid}.txt").write_text(sid)
         built.append((role, branches.current_branch(store.workspace(pid))))
@@ -159,7 +159,7 @@ def test_run_builds_sprints_in_order_on_sprint_branches(project, monkeypatch):
 def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, monkeypatch):
     runs = []
 
-    def builder(pid, stop_ev, role, instruction, focus=None, squash=None):
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
         runs.append(role)
         return {"ok": False, "result": "step limit (60) reached"}
 
@@ -173,3 +173,22 @@ def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, m
     sprints._build(project, threading.Event(), p["plan"]["sprints"][1], "Sprint S1")
     t = store.load(project)["tickets"][0]
     assert runs == ["builder:TKT-1"] * 2 and t["status"] == "failed" and t["attempts"] == 2
+
+
+def test_a_worker_question_leaves_the_ticket_blocked(project, monkeypatch):
+    from app import clarify, tickets
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        p = store.load(pid)
+        clarify.ask(p, ref[0], ref[1], "Which rounding?", role)
+        store.save(p)
+        return {"ok": True, "result": "asked", "report": {"summary": "asked"}}
+
+    monkeypatch.setattr(pipeline, "_run_builder", builder)
+    p = store.load(project)
+    tickets.add(p, "S1", "rounding", "story", requirements=["REQ-1"])
+    store.save(p)
+    pipeline._to_development(project)
+    sprints._build(project, threading.Event(), p["plan"]["sprints"][1], "Sprint S1")
+    p = store.load(project)
+    assert p["tickets"][0]["status"] == "blocked" and p["clarifications"][0]["status"] == "open"

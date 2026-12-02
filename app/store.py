@@ -217,6 +217,29 @@ def emit(pid: str, kind: str, text: str = "", **data) -> None:
             f.write(json.dumps(ev) + "\n")
 
 
+def last_activity(pid: str, tail_bytes: int = 200_000) -> dict[str, dict]:
+    """The latest event of every agent role (role prefix -> {role, kind, text, t}), from the end of the log."""
+    f = project_dir(pid) / "events.jsonl"
+    if not f.exists():
+        return {}
+    start = max(0, f.stat().st_size - tail_bytes)
+    with open(f, "rb") as fh:
+        fh.seek(start)
+        lines = fh.read().decode("utf-8", "replace").splitlines()[1 if start else 0:]  # a cut first line
+    out: dict[str, dict] = {}
+    for line in lines:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if e.get("role") and e.get("kind") in ("agent", "tool", "summary", "tool_result"):
+            text = e.get("text", "")
+            if e["kind"] == "tool_result":
+                continue  # outputs are noise for a status line
+            out[e["role"].split(":")[0]] = {"role": e["role"], "kind": e["kind"], "text": text[:240], "t": e["t"]}
+    return out
+
+
 def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
     f = project_dir(pid) / "events.jsonl"
     if not f.exists():

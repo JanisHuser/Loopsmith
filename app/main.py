@@ -48,6 +48,7 @@ def _guard(fn, *a, **kw):
 def _proj(pid):
     p = _guard(store.load, pid)
     p["running"] = pipeline.is_running(pid)
+    p["activity"] = store.last_activity(pid)
     return p
 
 
@@ -136,6 +137,15 @@ def put_concept(pid: str, body: dict):
     store.update(pid, concept=discovery.normalize_concept(body))
     store.git_commit(pid, "edit product concept")
     return store.load(pid)
+
+
+class AnswerIn(BaseModel):
+    answer: str
+
+
+@app.post("/api/projects/{pid}/clarifications/{cid}")
+def answer_clarification(pid: str, cid: str, body: AnswerIn):
+    return _guard(pipeline.answer_clarification, pid, cid, body.answer)
 
 
 class DecisionIn(BaseModel):

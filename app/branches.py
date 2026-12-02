@@ -89,6 +89,14 @@ def finish_iteration(ws: Path, n: int) -> None:
     finish(ws, iteration_branch(n))
 
 
+def changed_files(ws: Path, base: str) -> list[str]:
+    """Files changed between `base` and HEAD (empty when there is nothing to compare)."""
+    if not base or not head(ws):
+        return []
+    r = _git(ws, "diff", "--name-only", base, "HEAD")
+    return [x for x in r.stdout.splitlines() if x] if r.returncode == 0 else []
+
+
 def squash_since(ws: Path, base: str) -> None:
     """Fold commits made after `base` back into the index, so the caller's next commit is the only one."""
     if base and head(ws) != base:

@@ -57,72 +57,9 @@ function sprintSub(plan) {
   return cur ? `sprint ${cur.id} (${finished}/${sp.length})` : `${finished}/${sp.length} sprints`;
 }
 
-// usage phase -> pipeline stage
-const PHASE_STAGE = { "chat-requirements": "chat", requirements: "spec", planning: "plan", scrum: "build", verifier: "checks",
-  builder: "build", reviewer: "verify", fixer: "fix" };
-function stageCost(usage) {
-  const out = {};
-  if (!usage) return out;
-  for (const [phase, a] of Object.entries(usage.by_phase || {})) {
-    const st = PHASE_STAGE[phase]; if (!st) continue;
-    const o = out[st] ||= { tokens: 0, secs: 0 };
-    o.tokens += a.tokens;
-    // real time from the step log where available (includes running tests); chats only have model time
-    o.secs += usage.phase_wall_s?.[phase] ?? a.ms / 1000;
-  }
-  return out;
-}
-const fmtCost = (c) => c ? `${ktok(c.tokens)} tok · ${dur(c.secs)}` : "";
-
-function renderPipeline(p, sessions, usage) {
+function renderPipeline(p, sessions) {
   const ps = pipelineState(p, sessions);
-  const cost = stageCost(usage);
-  const W = 1000, nodeW = 124, nodeH = 70, y = 24, gap = (W - 20 - nodeW * STAGES.length) / (STAGES.length - 1);
-  const x = (i) => 10 + i * (nodeW + gap);
-  const idx = (id) => ps.order.indexOf(id);
-  const activeIdx = ps.active === "fix" ? idx("verify") : idx(ps.active);
-  const cls = (id) => {
-    const i = idx(id);
-    if (id === ps.active) return ps.mode;
-    if (ps.active === "fix" && id === "verify") return "past";
-    if (ps.mode === "past" || i < activeIdx) return "past";
-    return "idle";
-  };
-  const node = (id, label, sub, nx, ny, c) => `<g class="node ${c}" data-stage="${id}">
-      <title>${esc(label)}${cost[id] ? ` · ${num(cost[id].tokens)} tokens · ${dur(cost[id].secs)} real time` : ""}</title>
-      <rect x="${nx}" y="${ny}" width="${nodeW}" height="${nodeH}" rx="10"/>
-      <text x="${nx + nodeW / 2}" y="${ny + 22}" text-anchor="middle">${esc(label)}</text>
-      <text class="sub" x="${nx + nodeW / 2}" y="${ny + 39}" text-anchor="middle">${esc(sub)}</text>
-      <text class="sub cost" x="${nx + nodeW / 2}" y="${ny + 57}" text-anchor="middle">${esc(fmtCost(cost[id]))}</text></g>`;
-  const arrow = (x1, y1, x2, y2, c) => `<path class="edge ${c}" d="M${x1} ${y1} L${x2 - 7} ${y2}"/>
-      <polygon class="ah ${c}" points="${x2},${y2} ${x2 - 9},${y2 - 5} ${x2 - 9},${y2 + 5}"/>`;
-  let svg = "";
-  STAGES.forEach((s, i) => {
-    if (i < STAGES.length - 1) {
-      const c = i < activeIdx || ps.mode === "past" ? "past" : i === activeIdx && ps.mode === "active" ? "flow" : "";
-      svg += arrow(x(i) + nodeW, y + nodeH / 2, x(i + 1), y + nodeH / 2, c);
-    }
-  });
-  // fix loop under "Verify": verify -> fix -> verify
-  const vx = x(idx("verify")), fy = y + nodeH + 46, fx = vx;
-  const loopActive = ps.active === "fix" || (ps.active === "verify" && ps.iteration > 0);
-  const lc = loopActive ? (ps.mode === "active" ? "flow" : "loop") : ps.iteration ? "loop" : "";
-  svg += `<path class="edge ${lc}" d="M${vx + 30} ${y + nodeH} C ${vx + 30} ${y + nodeH + 24}, ${vx + 10} ${fy - 20}, ${vx + 24} ${fy - 3}"/>
-    <polygon class="ah ${lc}" points="${vx + 26},${fy} ${vx + 18},${fy - 9} ${vx + 29},${fy - 8}"/>
-    <path class="edge ${lc}" d="M${vx + nodeW - 30} ${fy} C ${vx + nodeW - 16} ${fy - 20}, ${vx + nodeW - 30} ${y + nodeH + 24}, ${vx + nodeW - 30} ${y + nodeH + 8}"/>
-    <polygon class="ah ${lc}" points="${vx + nodeW - 30},${y + nodeH + 1} ${vx + nodeW - 35},${y + nodeH + 10} ${vx + nodeW - 25},${y + nodeH + 10}"/>`;
-  svg += `<text class="looplabel" x="${vx - 10}" y="${fy + nodeH / 2 + 4}" text-anchor="end">⟲ ${ps.iteration ? `iteration ${ps.iteration}` : "loop until verified"}</text>`;
-  STAGES.forEach((s, i) => { svg += node(s.id, s.label, ps.sub[s.id], x(i), y, cls(s.id)); });
-  svg += node("fix", "Fix failures", ps.sub.fix, fx, fy, ps.active === "fix" ? ps.mode : ps.iteration ? "past" : "idle");
-  // "requirements chat" feeds back into spec when the user edits later
-  $("#pipe-flow").innerHTML = `<svg viewBox="0 0 ${W} ${fy + nodeH + 10}" role="img" aria-label="Pipeline: currently ${esc(ps.active)}">${svg}</svg>`;
-  $$("#pipe-flow [data-stage]").forEach((g) => g.onclick = () => {
-    const st = g.dataset.stage;
-    if (st === "chat") switchTab("chat");
-    else if (st === "plan") { $("#plan-box").open = true; $("#plan-box").scrollIntoView({ behavior: "smooth" }); }
-    else $("#req-pane").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
-  $$("#pipe-flow [data-stage]").forEach((g) => g.style.cursor = "pointer");
+  window.renderAgents?.(p);
   renderNextStep(p, ps, sessions);
   renderChart(p);
 }
@@ -146,7 +83,7 @@ function renderNextStep(p, ps, sessions) {
   const waitingChat = (sessions || []).find((s) => s.status === "waiting");
   const btn = (label, act, cls = "primary") => `<button class="${cls}" data-next="${act}">${label}</button>`;
   let title, text, actions = "";
-  if (window.renderApproval?.(p)) return;
+  if (window.renderApproval?.(p) || window.renderClarifications?.(p)) return;
   if (p.running) {
     title = "Working"; text = esc(p.phase_detail || "The loop is running.");
     actions = btn("■ Stop", "stop", "danger");

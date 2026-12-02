@@ -84,3 +84,14 @@ def test_concept_text_and_normalize():
     assert c == {"problem": "p", "goals": ["a"], "functionality": [], "constraints": [], "open_questions": [],
                  "decisions": []}
     assert discovery.concept_text(c) == "Problem: p\nGoals:\n- a" and discovery.concept_text(None) == ""
+
+
+def test_last_activity_keeps_the_latest_event_per_role(project):
+    store.emit(project, "agent", "thinking", role="builder:TKT-1")
+    store.emit(project, "tool", "read_file(x)", role="builder:TKT-2")
+    store.emit(project, "tool_result", "contents", role="builder:TKT-2")
+    store.emit(project, "summary", "done", role="reviewer:REQ-1")
+    store.emit(project, "phase", "no role")
+    act = store.last_activity(project)
+    assert act["builder"]["role"] == "builder:TKT-2" and act["builder"]["text"] == "read_file(x)"
+    assert act["reviewer"]["text"] == "done" and set(act) == {"builder", "reviewer"}

@@ -163,13 +163,18 @@ async def chat(req: Request):
     if "senior software engineer" in system:
         buggy = "fixer:" not in json.dumps(msgs[-1:]) and "FAILS verification" not in task
         if "Write README" in task:
-            seq = [tc("write_file", path="README.md", content="# calc\n\n    python3 calc.py add 2 3\n    python3 calc.py sub 7 2\n"),
-                   tc("finish", summary="README written")]
+            seq = [tc("ask_clarification", question="Should the README also explain installation?",
+                      assumption="No: it is a single standard-library script"),
+                   tc("write_file", path="README.md", content="# calc\n\n    python3 calc.py add 2 3\n    python3 calc.py sub 7 2\n"),
+                   tc("finish", summary="README written", tests_run=["cat README.md"], test_results="shows add and sub",
+                      known_limitations=["no installation section"])]
         else:
             sub = "a + b" if buggy else "a - b"  # deliberate bug on the first build
             seq = [tc("write_file", path="calc.py", content=CALC.replace("{SUB}", sub)),
                    tc("run_command", command="python3 calc.py add 2 3"),
-                   tc("finish", summary="calc.py " + ("implemented" if buggy else "subtraction fixed"))]
+                   tc("finish", summary="calc.py " + ("implemented" if buggy else "subtraction fixed"),
+                      tests_run=["python3 calc.py add 2 3"], test_results="prints 5",
+                      known_limitations=["integers only"], open_issues=[] if buggy else ["no floats yet"])]
         if "interactive session" in system:
             return reply("Done — nothing to change in mock mode.", prompt=prompt)
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
