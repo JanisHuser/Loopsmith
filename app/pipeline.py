@@ -1026,7 +1026,8 @@ def fix_items(p, failing, blocked, gates, stalled) -> list[dict]:
 
 def _fix_iteration(pid, stop_ev, n, failing, blocked, gates, stalled, on_item=None):
     """Run the fix agents for iteration n on branch iteration-<n>, then merge it into development.
-    on_item(item, "start") may return text put before the item's instruction; on_item(item, "done") follows."""
+    on_item(item, "start") may return text put before the item's instruction; on_item(item, "done", result)
+    follows with the fix agent's result (its report included)."""
     ws = store.workspace(pid)
     store.git_commit(pid, f"verification results before iteration {n}")  # keeps it out of the first fix commit
     branches.start_iteration(ws, n)
@@ -1039,9 +1040,9 @@ def _fix_iteration(pid, stop_ev, n, failing, blocked, gates, stalled, on_item=No
     for item in fix_items(store.load(pid), failing, blocked, gates, stalled):
         _phase(pid, "building", f"Iteration {n}: {item['label']}")
         head = (on_item(item, "start") or "") if on_item else ""
-        _run_builder(pid, stop_ev, item["role"], head + item["instruction"], focus=item["focus"])
+        res = _run_builder(pid, stop_ev, item["role"], head + item["instruction"], focus=item["focus"])
         if on_item:
-            on_item(item, "done")
+            on_item(item, "done", res)
     store.git_commit(pid, f"iteration {n}: bookkeeping", push=False)
     branches.finish_iteration(ws, n)
     store.emit(pid, "info", f"Iteration {n}: merged {branches.iteration_branch(n)} into {branches.DEV_BRANCH}")

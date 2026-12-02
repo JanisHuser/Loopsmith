@@ -250,7 +250,7 @@ def _qa(pid: str, sid: str, results: list[dict], blocked: list[str], gates: dict
 
 def _bug_hook(pid: str, sid: str):
     """Fix agents work on the bug ticket of their failure: in progress while fixing, done when committed."""
-    def on_item(item: dict, phase: str) -> str:
+    def on_item(item: dict, phase: str, res: dict | None = None) -> str:
         p = store.load(pid)
         bug = next((t for t in tickets.for_sprint(p, sid) if t["type"] == "bug" and t["key"] == item["key"]), None)
         if bug is None:
@@ -260,6 +260,7 @@ def _bug_hook(pid: str, sid: str):
             tickets.set_status(p, bug["id"], "in_progress", item["role"])
         else:
             tickets.set_status(p, bug["id"], "qa", item["role"], "fix committed; QA verifies it next round")
+            bug["report"] = (res or {}).get("report")
         store.save(p)
         return f"You are working on bug ticket {bug['id']}.\n\n" if phase == "start" else ""
     return on_item

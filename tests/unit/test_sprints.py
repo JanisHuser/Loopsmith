@@ -104,7 +104,7 @@ def scripted_verify(monkeypatch, rounds):
         fixes.append((n, [r["id"] for r in failing]))
         for item in pipeline.fix_items(store.load(pid), failing, blocked, gates, stalled):
             assert on_item(item, "start").startswith("You are working on bug ticket TKT-")
-            on_item(item, "done")
+            on_item(item, "done", {"report": {"summary": f"fixed {item['key']}"}})
 
     monkeypatch.setattr(pipeline, "_fix_iteration", fix)
     return calls, fixes
@@ -119,6 +119,7 @@ def test_sprint_is_done_when_its_requirements_pass(project, monkeypatch):
     assert calls == [{"REQ-1", "REQ-2"}] * 2 and fixes == [(1, ["REQ-2"])]
     bug = p["tickets"][0]  # QA filed a bug for REQ-2 and closed it once it passed
     assert (bug["type"], bug["key"], bug["status"], bug["created_by"]) == ("bug", "REQ-2", "done", "qa")
+    assert bug["report"] == {"summary": "fixed REQ-2"}
 
 
 def test_sprint_carries_over_after_its_budget(project, monkeypatch):
