@@ -167,7 +167,7 @@ DEFS.update({
                                                     "decisions")}},
                           []),
     "save_knowledge": _fn("save_knowledge",
-                          "Save a note to the project knowledge base (decisions, conventions, domain facts, "
+                          "Save a project note to docs/notes/<name>.md (decisions, conventions, domain facts, "
                           "glossary, constraints). All future agents read it. Same name overwrites.",
                           {"name": {"type": "string", "description": "short file name, e.g. 'auth-decision'"},
                            "content": {"type": "string", "description": "markdown"}}, ["name", "content"]),

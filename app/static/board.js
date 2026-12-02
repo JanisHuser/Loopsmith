@@ -1,24 +1,17 @@
-// Board tab, two views:
-//   Backlog       the active sprint, the upcoming sprints, the unplanned backlog and the completed sprints as
-//                 sections; user stories as rows with their tickets underneath.
-//   Sprint board  one sprint across the task lifecycle columns
-//                 BACKLOG -> READY -> ASSIGNED -> IN_PROGRESS -> REVIEW -> QA -> DONE (+ BLOCKED, REWORK, FAILED,
-//                 CANCELLED), swimlanes per user story plus a technical lane.
+// Work tab board, two views:
+//   Board    all work items (or one sprint's) in four columns: Ready (backlog, ready, blocked) · In progress
+//            (assigned, in progress, rework) · Review (review, QA) · Done (done, failed, cancelled); filter All/Open/Done.
+//   Backlog  the active sprint, the upcoming sprints, the unplanned backlog and the completed sprints as
+//            sections; user stories as rows with their tickets underneath.
 // A ticket opens a drawer with the full ticket.
 // Uses helpers from app.js ($, $$, esc, state) and overview.js (clarificationsHtml, bindClarifications).
 
-const board = { sprint: "", picked: false, pid: "", open: "", view: (() => { try { return localStorage.getItem("board-view") || "board"; } catch (e) { return "board"; } })(), shut: new Set() };
-const COLUMNS = [[["backlog", "ready"], "Backlog · Ready"], [["assigned", "in_progress"], "In progress"],
-  [["review", "qa"], "Review · QA"], [["blocked", "rework", "failed", "cancelled"], "Blocked · Rework"], [["done"], "Done"]];
+const board = { sprint: "", picked: false, pid: "", open: "", filter: "all", view: (() => { try { return localStorage.getItem("board-view") || "board"; } catch (e) { return "board"; } })(), shut: new Set() };
+const COLUMNS = [[["backlog", "ready", "blocked"], "Ready", "ready"], [["assigned", "in_progress", "rework"], "In progress", "in progress"],
+  [["review", "qa"], "Review", "in review"], [["done", "failed", "cancelled"], "Done", "done"]];
 const TERMINAL = ["done", "failed", "cancelled"];
 
-function defaultSprint(p) {
-  const sp = p.plan?.sprints || [];
-  const withTickets = (id) => (p.tickets || []).some((t) => t.sprint === id);
-  return (sp.find((s) => s.status === "active") || [...sp].reverse().find((s) => withTickets(s.id)) || sp[0] || {}).id || "";
-}
-
-function showSprint(id) { board.sprint = id; board.picked = true; setView("board"); window.switchTab?.("board"); renderBoard(); }
+function showSprint(id) { board.sprint = id; board.picked = true; setView("board"); window.switchTab?.("work"); renderBoard(); }
 function setView(v) {
   board.view = v;
   try { localStorage.setItem("board-view", v); } catch (e) { /* storage blocked: keep it for this page */ }
@@ -31,15 +24,18 @@ function renderBoard(countOnly = false) {
   $("#board-count").hidden = !open; $("#board-count").textContent = open;
   if (countOnly) return;
   if (board.pid !== p.id) Object.assign(board, { sprint: "", picked: false, pid: p.id, open: "" });
+  $("#board-filter").parentElement.hidden = board.view === "backlog";
+  $$("#board-filter [data-filter]").forEach((b) => b.classList.toggle("active", b.dataset.filter === board.filter));
   const sprints = p.plan?.sprints || [];
   setHtml($("#board-questions"), window.clarificationsHtml?.(p) || "");
   window.bindClarifications?.("#board-questions");
   if (!sprints.length) {
-    setHtml($("#board-bar"), ""); setHtml($("#board-head"), "");
-    setHtml($("#board"), `<p class="muted">No sprints. The board is used by the sprint build mode (Settings → Loop → Build mode) for new plans.</p>`);
+    setHtml($("#board-bar"), `<span class="subtle">All work items</span>`); setHtml($("#board-head"), "");
+    setHtml($("#board"), `<p class="muted small">No tickets yet. The Scrum Master plans tickets per sprint when the loop runs
+      (Settings → Workflow → Sprints → Build mode).</p>`);
     return;
   }
-  if (!board.picked || !sprints.some((s) => s.id === board.sprint)) board.sprint = defaultSprint(p);
+  if (board.sprint && !sprints.some((s) => s.id === board.sprint)) board.sprint = "";
   renderBar(sprints);
   if (board.view === "backlog") {
     setHtml($("#board-head"), "");
@@ -47,22 +43,20 @@ function renderBoard(countOnly = false) {
     renderDrawer(p);
     return;
   }
-  const sp = sprints.find((s) => s.id === board.sprint);
-  const mine = tickets.filter((t) => t.sprint === sp.id);
-  renderSprintHead(p, sp, mine);
-  if (!mine.length) {
-    setHtml($("#board"), `<p class="muted">No tickets yet: the Scrum Master plans this sprint when it starts.</p>`);
-  } else {
-    renderLanes(p, sp, mine);
-  }
+  const sp = sprints.find((s) => s.id === board.sprint);  // none: all work items
+  const mine = sp ? tickets.filter((t) => t.sprint === sp.id) : tickets;
+  if (sp) renderSprintHead(p, sp, mine);
+  else setHtml($("#board-head"), "");
+  renderColumns(p, mine, sp);
   renderDrawer(p);
 }
 
 function renderBar(sprints) {
   const label = (x) => `${x.id} · ${x.goal.slice(0, 50)}${x.status === "active" ? " (active)" : x.status === "done" ? " ✓" : ""}`;
-  setHtml($("#board-bar"), `<div class="seg"><button data-view="board" class="${board.view === "board" ? "on" : ""}">Sprint board</button>
-      <button data-view="backlog" class="${board.view === "backlog" ? "on" : ""}">Backlog</button></div>
-    ${board.view === "board" ? `<select id="board-sprint-pick">${sprints.map((x) => `<option value="${esc(x.id)}" ${x.id === board.sprint ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>` : ""}`);
+  setHtml($("#board-bar"), `${board.view === "board" ? `<select id="board-sprint-pick" aria-label="Which work items"><option value="">All work items</option>${sprints.map((x) =>
+      `<option value="${esc(x.id)}" ${x.id === board.sprint ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>` : `<span class="subtle">Sprints and backlog</span>`}
+    <div class="board-filters view-switch"><button data-view="board" class="${board.view === "board" ? "active" : ""}">Board</button>
+      <button data-view="backlog" class="${board.view === "backlog" ? "active" : ""}">Backlog</button></div>`);
   $$("#board-bar [data-view]").forEach((b) => b.onclick = () => { setView(b.dataset.view); renderBoard(); });
   const pick = $("#board-sprint-pick");
   if (pick) pick.onchange = () => { board.sprint = pick.value; board.picked = true; renderBoard(); };
@@ -173,50 +167,29 @@ function renderSprintHead(p, sp, mine) {
       ${sp.carried?.length ? ` · <span style="color:var(--bad)">not finished: ${esc(sp.carried.join(", "))}</span>` : ""}</div>`);
 }
 
-// A lane is a user story (or, for sprints planned without stories, a requirement); "" is the technical lane.
-function laneTitle(p, id) {
-  if (!id) return { title: "Technical", sub: "architecture, setup and tasks without a story", st: "" };
-  const st = (p.stories || []).find((x) => x.id === id);
-  if (st) {
-    const rs = p.requirements.filter((r) => st.requirements.includes(r.id));
-    const out = rs.length && rs.every((r) => r.result?.passed) ? "PASS" : rs.some((r) => r.result && !r.result.passed) ? "FAIL" : "";
-    return { title: `${id} ${st.title}`, sub: `${st.requirements.join(", ")}${st.story?.as_a ? ` · As a ${st.story.as_a}, I want ${st.story.i_want}` : ""}`, st: out };
-  }
-  const r = p.requirements.find((x) => x.id === id);
-  const out = r?.result ? (r.result.outcome || (r.result.passed ? "PASS" : "FAIL")) : "";
-  return { title: `${id} ${r ? r.title : ""}`, sub: "", st: out };
+// Four columns; failed / cancelled tickets end up in Done with their status on the card.
+function renderColumns(p, mine, sp) {
+  const cols = COLUMNS.filter(([sts]) => board.filter === "all" || (board.filter === "done") === sts.includes("done"));
+  const done = mine.filter((t) => t.status === "done").length;
+  $("#work-done").textContent = `${done} completed`;
+  setHtml($("#board"), `<div class="board cols-${cols.length}">${cols.map(([sts, label, what]) => {
+    const list = mine.filter((t) => sts.includes(t.status));
+    return `<section class="board-column"><div class="column-title">${label} <span>${list.length}</span></div>
+      ${list.map((t) => card(p, t)).join("") || `<div class="empty-column">${sp || mine.length ? `No tickets ${what}` : "No tickets yet"}</div>`}</section>`;
+  }).join("")}</div>`);
+  $$("#board [data-tid]").forEach((el) => el.onclick = el.onkeydown = (e) => {
+    if (e.type === "keydown" && e.key !== "Enter") return;
+    board.open = el.dataset.tid; renderDrawer(state.project);
+  });
 }
 
-function renderLanes(p, sp, mine) {
-  const sts = (p.stories || []).filter((x) => (sp.stories || []).includes(x.id));
-  let lanes, laneOf;
-  if (sts.length) {  // swimlanes per user story: by the ticket's story, else by its requirements
-    lanes = sts.map((x) => x.id);
-    laneOf = (t) => (lanes.includes(t.story) ? t.story : sts.find((x) => t.requirements.some((r) => x.requirements.includes(r)))?.id) || "";
-  } else {
-    lanes = [...sp.requirements];
-    mine.forEach((t) => t.requirements.forEach((r) => { if (!lanes.includes(r)) lanes.push(r); }));
-    laneOf = (t) => t.requirements.find((r) => lanes.includes(r)) || "";
-  }
-  const rows = [...lanes, ""].filter((id) => mine.some((t) => laneOf(t) === id) || (id && lanes.includes(id)));
-  const head = `<div class="sb-corner"></div>` + COLUMNS.map(([sts, label]) =>
-    `<div class="sb-colhead">${label} <span class="muted">${mine.filter((t) => sts.includes(t.status)).length}</span></div>`).join("");
-  const body = rows.map((rid) => {
-    const lt = laneTitle(p, rid);
-    const cells = COLUMNS.map(([sts]) => `<div class="sb-cell">${mine.filter((t) => laneOf(t) === rid && sts.includes(t.status))
-      .map(card).join("")}</div>`).join("");
-    return `<div class="sb-lane"><b>${esc(lt.title)}</b>${lt.st ? `<span class="badge ${lt.st === "PASS" ? "pass" : lt.st === "FAIL" ? "fail" : ""}">${esc(lt.st.replace("_", " "))}</span>` : ""}
-      <small>${esc(lt.sub)}</small></div>${cells}`;
-  }).join("");
-  setHtml($("#board"), `<div class="sboard">${head}${body}</div>`);
-  $$("#board [data-tid]").forEach((el) => el.onclick = () => { board.open = el.dataset.tid; renderDrawer(state.project); });
-}
-
-function card(t) {
-  return `<div class="tcard ${esc(t.type)} ${t.id === board.open ? "sel" : ""}" data-tid="${esc(t.id)}" tabindex="0" role="button">
-    <div class="tk-top"><span class="mono small">${esc(t.id)}</span><span class="tk-st ${esc(t.status)}">${esc(t.status.replace("_", " "))}</span></div>
-    <div class="tk-title">${esc(t.title)}</div>
-    <div class="small muted"><span class="tk-type ${esc(t.type)}">${esc(t.type)}</span>${t.assignee ? ` ${esc(t.assignee)}` : ""}${t.waiting_on ? ` · waits for ${esc(t.waiting_on)}` : ""}</div></div>`;
+function card(p, t) {
+  const story = (p.stories || []).find((x) => x.id === t.story);
+  const odd = ["failed", "cancelled", "blocked", "rework"].includes(t.status);
+  return `<article class="task-card ${esc(t.type)} ${odd ? esc(t.status) : ""} ${t.id === board.open ? "sel" : ""}" data-tid="${esc(t.id)}" tabindex="0" role="button">
+    <div class="task-top"><span>${esc(t.id)}</span><span class="${odd ? "odd" : ""}">${esc(t.status.replace("_", " "))}</span></div>
+    <h4>${esc(t.title)}</h4>
+    <div class="task-meta"><span class="task-kind">${esc(t.type.toUpperCase())}</span>${esc(t.assignee || t.sprint)}${story ? ` · ${esc(story.id)}` : ""}${t.waiting_on ? ` · waits for ${esc(t.waiting_on)}` : ""}</div></article>`;
 }
 
 function renderDrawer(p) {
@@ -244,9 +217,11 @@ function renderDrawer(p) {
       <b>${esc(h.status.replace("_", " "))}</b> · ${esc(h.by)}${h.note ? `: ${esc(h.note)}` : ""}</li>`).join("")}</ol>`);
   $("[data-close]", dr).onclick = () => { board.open = ""; renderBoard(); };
   $$("#board [data-tid]").forEach((c) => c.classList.toggle("sel", c.dataset.tid === board.open));
+  if (other) dr.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && board.open) { board.open = ""; renderBoard(); } });
+$$("#board-filter [data-filter]").forEach((b) => b.onclick = () => { board.filter = b.dataset.filter; renderBoard(); });
 function openTicket(sprint, id) { board.open = id; showSprint(sprint); }
 window.openTicket = openTicket;
 window.renderBoard = renderBoard;

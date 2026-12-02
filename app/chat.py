@@ -9,7 +9,7 @@ import json
 import threading
 import traceback
 
-from . import config, discovery, guidance, lifecycle, pipeline, stories, store
+from . import discovery, guidance, lifecycle, notes, pipeline, stories, store
 from .agent import loop
 from .tools import ToolBox
 
@@ -63,7 +63,7 @@ def _context(p: dict) -> str:
         plan = f"\n\nSTACK: {p['plan'].get('stack')}\nCONTRACT:\n{p['plan']['contract'][:4000]}"
     status = f"\n\nSTATUS: {p['status']} — {p.get('phase_detail', '')} (iteration {p['iteration']})"
     return (f"PROJECT: {p['name']}\n{p['description']}\n\nPRODUCT CONCEPT:\n{concept}\n\nUSER STORIES:\n{sts}\n\nREQUIREMENTS:\n{reqs}{plan}{status}"
-            f"{store.knowledge_context(p['id'])}{pipeline._notes(p)}{guidance.prompt(p, 'builder')}\n\nFILES:\n{tree}")
+            f"{notes.context(p['id'])}{pipeline._notes(p)}{guidance.prompt(p, 'builder')}\n\nFILES:\n{tree}")
 
 
 def _req_hooks(pid: str):
@@ -174,7 +174,7 @@ def _req_hooks(pid: str):
 
 
 def _toolbox(pid: str, mode: str) -> ToolBox:
-    hooks = {"save_knowledge": lambda name, content: f"saved knowledge/{store.write_knowledge(pid, name, content, commit=False)}"}
+    hooks = {"save_knowledge": lambda name, content: f"saved {notes.NOTES_DIR}/{notes.write(pid, name, content, commit=False)}"}
     ws = store.workspace(pid)
     if mode == "requirements":
         hooks.update(_req_hooks(pid))

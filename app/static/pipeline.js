@@ -59,29 +59,15 @@ function sprintSub(plan) {
 
 function renderPipeline(p, sessions) {
   const ps = pipelineState(p, sessions);
-  window.renderAgents?.(p);
   renderNextStep(p, ps, sessions);
   renderChart(p);
-}
-
-function renderTiles(p) {
-  if (!$("#pipe-tiles")) return;
-  const working = (p.running && (p.phase_detail || "").match(/REQ-\d+/)) ? p.phase_detail.match(/REQ-\d+/)[0] : null;
-  $("#pipe-tiles").innerHTML = p.requirements.map((r) => {
-    const st = r.result ? (r.result.passed ? "pass" : "fail") : "";
-    const what = r.result ? (r.result.passed ? "verified" : r.result.check && !r.result.check.passed ? "check fails" : "review fails")
-      : r.check?.command ? "check ready" : r.verification === "review" ? "review only" : "no check yet";
-    return `<div class="tile ${st} ${r.id === working ? "active" : ""}" title="${esc(r.title)}\n${esc(r.check?.command || "")}" data-req="${esc(r.id)}">
-      <b>${esc(r.id)}</b><span>${esc(r.title)}</span><small>${r.id === working ? "working…" : what}</small></div>`;
-  }).join("") || `<p class="muted">No requirements yet. Start a Requirements chat.</p>`;
-  $$("#pipe-tiles [data-req]").forEach((t) => t.onclick = () => switchTab("reqs"));
 }
 
 function renderNextStep(p, ps, sessions) {
   const reqs = p.requirements, failing = reqs.filter((r) => r.result && !r.result.passed);
   const chatBusy = (sessions || []).some((s) => s.status === "working");
   const waitingChat = (sessions || []).find((s) => s.status === "waiting");
-  const btn = (label, act, cls = "primary") => `<button class="${cls}" data-next="${act}">${label}</button>`;
+  const btn = (label, act, cls = "primary") => `<button class="btn ${cls === "ghost" ? "" : cls}" data-next="${act}">${label}</button>`;
   let title, text, actions = "";
   if (window.renderApproval?.(p) || window.renderClarifications?.(p)) return;
   let tone = "next";  // next: a suggestion · attention: something waits for you · ok: nothing to do
@@ -89,18 +75,18 @@ function renderNextStep(p, ps, sessions) {
   if (p.running && openQs) {
     tone = "attention";
     title = `${openQs} discovery question${openQs === 1 ? "" : "s"} remain${openQs === 1 ? "s" : ""} open`;
-    text = "Review the product concept when convenient. Work continues in the meantime.";
+    text = "Review the product concept in Requirements when convenient. Work continues in the meantime.";
     actions = btn("Review concept", "concept", "ghost");
   } else if (p.running) {
     tone = "ok"; title = "Nothing needs you right now";
     text = "The loop is running. Queue a change below if you want something different.";
   } else if (chatBusy) {
-    title = "The assistant is answering"; text = "It is working on your last chat message.";
-    actions = btn("Open chat", "chat");
+    title = "The assistant is answering"; text = "It is working on your last message in Conversations.";
+    actions = btn("Open conversation", "chat");
   } else if (waitingChat && !(p.status === "needs_attention")) {
     title = "Waiting for your answer";
-    text = `The ${waitingChat.mode} chat “${esc(waitingChat.title.slice(0, 60))}” is waiting for your reply. Mark it done when nothing is left to discuss.`;
-    actions = btn("Open chat", `chat:${waitingChat.id}`);
+    text = `The ${waitingChat.mode} conversation “${esc(waitingChat.title.slice(0, 60))}” is waiting for your reply. Mark it done when nothing is left to discuss.`;
+    actions = btn("Open conversation", `chat:${waitingChat.id}`);
   } else if (!reqs.length) {
     title = "Describe what to build";
     text = "Start a requirements chat: the assistant interviews you and writes testable requirements as you go.";
@@ -138,28 +124,28 @@ function renderNextStep(p, ps, sessions) {
   } else {
     title = "Review the requirements, then build";
     text = `${reqs.length} requirements. Check that every acceptance criterion is concrete, then start the loop. It plans, writes locked tests, builds and verifies until all pass.`;
-    actions = btn("▶ Run loop", "build") + btn("Refine in chat", "chat", "ghost");
+    actions = btn("▶ Run loop", "build") + btn("Refine in a conversation", "chat", "ghost");
   }
   if (waitingChat || ["needs_attention", "error"].includes(p.status)) tone = "attention";
-  const head = { attention: ["Needs your attention", "1 item", "!"], next: ["Next step", "", "→"], ok: ["Needs your attention", "all clear", "✓"] }[tone];
-  setHtml($("#next-step"), `<div class="card-top"><span class="card-title">${head[0]}</span>${head[1] ? `<span class="pill">${head[1]}</span>` : ""}</div>
-    <div class="alert ${tone}"><div class="alert-icon">${head[2]}</div><div><strong>${title}</strong><p>${text}</p>
-      ${actions ? `<div class="row gap wrap">${actions}</div>` : ""}</div></div>`);
+  if (tone === "ok") { setHtml($("#next-step"), ""); return; }  // running and nothing waits for you: no banner
+  setHtml($("#next-step"), `<div class="banner ${tone}"><div class="banner-copy">
+      <div class="banner-label">${tone === "attention" ? "Needs your attention" : "Next step"}</div>
+      <strong>${title}</strong><p>${text}</p></div>${actions ? `<div class="title-actions">${actions}</div>` : ""}</div>`);
   $$("#next-step [data-next]").forEach((b) => b.onclick = () => {
     const a = b.dataset.next;
     if (a === "build") $("#btn-build").click();
     else if (a === "stop") $("#btn-stop").click();
-    else if (a === "chat") switchTab("chat");
-    else if (a.startsWith("chat:")) { switchTab("chat"); window.loadSession?.(a.slice(5)); }
+    else if (a === "chat") switchTab("conversations");
+    else if (a.startsWith("chat:")) { switchTab("conversations"); window.loadSession?.(a.slice(5)); }
     else if (a === "newchat") window.newSession?.("requirements");
-    else if (a === "draft") $("#btn-draft").click();
+    else if (a === "draft") { switchTab("requirements"); $("#btn-draft").click(); }
     else if (a === "files") switchTab("code");
     else if (a === "quality") switchTab("quality");
-    else if (a === "add") { $("#req-new-title").focus(); $("#req-new-title").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    else if (a === "add") { switchTab("requirements"); $("#btn-add-story").click(); }
     else if (a === "replan") $("#btn-replan").click();
     else if (a.startsWith("req:")) window.openReq?.(a.slice(4));
-    else if (a === "board") switchTab("board");
-    else if (a === "concept") window.expandConcept?.();
+    else if (a === "board") switchTab("work");
+    else if (a === "concept") { switchTab("requirements"); $("#concept-box").open = true; $("#concept-box").scrollIntoView({ behavior: "smooth", block: "center" }); }
     else if (a.startsWith("skip:")) {
       const sid = a.slice(5);
       if (!confirm(`Skip sprint ${sid}? Its open tickets are marked failed and the loop moves on to the next sprint.`)) return;

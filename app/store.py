@@ -5,8 +5,8 @@ project's git repo under .loopsmith/ so it travels with the code on GitHub:
 
   .loopsmith/requirements.json   REQUIREMENTS.md   plan.json   CONTRACT.md   REPORT.md
   .loopsmith/acceptance/         locked acceptance tests (verifier only)
-  .loopsmith/knowledge/*.md      project knowledge base
   .loopsmith/sessions/*.json     chat sessions
+  (notes are part of the code: docs/notes/*.md, see notes.py)
   .loopsmith/guidance.json       project overrides of the development guidance (structure, test, quality, run)
   .loopsmith/quality/            locked analyzer configs generated from the quality goals, baseline.json
 """
@@ -77,7 +77,7 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
         raise
     subprocess.run(["git", "config", "user.email", "loopsmith@localhost"], cwd=ws)
     subprocess.run(["git", "config", "user.name", "Loopsmith"], cwd=ws)
-    for sub in ("acceptance", "knowledge", "sessions"):
+    for sub in ("acceptance", "sessions"):
         (ws / LS / sub).mkdir(parents=True, exist_ok=True)
         keep = ws / LS / sub / ".gitkeep"
         if not any((ws / LS / sub).iterdir()):
@@ -294,53 +294,6 @@ def git_log(pid: str, n: int = 30) -> list[dict]:
     r = subprocess.run(["git", "log", f"-{n}", "--pretty=format:%h\x1f%s\x1f%ar"], cwd=workspace(pid),
                        capture_output=True, text=True)
     return [dict(zip(("hash", "subject", "when"), l.split("\x1f"))) for l in r.stdout.splitlines() if l]
-
-
-# --------------------------------------------------------------------------- knowledge
-def _kname(name: str) -> str:
-    base = re.sub(r"[^a-zA-Z0-9._-]+", "-", name.strip()).strip("-.").lower()[:60] or "note"
-    return base if base.endswith(".md") else base + ".md"
-
-
-def list_knowledge(pid: str) -> list[dict]:
-    d = lsdir(pid) / "knowledge"
-    d.mkdir(parents=True, exist_ok=True)
-    return [{"name": f.name, "size": f.stat().st_size, "preview": f.read_text(errors="replace")[:160]}
-            for f in sorted(d.glob("*.md"))]
-
-
-def read_knowledge(pid: str, name: str) -> str:
-    return (lsdir(pid) / "knowledge" / _kname(name)).read_text()
-
-
-def write_knowledge(pid: str, name: str, content: str, commit: bool = True) -> str:
-    n = _kname(name)
-    f = lsdir(pid) / "knowledge" / n
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(content)
-    if commit:
-        git_commit(pid, f"knowledge: {n}")
-    return n
-
-
-def delete_knowledge(pid: str, name: str) -> None:
-    (lsdir(pid) / "knowledge" / _kname(name)).unlink(missing_ok=True)
-    git_commit(pid, f"knowledge: remove {_kname(name)}")
-
-
-def knowledge_context(pid: str, limit: int = 6000) -> str:
-    items = list_knowledge(pid)
-    if not items:
-        return ""
-    out, used = [], 0
-    for k in items:
-        body = read_knowledge(pid, k["name"])
-        if used + len(body) <= limit:
-            out.append(f"### {k['name']}\n{body}")
-            used += len(body)
-        else:
-            out.append(f"### {k['name']} (not inlined; read_file {LS}/knowledge/{k['name']})")
-    return "\n\nPROJECT KNOWLEDGE (decisions, conventions, domain facts — follow them):\n" + "\n\n".join(out)
 
 
 # --------------------------------------------------------------------------- chat sessions

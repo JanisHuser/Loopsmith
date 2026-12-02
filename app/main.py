@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import changes, chat, config, discovery, github, gitview, guidance, llm, models, pipeline, quality, sandbox, store, usage
+from . import changes, chat, config, discovery, github, gitview, guidance, llm, models, notes, pipeline, quality, sandbox, store, usage
 from .tools import IGNORE_DIRS
 
 app = FastAPI(title="Loopsmith")
@@ -414,6 +414,7 @@ def desktop(pid: str):
 # --------------------------------------------------------------------------- files
 @app.get("/api/projects/{pid}/tree")
 def tree(pid: str):
+    notes.migrate(pid)  # older projects: notes move into the code, where this listing shows them
     ws = store.workspace(pid)
     out = []
     for f in sorted(ws.rglob("*")):
@@ -437,29 +438,29 @@ def file(pid: str, path: str):
     return {"path": path, "content": f.read_text(errors="replace")}
 
 
-# --------------------------------------------------------------------------- knowledge
+# --------------------------------------------------------------------------- notes (docs/notes/*.md, see notes.py)
 class KnowledgeIn(BaseModel):
     content: str
 
 
 @app.get("/api/projects/{pid}/knowledge")
 def knowledge(pid: str):
-    return store.list_knowledge(pid)
+    return notes.list_(pid)
 
 
 @app.get("/api/projects/{pid}/knowledge/{name}")
 def get_knowledge(pid: str, name: str):
-    return {"name": name, "content": _guard(store.read_knowledge, pid, name)}
+    return {"name": name, "content": _guard(notes.read, pid, name)}
 
 
 @app.put("/api/projects/{pid}/knowledge/{name}")
 def put_knowledge(pid: str, name: str, body: KnowledgeIn):
-    return {"name": store.write_knowledge(pid, name, body.content)}
+    return {"name": notes.write(pid, name, body.content)}
 
 
 @app.delete("/api/projects/{pid}/knowledge/{name}")
 def del_knowledge(pid: str, name: str):
-    store.delete_knowledge(pid, name)
+    notes.delete(pid, name)
     return {"ok": True}
 
 

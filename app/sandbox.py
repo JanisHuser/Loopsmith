@@ -92,7 +92,7 @@ def ensure_image():
 
 
 def _mounts(pid: str) -> list[dict]:
-    """The workspace read-write, plus .loopsmith/ (acceptance tests, spec, knowledge) READ-ONLY on top of it, so no
+    """The workspace read-write, plus .loopsmith/ (acceptance tests, spec, sessions) READ-ONLY on top of it, so no
     shell command run by an agent can edit or delete the locked checks. Loopsmith writes there from outside."""
     ws, ls = f"projects/{pid}/workspace", f"projects/{pid}/workspace/.loopsmith"
     if DATA_VOLUME:

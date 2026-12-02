@@ -1,14 +1,8 @@
-// Project lifecycle stepper, the approval card (human in the loop) and the decision log.
+// The approval banner on the Work tab (human in the loop) and the decision log (Guidance).
 // Uses helpers from app.js ($, $$, esc, api, guard, toast, state, md).
-
-const LIFECYCLE_STAGES = [["idea", "Idea"], ["discovery", "Discovery"], ["requirements", "Requirements"], ["planning", "Planning"],
-  ["implementation", "Implementation"], ["qa", "QA"], ["completed", "Completed"]];
 
 function renderLifecycle() {
   const p = state.project; if (!p) return;
-  const cur = LIFECYCLE_STAGES.findIndex(([k]) => k === (p.stage || "idea"));
-  setHtml($("#lifecycle"), LIFECYCLE_STAGES.map(([k, label], i) =>
-    `<span class="lc ${i < cur ? "past" : i === cur ? "on" : ""}">${label}</span>`).join(""));
   renderDecisions(p);
 }
 
@@ -16,11 +10,12 @@ function renderLifecycle() {
 function renderApproval(p) {
   const a = p.approval;
   if (!a) return false;
-  setHtml($("#next-step"), `<div class="ns-label">Your approval is needed</div><h4>${esc(a.title)}</h4>
-    <details open class="approval-sum"><summary class="small muted">What you approve</summary><pre class="code">${esc(a.summary)}</pre></details>
-    <label class="small">Feedback <span class="muted">(required to reject; optional when approving)</span>
-      <textarea id="approval-feedback" rows="2" placeholder="What should change?"></textarea></label>
-    <div class="row gap wrap"><button class="primary" id="approve">Approve</button><button class="danger" id="reject">Reject</button></div>`);
+  setHtml($("#next-step"), `<div class="banner attention approval"><div class="banner-copy">
+      <div class="banner-label">Your approval is needed</div><strong>${esc(a.title)}</strong>
+      <details open class="approval-sum"><summary class="subtle">What you approve</summary><pre class="code">${esc(a.summary)}</pre></details>
+      <label class="small">Feedback <span class="muted">(required to reject; optional when approving)</span>
+        <textarea id="approval-feedback" rows="2" placeholder="What should change?"></textarea></label></div>
+    <div class="title-actions"><button class="btn danger" id="reject">Reject</button><button class="btn primary" id="approve">Approve</button></div></div>`);
   const decide = (approve) => guard(async () => {
     const feedback = $("#approval-feedback").value.trim();
     if (!approve && !feedback) { $("#approval-feedback").focus(); return toast("Say what should change", true); }

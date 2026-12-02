@@ -7,7 +7,7 @@ Realist  – challenges the concept and turns it into requirements (verifiable) 
            to them, with scores (see app/stories.py); what it cannot resolve goes back as questions. Re-run it with
            "Refine" after changes.
 """
-from . import config, lifecycle, llm, store, stories
+from . import config, lifecycle, llm, notes, store, stories
 
 CONCEPT_KEYS = ("problem", "goals", "functionality", "constraints", "open_questions", "decisions")
 
@@ -98,7 +98,7 @@ def think(pid: str) -> dict:
     user = f"Project name: {p['name']}\n\nIdea:\n{p['description']}"
     if p.get("answers"):
         user += f"\n\nAnswers to earlier questions / extra details:\n{p['answers']}"
-    user += store.knowledge_context(pid)
+    user += notes.context(pid)
     concept = normalize_concept(llm.ask_json(THINKER_SYSTEM, user, lambda d: None,
                                              meter={"pid": pid, "role": "thinker"}))
     p = store.load(pid)
@@ -128,7 +128,7 @@ def realize(pid: str) -> list[dict]:
             f"PRODUCT CONCEPT:\n{concept_text(p.get('concept')) or '(none: work from the idea)'}")
     if p.get("answers"):
         user += f"\n\nAnswers to earlier questions:\n{p['answers']}"
-    user += _current(p) + store.knowledge_context(pid)
+    user += _current(p) + notes.context(pid)
     data = llm.ask_json(REALIST_SYSTEM.replace("{criteria}", crit),
                         user, _validate_stories, meter={"pid": pid, "role": "realist"})
     concept = normalize_concept(p.get("concept"))

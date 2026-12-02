@@ -12,8 +12,8 @@ import threading
 import time
 import traceback
 
-from . import (branches, changes, clarify, config, discovery, environment, github, guidance, lifecycle, llm, phases, quality, sprints, stories,
-               store, structure, tickets)
+from . import (branches, changes, clarify, config, discovery, environment, github, guidance, lifecycle, llm, notes,
+               phases, quality, sprints, stories, store, structure, tickets)
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -267,7 +267,7 @@ def _make_plan(pid, stop_ev):
     _step(pid, "architect", "Architect: planning architecture, contract and sprints")
     user = (f"Project: {p['name']}\n\n{p['description']}\n\nUser stories:\n{_all_stories(p) or '(none)'}"
             f"\n\nRequirements:\n{_all_reqs(p)}{_notes(p)}"
-            f"{store.knowledge_context(pid)}{guidance.prompt(p, 'planner')}")
+            f"{notes.context(pid)}{guidance.prompt(p, 'planner')}")
     tree = ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", 3)
     user += f"\n\nExisting files in the repository (build on them if present):\n{tree}"
     if p.get("plan_feedback"):
@@ -344,7 +344,7 @@ def _write_check(pid, stop_ev, req, extra=""):
                                   "register_check", "finish"], hooks={"register_check": register_check})
     task = (f"Project: {p['name']}\nStack: {p['plan']['stack']}\nSetup command: {p['plan']['setup_command']}\n\n"
             f"CONTRACT:\n{p['plan']['contract']}\n\nWrite the acceptance check for this requirement:\n\n"
-            f"{_req_brief(req)}{extra}{store.knowledge_context(pid)}{_notes(p)}\n\n"
+            f"{_req_brief(req)}{extra}{notes.context(pid)}{_notes(p)}\n\n"
             f"REMINDER: write ONLY the test under {PROTECTED}/acceptance/ (never implementation code; it is expected "
             f"to be missing), run it once, register_check for {req['id']}, then finish.")
     res = run_agent(pid, f"verifier:{req['id']}", VERIFIER_SYSTEM, task, tb,
@@ -496,7 +496,7 @@ def _builder_context(p, focus: list[str] | None = None):
     return (f"Project: {p['name']}\n{p['description']}\n\nStack: {p['plan']['stack']}\n"
             f"Setup command: {p['plan']['setup_command']}\n{_commands(p['plan'])}\n\nCONTRACT:\n{p['plan']['contract']}\n\n"
             f"{reqs}\n\nACCEPTANCE CHECK COMMANDS:\n{chr(10).join(checks) or '(none for this task)'}\n\n"
-            f"CURRENT FILES:\n{tree}{store.knowledge_context(p['id'])}{_notes(p)}{guidance.prompt(p, 'builder')}")
+            f"CURRENT FILES:\n{tree}{notes.context(p['id'])}{_notes(p)}{guidance.prompt(p, 'builder')}")
 
 
 def _commands(plan: dict) -> str:
@@ -603,7 +603,7 @@ def _review(pid, stop_ev, req, check_out, round_info=""):
     task = (f"Project: {p['name']}\nCONTRACT:\n{p['plan']['contract']}\n\nREQUIREMENT UNDER REVIEW:\n"
             f"{_req_brief(req)}\n\nAutomated check result:\n{check_out or '(no automated check)'}"
             f"\n\nTHIS ROUND (test / run / static analysis):\n{round_info or '(not available)'}"
-            f"{store.knowledge_context(pid)}{_notes(p)}{guidance.prompt(p, 'reviewer')}")
+            f"{notes.context(pid)}{_notes(p)}{guidance.prompt(p, 'reviewer')}")
     res = run_agent(pid, f"reviewer:{req['id']}", REVIEWER_SYSTEM, task, tb,
                     should_stop=stop_ev.is_set, terminal="submit_verdict", max_steps=30, meter=_meter(p))
     if stop_ev.is_set():

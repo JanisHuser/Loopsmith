@@ -18,15 +18,46 @@ function showCodePane(mode) {
   $("#code-commit").hidden = mode !== "commit";
 }
 
+// Project notes are markdown files in docs/notes/ (see app/notes.py): they can be edited right here.
+const NOTES_DIR = "docs/notes/";
+const isNote = (path) => path.startsWith(NOTES_DIR) && path.endsWith(".md") && !path.slice(NOTES_DIR.length).includes("/");
+
 function showFile(r) {
   state.file = r.path;
   $("#file-path").textContent = r.path;
   $("#file-view").textContent = r.content;
   $("#file-history").hidden = true;
   $("#file-history-btn").textContent = "History";
+  $("#file-edit-btn").hidden = !isNote(r.path);
+  setNoteEditing(false);
   showCodePane("file");
   showLastCommit(r.path);
 }
+
+function setNoteEditing(on) {
+  $("#file-edit").hidden = !on;
+  $("#file-view").hidden = on;
+  $("#file-edit-btn").textContent = on ? "Editing…" : "Edit";
+  $("#file-edit-btn").disabled = on;
+  if (on) { $("#file-editor").value = $("#file-view").textContent; $("#file-editor").focus(); }
+}
+$("#file-edit-btn").onclick = () => setNoteEditing(true);
+$("#file-edit-cancel").onclick = () => setNoteEditing(false);
+$("#file-edit-save").onclick = guard(async () => {
+  const path = state.file, name = path.slice(NOTES_DIR.length);
+  await api(`/api/projects/${state.pid}/knowledge/${encodeURIComponent(name)}`, { method: "PUT", body: { content: $("#file-editor").value } });
+  toast("Note saved");
+  await window.openFile(path);
+});
+$("#file-editor").onkeydown = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); $("#file-edit-save").click(); } };
+$("#btn-new-note").onclick = guard(async () => {
+  const title = (prompt("Title of the new note (e.g. Auth decision)") || "").trim();
+  if (!title) return;
+  const r = await api(`/api/projects/${state.pid}/knowledge/${encodeURIComponent(title)}`, { method: "PUT", body: { content: `# ${title}\n\n` } });
+  setCodeSide("files");
+  await window.openFile(NOTES_DIR + r.name);
+  setNoteEditing(true);
+});
 
 // Like GitHub: the latest commit that touched the file in one bar; the full list stays behind "History".
 async function showLastCommit(path) {

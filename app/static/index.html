@@ -31,268 +31,184 @@
   </div>
 
   <section id="project" hidden>
-    <div class="topline">
-      <div class="crumb">Projects<span class="sep">/</span><span id="p-crumb"></span></div>
-      <div class="actions">
-        <button id="btn-logs" class="ghost">View logs</button>
-        <button id="btn-stop" class="danger">■ Stop</button>
-        <button id="btn-build" class="primary">▶ Run loop</button>
-      </div>
-    </div>
-    <header class="heading">
-      <div class="eyebrow">Project overview</div>
-      <h1><span id="p-name"></span><span id="p-status" class="status"></span></h1>
-      <div class="subtitle" id="p-subtitle"></div>
-    </header>
-    <div class="summary">
-      <section class="card progress-card">
-        <div class="card-top"><span class="card-title">Overall progress</span><span class="muted small" id="p-detail"></span></div>
-        <div>
-          <div class="big-number" id="p-big"></div>
-          <div class="bar" id="p-progress"><i></i></div>
-          <div id="lifecycle" class="milestones"></div>
-        </div>
-      </section>
-      <section id="next-step" class="card attention"></section>
-    </div>
-    <nav class="tabs" id="tabs">
-      <button data-tab="overview" class="active">Overview</button>
-      <button data-tab="board">Board <span id="board-count" class="count" hidden></span></button>
-      <button data-tab="chat">Chat <span id="chat-waiting" class="count" hidden></span></button>
-      <button data-tab="knowledge">Knowledge</button>
+    <nav class="tabs" id="tabs" aria-label="Project sections">
+      <button data-tab="work" class="active">Work <span id="board-count" class="tab-count" hidden></span></button>
+      <button data-tab="requirements">Requirements <span id="req-count" class="tab-count" hidden></span></button>
+      <button data-tab="conversations">Conversations <span id="chat-waiting" class="tab-count wait" hidden></span></button>
       <button data-tab="guidance">Guidance</button>
       <button data-tab="quality">Quality</button>
       <button data-tab="code">Code</button>
       <button data-tab="usage">Usage</button>
     </nav>
 
-    <!-- OVERVIEW: who is doing what (agents), what needs you, sprint progress, then the stories -->
-    <div class="tab" id="tab-overview">
-      <div class="section-head"><div><h2>Agent pipeline</h2>
-        <p>Who's done, who's active and what's next. Click an agent for its details.</p></div>
-        <span class="muted small" id="pipe-updated"></span></div>
-      <section id="pipe-flow" class="card pipeline"></section>
-      <div class="work-grid">
-        <section id="current-task" class="card task"></section>
-        <section id="sprint-strip" class="card sprint-card"></section>
+    <!-- WORK: what needs you, the loop controls, the ticket board and the activity log -->
+    <div class="tab" id="tab-work">
+      <div class="panel-title"><div><h2>Work items</h2><p>Tickets move through the board as they are implemented and verified.</p></div>
+        <div class="title-actions"><span class="subtle" id="work-status"></span>
+          <button id="btn-stop" class="btn danger">■ Stop</button><button id="btn-build" class="btn primary">▶ Run loop</button></div></div>
+      <div id="next-step"></div>
+      <div id="board-questions"></div>
+      <div class="board-toolbar">
+        <div id="board-bar" class="board-bar"></div>
+        <div class="title-actions"><span class="subtle" id="work-done"></span>
+          <div class="board-filters" id="board-filter" role="group" aria-label="Filter work items">
+            <button data-filter="all" class="active">All</button><button data-filter="open">Open</button><button data-filter="done">Done</button></div></div>
       </div>
-      <div class="lower">
-        <section class="card requirements" id="ov-stories"></section>
-        <div class="side-stack">
-          <section class="card change">
-            <h2>Request a change</h2>
-            <p id="changes-hint"></p>
-            <form id="change-form">
-              <textarea id="change-text" rows="3" placeholder="Describe what you'd like to change… e.g. Also support sin, cos and tan"></textarea>
-              <div class="change-actions"><button class="primary">Queue change</button></div>
-            </form>
-            <ul id="changes" class="changes"></ul>
-          </section>
-          <section class="card concept" id="concept-card">
-            <div class="card-top"><h2>Product concept</h2>
-              <button class="ghost tiny" id="concept-toggle">Expand ↓</button></div>
-            <div id="concept-brief"></div>
-            <div id="concept-box" hidden><span id="concept-sum" hidden></span><div id="concept"></div></div>
-          </section>
-        </div>
+      <div class="board-wrap">
+        <section class="board-main"><div id="board-head"></div><div id="board"></div></section>
+        <aside id="ticket-drawer" class="surface drawer" hidden></aside>
       </div>
-
-      <div class="section-head" id="stories-head"><div><h2>User stories &amp; requirements</h2>
-        <p>Stories plan the work; requirements are what QA verifies. Edits save automatically.</p></div></div>
-      <!-- requirements: list + detail, same pattern as Knowledge -->
-      <div class="notes reqs-app">
-        <aside class="notes-list">
-          <form id="req-new-form" class="row gap">
-            <input id="req-new-title" placeholder="New user story…" autocomplete="off">
-            <button class="primary" title="Add requirement">+</button>
-          </form>
-          <div class="row gap small"><span id="reqs-summary" class="muted grow"></span>
-            <button id="btn-draft" class="ghost" title="Thinker writes the product concept (if missing), then the Realist drafts user stories">✨ Draft</button>
-            <button id="btn-refine" class="ghost" title="Realist reviews, completes and scores the current user stories">Refine</button></div>
-          <ul id="req-list" class="items"></ul>
-        </aside>
-        <section class="note-pane" id="req-pane"></section>
-      </div>
-
-      <div class="section-head"><div><h2>Activity &amp; details</h2>
-        <p>Live log, progress over the rounds, the sandbox, and everything the agents decided.</p></div></div>
-      <div class="ov-cards">
-        <div class="card">
-          <h4>Now</h4>
-          <div id="pipe-activity" class="activity muted">Idle.</div>
-          <details class="fold-inline" id="log-box"><summary class="muted small">Live log</summary>
-            <label class="inline small"><input type="checkbox" id="log-hide-chat" checked> hide chat events</label>
-            <div id="log"></div>
-          </details>
-        </div>
-        <div class="card"><h4>Progress</h4><div id="pipe-chart"></div></div>
-        <div class="card"><h4>Sandbox</h4><div id="sandbox-bar" class="small"></div></div>
-      </div>
-
-      <details class="card fold" id="steps-box" open>
-        <summary>Steps · tokens &amp; time <span id="steps-total" class="muted small"></span></summary>
-        <div id="steps" class="scroll-x"></div>
-      </details>
-      <details class="card fold" id="desc-box">
-        <summary>Description, guidance &amp; open questions</summary>
-        <label>Description<textarea id="p-desc" rows="4"></textarea></label>
-        <div id="questions"></div>
-        <label>Answers / extra details for the next draft<textarea id="p-answers" rows="3"></textarea></label>
-        <label>Guidance for all agents (one per line)<textarea id="p-notes" rows="3"
-          placeholder="e.g. Use TypeScript strict mode&#10;No external database"></textarea></label>
-        <button id="btn-save-meta">Save</button>
-      </details>
-      <details class="card fold" id="decisions-box">
-        <summary>Decision log <span class="muted small" id="decisions-sum"></span></summary>
-        <div id="decisions" class="scroll-x"></div>
-      </details>
-      <details class="card fold" id="plan-box">
-        <summary>Plan &amp; contract</summary>
-        <div id="plan"></div>
-        <div id="plan-stale"></div>
-        <div class="replan-box">
-          <p class="muted small">You rarely need this: new or changed requirements get fresh tests automatically.
-            Start over only if the architecture or stack itself should change. Code is kept; the plan, contract and
-            all acceptance tests are regenerated on the next run.</p>
-          <button id="btn-replan" class="ghost danger">Start over with a new plan</button>
-        </div>
-      </details>
-      <details class="card fold" id="matrix-box">
-        <summary>Traceability matrix</summary>
-        <div id="matrix" class="scroll-x"></div>
+      <details class="disclosure" id="log-box"><summary>Activity log</summary>
+        <div id="pipe-activity" class="activity muted">Idle.</div>
+        <label class="inline small"><input type="checkbox" id="log-hide-chat" checked> hide chat events</label>
+        <div id="log"></div>
       </details>
     </div>
 
-    <!-- CHAT -->
-    <div class="tab" id="tab-chat" hidden>
-      <div class="notes">
-        <aside class="notes-list">
-          <div id="session-list"></div>
-        </aside>
-        <section class="note-pane chat-pane">
-          <div id="chat-empty" class="muted pad">Start a <b>Requirements chat</b> to work out what to build: the
-            assistant interviews you and writes requirements as you go. <b>Ask</b> answers questions about the code;
-            <b>Build</b> codes interactively.</div>
+    <!-- REQUIREMENTS: user stories and their requirements (list + detail), the concept, change requests -->
+    <div class="tab" id="tab-requirements" hidden>
+      <div class="requirements-toolbar">
+        <div><div class="panel-title flat"><div><h2>Requirements</h2><p>What the project needs to deliver.</p></div></div>
+          <div class="requirement-summary" id="reqs-summary"></div></div>
+        <div class="title-actions">
+          <button id="btn-draft" class="btn" title="Thinker writes the product concept (if missing), then the Realist drafts user stories">✨ Draft</button>
+          <button id="btn-refine" class="btn" title="Realist reviews, completes and scores the current user stories">Refine</button>
+          <button class="btn primary" id="btn-add-story">＋ Add story</button></div>
+      </div>
+      <form id="req-new-form" class="add-row" hidden>
+        <input id="req-new-title" placeholder="New user story — e.g. Plot several functions at once" autocomplete="off">
+        <button class="btn primary">Add</button><button type="button" class="btn" id="req-new-cancel">Cancel</button></form>
+      <div class="req-layout" id="req-layout">
+        <div class="surface requirement-list"><ul id="req-list"></ul></div>
+        <section class="surface req-detail" id="req-detail" hidden>
+          <button class="btn small req-close" id="req-close" title="Close">✕</button>
+          <div id="req-pane" class="note-pane"></div></section>
+      </div>
+      <div class="split-2">
+        <section class="surface pad-box change">
+          <h3>Request a change</h3>
+          <p class="subtle" id="changes-hint"></p>
+          <form id="change-form">
+            <textarea id="change-text" rows="3" placeholder="Describe what you'd like to change… e.g. Also support sin, cos and tan"></textarea>
+            <div class="change-actions"><button class="btn primary">Queue change</button></div>
+          </form>
+          <ul id="changes" class="changes"></ul>
+        </section>
+        <details class="surface pad-box concept" id="concept-box">
+          <summary><h3>Product concept</h3><span class="subtle">Thinker · <span id="concept-sum"></span></span></summary>
+          <div id="concept"></div>
+        </details>
+      </div>
+    </div>
+
+    <!-- CONVERSATIONS -->
+    <div class="tab" id="tab-conversations" hidden>
+      <div class="panel-title"><div><h2>Conversations</h2><p>Discuss requirements, ask questions, or work with the project sandbox.</p></div></div>
+      <div class="chat-layout">
+        <aside class="surface chat-sidebar"><h3>Project conversations</h3><div id="session-list"></div></aside>
+        <section class="surface conversation">
+          <div id="chat-empty" class="muted pad-box">Start a <b>Requirements</b> conversation to work out what to build: the
+            assistant interviews you and writes user stories as you go. <b>Ask</b> answers questions about the code;
+            <b>Build</b> codes interactively in the sandbox.</div>
           <div id="chat-view" hidden>
-            <div class="chat-head"><b id="chat-title"></b> <span id="chat-mode" class="badge"></span>
-              <span id="chat-status" class="st"></span>
-              <span class="spacer"></span><button id="btn-done-session">✓ Mark done</button>
-              <button id="btn-del-session" class="ghost">Delete</button></div>
-            <div id="messages"></div>
-            <form id="chat-form">
-              <textarea id="chat-input" rows="3" placeholder="Message… (Ctrl/⌘+Enter to send)"></textarea>
-              <div class="col gap">
-                <button class="primary" type="submit" id="btn-send">Send</button>
-                <button type="button" id="btn-chat-stop" class="danger" hidden>Stop</button>
-              </div>
+            <div class="conversation-head"><div class="grow"><strong id="chat-title"></strong></div>
+              <span id="chat-mode" class="state"></span><span id="chat-status" class="state"></span>
+              <button id="btn-done-session" class="btn small">✓ Mark done</button>
+              <button id="btn-del-session" class="btn small">Delete</button></div>
+            <div id="messages" class="messages"></div>
+            <form id="chat-form" class="composer">
+              <textarea id="chat-input" rows="3" placeholder="Message the project…"></textarea>
+              <div class="composer-bottom"><span class="notice">Enter to send · Shift+Enter for a new line</span>
+                <span class="title-actions"><button type="button" id="btn-chat-stop" class="btn danger" hidden>Stop</button>
+                <button class="btn primary" type="submit" id="btn-send">Send ↗</button></span></div>
             </form>
           </div>
         </section>
       </div>
     </div>
 
-    <!-- KNOWLEDGE: notes app -->
-    <div class="tab" id="tab-knowledge" hidden>
-      <div class="notes">
-        <aside class="notes-list">
-          <form id="k-new-form" class="row gap">
-            <input id="k-new-title" placeholder="New note title…" autocomplete="off">
-            <button class="primary" title="Create note">+</button>
-          </form>
-          <input id="k-search" type="search" placeholder="Search notes" autocomplete="off">
-          <ul id="k-list" class="items"></ul>
-          <p class="muted small notes-hint">Every agent reads these notes before it works: decisions, conventions, domain
-            facts, API details. Requirements chats add notes here too.</p>
-        </aside>
-        <section class="note-pane" id="note-pane">
-          <div class="note-empty muted">Select a note, or type a title on the left to create one.</div>
-        </section>
-      </div>
-    </div>
-
-    <!-- GUIDANCE: per-project overrides of the global development guidance -->
+    <!-- GUIDANCE: project instructions, constraints, decisions, agent behaviour, development guidance -->
     <div class="tab" id="tab-guidance" hidden>
-      <section class="panel">
-        <div class="note-head"><h3>Development guidance</h3><span class="spacer"></span>
-          <span class="muted small">Unticked = inherited from <a href="#" data-goto="settings">Settings</a>.</span>
-          <button class="primary" id="btn-save-guidance">Save</button></div>
-        <div id="guidance-form"></div>
-        <h4>Effective structure rules</h4>
-        <pre id="guidance-rules" class="code"></pre>
-      </section>
+      <div class="panel-title"><div><h2>Guidance</h2><p>Project-wide instructions and decisions used by the agents.</p></div>
+        <div class="title-actions"><button class="btn" id="btn-edit-meta">Edit</button>
+          <button class="btn primary" id="btn-add-guidance">＋ Add guidance</button></div></div>
+      <div class="surface guidance-list" id="guidance-rows"></div>
+      <form class="surface pad-box meta-form" id="desc-box" hidden>
+        <label>Project instructions (description)<textarea id="p-desc" rows="4"></textarea></label>
+        <label>Agent behaviour: guidance for all agents, one per line<textarea id="p-notes" rows="4"
+          placeholder="e.g. Use TypeScript strict mode&#10;No external database"></textarea></label>
+        <div id="questions"></div>
+        <label>Answers / extra details for the next draft<textarea id="p-answers" rows="3"></textarea></label>
+        <div class="title-actions"><button type="button" class="btn" id="btn-cancel-meta">Cancel</button>
+          <button type="button" class="btn primary" id="btn-save-meta">Save</button></div>
+      </form>
+      <details class="disclosure" id="decisions-box"><summary>Decision log <span class="subtle" id="decisions-sum"></span></summary>
+        <div id="decisions" class="scroll-x"></div></details>
+      <div class="section-divider"><div><h3>Development guidance</h3>
+        <span class="subtle">Structure · Test · Quality · Run. Unticked = inherited from <a href="#" data-goto="settings">Settings</a>.</span></div>
+        <button class="btn primary" id="btn-save-guidance">Save</button></div>
+      <div id="guidance-form"></div>
+      <details class="disclosure"><summary>Effective structure rules</summary><pre id="guidance-rules" class="code"></pre></details>
     </div>
 
-    <!-- QUALITY: gates, goals and findings of the last round -->
+    <!-- QUALITY: gates, goals, findings, tools, then the requirement matrix and progress over the rounds -->
     <div class="tab" id="tab-quality" hidden>
-      <section class="panel">
-        <div class="note-head"><h3>Gates &amp; quality</h3><span class="spacer"></span>
-          <span id="q-baseline" class="muted small"></span>
-          <button id="btn-q-baseline" class="ghost">Accept current findings as baseline</button>
-          <button id="btn-q-clear" class="ghost">Clear baseline</button>
-          <button class="primary" id="btn-q-run">Analyse now</button></div>
-        <div id="q-gates" class="stats"></div>
-        <h4>Quality goals</h4><div id="q-goals" class="scroll-x"></div>
-        <h4>Findings</h4>
-        <div class="row gap small"><select id="q-cat"></select>
-          <label class="inline"><input type="checkbox" id="q-new" checked> only new (not in baseline)</label>
-          <span id="q-count" class="muted grow"></span></div>
-        <div id="q-findings" class="scroll-x"></div>
-        <h4>Tools</h4><div id="q-tools" class="small"></div>
-      </section>
+      <div class="quality-toolbar"><div><h2>Quality checks</h2><span class="subtle">Latest gate results <span id="q-baseline"></span></span></div>
+        <div class="title-actions"><button id="btn-q-baseline" class="btn">Accept as baseline</button>
+          <button id="btn-q-clear" class="btn">Clear baseline</button>
+          <button class="btn primary" id="btn-q-run">Analyse now</button></div></div>
+      <div id="q-gates" class="gates"></div>
+      <div class="section-divider"><h3>Quality goals</h3><span class="subtle" id="q-goal-count"></span></div>
+      <div class="surface table-box" id="q-goals"></div>
+      <div class="section-divider"><h3>Findings</h3>
+        <div class="title-actions"><select id="q-cat"></select>
+          <label class="inline small"><input type="checkbox" id="q-new" checked> new only</label>
+          <span id="q-count" class="subtle"></span></div></div>
+      <div id="q-findings" class="scroll-x"></div>
+      <div class="section-divider"><h3>Tools</h3></div>
+      <div id="q-tools" class="tools"></div>
+      <div class="section-divider"><h3>Requirements per verification round</h3><span class="subtle">latest rounds · ✅ met · ❌ failing</span></div>
+      <div class="surface table-box"><div id="matrix" class="scroll-x"></div></div>
+      <div class="section-divider"><h3>Progress over the rounds</h3></div>
+      <div class="surface pad-box"><div id="pipe-chart"></div></div>
     </div>
 
-    <!-- HISTORY: every verification round (opened from the matrix on the Overview) -->
+    <!-- HISTORY: every verification round (opened from the matrix on the Quality tab) -->
     <div class="tab" id="tab-history" hidden>
-      <section class="panel">
-        <div class="note-head"><h3>Verification history</h3><span id="history-sum" class="muted small"></span>
-          <span class="spacer"></span><a href="#" data-goto-tab="overview">← Overview</a></div>
-        <div id="history-matrix" class="scroll-x"></div>
-      </section>
+      <div class="panel-title"><div><h2>Verification history</h2><p id="history-sum"></p></div>
+        <a href="#" data-goto-tab="quality">← Quality</a></div>
+      <div class="surface table-box"><div id="history-matrix" class="scroll-x"></div></div>
     </div>
 
-    <!-- BOARD: sprint tickets -->
-    <div class="tab" id="tab-board" hidden>
-      <div id="board-bar" class="board-bar"></div>
-      <div id="board-questions"></div>
-      <div class="board-wrap">
-        <section class="panel board-main">
-          <div id="board-head"></div>
-          <div id="board" class="scroll-x"></div>
-        </section>
-        <aside id="ticket-drawer" class="panel drawer" hidden></aside>
-      </div>
-    </div>
-
-    <!-- USAGE -->
-    <div class="tab" id="tab-usage" hidden>
-      <section class="panel"><div class="note-head"><h3>Token usage &amp; cost</h3></div><div id="usage"></div>
-        <h4>Steps</h4><div id="usage-steps" class="scroll-x"></div></section>
-    </div>
-
-    <!-- CODE: files, commits and the repository in one view -->
+    <!-- CODE: files (notes included), commits, the repository, the plan and the sandbox -->
     <div class="tab" id="tab-code" hidden>
-      <section class="panel repo-bar">
-        <div class="row gap wrap"><div id="repo-info" class="grow small"></div>
+      <div class="panel-title"><div><h2>Project code</h2><p>Browse the files in the project workspace.</p></div>
+        <div class="title-actions"><span class="subtle" id="repo-info"></span>
           <label class="inline small"><input type="checkbox" id="auto-push"> auto-push</label>
-          <button id="btn-push">Push</button><button id="btn-pull">Pull</button><button id="btn-pr">Open pull request</button></div>
-        <pre id="git-out" class="code" hidden></pre>
-      </section>
-      <div class="code-view">
-        <aside class="code-side">
+          <button class="btn" id="btn-push">Push</button><button class="btn" id="btn-pull">Pull</button>
+          <button class="btn" id="btn-pr">Open pull request</button></div></div>
+      <pre id="git-out" class="code" hidden></pre>
+      <div class="code-layout">
+        <aside class="surface file-tree code-side">
           <div class="seg"><button data-codeside="files" class="on">Files</button><button data-codeside="commits">Commits</button></div>
-          <div id="code-files"><div id="file-tree" class="tree mono"></div></div>
+          <div id="code-files"><div id="file-tree" class="tree mono"></div>
+            <button class="btn small wide" id="btn-new-note" title="A markdown note in docs/notes/ that every agent reads">＋ Note</button></div>
           <div id="code-commits" hidden>
             <label class="small muted">Branch<select id="git-branch"></select></label>
             <ul id="git-commits" class="items mono"></ul>
           </div>
         </aside>
-        <section class="code-main">
+        <section class="surface code-main">
           <div id="code-file" hidden>
-            <div class="note-head"><h3 id="file-path" class="mono">Pick a file</h3><span class="spacer"></span>
-              <button class="ghost small" id="file-history-btn">History</button></div>
+            <div class="code-toolbar"><strong id="file-path">Pick a file</strong><span class="spacer"></span>
+              <button class="btn small" id="file-edit-btn" hidden>Edit</button>
+              <button class="btn small" id="file-history-btn">History</button></div>
             <div id="file-last" class="file-last" hidden></div>
             <div id="file-history" class="file-history" hidden></div>
             <pre id="file-view" class="code"></pre>
+            <div id="file-edit" hidden><textarea id="file-editor" spellcheck="true"></textarea>
+              <div class="code-toolbar"><span class="subtle">Markdown · every agent reads the notes in docs/notes/</span><span class="spacer"></span>
+                <button class="btn small" id="file-edit-cancel">Cancel</button><button class="btn small primary" id="file-edit-save">Save</button></div></div>
           </div>
           <div id="code-commit">
             <div id="git-commit-head" class="gitb-head muted">Pick a file or a commit.</div>
@@ -300,6 +216,27 @@
           </div>
         </section>
       </div>
+      <p class="code-note">Technical context and implementation notes belong alongside the relevant source files: project notes are
+        markdown files in <span class="mono">docs/notes/</span>, and every agent reads them before it works.</p>
+      <details class="disclosure" id="plan-box"><summary>Plan &amp; contract</summary>
+        <div id="plan"></div>
+        <div id="plan-stale"></div>
+        <div class="replan-box">
+          <p class="muted small">You rarely need this: new or changed requirements get fresh tests automatically.
+            Start over only if the architecture or stack itself should change. Code is kept; the plan, contract and
+            all acceptance tests are regenerated on the next run.</p>
+          <button id="btn-replan" class="btn danger">Start over with a new plan</button>
+        </div>
+      </details>
+      <details class="disclosure"><summary>Sandbox</summary><div id="sandbox-bar" class="small"></div></details>
+    </div>
+
+    <!-- USAGE -->
+    <div class="tab" id="tab-usage" hidden>
+      <div class="panel-title"><div><h2>Usage</h2><p>Resource consumption for this project.</p></div><span class="subtle" id="usage-model"></span></div>
+      <div id="usage"></div>
+      <div class="section-divider"><h3>Steps</h3><span class="subtle" id="steps-total"></span></div>
+      <div class="surface table-box"><div id="usage-steps" class="scroll-x"></div></div>
     </div>
   </section>
 
@@ -420,7 +357,7 @@
       <label class="inline"><input type="radio" name="mode" value="new" checked> New GitHub repo</label>
       <label class="inline"><input type="radio" name="mode" value="clone"> Existing repo</label>
       <label class="inline"><input type="radio" name="mode" value="none"> Local only</label>
-      <div data-mode="new"><label>Repo name<input name="repo_name" placeholder="defaults to project name"></label>
+      <div data-mode="new"><label>Repo name <span class="muted">(created as loopsmith-&lt;name&gt;)</span><input name="repo_name" placeholder="defaults to project name"></label>
         <label class="inline"><input type="checkbox" name="private" checked> private</label></div>
       <div data-mode="clone" hidden><label>Clone URL<input name="url" placeholder="https://github.com/you/repo.git"></label>
         <label>Working branch<input name="branch" placeholder="loopsmith/<project>"></label></div>
@@ -442,6 +379,6 @@
 <script src="/static/board.js"></script>
 <script src="/static/stories.js"></script>
 <script src="/static/lifecycle.js"></script>
-<script src="/static/overview.js"></script>
+<script src="/static/work.js"></script>
 </body>
 </html>
