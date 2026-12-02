@@ -9,6 +9,7 @@
 """
 import json
 import threading
+import time
 import traceback
 
 from . import (branches, clarify, config, discovery, github, guidance, lifecycle, llm, phases, quality, sprints, stories,
@@ -41,19 +42,34 @@ def _launch(pid: str, target, *args):
         try:
             target(pid, ev, *args)
         except _Stopped:
+            store.update(pid, orch=None)
             store.update(pid, status="stopped", phase_detail="stopped by user")
             store.emit(pid, "phase", "Stopped by user")
         except Exception as e:  # noqa: BLE001
-            store.update(pid, status="error", phase_detail=str(e))
+            store.update(pid, status="error", phase_detail=str(e), orch=None)
             store.emit(pid, "error", f"{e}\n{traceback.format_exc()[-2000:]}")
 
-    t = threading.Thread(target=wrapper, daemon=True)
+    def run():
+        wrapper()
+        if store.load(pid).get("orch"):
+            store.update(pid, orch=None)  # not running: the UI shows the status instead
+
+    t = threading.Thread(target=run, daemon=True)
     _threads[pid] = t
     t.start()
 
 
 class _Stopped(Exception):
     pass
+
+
+STEPS = ("thinker", "realist", "architect", "sprint_planning", "write_tests", "setup", "unit_tests", "acceptance_tests",
+         "static_analysis", "run_app", "review", "worker", "fixer", "dispute", "merge")
+
+
+def _step(pid, step: str, detail: str) -> None:
+    """The orchestrator's current step (what the UI shows as its state) and the human-readable detail."""
+    store.update(pid, orch={"step": step, "detail": detail, "since": round(time.time(), 1)}, phase_detail=detail)
 
 
 def _phase(pid, status, detail):
@@ -104,6 +120,7 @@ def refine_requirements(pid: str):
     """Realist again over the current concept and stories."""
     def run(pid, stop_ev):
         _phase(pid, "requirements", "Realist: refining the user stories")
+        _step(pid, "realist", "Realist: refining the user stories")
         reqs = discovery.realize(pid)
         store.update(pid, status="draft", phase_detail=f"{len(reqs)} user stories refined.")
     _launch(pid, run)
@@ -219,6 +236,7 @@ def _validate_plan(d):
 def _make_plan(pid, stop_ev):
     p = store.load(pid)
     _phase(pid, "planning", "Planning architecture and contract")
+    _step(pid, "architect", "Architect: planning architecture, contract and sprints")
     user = (f"Project: {p['name']}\n\n{p['description']}\n\nRequirements:\n{_all_reqs(p)}{_notes(p)}"
             f"{store.knowledge_context(pid)}{guidance.prompt(p, 'planner')}")
     tree = ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", 3)
@@ -321,10 +339,11 @@ def _ensure_checks(pid, stop_ev, only: set[str] | None = None):
     _phase(pid, "testing", f"Writing locked acceptance checks for {len(todo)} requirement(s)")
     setup = p["plan"].get("setup_command")
     if setup:
+        _step(pid, "setup", f"Setup: `{setup[:80]}`")
         code, out = run_shell(setup, store.workspace(pid), 900)
         store.emit(pid, "setup", f"setup exit {code}\n{out[-1500:]}")
     for req in todo:
-        store.update(pid, phase_detail=f"Writing acceptance check for {req['id']}")
+        _step(pid, "write_tests", f"QA: writing the acceptance test for {req['id']}")
         chk = _write_check(pid, stop_ev, req)
         _set_req(pid, req["id"], check=chk or {"command": "", "description": "no automated check"})
     store.git_commit(pid, "acceptance checks")
@@ -462,6 +481,11 @@ def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None
                  ref: tuple[str, str] | None = None):
     """One builder agent run, committed. squash: fold everything the agent committed into that one commit
     (default: for fix agents). The result carries the worker's report, with the files the commit changed."""
+    lines = instruction.splitlines() or [""]
+    ticket = next((ln[ln.index("TICKET ") + 7:] for ln in lines if "TICKET " in ln), "")  # "TKT-3 (bug): title"
+    _step(pid, "fixer" if role.startswith("fixer:") else "worker",
+          f"{'Fixer' if role.startswith('fixer:') else 'Worker'}: "
+          f"{ticket[:140] if ticket else role.split(':', 1)[-1] + ': ' + lines[0][:120]}")
     p = store.load(pid)
     if ref is None and focus and len(focus) == 1:
         ref = ("story", focus[0])
@@ -508,6 +532,7 @@ def _resolve_disputes(pid, stop_ev, disputes):
         if not req:
             continue
         store.emit(pid, "dispute", f"{req['id']}: check disputed: {d['reason']}")
+        _step(pid, "dispute", f"QA: reviewing the disputed acceptance test of {req['id']}")
         extra = (f"\n\nThe builder disputes the existing check ({(req.get('check') or {}).get('command')}):\n"
                  f"\"{d['reason']}\"\n\nRe-read the requirement and contract. If the check is wrong, fix it and "
                  f"register it again. If the check is right, do NOT weaken it: call finish explaining why, so the "
@@ -572,6 +597,7 @@ def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], di
     _phase(pid, "verifying", f"Iteration {p['iteration']}: verifying {len(reqs)} requirements")
     setup = p["plan"].get("setup_command")
     if setup:
+        _step(pid, "setup", f"Setup: `{setup[:80]}`")
         code, out = run_shell(setup, ws, 900)
         store.emit(pid, "setup", f"setup exit {code}\n{out[-1500:]}")
     quality.write_configs(store.lsdir(pid), g)
@@ -583,19 +609,19 @@ def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], di
             raise _Stopped()
         cmd = (req.get("check") or {}).get("command")
         if cmd:
-            store.update(pid, phase_detail=f"Iteration {p['iteration']}: test phase · {req['id']}")
+            _step(pid, "acceptance_tests", f"Iteration {p['iteration']}: acceptance test of {req['id']}")
             code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
             checks[req["id"]] = {"exit": code, "passed": code == 0, "output": out[-4000:]}
             store.emit(pid, "check", f"{req['id']} check {'PASS' if code == 0 else 'FAIL'} (exit {code})",
                        req=req["id"], passed=code == 0)
-    store.update(pid, phase_detail=f"Iteration {p['iteration']}: test phase · unit tests")
+    _step(pid, "unit_tests", f"Iteration {p['iteration']}: unit tests and coverage")
     tests = phases.run_tests(ws, p["plan"], timeout=900, coverage=True)
     store.emit(pid, "gate", phases.summary("tests", tests).split("\n")[0], gate="tests", passed=tests["passed"])
 
     # ---- STATIC: structure rules + quality goals (deterministic)
     if stop_ev.is_set():
         raise _Stopped()
-    store.update(pid, phase_detail=f"Iteration {p['iteration']}: static analysis")
+    _step(pid, "static_analysis", f"Iteration {p['iteration']}: structure and quality analysis")
     analysis = quality.analyze(ws, store.lsdir(pid), p, tests=tests,
                                make_baseline=(p.get("repo") or {}).get("mode") == "clone")
     (store.project_dir(pid) / "quality.json").write_text(json.dumps(analysis))
@@ -610,7 +636,7 @@ def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], di
     if g["RUN_IN_VERIFY"]:
         if stop_ev.is_set():
             raise _Stopped()
-        store.update(pid, phase_detail=f"Iteration {p['iteration']}: run phase")
+        _step(pid, "run_app", f"Iteration {p['iteration']}: start → ready → smoke → stop")
         run = phases.run_app(ws, p["plan"].get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"])
         store.emit(pid, "gate", phases.summary("run", run).split("\n")[0], gate="run", passed=run["passed"])
 
@@ -624,7 +650,7 @@ def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], di
     for req in reqs:
         if stop_ev.is_set():
             raise _Stopped()
-        store.update(pid, phase_detail=f"Iteration {p['iteration']}: reviewing {req['id']}")
+        _step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
         cmd = (req.get("check") or {}).get("command")
         check = checks.get(req["id"])
         verdict = None

@@ -45,7 +45,7 @@ function renderBoard(countOnly = false) {
 }
 
 function renderSprintChips(p, sprints, tickets) {
-  $("#board-sprints").innerHTML = sprints.map((s) => {
+  $("#board-sprints").innerHTML = sprints.slice().reverse().map((s) => {  // newest first
     const mine = tickets.filter((t) => t.sprint === s.id), done = mine.filter((t) => t.status === "done").length;
     const icon = { done: "✓", carried: "!", active: "▶", todo: "" }[s.status] || "";
     return `<button class="schip ${esc(s.status)} ${s.id === board.sprint ? "cur" : ""}" data-sprint="${esc(s.id)}" title="${esc(s.goal)}">

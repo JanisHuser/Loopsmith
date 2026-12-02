@@ -117,11 +117,13 @@ def realize(pid: str) -> list[dict]:
 
 def draft(pid: str, stop_ev) -> None:
     """'Draft': Thinker (when there is no concept yet), then Realist."""
-    from .pipeline import _phase
+    from .pipeline import _phase, _step
     if not any(normalize_concept(store.load(pid).get("concept")).values()):
         _phase(pid, "requirements", "Thinker: writing the product concept")
+        _step(pid, "thinker", "Thinker: writing the product concept")
         think(pid)
     _phase(pid, "requirements", "Realist: turning the concept into user stories")
+    _step(pid, "realist", "Realist: turning the concept into user stories")
     reqs = realize(pid)
     flagged = [r["id"] for r in reqs if not r["ready"]]
     store.update(pid, status="draft", phase_detail="User stories drafted. Review, edit, then start the build.")

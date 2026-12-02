@@ -552,7 +552,7 @@ function renderLoop() {
 const taskItem = (t) => `<li>${t.done ? "✅" : "⬜"} ${esc(t.title)} <span class="muted">(${esc(t.requirements.join(", ") || "—")})</span></li>`;
 const SPRINT_BADGE = { done: ["pass", "done"], carried: ["fail", "carried over"], active: ["building", "in progress"], todo: ["", "planned"] };
 function sprintList(plan) {
-  return `<div class="sprints">` + plan.sprints.map((sp) => {
+  return `<div class="sprints">` + plan.sprints.slice().reverse().map((sp) => {  // newest first
     const [cls, label] = SPRINT_BADGE[sp.status] || SPRINT_BADGE.todo;
     const tasks = plan.tasks.filter((t) => t.sprint === sp.id);
     return `<div class="sprint ${esc(sp.status)}"><div class="sprint-head"><b class="mono">${esc(sp.id)}</b> ${esc(sp.goal)}

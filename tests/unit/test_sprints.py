@@ -103,7 +103,7 @@ def scripted_verify(monkeypatch, rounds):
     def fix(pid, ev, n, failing, blocked, gates, stalled, on_item=None):
         fixes.append((n, [r["id"] for r in failing]))
         for item in pipeline.fix_items(store.load(pid), failing, blocked, gates, stalled):
-            assert on_item(item, "start").startswith("You are working on bug ticket TKT-")
+            assert on_item(item, "start").startswith("TICKET TKT-")
             on_item(item, "done", {"report": {"summary": f"fixed {item['key']}"}})
 
     monkeypatch.setattr(pipeline, "_fix_iteration", fix)

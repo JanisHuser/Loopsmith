@@ -188,6 +188,7 @@ def _build(pid: str, stop_ev, sprint: dict, label: str) -> None:
     p = store.load(pid)
     if not tickets.for_sprint(p, sid):
         pl._phase(pid, "planning", f"{label} · sprint planning")
+        pl._step(pid, "sprint_planning", f"Scrum Master: planning sprint {sid} into tickets")
         scrum.plan_sprint(pid, stop_ev, sprint, pl._meter(p))
         if stop_ev.is_set():
             raise pl._Stopped()
@@ -262,7 +263,7 @@ def _bug_hook(pid: str, sid: str):
             tickets.set_status(p, bug["id"], "qa", item["role"], "fix committed; QA verifies it next round")
             bug["report"] = (res or {}).get("report")
         store.save(p)
-        return f"You are working on bug ticket {bug['id']}.\n\n" if phase == "start" else ""
+        return f"TICKET {bug['id']} (bug): {bug['title']}\n\n" if phase == "start" else ""
     return on_item
 
 

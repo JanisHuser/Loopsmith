@@ -113,3 +113,22 @@ def test_acceptance_rejection_becomes_guidance(project, monkeypatch):
     p = store.load(project)
     assert p["status"] == "needs_attention" and p["notes"][-1] == "Acceptance feedback: the output needs colours"
     assert lifecycle.stage(p) == "implementation"
+
+
+def test_orchestrator_step_is_recorded_and_cleared_when_the_run_ends(project):
+    pipeline._step(project, "setup", "Setup: `pip install -r requirements.txt`")
+    p = store.load(project)
+    assert p["orch"]["step"] == "setup" and p["phase_detail"].startswith("Setup:") and p["orch"]["since"] > 0
+
+    def job(pid, stop_ev):
+        pipeline._step(pid, "worker", "Worker TKT-1: build it")
+
+    def failing(pid, stop_ev):
+        pipeline._step(pid, "review", "QA reviewing REQ-1")
+        raise ValueError("boom")
+
+    for target in (job, failing):
+        pipeline._launch(project, target)
+        pipeline._threads[project].join(5)
+        assert store.load(project)["orch"] is None
+    assert store.load(project)["status"] == "error"

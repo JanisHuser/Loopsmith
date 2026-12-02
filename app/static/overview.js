@@ -11,8 +11,34 @@ const AGENTS = [  // roles: agent role prefixes in events/usage; by: names in th
 ];
 const OPEN_TICKET = ["backlog", "ready", "assigned", "in_progress", "review", "qa", "blocked", "rework"];
 
+// Orchestrator step (set by the backend at every step) -> [label, agent card it hands work to]
+const ORCH_STEPS = {
+  thinker: ["Thinker", "thinker"], realist: ["Realist", "realist"], architect: ["Architect", "architect"],
+  sprint_planning: ["Sprint planning", "scrum"], write_tests: ["Writing acceptance tests", "qa"], setup: ["Setup", null],
+  acceptance_tests: ["Acceptance tests", "qa"], unit_tests: ["Unit tests", "qa"], static_analysis: ["Static analysis", "qa"],
+  run_app: ["Run phase", "qa"], review: ["QA review", "qa"], worker: ["Worker", "workers"], fixer: ["Fixer", "workers"],
+  dispute: ["Dispute review", "qa"], merge: ["Merging", null],
+};
+
+// What the orchestrator is doing: its current step while running, otherwise why it is not running.
+function orchState(p) {
+  const s = p.running && p.orch && ORCH_STEPS[p.orch.step];
+  if (s) {
+    const secs = Math.max(0, Date.now() / 1000 - (p.orch.since || Date.now() / 1000));
+    return { label: s[0], cls: "run", detail: p.orch.detail, since: secs < 60 ? `${Math.round(secs)}s` : dur(secs) };
+  }
+  if (p.running) return { label: "Working", cls: "run", detail: p.phase_detail || "" };
+  if (p.status === "awaiting_approval") return { label: "Waiting for your approval", cls: "wait", detail: p.approval?.title || "" };
+  if ((p.clarifications || []).some((c) => c.status === "open")) return { label: "Waiting for your answers", cls: "wait", detail: "an agent asked a question" };
+  const [label, cls] = { done: ["Completed", "ok"], needs_attention: ["Needs attention", "bad"], error: ["Error", "bad"],
+    stopped: ["Stopped", "idle"] }[p.status] || ["Idle", "idle"];
+  return { label, cls, detail: p.phase_detail || (cls === "idle" ? "Start the loop when the stories are ready." : "") };
+}
+
 function workingAgent(p) {
   if (!p.running) return null;
+  const s = p.orch && ORCH_STEPS[p.orch.step];
+  if (s) return s[1];
   const d = p.phase_detail || "";
   return { requirements: /Thinker/.test(d) ? "thinker" : "realist", planning: /sprint planning/.test(d) ? "scrum" : "architect",
     testing: "qa", building: "workers", verifying: "qa" }[p.status] || null;
@@ -72,9 +98,12 @@ function lastActivity(p, agent) {
 function renderAgents(p) {
   const working = workingAgent(p), facts = agentFacts(p);
   const waiting = p.status === "awaiting_approval" || (p.clarifications || []).some((c) => c.status === "open");
-  const banner = `<div class="orch"><b>Orchestrator</b><span class="badge ${esc(p.status)}">${esc(p.status.replace("_", " "))}</span>
-    <span class="muted">stage <b>${esc(p.stage || "idea")}</b>${p.iteration ? ` · iteration ${p.iteration}` : ""}</span>
-    <span class="grow small orch-detail">${esc(p.phase_detail || "")}</span>${waiting ? `<span class="badge waitme">waiting for you</span>` : ""}</div>`;
+  const o = orchState(p);
+  const banner = `<div class="orch"><b>Orchestrator</b><span class="orch-state ${o.cls}">${o.cls === "run" ? "● " : ""}${esc(o.label)}</span>
+    <span class="grow orch-detail" title="${esc(o.detail)}">${esc(o.detail)}${o.since ? ` <span class="muted">· ${o.since}</span>` : ""}</span>
+    <span class="muted small">stage <b>${esc(p.stage || "idea")}</b>${p.iteration ? ` · iteration ${p.iteration}` : ""}</span>
+    ${waiting && o.cls !== "wait" ? `<span class="badge waitme">waiting for you</span>` : ""}</div>`;
+  const completed = !p.running && p.status === "done";  // nothing is current: no "last agent" lines
   const cards = AGENTS.map((a, i) => {
     const f = facts[a.id], act = lastActivity(p, a), cost = agentCost(a.roles);
     const st = a.id === working ? "working" : f.warn ? "warn" : f.done ? "done" : "idle";
@@ -84,7 +113,7 @@ function renderAgents(p) {
         <div class="agent-top"><b>${a.name}</b><span class="agent-st ${st}">${label}</span></div>
         <div class="agent-job">${a.job}</div>
         <div class="agent-line">${esc(f.line)}</div>
-        <div class="agent-act" title="${esc(act?.text || "")}">${act ? `<span class="mono">${esc(act.role)}</span> ${esc(shortText(act).slice(0, 90))} <span class="muted">· ${act.ago}</span>` : `<span class="muted">no activity yet</span>`}</div>
+        ${completed ? "" : `<div class="agent-act" title="${esc(act?.text || "")}">${act ? `<span class="mono">${esc(act.role)}</span> ${esc(shortText(act).slice(0, 90))} <span class="muted">· ${act.ago}</span>` : `<span class="muted">no activity yet</span>`}</div>`}
         <div class="agent-cost">${esc(cost)}</div>
       </div>`;
   }).join("");
@@ -113,7 +142,7 @@ function renderSprintStrip(p) {
     return;
   }
   const cur = sprints.find((s) => s.status === "active") || sprints.find((s) => s.status === "todo") || sprints[sprints.length - 1];
-  const chips = sprints.map((s) => {
+  const chips = sprints.slice().reverse().map((s) => {  // newest first
     const mine = tickets.filter((t) => t.sprint === s.id), done = mine.filter((t) => t.status === "done").length;
     const icon = { done: "✓", carried: "!", active: "▶", todo: "" }[s.status] || "";
     return `<button class="schip ${esc(s.status)} ${s.id === cur.id ? "cur" : ""}" data-sprint="${esc(s.id)}" title="${esc(s.goal)}">
