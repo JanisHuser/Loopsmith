@@ -172,21 +172,27 @@ def _save_sprint(pid: str, sid: str, **fields) -> dict:
     return p
 
 
-def run(pid: str, stop_ev) -> None:
-    """Run every sprint that is not finished yet, then hand over to the hardening loop."""
+def run(pid: str, stop_ev) -> bool:
+    """Run every sprint that is not finished yet, then hand over to the hardening loop. False when a sprint failed
+    QA and the loop stopped for the user (SPRINT_ON_FAIL=stop)."""
     p = store.load(pid)
     before = len(p["plan"]["sprints"])
     assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
     if len(p["plan"]["sprints"]) > before:
         store.save(p)
-    for sprint in pending(store.load(pid)["plan"]):
-        _run_sprint(pid, stop_ev, sprint["id"])
+    ran: set[str] = set()
+    while (todo := [x for x in pending(store.load(pid)["plan"]) if x["id"] not in ran]):  # re-read: changes may add
+        ran.add(todo[0]["id"])                                                          # sprints on the way
+        if not _run_sprint(pid, stop_ev, todo[0]["id"]):
+            return False
     p = store.load(pid)
     store.update(pid, built=True, max_iterations=p["iteration"] + config.MAX_ITERATIONS)
     store.emit(pid, "sprint", f"Sprints finished:\n{summary(p['plan'])}\nHardening: verifying the whole project")
+    return True
 
 
-def _run_sprint(pid: str, stop_ev, sid: str) -> None:
+def _run_sprint(pid: str, stop_ev, sid: str) -> bool:
+    """One sprint. False when it failed QA and the loop stops for the user."""
     from . import pipeline as pl
     p = _save_sprint(pid, sid, status="active")
     sprint = next(s for s in p["plan"]["sprints"] if s["id"] == sid)
@@ -195,12 +201,14 @@ def _run_sprint(pid: str, stop_ev, sid: str) -> None:
     if sprint["requirements"]:
         pl._ensure_checks(pid, stop_ev, only=set(sprint["requirements"]))
     _build(pid, stop_ev, sprint, label)
-    _verify_fix(pid, stop_ev, sid, label)
+    if not _verify_fix(pid, stop_ev, sid, label):
+        return False
     p = store.load(pid)
     sprint = next(s for s in p["plan"]["sprints"] if s["id"] == sid)
     store.git_commit(pid, f"sprint {sid} {sprint['status']}")
     store.emit(pid, "sprint", f"{label}: {sprint['status']}"
                + (f" · carried over: {', '.join(sprint['carried'])}" if sprint["carried"] else ""), sprint=sid)
+    return True
 
 
 def _build(pid: str, stop_ev, sprint: dict, label: str) -> None:
@@ -289,34 +297,57 @@ def _bug_hook(pid: str, sid: str):
     return on_item
 
 
-def _verify_fix(pid: str, stop_ev, sid: str, label: str) -> None:
-    """Verify (this sprint + earlier ones) and fix until it passes or the round budget is spent."""
+def carry_over(p: dict, sid: str, why: str, failing: list[str] | None = None) -> None:
+    """Close a sprint that is not done: open tickets FAILED, the sprint carried over with what still fails (given, or
+    taken from the last verification results)."""
+    tickets.close_sprint(p, sid)
+    for x in p["plan"]["sprints"]:
+        if x["id"] == sid:
+            if failing is None:
+                failing = [r["id"] for r in p["requirements"] if r["id"] in x["requirements"]
+                           and not (r.get("result") or {}).get("passed")]
+            x.update(status="carried", carried=failing or [why])
+
+
+def _verify_fix(pid: str, stop_ev, sid: str, label: str) -> bool:
+    """Verify (this sprint + earlier ones) and fix until it passes or this run's round budget is spent. Then either
+    stop the loop for the user (SPRINT_ON_FAIL=stop, the default; continuing gives the sprint another budget) or carry
+    the sprint over. Returns whether the loop may go on."""
     from . import pipeline as pl
     budget = max(1, config.SPRINT_MAX_ITERATIONS)
+    done_before = next(x for x in store.load(pid)["plan"]["sprints"] if x["id"] == sid).get("rounds") or 0
     best, stalled = -1, False
     for round_no in range(1, budget + 1):
         p = store.load(pid)
         sprint = next(s for s in p["plan"]["sprints"] if s["id"] == sid)
-        results, gates = pl._verify(pid, stop_ev, scope=scope(p["plan"], sprint))
+        results, gates = pl._verify(pid, stop_ev, scope=scope(p["plan"], sprint), smoke_blocks=False)
         failing = [r for r in results if not r["passed"]]
         blocked = [k for k in pl.failing_gates(gates, guidance.effective(p)) if k in FUNCTIONAL_GATES]
         n_pass = len(results) - len(failing)
+        rounds = done_before + round_no
         store.emit(pid, "iteration", f"{label} · round {round_no}/{budget}: {n_pass}/{len(results)} requirements met"
                    + (f" · failing gates: {', '.join(blocked)}" if blocked else ""),
                    passed=n_pass, total=len(results), gates=blocked, sprint=sid)
         score = n_pass + sum(1 for k in FUNCTIONAL_GATES if k not in blocked)
         stalled, best = score <= best, max(best, score)
-        _qa(pid, sid, results, blocked, gates, stalled, round_no)
+        _qa(pid, sid, results, blocked, gates, stalled, rounds)
         if not failing and not blocked:
             _mutate(pid, lambda p: tickets.close_sprint(p, sid))
-            _save_sprint(pid, sid, status="done", rounds=round_no, carried=[])
-            return
+            _save_sprint(pid, sid, status="done", rounds=rounds, carried=[])
+            return True
+        what = [r["id"] for r in failing] + [f"gate:{k}" for k in blocked]
         if round_no == budget:
-            _mutate(pid, lambda p: tickets.close_sprint(p, sid))
-            _save_sprint(pid, sid, status="carried", rounds=round_no,
-                         carried=[r["id"] for r in failing] + [f"gate:{k}" for k in blocked])
-            return
+            _save_sprint(pid, sid, rounds=rounds)
+            if config.SPRINT_ON_FAIL == "carry_over":
+                _mutate(pid, lambda p, failed=what: carry_over(p, sid, "out of QA rounds", failed))
+                return True
+            pl._phase(pid, "needs_attention",
+                      f"Sprint {sid} fails QA after {rounds} round(s): {', '.join(what)}. Add guidance or fix the "
+                      f"stories, then continue (another {budget} rounds), or skip the sprint.")
+            store.git_commit(pid, f"sprint {sid}: fails QA, waiting for you")
+            return False
         p = store.update(pid, iteration=p["iteration"] + 1)
-        _save_sprint(pid, sid, rounds=round_no)
+        _save_sprint(pid, sid, rounds=rounds)
         pl._fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, stalled,
                           on_item=_bug_hook(pid, sid))
+    return False

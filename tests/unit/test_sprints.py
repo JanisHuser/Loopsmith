@@ -93,7 +93,8 @@ def scripted_verify(monkeypatch, rounds):
     """Each verify call pops the next list of failing requirement ids."""
     calls, fixes = [], []
 
-    def verify(pid, stop_ev, scope=None):
+    def verify(pid, stop_ev, scope=None, smoke_blocks=True):
+        assert smoke_blocks is False  # sprints never let the smoke test block
         failing = rounds.pop(0)
         calls.append(scope)
         return [{"id": r, "passed": r not in failing, "check": {"exit": 1, "output": "boom"} if r in failing
@@ -123,6 +124,7 @@ def test_sprint_is_done_when_its_requirements_pass(project, monkeypatch):
 
 
 def test_sprint_carries_over_after_its_budget(project, monkeypatch):
+    monkeypatch.setenv("SPRINT_ON_FAIL", "carry_over")
     monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "2")
     _, fixes = scripted_verify(monkeypatch, [["REQ-2"], ["REQ-2"]])
     sprints._verify_fix(project, threading.Event(), "S1", "Sprint S1")
@@ -193,3 +195,44 @@ def test_a_worker_question_leaves_the_ticket_blocked(project, monkeypatch):
     sprints._build(project, threading.Event(), p["plan"]["sprints"][1], "Sprint S1")
     p = store.load(project)
     assert p["tickets"][0]["status"] == "blocked" and p["clarifications"][0]["status"] == "open"
+
+
+def test_a_failing_sprint_stops_the_loop_and_resumes_with_a_fresh_budget(project, monkeypatch):
+    monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "2")
+    calls, fixes = scripted_verify(monkeypatch, [["REQ-2"], ["REQ-2"], ["REQ-2"], []])
+    sprints._save_sprint(project, "S1", status="active")  # as _run_sprint does
+    assert sprints._verify_fix(project, threading.Event(), "S1", "Sprint S1") is False
+    p = store.load(project)
+    s = p["plan"]["sprints"][1]
+    assert (s["status"], s["rounds"]) == ("active", 2) and p["status"] == "needs_attention"
+    assert "Sprint S1 fails QA after 2 round(s): REQ-2" in p["phase_detail"]
+    assert p["tickets"][0]["status"] == "ready"  # the bug waits for the next round, it is not FAILED
+    assert sprints._verify_fix(project, threading.Event(), "S1", "Sprint S1") is True  # "continue": 2 more rounds
+    s = store.load(project)["plan"]["sprints"][1]
+    assert (s["status"], s["rounds"]) == ("done", 4) and len(calls) == 4 and len(fixes) == 2
+
+
+def test_run_stops_at_a_failing_sprint(project, monkeypatch):
+    seen = []
+    monkeypatch.setattr(sprints, "_run_sprint", lambda pid, ev, sid: seen.append(sid) or sid != "S1")
+    assert sprints.run(project, threading.Event()) is False and seen == ["S0", "S1"]
+    assert not store.load(project).get("built")
+
+
+def test_skip_sprint_carries_it_over(project, monkeypatch):
+    p = store.load(project)
+    p["plan"]["sprints"][1]["status"] = "active"
+    store.save(p)
+    pipeline.skip_sprint(project, "S1")
+    s = store.load(project)["plan"]["sprints"][1]
+    assert s["status"] == "carried" and s["carried"] == ["REQ-1", "REQ-2"]
+    with pytest.raises(RuntimeError, match="not an open sprint"):
+        pipeline.skip_sprint(project, "S1")
+
+
+def test_smoke_failures_do_not_block_sprints():
+    smoke = {"passed": False, "stage": "smoke", "detail": "smoke command failed (exit 22)"}
+    out = pipeline.smoke_not_blocking(smoke)
+    assert out["passed"] is True and out["smoke_failed"] and "not blocking during sprints" in out["detail"]
+    start = {"passed": False, "stage": "start", "detail": "the app exited during start-up"}
+    assert pipeline.smoke_not_blocking(start) is start  # the app must still start and get ready

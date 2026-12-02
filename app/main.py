@@ -137,6 +137,11 @@ def put_stories(pid: str, body: StoriesIn):
     return p
 
 
+@app.post("/api/projects/{pid}/sprints/{sid}/skip")
+def skip_sprint(pid: str, sid: str):
+    return _guard(pipeline.skip_sprint, pid, sid)
+
+
 @app.post("/api/projects/{pid}/refine-requirements")
 def refine(pid: str):
     _guard(pipeline.refine_requirements, pid)

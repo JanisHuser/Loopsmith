@@ -65,6 +65,10 @@ FIELDS = {
                    ["sprints", "all_at_once"]),
     "TASK_MAX_RETRIES": ("Loop", "Retries per ticket", "int", 1,
                          "a worker run that does not finish goes back to READY this many times, then FAILED"),
+    "SPRINT_ON_FAIL": ("Loop", "When a sprint fails QA", "select", "stop",
+                       "stop = the loop stops after the sprint's rounds and asks you (continue = more rounds, or "
+                       "skip the sprint); carry_over = move on to the next sprint automatically",
+                       ["stop", "carry_over"]),
     "SPRINT_MAX_ITERATIONS": ("Loop", "Verification rounds per sprint", "int", 3,
                               "after this many rounds a sprint's failing requirements are carried over"),
     "COMMAND_TIMEOUT": ("Loop", "Shell command timeout (s)", "int", 300, ""),

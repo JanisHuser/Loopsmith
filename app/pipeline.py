@@ -613,7 +613,7 @@ def _review(pid, stop_ev, req, check_out, round_info=""):
             "fix_instructions": "", "check_is_wrong": False, "outcome": "FAIL", "missing": "", "repro_steps": []}
 
 
-def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], dict]:
+def _verify(pid, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = True) -> tuple[list[dict], dict]:
     """One verification round, in separate phases:
          setup -> TEST (acceptance checks + unit tests) -> STATIC (structure + quality) -> RUN -> REVIEW
     `scope` limits the round to those requirements (a sprint); the gates always cover the whole project.
@@ -666,6 +666,8 @@ def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], di
             raise _Stopped()
         _step(pid, "run_app", f"Iteration {p['iteration']}: start → ready → smoke → stop")
         run = phases.run_app(ws, p["plan"].get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"])
+        if not smoke_blocks:
+            run = smoke_not_blocking(run)
         store.emit(pid, "gate", phases.summary("run", run).split("\n")[0], gate="run", passed=run["passed"])
 
     gates = {"tests": _slim_tests(tests), "run": run, "structure": _slim(analysis["structure"]),
@@ -726,6 +728,16 @@ def _verify(pid, stop_ev, scope: set[str] | None = None) -> tuple[list[dict], di
 
 
 GATES = ("tests", "run", "structure", "quality")
+
+
+def smoke_not_blocking(run: dict) -> dict:
+    """During sprints the app must start and get ready; the smoke test exercises the main feature path, which only
+    exists once the feature sprints are done. A failing smoke is reported to QA but does not block the sprint; the
+    hardening loop enforces it."""
+    if run.get("stage") != "smoke" or run.get("passed"):
+        return run
+    return {**run, "passed": True, "smoke_failed": True,
+            "detail": f"{run['detail']} (not blocking during sprints: the smoke test needs later features)"}
 
 
 def _outcome(passed: bool, check: dict | None, verdict: dict | None) -> str:
@@ -952,6 +964,21 @@ def resolve_approval(pid: str, approve: bool, feedback: str = "") -> dict:
     return store.load(pid)
 
 
+def skip_sprint(pid: str, sid: str) -> dict:
+    """The user gives up on a stuck sprint: carry it over and let the loop go on with the next one."""
+    if is_running(pid):
+        raise RuntimeError("stop the running job first")
+    p = store.load(pid)
+    sprint = next((s for s in (p.get("plan") or {}).get("sprints") or [] if s["id"] == sid), None)
+    if sprint is None or sprint["status"] in ("done", "carried"):
+        raise RuntimeError(f"{sid} is not an open sprint")
+    sprints.carry_over(p, sid, "skipped by the user")
+    store.save(p)
+    store.git_commit(pid, f"sprint {sid} skipped")
+    store.emit(pid, "sprint", f"Sprint {sid} skipped by you: the loop continues with the next sprint", sprint=sid)
+    return store.load(pid)
+
+
 def replan(pid: str):
     if is_running(pid):
         raise RuntimeError("stop the running job first")
@@ -1012,7 +1039,8 @@ def _pipeline(pid, stop_ev):
     store.save(p)
     if store.load(pid)["plan"].get("sprints"):
         _to_development(pid)
-        sprints.run(pid, stop_ev)  # architecture sprint, then feature by feature; the loop below hardens
+        if not sprints.run(pid, stop_ev):  # architecture sprint, then feature by feature; the loop below hardens
+            return  # a sprint failed QA and waits for the user
     _ensure_checks(pid, stop_ev)
     if not store.load(pid).get("built"):
         _initial_build(pid, stop_ev)

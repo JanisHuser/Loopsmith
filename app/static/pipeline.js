@@ -107,6 +107,11 @@ function renderNextStep(p, ps, sessions) {
     title = `${open.length} requirement${open.length === 1 ? "" : "s"} not verified yet`;
     text = `${reqs.length - open.length} of ${reqs.length} met. ${open.map((r) => esc(r.id)).join(", ")} ${open.length === 1 ? "was" : "were"} added or changed after the last run.`;
     actions = btn("▶ Continue loop", "build") + btn(`Open ${esc(open[0].id)}`, `req:${open[0].id}`, "ghost");
+  } else if (p.status === "needs_attention" && (p.plan?.sprints || []).some((x) => x.status === "active")) {
+    const sp = p.plan.sprints.find((x) => x.status === "active");
+    title = `Sprint ${esc(sp.id)} fails QA`;
+    text = `${esc(p.phase_detail || "")} The next sprint only starts once this one passes, unless you skip it.`;
+    actions = btn("▶ Keep fixing", "build") + btn(`Skip sprint ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn("Open board", "board", "ghost");
   } else if (p.status === "needs_attention" && !failing.length) {
     title = "Requirements met, but gates still failing";
     text = `${esc(p.phase_detail || "")} Open the Quality tab for the findings, or relax the gate in the project's Guidance tab.`;
@@ -142,6 +147,14 @@ function renderNextStep(p, ps, sessions) {
     else if (a === "add") { $("#req-new-title").focus(); $("#req-new-title").scrollIntoView({ behavior: "smooth", block: "center" }); }
     else if (a === "replan") $("#btn-replan").click();
     else if (a.startsWith("req:")) window.openReq?.(a.slice(4));
+    else if (a === "board") switchTab("board");
+    else if (a.startsWith("skip:")) {
+      const sid = a.slice(5);
+      if (!confirm(`Skip sprint ${sid}? Its open tickets are marked failed and the loop moves on to the next sprint.`)) return;
+      api(`/api/projects/${state.pid}/sprints/${sid}/skip`, { method: "POST" })
+        .then((pr) => { state.project = pr; toast(`Sprint ${sid} skipped: continue the loop`); window.refreshProject?.(true); })
+        .catch((e) => toast(e.message, true));
+    }
   });
 }
 
