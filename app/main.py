@@ -538,8 +538,8 @@ def git_branches(pid: str):
 
 
 @app.get("/api/projects/{pid}/git/log")
-def git_branch_log(pid: str, ref: str, n: int = 200):
-    return _guard(gitview.log, store.workspace(pid), ref, n)
+def git_branch_log(pid: str, ref: str, n: int = 200, path: str = ""):
+    return _guard(gitview.log, store.workspace(pid), ref, n, path)
 
 
 @app.get("/api/projects/{pid}/git/commit/{ref}")

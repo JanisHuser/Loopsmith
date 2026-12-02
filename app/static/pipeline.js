@@ -142,7 +142,7 @@ function renderNextStep(p, ps, sessions) {
     else if (a.startsWith("chat:")) { switchTab("chat"); window.loadSession?.(a.slice(5)); }
     else if (a === "newchat") window.newSession?.("requirements");
     else if (a === "draft") $("#btn-draft").click();
-    else if (a === "files") switchTab("files");
+    else if (a === "files") switchTab("code");
     else if (a === "quality") switchTab("quality");
     else if (a === "add") { $("#req-new-title").focus(); $("#req-new-title").scrollIntoView({ behavior: "smooth", block: "center" }); }
     else if (a === "replan") $("#btn-replan").click();

@@ -46,9 +46,8 @@
       <button data-tab="knowledge">Knowledge</button>
       <button data-tab="guidance">Guidance</button>
       <button data-tab="quality">Quality</button>
-      <button data-tab="files">Files</button>
+      <button data-tab="code">Code</button>
       <button data-tab="usage">Usage</button>
-      <button data-tab="repo">Repo</button>
     </nav>
 
     <!-- OVERVIEW: who is doing what (agents), what needs you, sprint progress, then the stories -->
@@ -234,40 +233,42 @@
       </div>
     </div>
 
-    <!-- FILES -->
-    <div class="tab" id="tab-files" hidden>
-      <div class="notes">
-        <aside class="notes-list"><div id="file-tree" class="tree mono"></div></aside>
-        <section class="note-pane file-pane"><div class="note-head"><h3 id="file-path" class="mono">Pick a file</h3></div>
-          <pre id="file-view" class="code"></pre></section>
-      </div>
-    </div>
-
     <!-- USAGE -->
     <div class="tab" id="tab-usage" hidden>
       <section class="panel"><div class="note-head"><h3>Token usage &amp; cost</h3></div><div id="usage"></div>
         <h4>Steps</h4><div id="usage-steps" class="scroll-x"></div></section>
     </div>
 
-    <!-- REPO -->
-    <div class="tab" id="tab-repo" hidden>
-      <section class="panel">
-        <div class="note-head"><h3>Repository</h3><span class="spacer"></span>
-          <label class="inline small"><input type="checkbox" id="auto-push"> auto-push after every commit</label>
+    <!-- CODE: files, commits and the repository in one view -->
+    <div class="tab" id="tab-code" hidden>
+      <section class="panel repo-bar">
+        <div class="row gap wrap"><div id="repo-info" class="grow small"></div>
+          <label class="inline small"><input type="checkbox" id="auto-push"> auto-push</label>
           <button id="btn-push">Push</button><button id="btn-pull">Pull</button><button id="btn-pr">Open pull request</button></div>
-        <div id="repo-info"></div>
         <pre id="git-out" class="code" hidden></pre>
       </section>
-      <section class="gitb">
-        <aside class="gitb-side">
-          <label class="small muted">Branch<select id="git-branch"></select></label>
-          <ul id="git-commits" class="items mono"></ul>
+      <div class="code-view">
+        <aside class="code-side">
+          <div class="seg"><button data-codeside="files" class="on">Files</button><button data-codeside="commits">Commits</button></div>
+          <div id="code-files"><div id="file-tree" class="tree mono"></div></div>
+          <div id="code-commits" hidden>
+            <label class="small muted">Branch<select id="git-branch"></select></label>
+            <ul id="git-commits" class="items mono"></ul>
+          </div>
         </aside>
-        <section class="gitb-main">
-          <div id="git-commit-head" class="gitb-head muted">Pick a commit to see its changes.</div>
-          <div id="git-files"></div>
+        <section class="code-main">
+          <div id="code-file" hidden>
+            <div class="note-head"><h3 id="file-path" class="mono">Pick a file</h3><span class="spacer"></span>
+              <button class="ghost small" id="file-history-btn">History</button></div>
+            <div id="file-history" class="file-history" hidden></div>
+            <pre id="file-view" class="code"></pre>
+          </div>
+          <div id="code-commit">
+            <div id="git-commit-head" class="gitb-head muted">Pick a file or a commit.</div>
+            <div id="git-files"></div>
+          </div>
         </section>
-      </section>
+      </div>
     </div>
   </section>
 
@@ -395,6 +396,7 @@
 <script src="/static/setup.js"></script>
 <script src="/static/guidance.js"></script>
 <script src="/static/gitbrowser.js"></script>
+<script src="/static/code.js"></script>
 <script src="/static/board.js"></script>
 <script src="/static/stories.js"></script>
 <script src="/static/lifecycle.js"></script>

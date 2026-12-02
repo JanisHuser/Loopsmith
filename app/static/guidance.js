@@ -103,7 +103,7 @@ function renderFindings(all) {
       <td class="mono muted">${esc(f.rule)}</td><td>${esc(f.message)}</td><td class="muted small">${esc(f.tool || "")}</td></tr>`).join("") + "</table>"
     : `<p class="muted">No findings.</p>`;
   $$("#q-findings [data-qfile]").forEach((a) => a.onclick = (e) => {
-    e.preventDefault(); switchTab("files"); window.openFile?.(a.dataset.qfile);
+    e.preventDefault(); window.openFile?.(a.dataset.qfile);
   });
 }
 $("#q-cat").onchange = () => qualityData && renderQuality();

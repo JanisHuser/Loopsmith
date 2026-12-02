@@ -35,6 +35,7 @@ async function loadGitLog() {
 
 async function showCommit(sha) {
   gitb.sha = sha;
+  window.showCodePane?.("commit");
   $$("#git-commits [data-sha]").forEach((li) => li.classList.toggle("active", li.dataset.sha === sha));
   const c = await api(gitUrl(`commit/${sha}`));
   const what = c.merge ? `merge · changes brought in against <span class="mono">${esc(c.parents[0].slice(0, 7))}</span>` : "";
@@ -47,7 +48,7 @@ async function showCommit(sha) {
     const internal = f.path.startsWith(".loopsmith/");
     const name = f.old_path && f.old_path !== f.path ? `${esc(f.old_path)} → ${esc(f.path)}` : esc(f.path);
     return `<details class="gfile" ${openAll && !internal ? "open" : ""}>
-      <summary><span class="gst ${f.status}">${f.status}</span><span class="p">${name}</span>
+      <summary><span class="gst ${f.status}">${f.status}</span><span class="p">${name}</span>${f.status !== "D" ? `<a href="#" class="small" data-openfile="${esc(f.path)}">open file</a>` : ""}
         <span class="gstat"><span class="a">+${f.add}</span> <span class="d">−${f.del}</span></span></summary>
       <div class="gdiff">${renderPatch(f)}</div></details>`;
   }).join("") || `<div class="muted">No file changes.</div>`;
@@ -72,4 +73,9 @@ function renderPatch(f) {
 }
 
 $("#git-branch").onchange = guard(async (e) => { gitb.branch = e.target.value; gitb.sha = ""; await loadGitLog(); });
+document.addEventListener("click", (e) => {  // "open file" in a diff: the current version of that file
+  const a = e.target.closest("#git-files [data-openfile]");
+  if (a) { e.preventDefault(); e.stopPropagation(); window.openFile(a.dataset.openfile); }
+});
+window.showCommit = showCommit;
 window.loadGitBrowser = loadGitBrowser;

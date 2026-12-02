@@ -80,3 +80,14 @@ def test_refs_that_are_not_plain_names_are_rejected(ws, ref):
 def test_unknown_ref_is_rejected(ws):
     with pytest.raises(ValueError):
         gitview.log(ws, "nope")
+
+
+def test_file_history_lists_only_commits_touching_the_file(ws):
+    commit(ws, {"other.py": "1\n"}, "other")
+    commit(ws, {"app.py": "a\nB\nc\n"}, "change app")
+    rows = gitview.log(ws, "HEAD", path="app.py")
+    assert [r["subject"] for r in rows] == ["change app", "build"]
+    with pytest.raises(ValueError):
+        gitview.log(ws, "HEAD", path="../outside.py")
+    with pytest.raises(ValueError):
+        gitview.log(ws, "HEAD", path="--output=x")

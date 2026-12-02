@@ -46,9 +46,19 @@ def branches(ws: Path) -> list[dict]:
     return sorted(rows, key=lambda r: _branch_order(r["name"]))
 
 
-def log(ws: Path, ref: str, n: int = 200) -> list[dict]:
+def _path(ws: Path, path: str) -> str:
+    """A repository-relative file path for `git log -- <path>`; ValueError for anything outside the workspace."""
+    full = (ws / path).resolve()
+    if not path or path.startswith("-") or (full != ws.resolve() and ws.resolve() not in full.parents):
+        raise ValueError(f"not a path in this repository: {path!r}")
+    return str(full.relative_to(ws.resolve()))
+
+
+def log(ws: Path, ref: str, n: int = 200, path: str = "") -> list[dict]:
+    """Commits on `ref`, newest first; with `path` only those that touched that file (following renames)."""
     fmt = _SEP.join(("%H", "%h", "%P", "%s", "%ar", "%D"))
-    out = _git(ws, "log", "--topo-order", f"-{max(1, min(n, 1000))}", f"--format={fmt}", resolve(ws, ref), "--")
+    extra = ["--follow", "--", _path(ws, path)] if path else ["--"]
+    out = _git(ws, "log", "--topo-order", f"-{max(1, min(n, 1000))}", f"--format={fmt}", resolve(ws, ref), *extra)
     rows = []
     for line in out.splitlines():
         h, short, parents, subject, when, refs = (line.split(_SEP) + [""] * 6)[:6]

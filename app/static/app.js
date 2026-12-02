@@ -211,11 +211,12 @@ async function refreshProject(full = false) {
 // --------------------------------------------------------------- tabs
 function switchTab(tab) {
   if (["loop", "reqs"].includes(tab)) tab = "overview";
+  if (["files", "repo"].includes(tab)) tab = "code";  // merged into one view
   state.tab = tab;
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
   if (tab === "overview") loadSandbox();
-  ({ history: renderHistory, board: () => window.renderBoard?.(), chat: loadSessions, overview: renderLoop, knowledge: loadKnowledge, files: loadFiles, usage: loadUsage, repo: loadRepo,
+  ({ history: renderHistory, board: () => window.renderBoard?.(), chat: loadSessions, overview: renderLoop, knowledge: loadKnowledge, code: () => { loadFiles(); loadRepo(); }, usage: loadUsage,
      guidance: () => window.loadGuidance?.(), quality: () => window.loadQuality?.() }[tab] || (() => {}))();
   syncHash();
 }
@@ -881,13 +882,14 @@ async function loadFiles() {
   $("#file-tree").innerHTML = render(root, "", 0) || `<div class="muted small">No files yet.</div>`;
   $$("#file-tree [data-f]").forEach((el) => el.onclick = guard(async () => {
     const r = await api(`/api/projects/${state.pid}/file?path=${encodeURIComponent(el.dataset.f)}`);
-    state.file = r.path; $("#file-path").textContent = r.path; $("#file-view").textContent = r.content;
+    window.showFile(r);
     $$("#file-tree .tf").forEach((x) => x.classList.toggle("active", x === el));
   }));
 }
 window.openFile = guard(async (path) => {
+  if (state.tab !== "code") switchTab("code");
   const r = await api(`/api/projects/${state.pid}/file?path=${encodeURIComponent(path)}`);
-  state.file = r.path; $("#file-path").textContent = r.path; $("#file-view").textContent = r.content;
+  window.showFile(r);
   await loadFiles();
 });
 

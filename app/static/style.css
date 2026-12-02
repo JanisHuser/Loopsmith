@@ -614,3 +614,21 @@ tr.gate-row:hover td { background: var(--panel2); }
 .changes li { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 
 .env-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+
+/* code tab: files + commits + repository */
+.repo-bar { padding: 8px 12px; } .repo-bar #repo-info > div { display: inline-block; margin-right: 14px; }
+.code-view { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; margin-top: 12px; height: calc(100vh - 230px); min-height: 420px; }
+.code-side { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.code-side > div { overflow-y: auto; min-height: 0; flex: 1; }
+.code-side #code-commits { display: flex; flex-direction: column; } .code-side #code-commits[hidden] { display: none; }
+.code-side #git-commits { overflow-y: auto; flex: 1; }
+.code-side #git-commits li { white-space: normal; font-size: 12px; }
+.code-main { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow-y: auto; min-width: 0; }
+.code-main #code-file { display: flex; flex-direction: column; height: 100%; } .code-main #code-file[hidden] { display: none; }
+.code-main #file-view { flex: 1; margin: 6px 0 0; max-height: none; }
+.file-history { border: 1px solid var(--border); border-radius: 6px; padding: 6px; margin: 6px 0; max-height: 220px; overflow-y: auto; }
+.file-history li { white-space: normal; font-size: 12px; }
+.gfile > summary a { margin-left: auto; }
+@media (max-width: 900px) { .code-view { grid-template-columns: 1fr; height: auto; } .code-side { max-height: 360px; } }
+.code-side > .seg { flex: none; display: flex; overflow: visible; }
+.code-side > .seg button { flex: 1; }
