@@ -365,7 +365,17 @@
         Secrets are never sent back to the browser.</div></div>
       <div class="actions"><button id="btn-wizard" class="ghost">Setup wizard</button><button id="btn-test-conn">Test connections</button>
         <button class="primary" id="btn-save-settings">Save</button></div></header>
-    <div id="settings-form"></div>
+    <div class="set-layout">
+      <nav id="settings-toc" class="set-toc" aria-label="Settings sections"></nav>
+      <div class="set-main">
+        <div class="set-search">
+          <input id="settings-search" type="search" placeholder="Search settings — name, key or description  ( / )" aria-label="Search settings" autocomplete="off">
+          <button id="settings-modified" class="ghost small" title="Only settings changed on this page (@modified)">Modified</button>
+          <span id="settings-count" class="muted small"></span>
+        </div>
+        <div id="settings-form"></div>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -394,6 +404,7 @@
 <script src="/static/app.js"></script>
 <script src="/static/pipeline.js"></script>
 <script src="/static/models.js"></script>
+<script src="/static/settings.js"></script>
 <script src="/static/setup.js"></script>
 <script src="/static/guidance.js"></script>
 <script src="/static/gitbrowser.js"></script>

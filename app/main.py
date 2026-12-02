@@ -590,6 +590,11 @@ def get_settings():
     return config.public()
 
 
+@app.get("/api/settings/sections")
+def get_setting_sections():
+    return [{"name": n, "description": d, "groups": g} for n, (d, g) in config.SECTIONS.items()]
+
+
 @app.put("/api/settings")
 def put_settings(body: dict):
     for key in body.pop("_reset", None) or []:
