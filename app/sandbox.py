@@ -243,3 +243,63 @@ class VncStream:
                 s.close()
             except Exception:  # noqa: BLE001
                 pass
+
+
+# --------------------------------------------------------------------------- "Start app" on the desktop
+APP_PID_FILE = "/tmp/loopsmith-app.pid"
+
+# Runs detached in the sandbox. Stops the previous app (its whole process group), opens a terminal window on the
+# desktop that runs $APP_CMD, then - for web apps - waits until it answers and opens $APP_URL in the browser.
+_APP_SCRIPT = r"""
+pidf=%(pidf)s
+if [ -f "$pidf" ]; then
+  pg=$(cat "$pidf"); kill -TERM -- "-$pg" 2>/dev/null; sleep 1; kill -KILL -- "-$pg" 2>/dev/null; rm -f "$pidf"
+fi
+[ "$APP_STOP_ONLY" = 1 ] && exit 0
+cd /workspace
+i=0  # a sandbox that was just created may still be starting its X server
+while [ ! -S /tmp/.X11-unix/X99 ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
+setsid xterm -geometry 120x32+0+0 -T "Loopsmith app" -e bash -lc \
+  'echo "\$ $APP_CMD"; echo; eval "$APP_CMD"; c=$?; echo; echo "[app exited with code $c - press Enter to close]"; read _' \
+  >/tmp/loopsmith-app.log 2>&1 &
+echo $! >"$pidf"
+[ -z "$APP_URL" ] && exit 0
+i=0
+while [ $i -lt "$APP_WAIT" ]; do
+  kill -0 "$(cat "$pidf")" 2>/dev/null || exit 0
+  if [ -n "$APP_READY" ]; then sh -c "$APP_READY" >/dev/null 2>&1 && break
+  else curl -s -o /dev/null --max-time 2 "$APP_URL" && break; fi
+  sleep 1; i=$((i + 1))
+done
+browser "$APP_URL"
+""" % {"pidf": APP_PID_FILE}
+
+
+def app_start(pid: str, command: str, url: str = "", ready: str = "", wait: int = 300):
+    """Start the project's app in a terminal window on the sandbox desktop (replacing a running one)."""
+    if not command.strip():
+        raise SandboxError("no start command")
+    c = ensure(pid)
+    if c.labels.get("loopsmith.desktop") != "1":
+        raise SandboxError("this sandbox has no desktop yet: reset it")
+    c.exec_run(["bash", "-c", _APP_SCRIPT], detach=True, workdir="/workspace",
+               environment={"DISPLAY": DISPLAY, "APP_CMD": command, "APP_URL": url, "APP_READY": ready,
+                            "APP_WAIT": str(int(wait)), "APP_STOP_ONLY": "0"})
+
+
+def app_stop(pid: str):
+    """Stop the app started with app_start. No-op if the sandbox is not running."""
+    try:
+        c = _running(pid)
+    except SandboxError:
+        return
+    c.exec_run(["bash", "-c", _APP_SCRIPT], environment={"APP_STOP_ONLY": "1"})
+
+
+def app_running(pid: str) -> bool:
+    try:
+        c = _running(pid)
+    except Exception:  # noqa: BLE001
+        return False
+    res = c.exec_run(["sh", "-c", f'[ -f {APP_PID_FILE} ] && kill -0 "$(cat {APP_PID_FILE})"'])
+    return res.exit_code == 0

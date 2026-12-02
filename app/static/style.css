@@ -263,7 +263,8 @@ a { color: var(--accent); }
 .next-step p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
 
 /* requirement rows */
-#req-list { display: flex; flex-direction: column; gap: 6px; }
+#req-list { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; overflow-y: auto; margin: 0; }
+#req-list > li { flex-shrink: 0; }
 .req-row { background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--border); border-radius: 8px; }
 .req-row.pass { border-left-color: var(--ok); }
 .req-row.fail { border-left-color: var(--bad); }
@@ -446,3 +447,36 @@ tr.gate-row:hover td { background: var(--panel2); }
 .gate-card.pass .v { color: var(--ok); }
 .gate-card.fail .v { color: var(--bad); }
 #q-tools .badge { margin: 2px 2px 2px 0; }
+.app-run { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.app-run label { margin: 6px 0; }
+#app-msg:empty { display: none; }
+
+/* git browser (Repo tab) */
+.gitb { display: grid; grid-template-columns: 320px 1fr; gap: 12px; margin-top: 12px; height: calc(100vh - 220px); min-height: 420px; }
+.gitb-side { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; min-height: 0; }
+.gitb-side select { width: 100%; margin-top: 2px; }
+.gitb-side .items { overflow-y: auto; flex: 1; }
+.gitb-side .items li { white-space: normal; font-size: 12px; }
+.gitb-side .items li .s { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gitb-side .items li.merge .s { font-weight: 600; }
+.gref { display: inline-block; font-size: 10px; padding: 0 6px; margin-right: 4px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--border); }
+.gref.dev { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.gref.it { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.gitb-main { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow-y: auto; min-width: 0; }
+.gitb-head { margin-bottom: 8px; overflow-wrap: anywhere; }
+.gitb-head .subj { font-weight: 700; color: var(--text); }
+.gitb-head pre { white-space: pre-wrap; margin: 6px 0 0; font-size: 12px; }
+.gstat .a { color: var(--ok); } .gstat .d { color: var(--bad); }
+.gfile { border: 1px solid var(--border); border-radius: 6px; margin: 8px 0; overflow: hidden; }
+.gfile > summary { cursor: pointer; padding: 6px 10px; background: var(--panel2); font-family: var(--mono); font-size: 12px; display: flex; gap: 8px; align-items: center; }
+.gfile > summary .p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gst { font-weight: 700; width: 14px; text-align: center; }
+.gst.A { color: var(--ok); } .gst.D { color: var(--bad); } .gst.M, .gst.R, .gst.C { color: var(--warn); }
+.gdiff { overflow-x: auto; background: var(--code); }
+.gdiff table { border-collapse: collapse; font-family: var(--mono); font-size: 12px; width: 100%; }
+.gdiff td { padding: 0 8px; white-space: pre; vertical-align: top; }
+.gdiff td.ln { color: var(--muted); text-align: right; user-select: none; width: 1%; }
+.gdiff tr.add td { background: var(--ok-bg); } .gdiff tr.del td { background: var(--bad-bg); }
+.gdiff tr.hunk td { color: var(--accent); background: var(--panel2); }
+.gdiff .note { padding: 6px 10px; color: var(--muted); font-size: 12px; }
+@media (max-width: 900px) { .gitb { grid-template-columns: 1fr; height: auto; } .gitb-side .items { max-height: 260px; } }

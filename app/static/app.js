@@ -250,18 +250,23 @@ const REQ_ST = { pass: ["Verified", "done"], fail: ["Failing", "fail"], working:
 
 // Requirements = list + detail, the same pattern as Knowledge. Edits save automatically.
 const rq = { cur: null, editing: false, timer: null, dirty: false };
+function setHtmlKeepScroll(el, html) {
+  const top = el.scrollTop;
+  el.innerHTML = html;
+  el.scrollTop = top;
+}
 function renderReqs() {
   const reqs = state.project.requirements, working = workingReq();
   const passed = reqs.filter((r) => r.result?.passed).length, failing = reqs.filter((r) => r.result && !r.result.passed).length;
   $("#reqs-summary").textContent = reqs.length ? `${reqs.length} · ${passed} verified${failing ? ` · ${failing} failing` : ""}` : "";
   if (!rq.cur || !reqs.some((r) => r.id === rq.cur)) rq.cur = (reqs.find((r) => r.result && !r.result.passed) || reqs[0])?.id || null;
-  $("#req-list").innerHTML = reqs.map((r) => {
+  setHtmlKeepScroll($("#req-list"), reqs.map((r) => {
     const st = r.id === working ? "working" : reqStatus(r);
     const icon = { working: "◐", pass: "✓", fail: "✕", "": "○" }[st];
     return `<li data-id="${esc(r.id)}" class="req-item ${st} ${r.id === rq.cur ? "active" : ""}">
       <span class="ricon">${icon}</span><span class="ttl"><span class="rid">${esc(r.id)}</span> ${esc(r.title)}</span>
       <small>${r.id === working ? "working…" : esc(reqLine(r))}</small></li>`;
-  }).join("") || `<li class="muted small">No requirements yet</li>`;
+  }).join("") || `<li class="muted small">No requirements yet</li>`);
   $$("#req-list li[data-id]").forEach((li) => li.onclick = guard(async () => { await flushReq(); rq.cur = li.dataset.id; rq.editing = false; renderReqs(); }));
   if (!rq.editing) renderReqPane();
 }
@@ -311,7 +316,12 @@ function renderReqPane() {
       <p class="muted small">Saves automatically. Changing a requirement discards its old test; a new one is written on the next run.</p>
     </div>`;
   }
+  // The pane re-renders on every poll while the loop runs; keep the reader's scroll position.
+  const sameReq = $("#req-pane").dataset.req === `${r.id}:${rq.editing}`;
+  const scrolls = sameReq ? $$("#req-pane .note-view, #req-pane pre").map((el) => el.scrollTop) : [];
   $("#req-pane").innerHTML = head + body;
+  $("#req-pane").dataset.req = `${r.id}:${rq.editing}`;
+  $$("#req-pane .note-view, #req-pane pre").forEach((el, i) => { if (scrolls[i]) el.scrollTop = scrolls[i]; });
   $$("#req-pane [data-rm]").forEach((b) => b.onclick = guard(async () => {
     const m = b.dataset.rm;
     if (m === "del") {
@@ -387,15 +397,60 @@ async function loadSandbox() {
     ? `<div class="row gap"><span class="badge ${running ? "pass" : ""}">${esc(s.state)}</span><span class="spacer"></span>
          ${running ? `<button class="ghost" data-sbx="stop">Stop</button>` : `<button class="ghost" data-sbx="start">Start</button>`}
          <button class="ghost" data-sbx="reset" title="Remove the container (installed packages, caches). Project files stay.">Reset</button></div>
+       <div class="app-run">
+         <div class="row gap"><button class="primary" id="app-start" title="Run the app in a window on the sandbox desktop">▶ Start app</button>
+           <button class="ghost" id="app-stop" hidden>■ Stop app</button><span class="spacer"></span>
+           <button class="ghost" id="app-edit" title="Start command and URL">⚙</button></div>
+         <div id="app-cfg" hidden>
+           <label>Start command<input id="app-cmd" class="mono" spellcheck="false"></label>
+           <label>Open in the sandbox browser (empty = none)<input id="app-url" class="mono" spellcheck="false" placeholder="http://localhost:8000/"></label>
+           <div class="muted small" id="app-default"></div>
+         </div>
+         <div id="app-msg" class="muted small"></div>
+       </div>
        ${desktop}
        <div class="muted" style="margin-top:6px">Own container <span class="mono">${esc(s.name)}</span> · ${esc(String(s.cpus))} CPU · ${esc(s.memory)} RAM.
          Sees only this project; tests are read-only.</div>`
     : `<span class="muted">⚠ Commands run inside the Loopsmith container. Enable per-project sandboxes in Settings.</span>`;
   refreshShot();
+  if (s.sandboxed) loadApp();
   $$("#sandbox-bar [data-sbx]").forEach((b) => b.onclick = guard(async () => {
     if (b.dataset.sbx === "reset" && !confirm("Reset the sandbox? Installed packages and caches are removed; project files stay.")) return;
     await api(`/api/projects/${state.pid}/sandbox/${b.dataset.sbx}`, { method: "POST" }); loadSandbox();
   }));
+}
+
+// "Start app": runs the plan's setup + start command in a terminal on the sandbox desktop and opens its URL there.
+async function loadApp() {
+  const pid = state.pid;
+  const a = await api(`/api/projects/${pid}/app`).catch(() => null);
+  if (!a || pid !== state.pid || !$("#app-start")) return;
+  const cmd = $("#app-cmd"), url = $("#app-url");
+  if (!cmd.dataset.touched) cmd.value = a.command;
+  if (!url.dataset.touched) url.value = a.url;
+  [cmd, url].forEach((i) => i.oninput = () => i.dataset.touched = "1");
+  $("#app-default").textContent = a.custom
+    ? `Plan default: ${a.defaults.command || "(none)"}${a.defaults.url ? " · " + a.defaults.url : ""}`
+    : "From the plan's setup and run commands.";
+  $("#app-stop").hidden = !a.running;
+  $("#app-start").textContent = a.running ? "↻ Restart app" : "▶ Start app";
+  $("#app-msg").textContent = a.running ? "Running on the sandbox desktop."
+    : a.command ? "" : "The plan has no run command yet. Enter one under ⚙.";
+  if (!a.command) $("#app-cfg").hidden = false;
+  $("#app-edit").onclick = () => { $("#app-cfg").hidden = !$("#app-cfg").hidden; };
+  $("#app-start").onclick = guard(async () => {
+    if (state.project?.running) throw new Error("Stop the build loop first: it starts the app itself to verify it.");
+    $("#app-start").disabled = true; $("#app-msg").textContent = "Starting…";
+    try {
+      const r = await api(`/api/projects/${pid}/app/start`, { method: "POST", body: { command: cmd.value, url: url.value } });
+      cmd.dataset.touched = ""; url.dataset.touched = "";
+      toast(r.url ? `App starting. ${r.url} opens in the sandbox browser once it is ready.` : "App started on the sandbox desktop.");
+    } finally { if ($("#app-start")) $("#app-start").disabled = false; }
+    loadSandbox();
+  });
+  $("#app-stop").onclick = guard(async () => {
+    await api(`/api/projects/${pid}/app/stop`, { method: "POST" }); loadApp();
+  });
 }
 
 // Current screen of the sandbox desktop, refreshed every few seconds while the overview tab is open and visible.
@@ -761,7 +816,7 @@ async function loadRepo() {
   $("#auto-push").checked = !!r.auto_push;
   ["#btn-push", "#btn-pull", "#auto-push"].forEach((s) => $(s).disabled = !r.url);
   $("#btn-pr").disabled = !r.url || r.branch === r.base;
-  $("#git-log").innerHTML = g.log.map((c) => `<li><span class="muted">${esc(c.hash)}</span> ${esc(c.subject)} <small>${esc(c.when)}</small></li>`).join("");
+  await window.loadGitBrowser?.();
 }
 const gitAction = (path, label) => guard(async () => {
   const r = await api(`/api/projects/${state.pid}/git/${path}`, { method: "POST" });

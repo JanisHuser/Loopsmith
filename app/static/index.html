@@ -212,8 +212,16 @@
           <button id="btn-push">Push</button><button id="btn-pull">Pull</button><button id="btn-pr">Open pull request</button></div>
         <div id="repo-info"></div>
         <pre id="git-out" class="code" hidden></pre>
-        <h4>History</h4>
-        <ul id="git-log" class="items mono"></ul>
+      </section>
+      <section class="gitb">
+        <aside class="gitb-side">
+          <label class="small muted">Branch<select id="git-branch"></select></label>
+          <ul id="git-commits" class="items mono"></ul>
+        </aside>
+        <section class="gitb-main">
+          <div id="git-commit-head" class="gitb-head muted">Pick a commit to see its changes.</div>
+          <div id="git-files"></div>
+        </section>
       </section>
     </div>
   </section>
@@ -341,5 +349,6 @@
 <script src="/static/models.js"></script>
 <script src="/static/setup.js"></script>
 <script src="/static/guidance.js"></script>
+<script src="/static/gitbrowser.js"></script>
 </body>
 </html>

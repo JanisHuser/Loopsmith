@@ -11,7 +11,7 @@ import json
 import threading
 import traceback
 
-from . import config, guidance, llm, phases, quality, store, structure
+from . import branches, config, github, guidance, llm, phases, quality, store, structure
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -446,10 +446,13 @@ def _run_builder(pid, stop_ev, role, instruction, focus: list[str] | None = None
     p = store.load(pid)
     tb, disputes = _builder_toolbox(pid)
     task = f"{_builder_context(p, focus)}\n\n=== YOUR TASK ===\n{instruction}"
+    base = branches.head(store.workspace(pid))
     res = run_agent(pid, role, BUILDER_SYSTEM, task, tb, should_stop=stop_ev.is_set, meter=_meter(p), lean=True)
     if stop_ev.is_set():
         raise _Stopped()
     store.emit(pid, "summary", res["result"][:3000], role=role)
+    if role.startswith("fixer:"):  # a fix agent's work is exactly one commit on the iteration branch
+        branches.squash_since(store.workspace(pid), base)
     store.git_commit(pid, f"{role}: {res['result'][:60]}")
     if disputes:
         _resolve_disputes(pid, stop_ev, disputes)
@@ -758,6 +761,12 @@ def start_build(pid: str):
         raise RuntimeError("no requirements yet")
     budget = p["iteration"] + config.MAX_ITERATIONS
     store.update(pid, max_iterations=budget)
+    try:  # an app started from the UI would hold the port the run gate needs
+        from . import sandbox
+        if sandbox.enabled():
+            sandbox.app_stop(pid)
+    except Exception:  # noqa: BLE001
+        pass
     _launch(pid, _pipeline)
 
 
@@ -782,6 +791,10 @@ def _pipeline(pid, stop_ev):
     if not store.load(pid).get("built"):
         _initial_build(pid, stop_ev)
 
+    # The loop verifies development; anything committed on another branch first (plan, build, a stopped
+    # iteration) is merged into it.
+    store.git_commit(pid, "save before switching to development", push=False)
+    branches.ensure_dev(store.workspace(pid))
     best = -1
     no_progress = 0
     while True:
@@ -815,23 +828,46 @@ def _pipeline(pid, stop_ev):
             store.git_commit(pid, "verification report")
             return
 
-        # Feed back: invalid checks go to the verifier, everything else to the builder.
+        # Feed back on a fresh iteration branch; its merge into development is what the next round verifies.
         p = store.update(pid, iteration=p["iteration"] + 1)
-        for r in failing:
-            v = r.get("verdict") or {}
-            if v.get("check_is_wrong"):
-                _resolve_disputes(pid, stop_ev, [{"req_id": r["id"], "reason": "Reviewer: " + v.get("evidence", "")}])
-        p = store.load(pid)
-        reqs = {r["id"]: r for r in p["requirements"]}
-        for r in failing:
-            _phase(pid, "building", f"Iteration {p['iteration']}: fixing {r['id']}")
-            _run_builder(pid, stop_ev, f"fixer:{r['id']}", _fix_instruction(reqs[r["id"]], r, no_progress >= 1),
-                         focus=[r["id"]])
-        # Functional gates are fixed together with requirements; structure/quality only once everything
-        # functional passes, so small models are not handed both at once.
-        functional = [k for k in blocked if k in ("tests", "run")]
-        cosmetic = [k for k in blocked if k in ("structure", "quality")]
-        todo = functional + (cosmetic if not failing and not functional else [])
-        for kind in todo:
-            _phase(pid, "building", f"Iteration {p['iteration']}: fixing the {kind} gate")
-            _run_builder(pid, stop_ev, f"fixer:{kind}", _gate_instruction(kind, gates, no_progress >= 1, p))
+        _fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, no_progress >= 1)
+
+
+def _fix_iteration(pid, stop_ev, n, failing, blocked, gates, stalled):
+    """Run the fix agents for iteration n on branch iteration-<n>, then merge it into development."""
+    ws = store.workspace(pid)
+    store.git_commit(pid, f"verification results before iteration {n}")  # keeps it out of the first fix commit
+    branches.start_iteration(ws, n)
+    store.emit(pid, "info", f"Iteration {n}: fixing on branch {branches.iteration_branch(n)}")
+    # Invalid checks go to the verifier, everything else to the builder.
+    for r in failing:
+        v = r.get("verdict") or {}
+        if v.get("check_is_wrong"):
+            _resolve_disputes(pid, stop_ev, [{"req_id": r["id"], "reason": "Reviewer: " + v.get("evidence", "")}])
+    p = store.load(pid)
+    reqs = {r["id"]: r for r in p["requirements"]}
+    for r in failing:
+        _phase(pid, "building", f"Iteration {n}: fixing {r['id']}")
+        _run_builder(pid, stop_ev, f"fixer:{r['id']}", _fix_instruction(reqs[r["id"]], r, stalled), focus=[r["id"]])
+    # Functional gates are fixed together with requirements; structure/quality only once everything
+    # functional passes, so small models are not handed both at once.
+    functional = [k for k in blocked if k in ("tests", "run")]
+    cosmetic = [k for k in blocked if k in ("structure", "quality")]
+    todo = functional + (cosmetic if not failing and not functional else [])
+    for kind in todo:
+        _phase(pid, "building", f"Iteration {n}: fixing the {kind} gate")
+        _run_builder(pid, stop_ev, f"fixer:{kind}", _gate_instruction(kind, gates, stalled, p))
+    store.git_commit(pid, f"iteration {n}: leftovers", push=False)
+    branches.finish_iteration(ws, n)
+    store.emit(pid, "info", f"Iteration {n}: merged {branches.iteration_branch(n)} into {branches.DEV_BRANCH}")
+    _push_branches(pid, [branches.iteration_branch(n), branches.DEV_BRANCH])
+
+
+def _push_branches(pid, names):
+    repo = store.load(pid).get("repo") or {}
+    if not (repo.get("url") and repo.get("auto_push")):
+        return
+    for name in names:
+        code, out = github.git(store.workspace(pid), "push", "-u", "origin", f"refs/heads/{name}:refs/heads/{name}")
+        if code != 0:
+            store.emit(pid, "warn", f"git push of {name} failed: {out[-400:]}")

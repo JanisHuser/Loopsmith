@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
@@ -10,7 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import chat, config, github, guidance, llm, models, pipeline, quality, sandbox, store, usage
+from . import chat, config, github, gitview, guidance, llm, models, pipeline, quality, sandbox, store, usage
 from .tools import IGNORE_DIRS
 
 app = FastAPI(title="Loopsmith")
@@ -186,6 +187,93 @@ def sandbox_screenshot(pid: str, q: int = 70):
     return Response(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+_URL_RE = re.compile(r"https?://[^\s'\"`]+")
+_HOST_RE = re.compile(r"\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})\b")
+_PORT_RE = re.compile(r"(?:--port[ =]|-p |\bPORT=)(\d{2,5})\b")
+
+
+def _guess_url(run: dict) -> str:
+    """Where a web app will listen, from the plan's run commands (ready first: it usually curls the app)."""
+    for key in ("ready", "smoke", "start"):
+        cmd = run.get(key) or ""
+        if m := _URL_RE.search(cmd):
+            u = m.group(0).replace("0.0.0.0", "localhost")
+            # a health/readiness endpoint is not a page: open the site root instead
+            return re.sub(r"(://[^/]+)(/[^?#]*)?/(health\w*|ready\w*|status|ping|alive)/?$", r"\1/", u)
+        if m := _HOST_RE.search(cmd):
+            return f"http://localhost:{m.group(1)}/"
+    if m := _PORT_RE.search(run.get("start") or ""):
+        return f"http://localhost:{m.group(1)}/"
+    return ""
+
+
+def _app_defaults(p: dict) -> dict:
+    """What Start app runs unless the user changed it: setup + run.start (web/GUI), or setup + run.smoke (CLI)."""
+    plan = p.get("plan") or {}
+    run = plan.get("run") or {}
+    start = run.get("start") or run.get("smoke") or ""
+    setup = plan.get("setup_command") or ""
+    web = bool(run.get("start"))
+    return {"command": f"{setup} && {start}" if setup and start else start,
+            "url": _guess_url(run) if web else "", "ready": (run.get("ready") or "") if web else ""}
+
+
+def _app_config(p: dict) -> dict:
+    d, o = _app_defaults(p), p.get("app_run") or {}
+    url = o.get("url", d["url"])
+    return {"command": o.get("command") or d["command"], "url": url,
+            "ready": d["ready"] if url == d["url"] else "",  # a custom URL is polled directly
+            "defaults": d, "custom": bool(o)}
+
+
+@app.get("/api/projects/{pid}/app")
+def app_info(pid: str):
+    p = _guard(store.load, pid)
+    return {**_app_config(p), "running": sandbox.app_running(pid)}
+
+
+class AppIn(BaseModel):
+    command: str | None = None  # None = keep; the plan's default value = forget the override
+    url: str | None = None
+
+
+@app.post("/api/projects/{pid}/app/start")
+def app_start(pid: str, body: AppIn):
+    p = _guard(store.load, pid)
+    if not sandbox.enabled():
+        raise HTTPException(400, "Start app needs per-project sandboxes (Settings → Sandbox)")
+    if pipeline.is_running(pid):
+        raise HTTPException(400, "stop the build loop first: it starts the app itself to verify it")
+    o, d = dict(p.get("app_run") or {}), _app_defaults(p)
+    for k in ("command", "url"):
+        v = getattr(body, k)
+        if v is None:
+            continue
+        v = v.strip()
+        if v == d[k] or (k == "command" and not v):
+            o.pop(k, None)
+        else:
+            o[k] = v
+    if o != (p.get("app_run") or {}):
+        p = store.update(pid, app_run=o)
+    cfg = _app_config(p)
+    if not cfg["command"]:
+        raise HTTPException(400, "no start command: the plan has no run.start / run.smoke yet, enter one")
+    try:
+        sandbox.app_start(pid, cfg["command"], cfg["url"], cfg["ready"])
+    except sandbox.SandboxError as e:
+        raise HTTPException(409, str(e))
+    store.emit(pid, "info", f"App started on the sandbox desktop: {cfg['command']}")
+    return {**cfg, "running": True}
+
+
+@app.post("/api/projects/{pid}/app/stop")
+def app_stop(pid: str):
+    _guard(store.load, pid)
+    sandbox.app_stop(pid)
+    return {"running": False}
+
+
 @app.websocket("/api/projects/{pid}/sandbox/vnc")
 async def sandbox_vnc(ws: WebSocket, pid: str):
     """noVNC <-> the sandbox's VNC server. Bytes are relayed unchanged in both directions."""
@@ -353,6 +441,21 @@ def delete_session(pid: str, sid: str):
 def git_info(pid: str):
     p = store.load(pid)
     return {"repo": p["repo"], "log": store.git_log(pid)}
+
+
+@app.get("/api/projects/{pid}/git/branches")
+def git_branches(pid: str):
+    return _guard(gitview.branches, store.workspace(pid))
+
+
+@app.get("/api/projects/{pid}/git/log")
+def git_branch_log(pid: str, ref: str, n: int = 200):
+    return _guard(gitview.log, store.workspace(pid), ref, n)
+
+
+@app.get("/api/projects/{pid}/git/commit/{ref}")
+def git_commit_diff(pid: str, ref: str):
+    return _guard(gitview.commit, store.workspace(pid), ref)
 
 
 @app.post("/api/projects/{pid}/git/push")
