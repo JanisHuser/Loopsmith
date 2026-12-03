@@ -78,6 +78,7 @@ function currentHash() {
   }
   if (state.page === "models") return `#/models/${typeof ms !== "undefined" ? ms.tab : "host"}`;
   if (state.page === "settings") return "#/settings";
+  if (state.page === "debug") return "#/debug";
   if (state.page === "setup") return "#/setup";
   return "#/";
 }
@@ -110,7 +111,7 @@ async function applyRoute(hash) {
     } else if (parts[0] === "models") {
       showPage("models");
       if (parts[1] && window.switchModelTab) window.switchModelTab(parts[1]);
-    } else if (["settings", "setup"].includes(parts[0])) {
+    } else if (["settings", "setup", "debug"].includes(parts[0])) {
       showPage(parts[0]);
     } else {
       showPage("empty");
@@ -130,12 +131,15 @@ function showPage(page) {
   $("#models-page").hidden = page !== "models";
   $("#settings-page").hidden = page !== "settings";
   $("#setup-page").hidden = page !== "setup";
+  $("#debug-page").hidden = page !== "debug";
   $("#nav-models").classList.toggle("active", page === "models");
   $("#nav-settings").classList.toggle("active", page === "settings");
+  $("#nav-debug").classList.toggle("active", page === "debug");
   if (page !== "project") $$("#project-list li").forEach((li) => li.classList.remove("active"));
   if (page === "models") window.loadModelsPage?.();
   if (page === "settings") window.loadSettings?.();
   if (page === "setup") window.startWizard?.();
+  if (page === "debug") window.loadDebugPage?.();
   syncHash();
 }
 async function loadHealth() {
@@ -917,6 +921,7 @@ async function tick() {
 }
 $("#nav-models").onclick = () => showPage("models");
 $("#nav-settings").onclick = () => showPage("settings");
+$("#nav-debug").onclick = () => showPage("debug");
 document.addEventListener("click", (e) => { const g = e.target.closest("[data-goto]"); if (g) { e.preventDefault(); showPage(g.dataset.goto); } });
 async function boot() {
   await loadProjects().catch(() => {});

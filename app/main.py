@@ -10,8 +10,8 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (changes, chat, config, discovery, github, gitview, guidance, implementation, llm, models, notes,
-               pipeline, quality, sandbox, screenshots, store, usage)
+from . import (changes, chat, config, discovery, github, gitview, guidance, implementation, livecalls, llm, models,
+               notes, pipeline, quality, resources, sandbox, screenshots, store, usage)
 from .tools import IGNORE_DIRS
 
 app = FastAPI(title="Loopsmith")
@@ -832,6 +832,42 @@ class UseIn(BaseModel):
 @app.post("/api/models/use")
 def use_model(body: UseIn):
     config.update({"LLM_BASE_URL": body.base_url, "LLM_MODEL": body.model})
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- debug
+@app.get("/api/debug/resources")
+def debug_resources():
+    return resources.snapshot()
+
+
+@app.get("/api/debug/cost")
+def debug_cost():
+    names = {p["id"]: p["name"] for p in store.list_projects()}
+    out = usage.overall()
+    out["names"] = names
+    out["endpoint"] = resources.endpoint()
+    return out
+
+
+@app.get("/api/debug/live")
+def debug_live(pid: str = ""):
+    """Model calls in flight and the latest finished ones, plus which loops and chats are running."""
+    rows = store.list_projects(set(chat._running))
+    loops = [{"pid": p["id"], "name": p["name"], "status": p["status"], "iteration": p["iteration"]}
+             for p in rows if pipeline.is_running(p["id"])]
+    return {**livecalls.snapshot(pid or None), "loops": loops, "chats": len(chat._running),
+            "names": {p["id"]: p["name"] for p in rows}}
+
+
+@app.get("/api/debug/calls/{cid}")
+def debug_call(cid: int, since: int = 0):
+    return _guard(livecalls.detail, cid, since)
+
+
+@app.post("/api/debug/clear")
+def debug_clear():
+    livecalls.clear()
     return {"ok": True}
 
 

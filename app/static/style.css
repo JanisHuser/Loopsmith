@@ -913,3 +913,53 @@ tr.gate-row:hover td { background: var(--panel2); }
   .gates, .usage-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metric strong { font-size: 18px; }
 }
+
+/* ---------------------------------------------------------------- Debug page */
+.dbg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.dbg-card { padding: 12px 14px; min-width: 0; }
+.dbg-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.dbg-card-head h4 { margin: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dbg-card-head .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dbg-meter { margin: 0 0 9px; }
+.dbg-meter-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.dbg-meter-head b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.dbg-bar { height: 6px; border-radius: 3px; background: var(--panel2); overflow: hidden; margin-top: 3px; }
+.dbg-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+.dbg-bar.warn i { background: var(--warn); } .dbg-bar.bad i { background: var(--bad); }
+.spark { display: block; width: 100%; height: 22px; margin-top: 2px; }
+.spark polyline { fill: none; stroke: var(--accent); stroke-width: 1.3; vector-effect: non-scaling-stroke; opacity: .75; }
+.dbg-cores { display: flex; gap: 2px; height: 20px; align-items: flex-end; margin: 2px 0 8px; }
+.dbg-cores i { flex: 1; height: 100%; border-radius: 2px; background: linear-gradient(to top, var(--accent) var(--p), var(--panel2) var(--p)); }
+.dbg-sbx { border-top: 1px solid var(--border); padding-top: 6px; margin-top: 6px; }
+.dbg-sbx:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.dbg-error { color: var(--bad); background: var(--bad-bg); border-radius: 6px; padding: 6px 8px; margin: 6px 0; overflow-wrap: anywhere; }
+.dbg-warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.dbg-table-title { margin: 10px 0 6px; font-size: 12px; }
+.table-box td.num, .table-box th.num { text-align: right; font-variant-numeric: tabular-nums; }
+#dbg-workers { margin-bottom: 8px; }
+.dbg-active { display: grid; gap: 10px; margin-bottom: 12px; }
+.dbg-call { padding: 10px 12px; min-width: 0; }
+.dbg-call-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dbg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); animation: tilepulse 1.2s ease-in-out infinite; flex-shrink: 0; }
+.dbg-call-in { margin: 4px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dbg-out { max-height: 180px; overflow: auto; margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dbg-calls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
+.dbg-calls:has(.dbg-detail:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+.dbg-recent tr[data-call] { cursor: pointer; }
+.dbg-recent tr[data-call]:hover td { background: var(--panel2); }
+.dbg-recent tr.sel td { background: var(--run-bg); }
+.dbg-detail { padding: 10px 12px; min-width: 0; position: sticky; top: 10px; max-height: calc(100vh - 40px); overflow: auto; }
+.dbg-detail-head { display: flex; gap: 8px; align-items: flex-start; }
+.dbg-msgs { display: grid; gap: 4px; }
+.dbg-msg { border: 1px solid var(--border); border-left-width: 3px; border-radius: 6px; padding: 4px 8px; min-width: 0; }
+.dbg-msg.system { border-left-color: var(--muted); } .dbg-msg.user { border-left-color: var(--accent); }
+.dbg-msg.assistant { border-left-color: var(--ok); } .dbg-msg.tool { border-left-color: var(--warn); }
+.dbg-msg summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.dbg-msg-peek { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dbg-msg pre, .dbg-detail-out { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow: auto; }
+@media (max-width: 900px) { .dbg-calls:has(.dbg-detail:not([hidden])) { grid-template-columns: 1fr; } .dbg-detail { position: static; max-height: none; } }
+.dbg-msg { width: 100%; box-sizing: border-box; }
+.dbg-msg summary .muted { white-space: nowrap; }
+.dbg-recent td:nth-child(2) b { white-space: nowrap; }
+.dbg-result { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dbg-calls:has(.dbg-detail:not([hidden])) .dbg-recent .opt { display: none; }

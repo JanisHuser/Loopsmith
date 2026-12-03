@@ -108,3 +108,31 @@ def test_stall_timeout_zero_uses_a_plain_request(monkeypatch):
     monkeypatch.setattr(llm.httpx, "post", fake_post)
     assert llm.chat([{"role": "user", "content": "hi"}])["content"] == "x"
     assert seen["stream"] is False
+
+
+def test_the_debug_page_sees_output_while_it_streams(server, monkeypatch):
+    monkeypatch.setattr(llm.usage, "record", lambda m, **kw: None)
+    from app import livecalls
+    queue, _ = server
+    seen = []
+
+    def lines():
+        yield f"data: {json.dumps({'choices': [{'delta': {'content': 'Hel'}}]})}"
+        seen.append(livecalls.snapshot("p")["active"])
+        yield f"data: {json.dumps({'choices': [{'delta': {'content': 'lo'}}]})}"
+        yield "data: [DONE]"
+
+    queue.append(FakeResponse(lines()))
+    llm.chat([{"role": "user", "content": "hi"}], meter={"pid": "p", "role": "builder:T1"})
+    assert seen[0][0]["output_preview"] == "Hel" and seen[0][0]["role"] == "builder:T1"
+    snap = livecalls.snapshot("p")
+    assert snap["active"] == [] and snap["recent"][0]["output_preview"] == "Hello"
+
+
+def test_a_failed_call_shows_its_error_on_the_debug_page(server):
+    from app import livecalls
+    queue, _ = server
+    queue.append(FakeResponse(body={"error": "bad model"}, status=404))
+    with pytest.raises(llm.LLMError):
+        llm.chat([{"role": "user", "content": "hi"}], meter={"pid": "p-err"})
+    assert "404" in livecalls.snapshot("p-err")["recent"][0]["error"]

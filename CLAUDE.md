@@ -17,6 +17,8 @@ app/                 FastAPI backend, one module per concern
   quality.py           static analysis, quality goals, locked analyzer configs, baseline
   pipeline.py          the loop: plan, acceptance checks, build/fix, verify (gates), report
   tools.py / agent.py  agent tools and the tool-calling loop
+  livecalls.py         in-memory record of model calls (input + streamed output) for the Debug page
+  resources.py         hardware numbers for the Debug page (this server, model host GPU, Ollama, sandboxes)
   static/              vanilla JS UI, no build step (app.js core, one file per page/area)
 sandbox/             per-project sandbox image (analyzers are installed here)
 model-host/          stdlib-only helper that runs on the GPU PC
@@ -69,7 +71,7 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081
 - Open http://localhost:8090, create a local project, draft requirements, run the loop. The mock builds a
   calculator with a deliberate bug and a deliberately broken check, so the fix and dispute paths both run.
 - After UI changes, check the page in the browser (Settings → Development guidance; project tabs Work, Requirements,
-  Conversations, Guidance, Quality incl. the requirement matrix, Code, Demo, Usage) and the browser console for errors.
+  Conversations, Guidance, Quality incl. the requirement matrix, Code, Demo, Usage; Workspace → Debug) and the browser console for errors.
 - Project notes are markdown files in the project's `docs/notes/` (`app/notes.py`); there is no separate knowledge store.
 - Stop the servers afterwards.
 

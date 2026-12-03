@@ -18,6 +18,7 @@
     <div class="section-label">Workspace</div>
     <button class="nav-item" id="nav-models">⬇ Models</button>
     <button class="nav-item" id="nav-settings">⚙ Settings</button>
+    <button class="nav-item" id="nav-debug">⚑ Debug</button>
   </div>
   <div id="health" class="health"></div>
 </aside>
@@ -345,6 +346,33 @@
     </div>
   </section>
 
+  <!-- DEBUG: hardware load, token cost and the live model calls of every worker -->
+  <section id="debug-page" class="page" hidden>
+    <header class="proj-head"><div><h2>Debug</h2><div class="sub" id="dbg-endpoint"></div></div>
+      <div class="actions"><label class="inline small"><input type="checkbox" id="dbg-pause"> pause</label></div></header>
+
+    <div class="section-divider"><h3>Hardware</h3><span class="subtle" id="dbg-res-at"></span></div>
+    <div id="dbg-hw" class="dbg-grid"></div>
+
+    <div class="section-divider"><h3>Token cost</h3><span class="subtle" id="dbg-pricing"></span></div>
+    <div id="dbg-cost-note"></div>
+    <div id="dbg-cost" class="stats"></div>
+    <div class="split-2">
+      <div class="surface table-box" id="dbg-cost-model"></div>
+      <div class="surface table-box" id="dbg-cost-project"></div>
+    </div>
+
+    <div class="section-divider"><h3>Workers</h3>
+      <div class="title-actions"><select id="dbg-pid" aria-label="Filter by project"><option value="">All projects</option></select>
+        <button class="btn small" id="dbg-clear" title="Forget finished calls">Clear finished</button></div></div>
+    <div id="dbg-workers" class="muted small"></div>
+    <div id="dbg-active" class="dbg-active"></div>
+    <div class="dbg-calls">
+      <div class="surface table-box"><div id="dbg-recent" class="scroll-x"></div></div>
+      <section class="surface dbg-detail" id="dbg-detail" hidden></section>
+    </div>
+  </section>
+
   <!-- SETUP WIZARD -->
   <section id="setup-page" class="page" hidden>
     <div class="wizard">
@@ -411,5 +439,6 @@
 <script src="/static/lifecycle.js"></script>
 <script src="/static/work.js"></script>
 <script src="/static/demo.js"></script>
+<script src="/static/debug.js"></script>
 </body>
 </html>
