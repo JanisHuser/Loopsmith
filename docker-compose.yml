@@ -1,28 +1,60 @@
+# Loopsmith stack. Images are published to GitHub Container Registry by .github/workflows/docker.yml.
+#
+#   docker compose up -d                       Loopsmith only (model server elsewhere: GPU PC, Ollama, any OpenAI API)
+#   docker compose --profile ollama up -d      + Ollama on this machine (NVIDIA GPU)
+#   docker compose --profile gpu up -d         + model host with llama.cpp on this machine (NVIDIA GPU)
+#
+# Build from source instead of pulling:  docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+# Pin a release:                         LOOPSMITH_TAG=1.2.0 docker compose up -d
+
 services:
   loopsmith:
-    build: .
+    image: ${LOOPSMITH_REGISTRY:-ghcr.io/janishuser}/loopsmith:${LOOPSMITH_TAG:-latest}
     ports:
-      - "8090:8090"
+      - "${LOOPSMITH_PORT:-8090}:8090"
     env_file:
       - path: .env        # optional: everything can be configured in the web UI instead
         required: false
     environment:
       # Each project's commands run in its own sandbox container (see app/sandbox.py). Loopsmith needs the Docker
-      # socket to manage those containers; the sandboxes themselves never get it.
+      # socket to manage those containers; the sandboxes themselves never get it. The sandbox image is pulled from
+      # the registry on first use (and built from sandbox/Dockerfile if the pull fails).
       LOOPSMITH_DATA_VOLUME: loopsmith-data
+      SANDBOX_IMAGE: ${LOOPSMITH_REGISTRY:-ghcr.io/janishuser}/loopsmith-sandbox:${LOOPSMITH_TAG:-latest}
     volumes:
       - loopsmith-data:/data
       - /var/run/docker.sock:/var/run/docker.sock
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     restart: unless-stopped
 
-  # Optional: model host + llama.cpp on THIS machine (needs an NVIDIA GPU and the NVIDIA Container Toolkit /
-  # Docker Desktop with WSL2 GPU support).  Start with:  docker compose --profile gpu up -d
-  # Then in Loopsmith Settings: model host URL http://modelhost:8079 with MODEL_HOST_TOKEN.
+  # Optional: Ollama on THIS machine (NVIDIA GPU + NVIDIA Container Toolkit, or Docker Desktop with WSL2 GPU).
+  # In the Loopsmith setup wizard pick "Ollama" with URL http://ollama:11434, then pull a model under Models -> Ollama.
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:latest
+    volumes:
+      - ollama-models:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  # Optional: model host + llama.cpp on THIS machine (NVIDIA GPU, as above). Downloads GGUF models from Hugging Face
+  # and runs llama-server from the Models page. In Loopsmith: model host URL http://modelhost:8079 + MODEL_HOST_TOKEN.
   modelhost:
     profiles: ["gpu"]
-    build: ./model-host
+    image: ${LOOPSMITH_REGISTRY:-ghcr.io/janishuser}/loopsmith-modelhost:${LOOPSMITH_TAG:-latest}
     environment:
       HOST_TOKEN: ${MODEL_HOST_TOKEN:-change-me}
       HF_TOKEN: ${HF_TOKEN:-}
@@ -43,3 +75,4 @@ services:
 volumes:
   loopsmith-data:
     name: loopsmith-data   # fixed name: sandbox containers mount sub-paths of it
+  ollama-models:

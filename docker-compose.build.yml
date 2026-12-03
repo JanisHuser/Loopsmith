@@ -1,0 +1,11 @@
+# Build the images from this checkout instead of pulling them from ghcr.io:
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  loopsmith:
+    image: loopsmith:local
+    build: .
+    environment:
+      SANDBOX_IMAGE: loopsmith-sandbox:3   # local tag: built from sandbox/Dockerfile on first use, never pulled
+  modelhost:
+    image: loopsmith-modelhost:local
+    build: ./model-host

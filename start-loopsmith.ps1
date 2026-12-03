@@ -15,7 +15,9 @@ if (-not (Get-NetFirewallRule -DisplayName "Loopsmith 8090" -ErrorAction Silentl
   catch { Write-Warning "Could not add the firewall rule (run this script once as Administrator to allow access from other PCs)." }
 }
 
-docker compose up -d --build
+docker compose pull loopsmith   # newest image from ghcr.io
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+docker compose up -d
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.PrefixOrigin -in "Dhcp","Manual" -and $_.IPAddress -notlike "169.*" } | Select-Object -First 1).IPAddress

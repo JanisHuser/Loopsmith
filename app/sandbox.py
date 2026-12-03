@@ -73,20 +73,36 @@ def pid_for(cwd: Path) -> str | None:
     return rel.parts[0] if len(rel.parts) >= 2 and rel.parts[1] == "workspace" else None
 
 
+def _from_registry(image: str) -> bool:
+    """True for a registry reference like ghcr.io/owner/loopsmith-sandbox:latest (published by CI), which is pulled.
+    A bare local tag like loopsmith-sandbox:3 is never pulled, so nothing of that name is fetched from Docker Hub."""
+    first = image.split("/", 1)[0]
+    return "/" in image and ("." in first or ":" in first or first == "localhost")
+
+
 def ensure_image():
+    """Make sure the sandbox image exists: use it if present, pull it if it is a registry image, else build it."""
     with _image_lock:
         client = _docker()
         try:
             client.images.get(config.SANDBOX_IMAGE)
             IMAGE_STATE.update(status="ready", error="")
             return
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
+        if _from_registry(config.SANDBOX_IMAGE):
+            IMAGE_STATE.update(status="pulling", error="")
+            try:
+                client.images.pull(config.SANDBOX_IMAGE)
+                IMAGE_STATE.update(status="ready")
+                return
+            except Exception:  # offline or private registry: build it locally instead
+                pass
         IMAGE_STATE.update(status="building", error="")
         try:
             client.images.build(path=str(BUILD_CONTEXT), tag=config.SANDBOX_IMAGE, rm=True, pull=True)
             IMAGE_STATE.update(status="ready")
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             IMAGE_STATE.update(status="error", error=str(e))
             raise SandboxError(f"could not build sandbox image: {e}") from e
 
