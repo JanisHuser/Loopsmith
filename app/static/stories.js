@@ -12,13 +12,16 @@ function renderConcept() {
   const empty = !CONCEPT_FIELDS.some(([k]) => (Array.isArray(c[k]) ? c[k].length : c[k]));
   $("#concept-sum").textContent = empty ? "not written yet" : (c.open_questions?.length ? `${c.open_questions.length} open question(s)` : "no open questions");
   if (concept.editing) return;
-  $("#concept").innerHTML = (empty ? `<p class="muted small">The Thinker writes the concept: chat with it (Chat → Requirements) or press ✨ Draft.</p>` :
+  $("#concept").innerHTML = (empty ? `<p class="muted small">Start a Requirements conversation or press ✨ Draft.</p>` :
     CONCEPT_FIELDS.map(([k, label]) => {
       const v = c[k];
       if (!v || (Array.isArray(v) && !v.length)) return "";
-      return `<div class="cpt"><b>${label}</b>${Array.isArray(v) ? `<ul>${v.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p>${esc(v)}</p>`}</div>`;
+      return `<div class="cpt"><b>${label}</b>${Array.isArray(v) ? `<ul>${v.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p>${esc(v)}</p>`}${
+        k === "open_questions" ? `<button class="btn small" data-discuss>Answer in chat</button>` : ""}</div>`;
     }).join("")) + `<div class="row gap"><button id="concept-edit" class="ghost">Edit</button></div>`;
   $("#concept-edit").onclick = () => { concept.editing = true; renderConceptEdit(); };
+  const discuss = $("#concept [data-discuss]");
+  if (discuss) discuss.onclick = guard(() => window.discussOpenQuestions());
 }
 
 function renderConceptEdit() {
@@ -116,7 +119,7 @@ function renderStoryPane(st) {
         <label class="inline">Complexity <select data-sx><option value="">—</option>${[1, 2, 3, 5, 8, 13].map((n) => `<option ${n === st.complexity ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         ${Object.keys(SCORE_LABEL).map((k) => `<label class="inline">${SCORE_LABEL[k]} <select data-sc="${k}"><option value="">—</option>${[1, 2, 3, 4, 5].map((n) => `<option ${n === sc[k] ? "selected" : ""}>${n}</option>`).join("")}</select></label>`).join("")}
       </div>
-      <p class="muted small">Saves automatically. A story is the planning unit; its requirements carry the tests.</p></div>`;
+      <p class="muted small">Saves automatically.</p></div>`;
   }
   const pane = $("#req-pane"), key = `${st.id}:${rq.editing}`;
   if (pane.dataset.req !== key) { pane._html = null; pane.scrollTop = 0; }  // another story: fresh view

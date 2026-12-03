@@ -5,16 +5,24 @@ Modes:
   ask          – read-only Q&A about the code, plan and status
   build        – interactive coding with the builder's tools (acceptance files stay locked)
   mockup       – design UI mockups (HTML screens in docs/mockups/) and revise them from the user's markups
+  implementation – progress reports of a running build loop (app/implementation.py); the user can ask about them
 """
 import json
 import threading
 import traceback
 
-from . import discovery, guidance, lifecycle, mockups, notes, pipeline, stories, store
+from . import discovery, guidance, implementation, lifecycle, mockups, notes, pipeline, stories, store
 from .agent import loop
 from .tools import ToolBox
 
-MODES = ("requirements", "ask", "build", "mockup")
+# Every conversation shows "Waiting for you" after a turn unless the assistant says nothing is open.
+INPUT_RULE = """- Waiting for the user: after your turn the conversation shows "Waiting for you" unless you call
+  mark_no_input_needed. Call it yourself, without asking, whenever your reply asks no question and leaves nothing
+  for the user to decide (e.g. no open questions are left, you handed over or started something, you only reported
+  results). If you do ask something, do not call it; if you called it and then need an answer after all, call
+  mark_input_needed."""
+
+MODES = ("requirements", "ask", "build", implementation.MODE, "mockup")
 
 REQ_CHAT = """You are the Thinker: product discovery in an interactive elicitation session with the user.
 Goal: understand what the user actually wants to achieve, before anyone jumps into implementation, and capture
@@ -39,11 +47,23 @@ How to work:
 - Handover: once the problem, goals and functionality are clear and every open question is answered or the user
   explicitly accepts it as open, ask the user whether to hand the concept over to the Realist. When they agree
   ("ready", "go ahead", "yes"), call hand_over_to_realist right away, then tell them what happens next. Never
-  hand over without their agreement, and do not keep asking questions once they say they are ready."""
+  hand over without their agreement, and do not keep asking questions once they say they are ready.
+- Implementation: once user stories exist and the user asks to start building ("start implementing", "build it",
+  "let's implement"), call start_implementation right away. It starts the build loop and opens an Implementation
+  conversation with the progress. Never start it without their request, and if it returns an error, explain it.
+""" + INPUT_RULE
+
+IMPL_CHAT = """You are the project's progress reporter in the Implementation conversation. The build loop is running
+(or has run) in the background and posts its progress here as your earlier messages. Answer the user's questions
+about that progress, the plan, the code and the verification status. You have read-only access to the workspace.
+Be short and concrete. If the user wants a change, tell them to add it as a change request or to discuss it in
+a Requirements conversation; save lasting decisions they tell you with save_knowledge.
+""" + INPUT_RULE
 
 ASK_CHAT = """You are an expert engineer answering questions about this project. You have read-only access to the
 workspace and may run read-only commands (tests, builds, inspection). Be concrete; cite files and lines.
-Save lasting decisions or facts the user tells you with save_knowledge."""
+Save lasting decisions or facts the user tells you with save_knowledge.
+""" + INPUT_RULE
 
 MOCKUP_CHAT = """You are the UI designer: you create mockups of the product's screens and revise them with the user.
 A mockup is ONE self-contained, static HTML document (inline <style>, no scripts, no external files or fonts) that
@@ -58,12 +78,14 @@ How to work:
   is), save the whole document again with save_mockup and list the markup numbers you addressed in `resolved`.
 - Clean, accessible design: clear hierarchy, consistent spacing, enough contrast, readable at 1280 px wide.
 - After saving, tell the user in one or two sentences what changed and what you would suggest next.
-- Save lasting design decisions (colours, layout conventions) with save_knowledge."""
+- Save lasting design decisions (colours, layout conventions) with save_knowledge.
+""" + INPUT_RULE
 
 BUILD_CHAT = pipeline.BUILDER_SYSTEM + """
 
 You are in an interactive session: do what the user asks, then reply in plain text with what you did and the
-results you observed. Ask when a request is ambiguous. Save lasting decisions with save_knowledge."""
+results you observed. Ask when a request is ambiguous. Save lasting decisions with save_knowledge.
+""" + INPUT_RULE
 
 _running: dict[str, threading.Event] = {}
 
@@ -83,7 +105,19 @@ def _context(p: dict) -> str:
             f"\n\nFILES:\n{tree}")
 
 
-def _req_hooks(pid: str):
+def _input_hooks(turn: dict):
+    """The assistant marks whether its turn leaves the user something to answer (default: it does)."""
+    def mark_no_input_needed(reason=""):
+        turn["needs_input"] = False
+        return "noted: the conversation no longer shows 'Waiting for you'. Finish your reply."
+
+    def mark_input_needed(question=""):
+        turn["needs_input"] = True
+        return "noted: the conversation shows 'Waiting for you'."
+    return {"mark_no_input_needed": mark_no_input_needed, "mark_input_needed": mark_input_needed}
+
+
+def _req_hooks(pid: str, sid: str | None = None, turn: dict | None = None):
     def list_requirements():
         p = store.load(pid)
         out = [f"USER STORIES:\n{pipeline._all_stories(p) or '(none yet)'}",
@@ -160,7 +194,8 @@ def _req_hooks(pid: str):
         p = store.load(pid)
         concept = discovery.normalize_concept(p.get("concept"))
         for k, v in fields.items():
-            if k in discovery.CONCEPT_KEYS and v not in (None, ""):
+            # an empty list (or "") clears a list field: that is how the Thinker closes the last open questions
+            if k in discovery.CONCEPT_KEYS and v is not None and (k != "problem" or str(v).strip()):
                 concept[k] = str(v).strip() if k == "problem" else stories.lines(v)
         p = store.load(pid)
         p["concept"] = concept
@@ -180,49 +215,80 @@ def _req_hooks(pid: str):
                       + (f": {note}" if note else ""), "thinker")
         store.save(p)
         pipeline.refine_requirements(pid)  # the Realist runs in the background
+        if turn is not None:  # nothing left to answer here: the next step is the Realist's
+            turn["needs_input"] = False
         store.emit(pid, "concept", "Thinker → Realist: the product concept is handed over")
         return ("Handed over. The Realist is now turning the product concept into scored user stories in the "
                 "background; they appear in the story list in a moment. Tell the user that, and that the next step "
                 "is to review the stories and then run the loop. Do not call more tools.")
 
-    return {"hand_over_to_realist": hand_over_to_realist, "upsert_story": upsert_story,
+    return {"hand_over_to_realist": hand_over_to_realist, "start_implementation": _start_hook(pid, sid, turn),
+            "upsert_story": upsert_story,
             "list_requirements": list_requirements, "upsert_requirement": upsert_requirement,
             "delete_requirement": delete_requirement, "update_concept": update_concept}
 
 
-def _toolbox(pid: str, mode: str, session: dict | None = None) -> ToolBox:
-    hooks = {"save_knowledge": lambda name, content: f"saved {notes.NOTES_DIR}/{notes.write(pid, name, content, commit=False)}"}
+def _start_hook(pid: str, sid: str | None, turn: dict | None = None):
+    """The Thinker's start_implementation tool: the loop starts, progress goes to an Implementation conversation."""
+    def start_implementation(note=""):
+        try:
+            started = implementation.start(pid, from_session=sid)
+        except RuntimeError as e:
+            return f"error: {e}"
+        p = store.load(pid)
+        lifecycle.log(p, "decision", "User starts the implementation" + (f": {note}" if note else ""), "thinker")
+        store.save(p)
+        if turn is not None:  # the progress continues in the Implementation conversation
+            turn["needs_input"] = False
+        return (f"Implementation started: the build loop runs in the background and posts its progress to the new "
+                f"conversation '{started['title']}'. Tell the user that in one or two sentences. Do not call more "
+                "tools.")
+    return start_implementation
+
+
+INPUT_TOOLS = ["mark_no_input_needed", "mark_input_needed"]
+
+
+def _toolbox(pid: str, mode: str, sid: str | None = None, turn: dict | None = None) -> ToolBox:
+    turn = {"needs_input": True} if turn is None else turn
+    def save_knowledge(name, content):
+        return f"saved {notes.NOTES_DIR}/{notes.write(pid, name, content, commit=False)}"
+    hooks = {"save_knowledge": save_knowledge, **_input_hooks(turn)}
     ws = store.workspace(pid)
     if mode == "requirements":
-        hooks.update(_req_hooks(pid))
-        return ToolBox(ws, "reviewer", ["update_concept", "hand_over_to_realist", "list_requirements",
+        hooks.update(_req_hooks(pid, sid, turn))
+        return ToolBox(ws, "reviewer", ["update_concept", "hand_over_to_realist", "start_implementation",
+                                        "list_requirements",
                                         "upsert_story", "upsert_requirement", "delete_requirement", "save_knowledge",
-                                        "list_files", "read_file", "search"], hooks)
+                                        "list_files", "read_file", "search", *INPUT_TOOLS], hooks)
+    if mode == implementation.MODE:  # the loop may be running: read-only, no commands
+        return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "save_knowledge", *INPUT_TOOLS], hooks)
     if mode == "ask":
-        return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "run_command", "save_knowledge"], hooks)
+        return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "run_command", "save_knowledge",
+                                        *INPUT_TOOLS], hooks)
     if mode == "mockup":
-        def bind(name: str) -> None:  # a new mockup chat belongs to the first mockup it saves
-            if session is not None and not session.get("mockup"):
-                session["mockup"] = name
+        def bind(name: str) -> None:  # a new mockup chat belongs to the first mockup it saves (see _turn)
+            turn.setdefault("mockup", name)
         hooks.update(mockups.tool_hooks(pid, on_save=bind))
         hooks["list_requirements"] = _req_hooks(pid)["list_requirements"]
         return ToolBox(ws, "reviewer", ["list_mockups", "read_mockup", "save_mockup", "list_requirements",
-                                        "save_knowledge", "list_files", "read_file", "search"], hooks)
+                                        "save_knowledge", "list_files", "read_file", "search", *INPUT_TOOLS], hooks)
     hooks.update(pipeline.phase_tool_hooks(pid))
     return ToolBox(ws, "builder", ["list_files", "read_file", "write_file", "edit_file", "search", "run_command",
-                                   "run_tests", "run_app", "run_quality", "save_knowledge"], hooks,
+                                   "run_tests", "run_app", "run_quality", "save_knowledge", *INPUT_TOOLS], hooks,
                    path_check=pipeline.path_checker(pid))
 
 
 def send(pid: str, sid: str, text: str) -> None:
-    if pipeline.is_running(pid):
-        raise RuntimeError("the build loop is running; stop it or wait before chatting")
     if sid in _running:
         raise RuntimeError("this session is still answering")
     s = store.load_session(pid, sid)
+    if pipeline.is_running(pid) and s["mode"] != implementation.MODE:
+        raise RuntimeError("the build loop is running; stop it or wait before chatting")
     s["messages"].append({"role": "user", "content": text})
     s["busy"] = True
     s["closed"] = False  # writing to a finished chat reopens it
+    s["needs_input"] = True  # until the assistant's turn says otherwise
     store.save_session(pid, s)
     ev = threading.Event()
     _running[sid] = ev
@@ -257,9 +323,11 @@ def stop(sid: str):
 
 def _turn(pid: str, sid: str, ev: threading.Event):
     s = store.load_session(pid, sid)
+    turn = {"needs_input": True}
     try:
         p = store.load(pid)
-        system = {"requirements": REQ_CHAT, "ask": ASK_CHAT, "build": BUILD_CHAT, "mockup": MOCKUP_CHAT}[s["mode"]]
+        system = {"requirements": REQ_CHAT, "ask": ASK_CHAT, "build": BUILD_CHAT,
+                  implementation.MODE: IMPL_CHAT, "mockup": MOCKUP_CHAT}[s["mode"]]
         messages = [{"role": "system", "content": f"{system}\n\n=== CURRENT PROJECT STATE ===\n{_context(p)}"}]
         messages += s["messages"]
 
@@ -267,21 +335,28 @@ def _turn(pid: str, sid: str, ev: threading.Event):
             s["messages"] = messages[1:]
             store.save_session(pid, s)
 
-        res = loop(pid, f"chat-{s['mode']}", messages, _toolbox(pid, s["mode"], s), mode="chat",
+        res = loop(pid, f"chat-{s['mode']}", messages, _toolbox(pid, s["mode"], sid, turn), mode="chat",
                    max_steps=40, should_stop=ev.is_set, meter={"session": sid}, on_step=persist,
                    tag={"session": sid})
         if not res["ok"]:
+            turn["needs_input"] = True  # a stopped turn always needs a look
             messages.append({"role": "assistant", "content": f"_(stopped: {res['result']})_"})
         s["messages"] = messages[1:]
         if s["title"].endswith(" chat") and s["messages"]:
             first = next((m["content"] for m in s["messages"] if m["role"] == "user"), "")
             s["title"] = first[:60] or s["title"]
     except Exception as e:  # noqa: BLE001
+        turn["needs_input"] = True
         s["messages"].append({"role": "assistant", "content": f"**Error:** {e}"})
         store.emit(pid, "error", f"chat: {e}\n{traceback.format_exc()[-1500:]}", session=sid)
     finally:
         s["busy"] = False
-        store.save_session(pid, s)
-        _running.pop(sid, None)
+        s["needs_input"] = turn["needs_input"]
+        if turn.get("mockup") and not s.get("mockup"):
+            s["mockup"] = turn["mockup"]
+        with implementation.lock:  # progress posted during the turn goes after it, not lost under its save
+            implementation.flush(s)
+            store.save_session(pid, s)
+            _running.pop(sid, None)
         store.git_commit(pid, f"session {s['mode']}: {s['title'][:50]}")
         store.emit(pid, "chat_done", "", session=sid)

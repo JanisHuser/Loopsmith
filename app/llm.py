@@ -5,7 +5,7 @@ import time
 
 import httpx
 
-from . import config, usage
+from . import config, livecalls, usage
 
 
 class LLMError(Exception):
@@ -14,8 +14,9 @@ class LLMError(Exception):
 
 def chat(messages: list[dict], tools: list[dict] | None = None, model: str | None = None,
          temperature: float | None = None, max_tokens: int | None = None, meter: dict | None = None) -> dict:
+    model = model or config.model_for((meter or {}).get("role"))
     body = {
-        "model": model or config.model_for((meter or {}).get("role")),
+        "model": model,
         "messages": messages,
         "temperature": config.LLM_TEMPERATURE if temperature is None else temperature,
         "max_tokens": max_tokens or config.LLM_MAX_TOKENS,
@@ -25,13 +26,20 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
         body["tools"] = tools
         body["tool_choice"] = "auto"
     t0 = time.time()
-    data = _complete(body)
+    live = livecalls.begin(meter, model, messages, tools=len(tools or []))
+    try:
+        data = _complete(body, live)
+    except Exception as e:
+        livecalls.end(live, error=str(e)[:500])
+        raise
+    u = data.get("usage") or {}
+    prompt_toks = u.get("prompt_tokens") or sum(len(json.dumps(m)) for m in messages) // 3
     if meter:
-        u = data.get("usage") or {}
-        prompt_toks = u.get("prompt_tokens") or sum(len(json.dumps(m)) for m in messages) // 3
-        usage.record(meter, model=body["model"], prompt=prompt_toks, completion=u.get("completion_tokens") or 0,
+        usage.record(meter, model=model, prompt=prompt_toks, completion=u.get("completion_tokens") or 0,
                      ms=int((time.time() - t0) * 1000), estimated=not u)
     msg = data["choices"][0]["message"]
+    livecalls.end(live, content=msg.get("content") or "", tool_calls=msg.get("tool_calls") or [], prompt=prompt_toks,
+                  completion=u.get("completion_tokens") or 0, estimated=not u)
     content = msg.get("content") or ""
     # Strip reasoning blocks some models emit inline.
     content = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
@@ -52,7 +60,7 @@ class _Stalled(Exception):
 STALL_RETRIES = 1  # a stalled call is aborted and sent again this many times
 
 
-def _complete(body: dict) -> dict:
+def _complete(body: dict, live: int | None = None) -> dict:
     """POST a chat completion; returns the response in non-streaming shape ({choices: [{message}], usage}).
 
     With a stall timeout the call streams, so a server that stops producing output (a stuck local model) is cut
@@ -60,14 +68,16 @@ def _complete(body: dict) -> dict:
     stall = config.LLM_STALL_TIMEOUT
     for attempt in range(STALL_RETRIES + 1):
         try:
-            return _post(body, stall)
+            return _post(body, stall, live)
         except _Stalled as e:
             if attempt == STALL_RETRIES:
                 raise LLMError(f"LLM stalled {attempt + 1} times: {e}") from e
+            if live is not None:
+                livecalls.restart(live, f"stalled ({e}), sent again")
     raise AssertionError("unreachable")
 
 
-def _post(body: dict, stall: int) -> dict:
+def _post(body: dict, stall: int, live: int | None = None) -> dict:
     url = f"{config.LLM_BASE_URL}/chat/completions"
     headers = {"Authorization": f"Bearer {config.LLM_API_KEY}"}
     if stall <= 0:
@@ -84,7 +94,7 @@ def _post(body: dict, stall: int) -> dict:
             if r.status_code != 200 or "text/event-stream" not in r.headers.get("content-type", ""):
                 r.read()  # an error, or a server that ignores `stream`: a plain JSON reply
                 return _json_response(r)
-            return _read_stream(r.iter_lines(), deadline)
+            return _read_stream(r.iter_lines(), deadline, live)
     except httpx.ReadTimeout as e:
         raise _Stalled(f"no output for {stall}s") from e
     except httpx.HTTPError as e:
@@ -97,8 +107,10 @@ def _json_response(r: httpx.Response) -> dict:
     return r.json()
 
 
-def _read_stream(lines, deadline: float) -> dict:
-    """Assemble OpenAI-style SSE chunks (content and tool-call deltas) into one non-streaming response."""
+def _read_stream(lines, deadline: float, live: int | None = None) -> dict:
+    """Assemble OpenAI-style SSE chunks (content and tool-call deltas) into one non-streaming response.
+
+    With `live`, every chunk is also passed to the Debug page's live view (livecalls)."""
     content: list[str] = []
     calls: dict[int, dict] = {}
     usage_: dict = {}
@@ -115,6 +127,8 @@ def _read_stream(lines, deadline: float) -> dict:
         for choice in chunk.get("choices") or []:
             delta = choice.get("delta") or {}
             content.append(delta.get("content") or "")
+            if live is not None:
+                livecalls.stream(live, delta.get("content") or "", calls if delta.get("tool_calls") else None)
             for tc in delta.get("tool_calls") or []:
                 cur = calls.setdefault(tc.get("index", len(calls)),
                                        {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})

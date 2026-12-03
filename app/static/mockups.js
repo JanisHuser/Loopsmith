@@ -100,7 +100,7 @@ function sizeFrame() {
 frame().addEventListener("load", sizeFrame);
 new ResizeObserver(() => { if (!$("#mockup-view").hidden) sizeFrame(); }).observe($("#mockup-canvas"));
 
-const pct = (v) => `${(v * 100).toFixed(2)}%`;
+const markPct = (v) => `${(v * 100).toFixed(2)}%`;
 function visibleMarks() {
   const showDone = $("#mockup-show-done").checked;
   return (mk.cur?.markups || []).filter((m) => showDone || m.status === "open");
@@ -110,7 +110,7 @@ function renderMarks() {
   const marks = visibleMarks();
   $("#mockup-overlay").innerHTML = marks.map((m) => {
     const pin = !m.w && !m.h;
-    const pos = pin ? `left:${pct(m.x)};top:${pct(m.y)}` : `left:${pct(m.x)};top:${pct(m.y)};width:${pct(m.w)};height:${pct(m.h)}`;
+    const pos = pin ? `left:${markPct(m.x)};top:${markPct(m.y)}` : `left:${markPct(m.x)};top:${markPct(m.y)};width:${markPct(m.w)};height:${markPct(m.h)}`;
     return `<div class="mark ${pin ? "pin" : ""} ${m.status} ${m.id === mk.sel ? "sel" : ""}" data-mark="${m.id}" style="${pos}"
       title="${esc(m.comment || "no comment yet")}"><span class="mark-no">${m.id}</span></div>`;
   }).join("");

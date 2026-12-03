@@ -9,8 +9,9 @@ harness, run commands). Each feature sprint S1..Sn then, on top of it:
 After the last sprint the normal whole-project loop runs as hardening (all requirements, all gates).
 
 Work inside a sprint runs through the ticket pool (app/tickets.py): the Scrum Master agent (app/scrum.py) plans
-the sprint into tickets, builders take them one at a time (one commit each), QA files a bug ticket for every
-failing requirement or gate, fixers take the bugs, and what is not done when the sprint ends is failed.
+the sprint into tickets, builders take them one at a time (one commit each), QA reopens the tickets of every
+failing requirement (a failure no ticket owns, such as a gate, becomes a bug), fixers work on those, and what is
+not done when the sprint ends is failed.
 
 The pure helpers (normalize, assign_new, scope, ...) hold the rules; run() drives the pipeline.
 """
@@ -283,7 +284,9 @@ def _work(pid: str, stop_ev, sprint: dict, t: dict, label: str) -> None:
     role = f"builder:{t['id']}"
     _mutate(pid, lambda p: tickets.set_status(p, t["id"], "in_progress", role))
     pl._phase(pid, "building", f"{label} · {t['id']}: {t['title']}")
-    res = pl._run_builder(pid, stop_ev, role, task_instruction(store.load(pid)["plan"], sprint, tickets.brief(t)),
+    p = store.load(pid)
+    work = tickets.brief(tickets.get(p, t["id"]) or t, p)
+    res = pl._run_builder(pid, stop_ev, role, task_instruction(p["plan"], sprint, work),
                           focus=t["requirements"] or sprint["requirements"] or None, squash=True,
                           ref=("ticket", t["id"]))
     if (tickets.get(store.load(pid), t["id"]) or {}).get("waiting_on"):
@@ -292,6 +295,28 @@ def _work(pid: str, stop_ev, sprint: dict, t: dict, label: str) -> None:
         _mutate(pid, lambda p: tickets.submit(p, t["id"], role, res.get("report")))
     else:
         _mutate(pid, lambda p: tickets.retry(p, t["id"], role, res["result"][:200], config.TASK_MAX_RETRIES))
+
+
+def work_on(pid: str, stop_ev, tid: str) -> None:
+    """A worker builds one ticket the user handed over, outside the sprint loop, on its own branch `ticket-<id>`
+    that is merged into the development branch. The ticket ends in REVIEW (QA verifies it when its sprint is
+    verified) or back in READY / FAILED; the project keeps the status it had."""
+    p = store.load(pid)
+    before = p["status"]
+    t = tickets.get(p, tid)
+    sprint = next((s for s in (p.get("plan") or {}).get("sprints") or [] if t and s["id"] == t["sprint"]), None)
+    if t is None or sprint is None:
+        raise RuntimeError(f"{tid} has no sprint in the plan")
+    ws = store.workspace(pid)
+    store.git_commit(pid, f"before {tid}", push=False)
+    name = branches.start(ws, f"ticket-{tid.lower()}")
+    _work(pid, stop_ev, sprint, t, f"{tid} (given by you)")
+    store.git_commit(pid, f"{tid}: bookkeeping", push=False)
+    branches.finish(ws, name)
+    t = tickets.get(store.load(pid), tid) or t
+    store.update(pid, status=before, phase_detail=f"{tid}: {t['status']} after the worker run")
+    store.emit(pid, "info", f"{tid}: worker finished, ticket is {t['status']}; merged {name} into "
+               f"{branches.DEV_BRANCH}")
 
 
 def _mutate(pid: str, fn):
@@ -304,35 +329,57 @@ def _mutate(pid: str, fn):
 
 def _qa(pid: str, sid: str, results: list[dict], blocked: list[str], gates: dict, stalled: bool,
         round_no: int) -> None:
-    """QA verdicts per story after a verification round: PASS -> DONE, FAIL -> REWORK plus a bug ticket with the
-    defect; bugs whose failure is gone are DONE."""
+    """QA verdicts per story after a verification round: PASS -> DONE; FAIL -> the tickets that own the story are
+    REOPENED with the finding. A failure no ticket of the sprint owns (a gate, an earlier sprint's story) becomes a
+    bug ticket. Bugs whose failure is gone are DONE."""
     from . import pipeline as pl
     p = store.load(pid)
-    failing = [r for r in results if not r["passed"]]  # FAIL and NEEDS_REVIEW (no bug for the latter)
+    failing = [r for r in results if not r["passed"]]  # FAIL and NEEDS_REVIEW (no fix work for the latter)
     failed = {r["id"] for r in failing} | {f"gate:{k}" for k in blocked}
-    tickets.apply_qa(p, sid, {r["id"] for r in results if r["passed"]}, failed, not blocked, round_no)
-    for item in pl.fix_items(p, failing, blocked, gates, stalled):
+    items = pl.fix_items(p, failing, blocked, gates, stalled)
+    details = {r["id"]: f"{r['id']} needs review: it could not be verified automatically" for r in failing}
+    details.update({item["key"]: item["instruction"] for item in items})
+    tickets.apply_qa(p, sid, {r["id"] for r in results if r["passed"]}, failed, not blocked, round_no, details)
+    for item in items:
+        if any(t["status"] == "reopened" for t in tickets.owners(p, sid, item["key"])):
+            continue  # the failing ticket itself goes back; no new ticket
         what = item["key"].replace("gate:", "the ") + (" gate" if item["key"].startswith("gate:") else "")
         tickets.file_bug(p, sid, item["key"], f"{what} fails QA", item["instruction"], item["requirements"],
                          round_no)
     store.save(p)
 
 
-def _bug_hook(pid: str, sid: str):
-    """Fix agents work on the bug ticket of their failure: in progress while fixing, done when committed."""
+def _fix_targets(p: dict, sid: str, key: str) -> list[dict]:
+    """The tickets a fix for failure `key` works on: its reopened owners (most recent last), else its bug."""
+    out = [t for t in tickets.owners(p, sid, key) if t["status"] in ("reopened", "in_progress")]  # creation order
+    if out:
+        return out
+    return [t for t in tickets.for_sprint(p, sid) if t["type"] == "bug" and t["key"] == key][:1]
+
+
+def _fix_hook(pid: str, sid: str):
+    """Fix agents work on the ticket of their failure (the reopened owners, or the bug): in progress while fixing,
+    back to QA when committed. The fixer sees the ticket (with its comments) and can answer on it."""
     def on_item(item: dict, phase: str, res: dict | None = None) -> str:
         p = store.load(pid)
-        bug = next((t for t in tickets.for_sprint(p, sid) if t["type"] == "bug" and t["key"] == item["key"]), None)
-        if bug is None:
+        targets = _fix_targets(p, sid, item["key"])
+        if not targets:
             return ""
+        lead = targets[-1]
         if phase == "start":
-            tickets.set_status(p, bug["id"], "assigned", item["role"])
-            tickets.set_status(p, bug["id"], "in_progress", item["role"])
+            for t in targets:
+                if t["status"] != "in_progress":
+                    tickets.set_status(p, t["id"], "assigned", item["role"])
+                    tickets.set_status(p, t["id"], "in_progress", item["role"])
+            item["ref"] = ("ticket", lead["id"])
         else:
-            tickets.set_status(p, bug["id"], "qa", item["role"], "fix committed; QA verifies it next round")
-            bug["report"] = (res or {}).get("report")
+            for t in targets:
+                tickets.set_status(p, t["id"], "qa", item["role"], "fix committed; QA verifies it next round")
+            lead["report"] = (res or {}).get("report")
         store.save(p)
-        return f"TICKET {bug['id']} (bug): {bug['title']}\n\n" if phase == "start" else ""
+        others = [t["id"] for t in targets[:-1]]
+        head = tickets.brief(lead, p, findings=False) + (f"\n(also fixes {', '.join(others)})" if others else "")
+        return head + "\n\n" if phase == "start" else ""
     return on_item
 
 
@@ -393,5 +440,5 @@ def _verify_fix(pid: str, stop_ev, sid: str, label: str) -> bool:
         p = store.update(pid, iteration=p["iteration"] + 1)
         _save_sprint(pid, sid, rounds=rounds)
         pl._fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, stalled,
-                          on_item=_bug_hook(pid, sid))
+                          on_item=_fix_hook(pid, sid))
     return False

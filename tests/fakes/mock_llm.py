@@ -155,6 +155,24 @@ def models():
     return {"data": [{"id": "mock"}]}
 
 
+START_IMPL = re.compile(r"\b(start implement\w*|implement it|build it)\b", re.I)
+
+
+def implementation_reply(system, task, msgs, steps, prompt):
+    """The Implementation conversation, and the Thinker starting the implementation when asked to."""
+    if "progress reporter" in system:  # a status answer asks nothing back: not "Waiting for you"
+        if steps == 0:
+            return reply("", [tc("mark_no_input_needed", reason="status answer, no question")], prompt)
+        return reply("The loop is working on it; the latest progress is in the messages above.", prompt=prompt)
+    if "interactive elicitation" not in system or not START_IMPL.search(task):
+        return None
+    if steps == 0:
+        return reply("", [tc("start_implementation", note="user asked to start")], prompt)
+    last = msgs[-1].get("content") or ""
+    return reply("Implementation started: follow the progress in the new Implementation conversation."
+                 if last.startswith("Implementation started") else f"I could not start yet: {last}", prompt=prompt)
+
+
 @app.post("/v1/chat/completions")
 async def chat(req: Request):
     body = await req.json()
@@ -225,7 +243,7 @@ async def chat(req: Request):
         return reply("", [tc("submit_verdict", passed=True, evidence="Behaviour matches all acceptance criteria.")], prompt)
     if "You are the UI designer" in system:
         return _designer(task, steps, prompt)
-    if "interactive elicitation" in system:
+    if "interactive elicitation" in system and not START_IMPL.search(task):
         if re.search(r"\b(ready|go ahead|hand (it )?over)\b", task, re.I):
             if steps == 0:
                 return reply("", [tc("hand_over_to_realist", note="user is ready")], prompt)
@@ -261,4 +279,5 @@ async def chat(req: Request):
         if "interactive session" in system:
             return reply("Done — nothing to change in mock mode.", prompt=prompt)
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
-    return reply("Mock LLM: I can answer, but I'm only a test double.", prompt=prompt)
+    return implementation_reply(system, task, msgs, steps, prompt) or \
+        reply("Mock LLM: I can answer, but I'm only a test double.", prompt=prompt)

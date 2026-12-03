@@ -98,11 +98,13 @@ def test_delete_removes_both_files(project):
 
 def test_mockup_chat_mode_has_designer_tools_and_binds_its_session(project):
     s = store.create_session(project, "mockup")
-    tb = chat._toolbox(project, "mockup", s)
+    turn: dict = {}
+    tb = chat._toolbox(project, "mockup", s["id"], turn)
     names = [x["function"]["name"] for x in tb.schemas]
     assert {"save_mockup", "read_mockup", "list_mockups"} <= set(names) and "write_file" not in names
     tb.execute("save_mockup", {"name": "home", "html": HTML})
-    assert s["mockup"] == "home"
+    assert turn["mockup"] == "home"
+    s["mockup"] = turn["mockup"]  # what _turn does when the turn ends
     store.save_session(project, s)
     assert chat.find_mockup_session(project, "home")["id"] == s["id"]
     assert chat.mockup_session(project, "home")["id"] == s["id"]

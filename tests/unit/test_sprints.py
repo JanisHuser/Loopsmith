@@ -257,3 +257,72 @@ def test_reopen_a_carried_sprint(project, monkeypatch):
     assert p["decisions"][-1]["text"].startswith("Sprint S0 reopened")
     with pytest.raises(RuntimeError, match="not a finished sprint"):
         pipeline.reopen_sprint(project, "S1")
+
+
+def test_a_failing_story_reopens_its_ticket_and_the_fixer_works_on_it(project, monkeypatch):
+    from app import tickets
+    p = store.load(project)
+    story = tickets.add(p, "S1", "story 2", "story", requirements=["REQ-2"])
+    tickets.comment(p, story["id"], "user", "mind negative numbers")
+    tickets.set_status(p, story["id"], "qa", "scrum-master")
+    store.save(p)
+    heads, refs = [], []
+
+    def fix(pid, ev, n, failing, blocked, gates, stalled, on_item=None):
+        for item in pipeline.fix_items(store.load(pid), failing, blocked, gates, stalled):
+            heads.append(on_item(item, "start"))
+            refs.append(item.get("ref"))
+            assert tickets.get(store.load(pid), story["id"])["status"] == "in_progress"
+            on_item(item, "done", {"report": {"summary": f"fixed {item['key']}"}})
+
+    scripted_verify(monkeypatch, [["REQ-2"], []])
+    monkeypatch.setattr(pipeline, "_fix_iteration", fix)
+    sprints._verify_fix(project, threading.Event(), "S1", "Sprint S1")
+    t = store.load(project)["tickets"]
+    assert len(t) == 1 and t[0]["status"] == "done" and t[0]["reopens"] == 1  # no bug ticket
+    assert "Requirement REQ-2 FAILS verification" in t[0]["findings"][0]["text"]
+    assert t[0]["report"] == {"summary": "fixed REQ-2"} and refs == [("ticket", story["id"])]
+    assert heads[0].startswith(f"TICKET {story['id']} (story, reopened 1x): story 2")
+    assert "mind negative numbers" in heads[0] and "QA FOUND" not in heads[0]  # the instruction carries it
+    assert [h["status"] for h in t[0]["history"]][-5:] == ["reopened", "assigned", "in_progress", "qa", "done"]
+
+
+def test_workers_comment_on_their_ticket(project):
+    from app import tickets
+    p = store.load(project)
+    t = tickets.add(p, "S1", "a")
+    store.save(p)
+    tb, _ = pipeline._builder_toolbox(project, "builder:TKT-1", ("ticket", t["id"]))
+    out, _ = tb.execute("comment_ticket", {"text": "used Decimal as asked"})
+    assert out == "comment 1 added to TKT-1"
+    assert store.load(project)["tickets"][0]["comments"][0]["by"] == "builder:TKT-1"
+    tb, _ = pipeline._builder_toolbox(project, "fixer:REQ-1", ("story", "REQ-1"))
+    assert "comment_ticket" not in tb.names
+
+
+def test_a_ticket_given_to_the_worker_is_built_on_its_own_branch(project, monkeypatch):
+    from app import tickets
+    seen = []
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        (store.workspace(pid) / "x.txt").write_text("x")
+        seen.append((role, ref, branches.current_branch(store.workspace(pid)), "keep it small" in instruction))
+        store.git_commit(pid, role)
+        return {"ok": True, "result": "built", "report": {"summary": "built x"}}
+
+    monkeypatch.setattr(pipeline, "_run_builder", builder)
+    p = store.load(project)
+    t = tickets.add(p, "S1", "x", requirements=["REQ-1"])
+    tickets.comment(p, t["id"], "user", "keep it small")
+    tickets.hand_over(p, t["id"], "worker-1")
+    p["status"] = "stopped"
+    store.save(p)
+    pipeline._to_development(project)
+    sprints.work_on(project, threading.Event(), t["id"])
+    p = store.load(project)
+    assert seen == [("builder:TKT-1", ("ticket", "TKT-1"), "ticket-tkt-1", True)]
+    t = p["tickets"][0]
+    assert t["status"] == "review" and t["report"]["summary"] == "built x"
+    assert p["status"] == "stopped"  # the project keeps its status
+    ws = store.workspace(project)
+    assert branches.current_branch(ws) == "development" and (ws / "x.txt").exists()

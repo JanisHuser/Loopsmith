@@ -5,7 +5,7 @@ at /workspace). Agent commands, setup commands and acceptance checks run inside 
 has no Docker socket, no Loopsmith settings/secrets and no other projects. Installed packages persist until reset.
 
 Each sandbox also runs a virtual desktop (DISPLAY=:99, VNC on the container's 127.0.0.1:5900, see sandbox/desktop.sh).
-The web UI shows screenshots of it and a live noVNC view; VNC traffic goes through `docker exec socat`, so no port is
+The web UI shows it live through noVNC (Demo tab); VNC traffic goes through `docker exec socat`, so no port is
 published and the network setup does not matter.
 
 Storage: in Docker, Loopsmith's data lives on a named volume (LOOPSMITH_DATA_VOLUME) and the sandbox mounts the
