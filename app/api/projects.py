@@ -1,0 +1,286 @@
+"""Projects: requirements, stories, concept, changes, tickets, clarifications, approvals and the loop."""
+
+from fastapi import APIRouter
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from ..conversations import chat, implementation
+from ..core import store, usage
+from ..loop import actions, changes, pipeline, runner
+from ..project import board, concept, requirements
+from ..workspace import screenshots
+from .deps import guard, project
+
+router = APIRouter()
+
+
+class RepoIn(BaseModel):
+    mode: str = "none"  # none | new | clone
+    name: str = ""
+    url: str = ""
+    branch: str = ""
+    private: bool = True
+    auto_push: bool = True
+
+
+class ProjectIn(BaseModel):
+    name: str
+    description: str = ""
+    repo: RepoIn = RepoIn()
+
+
+@router.get("/api/projects")
+def projects():
+    return store.list_projects(set(chat._running))
+
+
+@router.post("/api/projects")
+def create(body: ProjectIn):
+    return guard(store.create_project, body.name, body.description, body.repo.model_dump())
+
+
+@router.get("/api/projects/{pid}")
+def get_project(pid: str):
+    return project(pid)
+
+
+class MetaIn(BaseModel):
+    description: str | None = None
+    answers: str | None = None
+    notes: list[str] | None = None
+    auto_push: bool | None = None
+
+
+@router.put("/api/projects/{pid}/meta")
+def meta(pid: str, body: MetaIn):
+    p = guard(store.load, pid)
+    for k in ("description", "answers", "notes"):
+        if getattr(body, k) is not None:
+            p[k] = getattr(body, k)
+    if body.auto_push is not None:
+        p["repo"]["auto_push"] = body.auto_push
+    store.save(p)
+    store.git_commit(pid, "update project settings")
+    return project(pid)
+
+
+class ReqsIn(BaseModel):
+    requirements: list[dict]
+
+
+def _queued(pid: str, target: str, items: list[dict]) -> dict:
+    """While the loop runs, edits wait for the next iteration boundary; the reply shows them as queued."""
+    guard(changes.queue_edit, pid, target, items)
+    return {**project(pid), target: items, "queued": target}
+
+
+@router.put("/api/projects/{pid}/requirements")
+def put_reqs(pid: str, body: ReqsIn):
+    if runner.is_running(pid):
+        return _queued(pid, "requirements", body.requirements)
+    guard(requirements.set_requirements, pid, body.requirements)
+    store.git_commit(pid, "edit requirements")
+    return project(pid)
+
+
+@router.post("/api/projects/{pid}/draft-requirements")
+def draft(pid: str):
+    guard(actions.draft_requirements, pid)
+    return {"ok": True}
+
+
+class StoriesIn(BaseModel):
+    stories: list[dict]
+
+
+@router.put("/api/projects/{pid}/stories")
+def put_stories(pid: str, body: StoriesIn):
+    if runner.is_running(pid):
+        return _queued(pid, "stories", body.stories)
+    guard(requirements.set_stories, pid, body.stories)
+    store.git_commit(pid, "edit user stories")
+    return project(pid)
+
+
+@router.post("/api/projects/{pid}/sprints/{sid}/skip")
+def skip_sprint(pid: str, sid: str):
+    return guard(actions.skip_sprint, pid, sid)
+
+
+class ChangeIn(BaseModel):
+    text: str
+
+
+@router.post("/api/projects/{pid}/changes")
+def request_change(pid: str, body: ChangeIn):
+    """A change for the next iteration. While the loop runs it is applied at the next boundary; otherwise when the
+    loop starts."""
+    guard(changes.request, pid, body.text)
+    return project(pid)
+
+
+@router.post("/api/projects/{pid}/changes/{cid}/cancel")
+def cancel_change(pid: str, cid: str):
+    guard(changes.cancel, pid, cid)
+    return project(pid)
+
+
+@router.post("/api/projects/{pid}/environment")
+def reconfigure_environment(pid: str):
+    guard(actions.reconfigure_environment, pid)
+    return {"ok": True}
+
+
+@router.post("/api/projects/{pid}/sprints/{sid}/reopen")
+def reopen_sprint(pid: str, sid: str):
+    return guard(actions.reopen_sprint, pid, sid)
+
+
+@router.post("/api/projects/{pid}/refine-requirements")
+def refine(pid: str):
+    guard(actions.refine_requirements, pid)
+    return {"ok": True}
+
+
+@router.put("/api/projects/{pid}/concept")
+def put_concept(pid: str, body: dict):
+    store.update(pid, concept=concept.normalize_concept(body))
+    store.git_commit(pid, "edit product concept")
+    return store.load(pid)
+
+
+class TicketIn(BaseModel):
+    title: str
+    type: str = "task"
+    description: str = ""
+    parent: str = ""
+    sprint: str = ""
+
+
+class TicketEditIn(BaseModel):
+    title: str | None = None
+    type: str | None = None
+    description: str | None = None
+    acceptance: list[str] | None = None
+
+
+class ParentIn(BaseModel):
+    parent: str = ""
+
+
+class LinkIn(BaseModel):
+    type: str
+    ticket: str
+
+
+class CommentIn(BaseModel):
+    text: str
+
+
+@router.post("/api/projects/{pid}/tickets")
+def add_ticket(pid: str, body: TicketIn):
+    guard(board.add_ticket, pid, body.title, body.type, body.description, body.parent, body.sprint)
+    return project(pid)
+
+
+@router.patch("/api/projects/{pid}/tickets/{tid}")
+def edit_ticket(pid: str, tid: str, body: TicketEditIn):
+    guard(board.edit_ticket, pid, tid, body.title, body.description, body.acceptance, body.type)
+    return project(pid)
+
+
+@router.put("/api/projects/{pid}/tickets/{tid}/parent")
+def set_ticket_parent(pid: str, tid: str, body: ParentIn):
+    guard(board.set_parent, pid, tid, body.parent)
+    return project(pid)
+
+
+@router.post("/api/projects/{pid}/tickets/{tid}/links")
+def link_ticket(pid: str, tid: str, body: LinkIn):
+    guard(board.link, pid, tid, body.type, body.ticket)
+    return project(pid)
+
+
+@router.post("/api/projects/{pid}/tickets/{tid}/links/remove")
+def unlink_ticket(pid: str, tid: str, body: LinkIn):
+    guard(board.unlink, pid, tid, body.type, body.ticket)
+    return project(pid)
+
+
+class WorkIn(BaseModel):
+    note: str = ""
+
+
+@router.post("/api/projects/{pid}/tickets/{tid}/work")
+def give_ticket_to_worker(pid: str, tid: str, body: WorkIn):
+    guard(actions.give_to_worker, pid, tid, body.note)
+    return project(pid)
+
+
+@router.post("/api/projects/{pid}/tickets/{tid}/comments")
+def comment_ticket(pid: str, tid: str, body: CommentIn):
+    guard(board.comment, pid, tid, body.text)
+    return project(pid)
+
+
+class AnswerIn(BaseModel):
+    answer: str
+
+
+@router.post("/api/projects/{pid}/clarifications/{cid}")
+def answer_clarification(pid: str, cid: str, body: AnswerIn):
+    return guard(actions.answer_clarification, pid, cid, body.answer)
+
+
+class DecisionIn(BaseModel):
+    approve: bool
+    feedback: str = ""
+
+
+@router.post("/api/projects/{pid}/approval")
+def approval(pid: str, body: DecisionIn):
+    return guard(actions.resolve_approval, pid, body.approve, body.feedback)
+
+
+@router.post("/api/projects/{pid}/build")
+def build(pid: str):
+    guard(pipeline.start_build, pid)
+    return {"ok": True}
+
+
+class ImplementationIn(BaseModel):
+    session: str | None = None  # the requirements chat the user started it from
+
+
+@router.post("/api/projects/{pid}/implementation")
+def start_implementation(pid: str, body: ImplementationIn):
+    """Start the build loop and open the Implementation conversation that reports on it."""
+    return guard(implementation.start, pid, body.session)
+
+
+@router.get("/api/projects/{pid}/screenshots/{name}")
+def screenshot(pid: str, name: str):
+    return FileResponse(guard(screenshots.path, pid, name), media_type="image/png")
+
+
+@router.post("/api/projects/{pid}/stop")
+def stop(pid: str):
+    runner.stop(pid)
+    return {"ok": True}
+
+
+@router.post("/api/projects/{pid}/replan")
+def replan(pid: str):
+    guard(actions.replan, pid)
+    return project(pid)
+
+
+@router.get("/api/projects/{pid}/events")
+def events(pid: str, offset: int = 0):
+    evs, off = guard(store.read_events, pid, offset)
+    return {"events": evs[-500:], "offset": off}
+
+
+@router.get("/api/projects/{pid}/usage")
+def get_usage(pid: str):
+    return usage.summary(pid)
