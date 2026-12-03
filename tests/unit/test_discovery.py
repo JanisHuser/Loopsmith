@@ -50,7 +50,8 @@ def test_draft_runs_thinker_then_realist(project, model):
     assert p["stories"][0]["ready"] and p["stories"][0]["score"] is not None
     assert p["stories"][1]["missing"] == ["clarity 1 < 3: needs clarification"]
     assert p["requirements"][1]["stories"] == ["US-1", "US-2"]
-    assert p["questions"] == ["units?", "floats?"] and p["concerns"] == ["too vague"]
+    assert p["concept"]["open_questions"] == ["floats?", "units?"] and p["concerns"] == ["too vague"]
+    assert p["questions"] == []  # no second list that answering in chat would never clear
     assert (store.workspace(project) / ".loopsmith" / "CONCEPT.md").read_text().startswith("# Product concept")
 
 

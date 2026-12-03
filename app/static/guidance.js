@@ -9,7 +9,7 @@ function renderGuidanceRows(p) {
   if (!p) return;
   const c = p.concept || {}, list = (xs) => `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-  const questions = [...new Set([...(c.open_questions || []), ...(p.questions || [])])];  // the same question may be in both
+  const questions = c.open_questions || [];  // the Realist adds its questions here too
   const rows = [
     ["Project instructions", p.description ? `<p>${esc(p.description)}</p>` : `<p class="muted">No description yet. Press Edit.</p>`,
       p.description ? ["pass", "Active"] : ["", "Not set"]],

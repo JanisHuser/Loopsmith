@@ -143,7 +143,8 @@ def _req_hooks(pid: str):
         p = store.load(pid)
         concept = discovery.normalize_concept(p.get("concept"))
         for k, v in fields.items():
-            if k in discovery.CONCEPT_KEYS and v not in (None, ""):
+            # an empty list (or "") clears a list field: that is how the Thinker closes the last open questions
+            if k in discovery.CONCEPT_KEYS and v is not None and (k != "problem" or str(v).strip()):
                 concept[k] = str(v).strip() if k == "problem" else stories.lines(v)
         p = store.load(pid)
         p["concept"] = concept

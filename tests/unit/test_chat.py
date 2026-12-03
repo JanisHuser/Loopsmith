@@ -55,3 +55,16 @@ def test_upsert_story_creates_a_linked_requirement_and_updates(project):
     listing = hooks["list_requirements"]()
     assert "USER STORIES:\nUS-1 Plot: As a student" in listing and "REQ-2 [must, non-functional] Fast" in listing
     assert hooks["upsert_story"]().startswith("error: a new story needs a title")
+
+
+def test_answered_questions_leave_the_concept(project):
+    concept = discovery.normalize_concept({"problem": "p", "open_questions": "- floats?\n- units?"})
+    store.update(project, concept=concept)
+    update = chat._req_hooks(project)["update_concept"]
+    update(open_questions=["units?"], decisions=["floats: yes"])
+    assert store.load(project)["concept"]["open_questions"] == ["units?"]
+    update(open_questions=[])
+    c = store.load(project)["concept"]
+    assert c["open_questions"] == [] and c["decisions"] == ["floats: yes"] and c["problem"] == "p"
+    update(problem="")  # an empty problem is ignored, not wiped
+    assert store.load(project)["concept"]["problem"] == "p"

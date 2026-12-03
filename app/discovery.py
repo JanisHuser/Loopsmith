@@ -131,11 +131,13 @@ def realize(pid: str) -> list[dict]:
     user += _current(p) + notes.context(pid)
     data = llm.ask_json(REALIST_SYSTEM.replace("{criteria}", crit),
                         user, _validate_stories, meter={"pid": pid, "role": "realist"})
-    concept = normalize_concept(p.get("concept"))
-    questions = list(dict.fromkeys(stories.lines(data.get("questions")) + concept["open_questions"]))
     p = store.load(pid)
-    p.update(requirements=[_fresh_req(r) for r in data["requirements"]], stories=data["stories"],
-             questions=questions, concerns=stories.lines(data.get("concerns")))
+    # The concept's open_questions is the one list of open questions: the Thinker sees it in chat and replaces it
+    # with update_concept once they are answered. A separate list would stay open forever.
+    concept = normalize_concept(p.get("concept"))
+    concept["open_questions"] = list(dict.fromkeys(concept["open_questions"] + stories.lines(data.get("questions"))))
+    p.update(requirements=[_fresh_req(r) for r in data["requirements"]], stories=data["stories"], concept=concept,
+             questions=[], concerns=stories.lines(data.get("concerns")))
     stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     lifecycle.set_stage(p, "requirements", f"Realist wrote {len(p['stories'])} user stories and "
                         f"{len(p['requirements'])} requirements", "realist")

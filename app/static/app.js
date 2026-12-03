@@ -247,8 +247,9 @@ function renderMeta() {
   $("#p-desc").value = p.description || "";
   $("#p-answers").value = p.answers || "";
   $("#p-notes").value = (p.notes || []).join("\n");
-  $("#questions").innerHTML = (p.questions?.length
-    ? `<div class="muted">Open questions (Thinker / Realist):</div><ul>${p.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : "")
+  const questions = p.concept?.open_questions || [];  // Thinker and Realist; answered ones leave the concept
+  $("#questions").innerHTML = (questions.length
+    ? `<div class="muted">Open questions (Thinker / Realist):</div><ul>${questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : "")
     + (p.concerns?.length ? `<div class="muted">Realist concerns:</div><ul>${p.concerns.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : "");
 }
 function reqStatus(r) { return r.result ? (r.result.passed ? "pass" : "fail") : ""; }
