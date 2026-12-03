@@ -31,8 +31,7 @@ function renderBoard(countOnly = false) {
   window.bindClarifications?.("#board-questions");
   if (!sprints.length) {
     setHtml($("#board-bar"), `<span class="subtle">All work items</span>`); setHtml($("#board-head"), "");
-    setHtml($("#board"), `<p class="muted small">No tickets yet. The Scrum Master plans tickets per sprint when the loop runs
-      (Settings → Workflow → Sprints → Build mode).</p>`);
+    setHtml($("#board"), `<p class="muted small">No tickets yet. The Scrum Master plans them when the loop runs.</p>`);
     return;
   }
   if (board.sprint && !sprints.some((s) => s.id === board.sprint)) board.sprint = "";
@@ -123,7 +122,7 @@ function renderBacklog(p, sprints, tickets) {
   const upcoming = sprints.filter((x) => x.status === "todo");
   const finished = sprints.filter((x) => x.status === "done" || x.status === "carried").reverse();  // newest first
   const backlog = `<section class="bl-sprint backlog"><div class="bl-head"><span class="caret"></span><b>Backlog</b>
-      <span class="grow muted small">not planned into a sprint yet; the next run puts new stories into a sprint of their own</span>
+      <span class="grow muted small">not in a sprint; the next run plans a new sprint for them</span>
       <span class="muted small">${backlogStories.length} stories${backlogReqs.length ? ` · ${backlogReqs.length} requirements` : ""}</span></div>
     <div class="bl-body">${backlogStories.map((st) => storyRow(p, st, [])).join("")
       + backlogReqs.map((r) => `<div class="bl-story"><div class="bl-row" data-req="${esc(r.id)}" tabindex="0" role="button"><span class="mono">${esc(r.id)}</span><span class="grow">${esc(r.title)}</span><span class="muted small">requirement</span></div></div>`).join("")

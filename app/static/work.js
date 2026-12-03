@@ -70,8 +70,8 @@ const CHANGE_ST = { pending: ["building", "queued"], applied: ["pass", "applied"
   cancelled: ["", "cancelled"], replaced: ["", "replaced"] };
 function renderChanges(p) {
   const list = (p.changes || []).slice().reverse().slice(0, 8);
-  $("#changes-hint").textContent = p.running ? "Changes are queued for the next iteration (sprint start or QA round)."
-    : "Changes are queued and applied when the loop starts.";
+  $("#changes-hint").textContent = p.running ? "Applied at the next sprint start or QA round."
+    : "Applied when the loop starts.";
   setHtml($("#changes"), list.map((c) => {
     const [cls, label] = CHANGE_ST[c.status] || ["", c.status];
     return `<li><span class="badge ${cls}">${label}</span> <span class="mono small">${esc(c.id)}</span>

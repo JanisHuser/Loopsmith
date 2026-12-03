@@ -229,11 +229,25 @@ def list_projects(running_sessions: set | frozenset = frozenset()) -> list[dict]
 
 
 # --------------------------------------------------------------------------- events
+_listeners: list = []
+
+
+def subscribe(fn) -> None:
+    """fn(pid, event) runs after every emitted event (outside the lock). A failing listener is ignored."""
+    if fn not in _listeners:
+        _listeners.append(fn)
+
+
 def emit(pid: str, kind: str, text: str = "", **data) -> None:
     ev = {"t": time.time(), "kind": kind, "text": text, **data}
     with _lock:
         with open(project_dir(pid) / "events.jsonl", "a") as f:
             f.write(json.dumps(ev) + "\n")
+    for fn in list(_listeners):
+        try:
+            fn(pid, ev)
+        except Exception:  # a listener (e.g. progress posts) must never break the emitting job
+            pass
 
 
 def last_activity(pid: str, tail_bytes: int = 200_000) -> dict[str, dict]:
@@ -323,14 +337,15 @@ def load_session(pid: str, sid: str) -> dict:
 
 
 def session_status(s: dict, running: bool) -> str:
-    """draft (nothing sent yet) · working (assistant busy) · waiting (your turn) · done (closed by you)."""
+    """draft (nothing sent yet) · working (assistant busy) · waiting (your turn) · idle (the assistant left nothing
+    to answer) · done (closed by you)."""
     if s.get("closed"):
         return "done"
     if running:
         return "working"
     if not any(m["role"] == "user" for m in s.get("messages", [])):
         return "draft"
-    return "waiting"
+    return "waiting" if s.get("needs_input", True) else "idle"
 
 
 def list_sessions(pid: str, running: set | frozenset = frozenset()) -> list[dict]:

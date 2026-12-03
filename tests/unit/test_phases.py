@@ -74,3 +74,22 @@ def test_coverage_wrap_only_for_known_runners():
     assert phases._coverage_wrap("python3 -m pytest -q", "/tmp/x")[1] == "py"
     assert phases._coverage_wrap("npm test", "/tmp/x")[1] == "js"
     assert phases._coverage_wrap("make check", "/tmp/x") == ("make check", None)
+
+
+def test_run_app_runs_the_after_ready_step_while_the_app_is_up(tmp_path):
+    port = free_port()
+    (tmp_path / "index.html").write_text("hi")
+    run = {"start": f"{PY} -m http.server {port} --bind 127.0.0.1",
+           "ready": f"{PY} -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:{port}/')\"",
+           "smoke": "echo smoked"}
+    after = f"{PY} -c \"import urllib.request;print('GOT', urllib.request.urlopen('http://127.0.0.1:{port}/').read())\""
+    r = phases.run_app(tmp_path, run, ready_timeout=20, smoke_timeout=20, after_ready=after)
+    assert r["passed"], r
+    assert "GOT b'hi'" in r["after_ready"] and "GOT" not in r["output"] and "smoked" in r["output"]
+    assert not port_open(port)
+
+
+def test_a_failing_after_ready_step_does_not_fail_the_run(tmp_path):
+    r = phases.run_app(tmp_path, {"start": "sleep 30", "smoke": "echo ok"}, ready_timeout=5, after_ready="exit 9")
+    assert r["passed"] and r["after_ready"].strip() == ""
+    assert "after_ready" not in phases.run_app(tmp_path, {"smoke": "echo ok"})

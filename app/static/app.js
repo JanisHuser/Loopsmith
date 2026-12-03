@@ -20,12 +20,16 @@ function toast(msg, err = false) {
 }
 const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
 
-// Tiny markdown: code fences, inline code, bold, headings, lists, paragraphs.
+// Tiny markdown: code fences, inline code, bold, headings, lists, paragraphs, and the project's own screenshots
+// (![alt](screenshots/<name>.png), posted by the Implementation conversation).
 function md(src) {
   const parts = String(src || "").split(/```[\w-]*\n?/);
   return parts.map((p, i) => {
     if (i % 2) return `<pre><code>${esc(p)}</code></pre>`;
-    return esc(p).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    return esc(p).replace(/!\[([^\]]*)\]\(screenshots\/(shot-[\w-]+\.png)\)/g, (_, alt, name) => {
+      const src = `/api/projects/${encodeURIComponent(state.pid)}/screenshots/${name}`;
+      return `<a href="${src}" target="_blank" rel="noopener"><img class="chat-shot" src="${src}" alt="${alt}" loading="lazy"></a>`;
+    }).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
       .replace(/^#{1,6} (.*)$/gm, "<b>$1</b>").replace(/^\s*[-*] (.*)$/gm, "• $1")
       .split(/\n{2,}/).map((x) => `<p>${x.replace(/\n/g, "<br>")}</p>`).join("");
   }).join("");
@@ -119,6 +123,7 @@ async function applyRoute(hash) {
 }
 window.addEventListener("popstate", () => applyRoute(location.hash));
 function showPage(page) {
+  if (page !== "project") window.closeDemo?.();  // drop the live desktop's VNC connection
   state.page = page;
   $("#empty").hidden = page !== "empty";
   $("#project").hidden = page !== "project";
@@ -218,14 +223,15 @@ function renderWork(p) {
 // --------------------------------------------------------------- tabs
 // Older tab names (and URLs) land on the tab that took their content over.
 const TAB_ALIAS = { overview: "work", loop: "work", board: "work", reqs: "requirements", chat: "conversations",
-  knowledge: "code", files: "code", repo: "code" };
+  knowledge: "code", files: "code", repo: "code", desktop: "demo", app: "demo" };
 function switchTab(tab) {
   tab = TAB_ALIAS[tab] || tab;
+  if (state.tab === "demo" && tab !== "demo") window.closeDemo?.();
   state.tab = tab;
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
   ({ history: renderHistory, work: () => { window.renderBoard?.(); renderLoop(); }, requirements: renderReqs, conversations: loadSessions,
-     code: () => { loadFiles(); loadRepo(); loadSandbox(); renderLoop(); }, usage: loadUsage,
+     code: () => { loadFiles(); loadRepo(); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
      quality: () => { window.loadQuality?.(); renderLoop(); } }[tab] || (() => {}))();
   syncHash();
@@ -249,8 +255,11 @@ function renderMeta() {
   $("#p-notes").value = (p.notes || []).join("\n");
   const questions = p.concept?.open_questions || [];  // Thinker and Realist; answered ones leave the concept
   $("#questions").innerHTML = (questions.length
-    ? `<div class="muted">Open questions (Thinker / Realist):</div><ul>${questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : "")
+    ? `<div class="muted">Open questions (Thinker / Realist):</div><ul>${questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>
+      <button type="button" class="btn small" data-discuss>Answer in chat</button>` : "")
     + (p.concerns?.length ? `<div class="muted">Realist concerns:</div><ul>${p.concerns.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : "");
+  const discuss = $("#questions [data-discuss]");
+  if (discuss) discuss.onclick = guard(() => discussOpenQuestions());
 }
 function reqStatus(r) { return r.result ? (r.result.passed ? "pass" : "fail") : ""; }
 function workingReq() {
@@ -332,8 +341,7 @@ function renderReqs() {
       + `${st.ready === false ? ` · <span class="bad-text">needs clarification</span>` : ""}`, "story-item")
       + st.requirements.map((id) => byId[id] ? reqItem(byId[id], working, true) : "").join("");
   }).join("") + (loose.length ? `<li class="grp muted small">Not part of a story</li>` + loose.map((r) => reqItem(r, working, false)).join("") : "");
-  setHtmlKeepScroll($("#req-list"), html || `<li class="requirement empty muted small">No user stories yet. Press ＋ Add story, ✨ Draft,
-    or start a Requirements conversation.</li>`);
+  setHtmlKeepScroll($("#req-list"), html || `<li class="requirement empty muted small">No user stories yet.</li>`);
   $("#req-detail").hidden = !rq.cur;
   $("#req-layout").classList.toggle("has-detail", !!rq.cur);
   $$("#req-list li[data-id]").forEach((li) => li.onclick = guard(async () => {
@@ -349,7 +357,7 @@ function renderReqPane() {
   if (!r) {
     $("#req-pane").innerHTML = `<div class="note-empty muted">No user stories yet.<br><br>
       <button class="primary" data-go-chat>+ Requirements chat</button><br><br>
-      or type one on the left, or press ✨ Draft to generate stories and requirements from the description.</div>`;
+      or ＋ Add story, or ✨ Draft from the description.</div>`;
     $("#req-pane [data-go-chat]").onclick = () => newSession("requirements");
     return;
   }
@@ -391,7 +399,7 @@ function renderReqPane() {
         <label class="inline">Priority <select data-f="priority">${["must", "should", "could"].map((x) => `<option ${x === r.priority ? "selected" : ""}>${x}</option>`).join("")}</select></label>
         <label class="inline">Verified by <select data-f="verification">${[["automated", "locked test"], ["review", "reviewer"]].map(([x, l]) => `<option value="${x}" ${x === r.verification ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       </div>
-      <p class="muted small">Saves automatically. Changing a requirement discards its old test; a new one is written on the next run.</p>
+      <p class="muted small">Saves automatically. A changed requirement gets a new test on the next run.</p>
     </div>`;
   }
   // The pane re-renders on every poll while the loop runs; keep the reader's scroll position.
@@ -479,30 +487,10 @@ async function loadSandbox() {
   const s = await api(`/api/projects/${state.pid}/sandbox`).catch(() => null);
   if (!s) return;
   const running = s.state === "running";
-  const live = `/desktop/${encodeURIComponent(state.pid)}`;
-  const desktop = !s.sandboxed ? ""
-    : s.desktop ? `<a class="desktop-shot" href="${live}" target="_blank" rel="noopener" title="Open the live desktop in a new tab">
-          <img id="sbx-shot" hidden alt="Current screen of the sandbox desktop"><span id="sbx-shot-msg" class="muted">Loading screen…</span></a>
-        <div class="row gap small"><span id="sbx-shot-time" class="muted grow"></span>
-          <a href="${live}" target="_blank" rel="noopener">Open live desktop ↗</a></div>`
-    : running ? `<div class="muted" style="margin-top:6px">This sandbox was created before the virtual desktop existed. Reset it to get one.</div>`
-    : `<div class="muted" style="margin-top:6px">Start the sandbox to see its desktop.</div>`;
   $("#sandbox-bar").innerHTML = s.sandboxed
     ? `<div class="row gap"><span class="badge ${running ? "pass" : ""}">${esc(s.state)}</span><span class="spacer"></span>
          ${running ? `<button class="ghost" data-sbx="stop">Stop</button>` : `<button class="ghost" data-sbx="start">Start</button>`}
          <button class="ghost" data-sbx="reset" title="Remove the container (installed packages, caches). Project files stay.">Reset</button></div>
-       <div class="app-run">
-         <div class="row gap"><button class="primary" id="app-start" title="Run the app in a window on the sandbox desktop">▶ Start app</button>
-           <button class="ghost" id="app-stop" hidden>■ Stop app</button><span class="spacer"></span>
-           <button class="ghost" id="app-edit" title="Start command and URL">⚙</button></div>
-         <div id="app-cfg" hidden>
-           <label>Start command<input id="app-cmd" class="mono" spellcheck="false"></label>
-           <label>Open in the sandbox browser (empty = none)<input id="app-url" class="mono" spellcheck="false" placeholder="http://localhost:8000/"></label>
-           <div class="muted small" id="app-default"></div>
-         </div>
-         <div id="app-msg" class="muted small"></div>
-       </div>
-       ${desktop}
        <div class="env-row small"><b>Environment</b>
          ${state.project?.environment ? `<span class="badge ${state.project.environment.status === "ready" ? "pass" : "fail"}">${esc(state.project.environment.status)}</span>
            <span class="muted" title="${esc(state.project.environment.summary || "")}">set up by the DevOps agent${state.project.environment.script ? ` · <span class="mono">${esc(state.project.environment.script)}</span>` : ""}</span>`
@@ -511,8 +499,6 @@ async function loadSandbox() {
        <div class="muted" style="margin-top:6px">Own container <span class="mono">${esc(s.name)}</span> · ${esc(String(s.cpus))} CPU · ${esc(s.memory)} RAM.
          Sees only this project; tests are read-only.</div>`
     : `<span class="muted">⚠ Commands run inside the Loopsmith container. Enable per-project sandboxes in Settings.</span>`;
-  refreshShot();
-  if (s.sandboxed) loadApp();
   $$("#sandbox-bar [data-sbx]").forEach((b) => b.onclick = guard(async () => {
     if (b.dataset.sbx === "environment") {
       await api(`/api/projects/${state.pid}/environment`, { method: "POST" });
@@ -523,87 +509,32 @@ async function loadSandbox() {
   }));
 }
 
-// "Start app": runs the plan's setup + start command in a terminal on the sandbox desktop and opens its URL there.
-async function loadApp() {
-  const pid = state.pid;
-  const a = await api(`/api/projects/${pid}/app`).catch(() => null);
-  if (!a || pid !== state.pid || !$("#app-start")) return;
-  const cmd = $("#app-cmd"), url = $("#app-url");
-  if (!cmd.dataset.touched) cmd.value = a.command;
-  if (!url.dataset.touched) url.value = a.url;
-  [cmd, url].forEach((i) => i.oninput = () => i.dataset.touched = "1");
-  $("#app-default").textContent = a.custom
-    ? `Plan default: ${a.defaults.command || "(none)"}${a.defaults.url ? " · " + a.defaults.url : ""}`
-    : "From the plan's setup and run commands.";
-  $("#app-stop").hidden = !a.running;
-  $("#app-start").textContent = a.running ? "↻ Restart app" : "▶ Start app";
-  $("#app-msg").textContent = a.running ? "Running on the sandbox desktop."
-    : a.command ? "" : "The plan has no run command yet. Enter one under ⚙.";
-  if (!a.command) $("#app-cfg").hidden = false;
-  $("#app-edit").onclick = () => { $("#app-cfg").hidden = !$("#app-cfg").hidden; };
-  $("#app-start").onclick = guard(async () => {
-    if (state.project?.running) throw new Error("Stop the build loop first: it starts the app itself to verify it.");
-    $("#app-start").disabled = true; $("#app-msg").textContent = "Starting…";
-    try {
-      const r = await api(`/api/projects/${pid}/app/start`, { method: "POST", body: { command: cmd.value, url: url.value } });
-      cmd.dataset.touched = ""; url.dataset.touched = "";
-      toast(r.url ? `App starting. ${r.url} opens in the sandbox browser once it is ready.` : "App started on the sandbox desktop.");
-    } finally { if ($("#app-start")) $("#app-start").disabled = false; }
-    loadSandbox();
-  });
-  $("#app-stop").onclick = guard(async () => {
-    await api(`/api/projects/${pid}/app/stop`, { method: "POST" }); loadApp();
-  });
-}
-
-// Current screen of the sandbox desktop, refreshed every few seconds while the overview tab is open and visible.
-async function refreshShot() {
-  clearTimeout(state.shotTimer);
-  const gen = state.shotGen = (state.shotGen || 0) + 1;
-  const img = $("#sbx-shot");
-  if (!img || state.tab !== "code" || !state.pid) return;
-  let wait = 3000;
-  if (!document.hidden) {
-    const r = await fetch(`/api/projects/${state.pid}/sandbox/screenshot`, { cache: "no-store" }).catch(() => null);
-    if (gen !== state.shotGen || !img.isConnected) return;
-    const msg = $("#sbx-shot-msg");
-    if (r && r.ok) {
-      const url = URL.createObjectURL(await r.blob());
-      if (gen !== state.shotGen) return URL.revokeObjectURL(url);
-      if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
-      img.src = img.dataset.url = url; img.hidden = false; msg.hidden = true;
-      $("#sbx-shot-time").textContent = `Updated ${new Date().toLocaleTimeString()} · click to interact`;
-    } else {
-      const detail = r ? (await r.json().catch(() => ({}))).detail : "";
-      msg.textContent = detail || "Screen not available."; msg.hidden = false; img.hidden = !img.dataset.url;
-      wait = 6000;
-    }
-  }
-  state.shotTimer = setTimeout(() => gen === state.shotGen && refreshShot(), wait);
-}
-
-// Per-step tokens and real time (Usage tab).
+// Execution history (Usage tab): per-step tokens and real time, newest first, with search and a status filter.
+const stepsView = { filter: "all" };
 function renderSteps(sel) {
   const u = state.usage; if (!u || !$(sel)) return;
   const steps = u.steps || [], p = state.project, now = Date.now() / 1000;
   const live = p?.running && steps.length && now - steps[steps.length - 1].end < 120;
-  const wall = steps.reduce((n, s) => n + s.wall_s, 0);
-  $("#steps-total").textContent = steps.length ? `${steps.length} steps · ${ktok(steps.reduce((n, s) => n + s.tokens, 0))} tokens · ${dur(wall)} real time` : "";
-  if (!steps.length) { setHtml($(sel), `<p class="muted small">No loop steps yet.</p>`); return; }
-  const maxTok = Math.max(...steps.map((s) => s.tokens));
-  setHtml($(sel), `<table class="steps"><tr><th>Step</th><th class="c">Iter.</th><th class="n">Calls</th><th>Tokens (in / out)</th>
-      <th class="n">Model</th><th class="n">Real time</th><th class="n">Started</th></tr>` +
-    steps.slice().reverse().map((s, i) => {
-      const running = live && i === 0;
-      const wall = running ? now - s.start : s.wall_s;
-      return `<tr class="${running ? "running" : ""}"><td><span class="ph ${esc(s.phase)}">${esc(s.label)}</span>${running ? ` <span class="st working">running</span>` : ""}
-        ${s.model ? `<br><span class="muted small mono">${esc(s.model)}</span>` : ""}</td>
-        <td class="c muted">${s.iteration ?? "–"}</td><td class="n">${s.calls}</td>
-        <td><div class="tokbar"><div style="width:${Math.max(2, (s.tokens / maxTok) * 100)}%"></div></div>
-          <span class="small">${ktok(s.prompt)} / ${ktok(s.completion)}</span></td>
-        <td class="n">${dur(s.ms / 1000)}</td><td class="n"><b>${dur(wall)}</b></td><td class="n muted">${clock(s.start)}</td></tr>`;
-    }).join("") + "</table>");
+  const all = steps.slice().reverse().map((s, i) => ({ ...s, running: Boolean(live && i === 0) }));
+  const q = ($("#steps-search")?.value || "").trim().toLowerCase();
+  const rows = all.filter((s) => (stepsView.filter === "all" || (stepsView.filter === "running") === s.running)
+    && `${s.label} ${s.phase} ${s.iteration ?? ""} ${s.model || ""}`.toLowerCase().includes(q));
+  $("#steps-total").textContent = all.length ? `${rows.length} of ${all.length} steps` : "";
+  if (!all.length) { setHtml($(sel), `<p class="usage-empty">No loop steps yet.</p>`); return; }
+  setHtml($(sel), `<table class="usage-table usage-steps"><thead><tr><th>Step</th><th class="n">Iteration</th><th class="n">Calls</th>
+      <th>Tokens (in / out)</th><th class="n">Model time</th><th class="n">Elapsed</th><th class="n">Started</th></tr></thead><tbody>` +
+    rows.map((s) => `<tr><td><span class="usage-step">${esc(s.label)}</span>${s.running ? `<span class="usage-pill">Running</span>` : ""}
+        ${s.model ? `<div class="usage-step-model">${esc(s.model)}</div>` : ""}</td>
+        <td class="n">${s.iteration ?? "–"}</td><td class="n">${s.calls}</td><td>${ktok(s.prompt)} / ${ktok(s.completion)}</td>
+        <td class="n">${dur(s.ms / 1000)}</td><td class="n">${dur(s.running ? now - s.start : s.wall_s)}</td><td class="n">${clock(s.start)}</td></tr>`).join("") +
+    `</tbody></table>${rows.length ? "" : `<p class="usage-empty">No matching steps.</p>`}`);
 }
+$("#steps-search")?.addEventListener("input", () => renderSteps("#usage-steps"));
+$$("[data-steps-filter]").forEach((b) => b.onclick = () => {
+  stepsView.filter = b.dataset.stepsFilter;
+  $$("[data-steps-filter]").forEach((x) => x.classList.toggle("active", x === b));
+  renderSteps("#usage-steps");
+});
 
 function renderLoop() {
   const p = state.project; if (!p) return;
@@ -721,11 +652,12 @@ $("#btn-replan").onclick = guard(async () => {
 
 // --------------------------------------------------------------- chat
 const CHAT_SECTIONS = [
-  { mode: "requirements", title: "Requirements", hint: "The assistant interviews you and writes requirements" },
-  { mode: "ask", title: "Ask", hint: "Questions about the code, plan or status (read-only)" },
-  { mode: "build", title: "Build", hint: "Interactive coding in the project's sandbox" },
+  { mode: "requirements", title: "Requirements", hint: "Interview that writes user stories" },
+  { mode: "ask", title: "Ask", hint: "Read-only questions about code, plan or status" },
+  { mode: "build", title: "Build", hint: "Edit code interactively in the sandbox" },
+  { mode: "implementation", title: "Implementation", hint: "Progress of the build loop; start it from a Requirements conversation", noNew: true },
 ];
-const ST_LABEL = { draft: "Draft", working: "Working", waiting: "Waiting for you", done: "Done" };
+const ST_LABEL = { draft: "Draft", working: "Working", waiting: "Waiting for you", idle: "Nothing open", done: "Done" };
 const stChip = (st) => `<span class="st ${st}">${ST_LABEL[st] || esc(st)}</span>`;
 function updateChatBadge() {
   const n = (state.sessions || []).filter((s) => s.status === "waiting").length;
@@ -735,17 +667,17 @@ async function loadSessions() {
   const list = await api(`/api/projects/${state.pid}/sessions`);
   state.sessions = list;
   updateChatBadge();
-  const order = { working: 0, waiting: 1, draft: 2, done: 3 };
+  const order = { working: 0, waiting: 1, idle: 2, draft: 3, done: 4 };
   const item = (s) => `<li data-id="${esc(s.id)}" class="chat-thread ${s.id === state.sid ? "active" : ""} st-${s.status}">
-      <span class="ttl">${esc(s.title)}</span><small>${stChip(s.status)} ${s.count} msg · ${ago(s.updated)}</small></li>`;
+      <span class="ttl">${esc(s.title)}</span><small>${s.mode === "implementation" && s.status === "draft" ? `<span class="st draft">Progress</span>` : stChip(s.status)} ${s.count} msg · ${ago(s.updated)}</small></li>`;
   $("#session-list").innerHTML = CHAT_SECTIONS.map((sec) => {
     const items = list.filter((s) => s.mode === sec.mode).sort((a, b) => order[a.status] - order[b.status] || b.updated - a.updated);
     const open = items.filter((s) => s.status !== "done"), done = items.filter((s) => s.status === "done");
     const waiting = open.filter((s) => s.status === "waiting").length;
     return `<section class="chat-group">
       <div class="chat-group-title" title="${esc(sec.hint)}">${sec.title}${waiting ? `<span class="tab-count wait">${waiting}</span>` : ""}
-        <span class="spacer"></span><button class="btn small add" data-new-mode="${sec.mode}" title="New ${sec.title.toLowerCase()} conversation">＋</button></div>
-      <ul class="threads">${open.map(item).join("") || (done.length ? "" : `<li class="chat-thread hint" data-new-mode="${sec.mode}">${esc(sec.hint)}</li>`)}</ul>
+        <span class="spacer"></span>${sec.noNew ? "" : `<button class="btn small add" data-new-mode="${sec.mode}" title="New ${sec.title.toLowerCase()} conversation">＋</button>`}</div>
+      <ul class="threads">${open.map(item).join("") || (done.length ? "" : `<li class="chat-thread hint" ${sec.noNew ? "" : `data-new-mode="${sec.mode}"`}>${esc(sec.hint)}</li>`)}</ul>
       ${done.length ? `<details class="done-group"><summary class="subtle">Done (${done.length})</summary><ul class="threads">${done.map(item).join("")}</ul></details>` : ""}
     </section>`;
   }).join("");
@@ -762,6 +694,8 @@ async function loadSession(sid) {
   $("#chat-status").className = `state ${s.status === "done" ? "pass" : s.status === "working" ? "active" : s.status === "waiting" ? "wait" : ""}`;
   $("#chat-status").textContent = ST_LABEL[s.status] || s.status;
   $("#btn-done-session").textContent = s.status === "done" ? "↺ Reopen" : "✓ Mark done";
+  $("#btn-start-impl").hidden = s.mode !== "requirements";
+  $("#btn-start-impl").disabled = s.busy || !!state.project?.running;
   const listed = (state.sessions || []).find((x) => x.id === s.id);
   if (listed && listed.status !== s.status) { listed.status = s.status; loadSessions(); }
   const box = $("#messages");
@@ -782,9 +716,10 @@ async function loadSession(sid) {
     return "";
   }).join("") + (s.busy ? `<div class="typing">working… (local models can be slow)</div>` : ""));
   if (!s.messages.length) setHtml(box, `<div class="muted">${{
-    requirements: "Describe what you want to build. I'll ask questions and write the requirements as we go.",
-    ask: "Ask anything about the project, code, plan or verification status.",
-    build: "Tell me what to change. I'll edit, run and check the code." }[s.mode]}</div>`);
+    requirements: "Describe what you want to build. I'll ask questions and write user stories.",
+    ask: "Ask about the code, plan or verification status. Nothing is changed.",
+    build: "Tell me what to change. I'll edit and run the code in the sandbox.",
+    implementation: "Progress of the build loop appears here." }[s.mode]}</div>`);
   if (atBottom) box.scrollTop = box.scrollHeight;
   $("#btn-send").disabled = s.busy; $("#btn-chat-stop").hidden = !s.busy;
   if (changed) { loadSessions(); syncHash(); } else $$("#session-list li").forEach((li) => li.classList.toggle("active", li.dataset.id === sid));
@@ -796,6 +731,18 @@ async function newSession(mode) {
   state.sid = null; await loadSessions(); await loadSession(s.id); $("#chat-input").focus();
 }
 window.newSession = newSession;
+// Open questions are answered in a Requirements conversation: the latest open one, or a new one. The Thinker sees
+// the concept's open questions in its context; the composer gets a starter line the user can send or change.
+async function discussOpenQuestions() {
+  if (state.tab !== "conversations") switchTab("conversations");
+  const sessions = await api(`/api/projects/${state.pid}/sessions`);
+  const open = sessions.filter((s) => s.mode === "requirements" && s.status !== "done").sort((a, b) => b.updated - a.updated)[0];
+  if (open) { state.sid = null; await loadSessions(); await loadSession(open.id); } else await newSession("requirements");
+  const input = $("#chat-input");
+  if (!input.value.trim()) input.value = "Let's go through the open questions.";
+  input.focus();
+}
+window.discussOpenQuestions = discussOpenQuestions;
 
 $("#chat-form").onsubmit = guard(async (e) => {
   e.preventDefault();
@@ -807,6 +754,13 @@ $("#chat-form").onsubmit = guard(async (e) => {
 // Enter sends, Shift+Enter adds a line (not while an input method is composing).
 $("#chat-input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#chat-form").requestSubmit(); } };
 $("#btn-chat-stop").onclick = guard(() => api(`/api/projects/${state.pid}/sessions/${state.sid}/stop`, { method: "POST" }));
+// Start implementation from a requirements chat: the loop starts and its progress goes to a new conversation.
+$("#btn-start-impl").onclick = guard(async () => {
+  if (!confirm("Start implementing the current user stories?\n\nThe build loop starts and reports in a new Implementation conversation.")) return;
+  const s = await api(`/api/projects/${state.pid}/implementation`, { method: "POST", body: { session: state.sid } });
+  toast("Implementation started");
+  state.sid = null; await loadSessions(); await loadSession(s.id); refreshProject();
+});
 $("#btn-done-session").onclick = guard(async () => {
   const done = state.session?.status !== "done";
   await api(`/api/projects/${state.pid}/sessions/${state.sid}`, { method: "PATCH", body: { status: done ? "done" : "open" } });
@@ -866,28 +820,35 @@ function renderUsage() {
   const rows = Object.entries(u[key] || {});
   const sum = (f) => rows.reduce((n, [, a]) => n + f(a), 0);
   const metric = (v, l) => `<article class="surface metric"><strong>${v}</strong><span>${l}</span></article>`;
-  $("#usage-model").textContent = Object.keys(u.by_model || {}).length ? `Model: ${Object.keys(u.by_model).join(", ")}` : "";
+  const min = (ms) => `${(ms / 60000).toFixed(1)} min`;
+  const models = Object.keys(u.by_model || {});
+  $("#usage-model").textContent = models.join(", ");
+  $("#usage-model").hidden = !models.length;
   setHtml($("#usage"), `<div class="usage-summary">
-      ${metric(num(t.tokens), "Total tokens")}${metric(t.calls, "LLM calls")}${metric(`${(t.ms / 60000).toFixed(1)} min`, "Model time")}
-      ${metric(`${t.cost.total.toFixed(4)} ${esc(cur)}`, "Reported cost")}</div>
-    <div class="usage-meta"><span>${num(t.prompt)} prompt tokens · ${num(t.completion)} completion tokens</span>
+      ${metric(ktok(t.tokens), "Total tokens")}${metric(num(t.calls), "LLM calls")}${metric(min(t.ms), "Model time")}
+      ${metric(`${t.cost.total.toFixed(4)} ${esc(cur)}`, "Estimated cost")}</div>
+    <div class="usage-meta"><span>${ktok(t.prompt)} prompt · ${ktok(t.completion)} completion tokens</span>
       <span>${t.tok_per_s} average output tokens/sec</span></div>
-    <section class="surface pad-box">
-      <div class="usage-tabs" role="tablist" aria-label="Usage breakdown">${views.map(([k, label]) =>
-        `<button role="tab" data-usage-view="${k}" class="${k === key ? "active" : ""}">${label}</button>`).join("")}</div>
-      ${rows.length ? `<div class="usage-table-wrap"><table class="data-table usage-table">
-        <thead><tr><th>${head}</th><th>Calls</th><th>Prompt</th><th>Completion</th><th>Time</th><th>Tokens/sec</th><th>Cost ${esc(cur)}</th></tr></thead>
-        <tbody>${rows.map(([k, a]) => `<tr><td>${esc(key === "by_phase" ? cap(k) : k)}</td><td>${a.calls}</td><td>${num(a.prompt)}</td><td>${num(a.completion)}</td>
-          <td>${(a.ms / 60000).toFixed(1)} min</td><td>${a.tok_per_s}</td><td>${a.cost.total.toFixed(4)}</td></tr>`).join("")}</tbody>
-        <tfoot><tr><td>Total</td><td>${sum((a) => a.calls)}</td><td>${num(sum((a) => a.prompt))}</td><td>${num(sum((a) => a.completion))}</td>
-          <td>${(sum((a) => a.ms) / 60000).toFixed(1)} min</td><td></td><td>${sum((a) => a.cost.total).toFixed(4)}</td></tr></tfoot></table></div>`
-        : `<p class="muted small">No model calls yet.</p>`}
-    </section>
-    <details class="disclosure"><summary>Cost calculation settings</summary>
-      <p>Pricing: input ${pr.input_per_m}/M, output ${pr.output_per_m}/M, energy ${pr.gpu_watts} W × ${pr.kwh_price} ${esc(cur)}/kWh
-        (API ${t.cost.api.toFixed(4)} + energy ${t.cost.energy.toFixed(4)} ${esc(cur)}). Set PRICE_INPUT_PER_M, PRICE_OUTPUT_PER_M,
-        GPU_WATTS and KWH_PRICE in <a href="#" data-goto="settings">Settings → Cost</a>.
-        ${u.estimated_calls ? `${u.estimated_calls} call(s) had no usage data from the server and were estimated.` : ""}</p></details>`);
+    <section class="surface usage-panel">
+      <div class="usage-panel-head"><h2>Usage breakdown</h2>
+        ${views.length > 1 ? `<div class="usage-seg" role="tablist" aria-label="Usage breakdown">${views.map(([k, label]) =>
+          `<button role="tab" aria-selected="${k === key}" data-usage-view="${k}" class="${k === key ? "active" : ""}">${label}</button>`).join("")}</div>` : ""}</div>
+      ${rows.length ? `<div class="usage-table-wrap"><table class="usage-table usage-breakdown">
+        <thead><tr><th>${head}</th><th class="n">Calls</th><th class="n">Prompt tokens</th><th class="n">Completion</th><th class="n">Time</th>
+          <th class="n">Tokens/sec</th><th class="n">Cost</th></tr></thead>
+        <tbody>${rows.map(([k, a]) => `<tr><td class="usage-key">${esc(key === "by_phase" ? cap(k) : k)}</td><td class="n">${num(a.calls)}</td>
+          <td class="n">${num(a.prompt)}</td><td class="n">${num(a.completion)}</td><td class="n">${min(a.ms)}</td><td class="n">${a.tok_per_s}</td>
+          <td class="n">${a.cost.total.toFixed(4)}</td></tr>`).join("")}</tbody>
+        <tfoot><tr><td>Total</td><td class="n">${num(sum((a) => a.calls))}</td><td class="n">${num(sum((a) => a.prompt))}</td>
+          <td class="n">${num(sum((a) => a.completion))}</td><td class="n">${min(sum((a) => a.ms))}</td><td class="n">—</td>
+          <td class="n">${sum((a) => a.cost.total).toFixed(4)} ${esc(cur)}</td></tr></tfoot></table></div>`
+        : `<p class="usage-empty">No model calls yet.</p>`}
+      <details class="disclosure"><summary>Cost calculation details</summary>
+        <p>Pricing: input ${pr.input_per_m}/M, output ${pr.output_per_m}/M, energy ${pr.gpu_watts} W × ${pr.kwh_price} ${esc(cur)}/kWh
+          (API ${t.cost.api.toFixed(4)} + energy ${t.cost.energy.toFixed(4)} ${esc(cur)}). Configure PRICE_INPUT_PER_M, PRICE_OUTPUT_PER_M,
+          GPU_WATTS and KWH_PRICE in <a href="#" data-goto="settings">Settings → Cost</a>.
+          ${u.estimated_calls ? `${u.estimated_calls} call(s) had no usage data from the server and were estimated.` : ""}</p></details>
+    </section>`);
   $$("#usage [data-usage-view]").forEach((b) => b.onclick = () => { usageView.cur = b.dataset.usageView; renderUsage(); });
 }
 
@@ -900,8 +861,15 @@ async function loadRepo() {
        · <span class="mono">${esc(r.branch)}</span>${r.base && r.base !== r.branch ? ` → <span class="mono">${esc(r.base)}</span>` : ""}`
     : `Local repository`;
   $("#auto-push").checked = !!r.auto_push;
-  ["#btn-push", "#btn-pull", "#auto-push"].forEach((s) => $(s).disabled = !r.url);
-  $("#btn-pr").disabled = !r.url || r.branch === r.base;
+  ["#btn-push", "#btn-pull", "#btn-pr"].forEach((s) => $(s).hidden = !r.url);
+  $("#auto-push").closest("label").hidden = !r.url;
+  $("#btn-pr").disabled = r.branch === r.base;
+  $("#btn-publish").hidden = !!r.url;
+  if (r.url) $("#publish-form").hidden = true;
+  const gh = state.health?.github;
+  $("#btn-publish").disabled = !gh?.ok;
+  $("#btn-publish").title = gh?.ok ? "Create a GitHub repository for this project (or reuse one) and push"
+    : "Needs a working GitHub token: set GITHUB_TOKEN in Settings";
   await window.loadGitBrowser?.();
 }
 const gitAction = (path, label) => guard(async () => {
@@ -913,6 +881,28 @@ const gitAction = (path, label) => guard(async () => {
 $("#btn-push").onclick = gitAction("push", "Push");
 $("#btn-pull").onclick = gitAction("pull", "Pull");
 $("#btn-pr").onclick = gitAction("pr", "Pull request");
+// Local project → GitHub: create loopsmith-<name> (or reuse it if it exists), set it as origin, push.
+const repoSlug = (s) => s.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+$("#btn-publish").onclick = () => {
+  const f = $("#publish-form"); f.hidden = !f.hidden; if (f.hidden) return;
+  const gh = state.health?.github;
+  $("#publish-owner").textContent = gh?.owner ? `${gh.owner}/` : "";
+  $("#publish-name").value = repoSlug(state.project.name).replace(/^loopsmith-?/, "");
+  $("#publish-name").focus();
+};
+$("#publish-cancel").onclick = () => { $("#publish-form").hidden = true; };
+$("#publish-form").onsubmit = guard(async (e) => {
+  e.preventDefault();
+  $("#publish-go").disabled = true;
+  try {
+    const r = await api(`/api/projects/${state.pid}/git/publish`, { method: "POST",
+      body: { name: $("#publish-name").value.trim(), private: $("#publish-private").checked } });
+    $("#git-out").hidden = false; $("#git-out").textContent = r.output || "";
+    toast(r.ok ? `Pushed to ${r.repo_url.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "")}` : "Repository connected, but the push failed", !r.ok);
+    state.project = await api(`/api/projects/${state.pid}`);
+  } finally { $("#publish-go").disabled = false; }
+  loadRepo();
+});
 $("#auto-push").onchange = guard(async (e) => {
   await api(`/api/projects/${state.pid}/meta`, { method: "PUT", body: { auto_push: e.target.checked } }); toast("Saved");
 });

@@ -38,7 +38,7 @@ function pipelineState(p, sessions) {
   else if (st === "awaiting_approval") { mode = "wait"; }
   else if (st === "draft") { active = reqs.length ? "spec" : "chat"; mode = "wait"; }
   const sub = {
-    chat: chatBusy ? "assistant working…" : chatWaiting ? "waiting for you" : chatDone ? "done ✓" : reqChats.length ? "draft" : "not started",
+    chat: chatBusy ? "assistant working…" : chatWaiting ? "waiting for you" : reqChats.some((s) => s.status === "idle") ? "nothing open" : chatDone ? "done ✓" : reqChats.length ? "draft" : "not started",
     spec: reqs.length ? `${reqs.length} requirements` : "empty",
     plan: p.plan ? ((p.plan.stack || "").length > 18 ? p.plan.stack.slice(0, 17) + "…" : p.plan.stack) : "—",
     checks: auto.length ? `${withCheck.length}/${auto.length} written` : "—",
@@ -72,28 +72,28 @@ function renderNextStep(p, ps, sessions) {
   if (window.renderApproval?.(p) || window.renderClarifications?.(p)) return;
   let tone = "next";  // next: a suggestion · attention: something waits for you · ok: nothing to do
   const openQs = p.concept?.open_questions?.length || 0;
-  if (p.running && openQs) {
+  if (openQs && !["needs_attention", "error"].includes(p.status)) {
     tone = "attention";
     title = `${openQs} discovery question${openQs === 1 ? "" : "s"} remain${openQs === 1 ? "s" : ""} open`;
-    text = "Review the product concept in Requirements when convenient. Work continues in the meantime.";
-    actions = btn("Review concept", "concept", "ghost");
+    text = p.running ? "Answer them in a Requirements conversation. The loop keeps running." : "Answer them in a Requirements conversation before you run the loop.";
+    actions = btn("Answer in chat", "questions");
   } else if (p.running) {
     tone = "ok"; title = "Nothing needs you right now";
-    text = "The loop is running. Queue a change below if you want something different.";
+    text = "The loop is running.";
   } else if (chatBusy) {
     title = "The assistant is answering"; text = "It is working on your last message in Conversations.";
     actions = btn("Open conversation", "chat");
   } else if (waitingChat && !(p.status === "needs_attention")) {
     title = "Waiting for your answer";
-    text = `The ${waitingChat.mode} conversation “${esc(waitingChat.title.slice(0, 60))}” is waiting for your reply. Mark it done when nothing is left to discuss.`;
+    text = `The ${waitingChat.mode} conversation “${esc(waitingChat.title.slice(0, 60))}” is waiting for your reply.`;
     actions = btn("Open conversation", `chat:${waitingChat.id}`);
   } else if (!reqs.length) {
     title = "Describe what to build";
-    text = "Start a requirements chat: the assistant interviews you and writes testable requirements as you go.";
+    text = "A Requirements conversation interviews you and writes user stories; ✨ Draft writes them from the description.";
     actions = btn("+ Requirements chat", "newchat") + btn("✨ Draft from description", "draft", "ghost");
   } else if (p.status === "done" && reqs.every((r) => r.result?.passed)) {
     title = "All requirements verified ✓";
-    text = `${reqs.length} of ${reqs.length} met. Add or change requirements to keep going; the loop re-verifies everything.`;
+    text = `${reqs.length} of ${reqs.length} met. Add or change requirements to continue.`;
     actions = btn("Open files", "files", "") + btn("+ Requirement", "add", "ghost");
   } else if (p.status === "done") {
     const open = reqs.filter((r) => !r.result?.passed);
@@ -111,19 +111,19 @@ function renderNextStep(p, ps, sessions) {
     actions = btn("Open quality", "quality") + btn("▶ Continue loop", "build", "ghost");
   } else if (p.status === "needs_attention") {
     title = `${failing.length} requirement${failing.length === 1 ? "" : "s"} still failing`;
-    text = `After ${p.iteration} iterations. Open them below to read the test output and reviewer notes, then adjust the requirement, add guidance, or let it try again.`;
+    text = `After ${p.iteration} iterations. Each one shows its test output and reviewer notes.`;
     actions = btn("▶ Continue loop", "build") + (failing[0] ? btn(`Open ${failing[0].id}`, `req:${failing[0].id}`, "ghost") : "");
   } else if (p.status === "error") {
     title = "The loop hit an error"; text = esc(p.phase_detail || ""); actions = btn("▶ Retry", "build");
   } else if (p.plan && p.plan_reqs && reqs.filter((r) => !p.plan_reqs.includes(r.id)).length * 2 >= reqs.length) {
     title = "Requirements changed a lot since planning";
-    text = "More than half of the requirements are new since the plan was made. Continue if the architecture still fits, or start over with a new plan.";
+    text = "Over half of the requirements are newer than the plan. Start over if the architecture no longer fits.";
     actions = btn("▶ Continue loop", "build") + btn("Start over with new plan", "replan", "ghost");
   } else if (p.status === "stopped" || p.iteration || p.plan) {
     title = "Paused"; text = esc(p.phase_detail || "Continue where it stopped."); actions = btn("▶ Continue loop", "build");
   } else {
     title = "Review the requirements, then build";
-    text = `${reqs.length} requirements. Check that every acceptance criterion is concrete, then start the loop. It plans, writes locked tests, builds and verifies until all pass.`;
+    text = `${reqs.length} requirements. Make every acceptance criterion concrete and checkable, then run the loop.`;
     actions = btn("▶ Run loop", "build") + btn("Refine in a conversation", "chat", "ghost");
   }
   if (waitingChat || ["needs_attention", "error"].includes(p.status)) tone = "attention";
@@ -145,7 +145,7 @@ function renderNextStep(p, ps, sessions) {
     else if (a === "replan") $("#btn-replan").click();
     else if (a.startsWith("req:")) window.openReq?.(a.slice(4));
     else if (a === "board") switchTab("work");
-    else if (a === "concept") { switchTab("requirements"); $("#concept-box").open = true; $("#concept-box").scrollIntoView({ behavior: "smooth", block: "center" }); }
+    else if (a === "questions") window.discussOpenQuestions?.();
     else if (a.startsWith("skip:")) {
       const sid = a.slice(5);
       if (!confirm(`Skip sprint ${sid}? Its open tickets are marked failed and the loop moves on to the next sprint.`)) return;

@@ -11,18 +11,21 @@ function renderGuidanceRows(p) {
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const questions = c.open_questions || [];  // the Realist adds its questions here too
   const rows = [
-    ["Project instructions", p.description ? `<p>${esc(p.description)}</p>` : `<p class="muted">No description yet. Press Edit.</p>`,
+    ["Project instructions", p.description ? `<p>${esc(p.description)}</p>` : `<p class="muted">No description yet.</p>`,
       p.description ? ["pass", "Active"] : ["", "Not set"]],
-    ["Technical constraints", (c.constraints || []).length ? list(c.constraints) : `<p class="muted">None recorded. The Thinker adds them to the product concept.</p>`,
+    ["Technical constraints", (c.constraints || []).length ? list(c.constraints) : `<p class="muted">None yet. They come from the product concept.</p>`,
       ["", plural((c.constraints || []).length, "rule")]],
-    ["Approved decisions", (c.decisions || []).length ? list(c.decisions) : `<p class="muted">None yet. Answered questions and approvals become decisions.</p>`,
+    ["Approved decisions", (c.decisions || []).length ? list(c.decisions) : `<p class="muted">None yet. Answered questions and approvals land here.</p>`,
       ["", plural((c.decisions || []).length, "decision")]],
-    ["Agent behaviour", (p.notes || []).length ? list(p.notes) : `<p class="muted">No extra instructions. ＋ Add guidance adds one for all agents.</p>`,
+    ["Agent behaviour", (p.notes || []).length ? list(p.notes) : `<p class="muted">None.</p>`,
       ["", plural((p.notes || []).length, "instruction")]],
   ];
-  if (questions.length) rows.push(["Open questions", list(questions), ["wait", `${questions.length} open`]]);
+  if (questions.length) rows.push(["Open questions", list(questions) + `<button class="btn small" data-discuss>Answer in chat</button>`,
+    ["wait", `${questions.length} open`]]);
   setHtml($("#guidance-rows"), rows.map(([title, body, [cls, label]]) => `<article class="guidance-row"><h3>${title}</h3>
     <div>${body}</div><span class="state ${cls}">${label}</span></article>`).join(""));
+  const discuss = $("#guidance-rows [data-discuss]");
+  if (discuss) discuss.onclick = guard(() => window.discussOpenQuestions());
 }
 function openMetaForm(focus) {
   window.renderMeta?.();
@@ -128,7 +131,7 @@ function renderQuality() {
   const tools = q?.tools || {};
   $("#q-tools").innerHTML = Object.keys(tools).length ? Object.entries(tools).map(([k, v]) =>
     `<span class="tool-chip ${v === "ok" ? "" : v === "missing" ? "missing" : "fail"}" title="${esc(v)}">${esc(k)}${v === "ok" ? "" : ` · ${esc(v)}`}</span>`).join("")
-    + `<p class="subtle wide">Missing tools are skipped, not failed. The sandbox image ships all of them.</p>` : `<p class="muted">No analysis yet.</p>`;
+    + `<p class="subtle wide">Missing tools are skipped, not failed.</p>` : `<p class="muted">No analysis yet.</p>`;
 }
 function renderFindings(all) {
   const cat = $("#q-cat").value, onlyNew = $("#q-new").checked;
