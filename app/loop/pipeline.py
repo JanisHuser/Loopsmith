@@ -12,10 +12,13 @@ import threading
 import time
 import traceback
 
-from . import (branches, changes, clarify, config, discovery, environment, github, guidance, lifecycle, llm,
-               mockups, notes, phases, quality, screenshots, sprints, stories, store, structure, task_tools, tickets)
-from .agent import run_agent
-from .tools import PROTECTED, ToolBox, run_shell
+from ..workspace import branches, github, phases, quality, screenshots, structure
+from . import changes, discovery, environment, sprints
+from ..project import clarify, lifecycle, mockups, notes, stories, tickets
+from ..core import config, guidance, llm, store
+from ..agents import task_tools
+from ..agents.runtime import run_agent
+from ..agents.tools import PROTECTED, ToolBox, run_shell
 
 _threads: dict[str, threading.Thread] = {}
 _stops: dict[str, threading.Event] = {}
@@ -844,7 +847,7 @@ def _gate_instruction(kind: str, gates: dict, stalled: bool, p: dict) -> str:
 
 
 def _write_report(pid):
-    from . import usage
+    from ..core import usage
     p = store.load(pid)
     u = usage.summary(pid)
     lines = [f"# Verification report — {p['name']}", "",
@@ -916,7 +919,7 @@ def _fix_instruction(req, r, stalled):
 def start_build(pid: str, allow_session: str | None = None):
     """Start the loop. `allow_session`: the chat session asking for it (app/implementation.py), whose own turn
     is still finishing and must not block the start."""
-    from . import chat
+    from ..conversations import chat
     if set(chat._running) - {allow_session}:
         raise RuntimeError("a chat session is still answering; wait or stop it first")
     p = store.load(pid)
@@ -931,7 +934,7 @@ def start_build(pid: str, allow_session: str | None = None):
     budget = p["iteration"] + config.MAX_ITERATIONS
     store.update(pid, max_iterations=budget)
     try:  # an app started from the UI would hold the port the run gate needs
-        from . import sandbox
+        from ..workspace import sandbox
         if sandbox.enabled():
             sandbox.app_stop(pid)
     except Exception:  # noqa: BLE001

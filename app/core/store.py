@@ -18,7 +18,9 @@ import time
 import uuid
 from pathlib import Path
 
-from . import config, github, stories, tickets
+from . import config
+from ..workspace import github
+from ..project import stories, tickets
 from .config import PROJECTS_DIR
 
 _lock = threading.RLock()
@@ -127,7 +129,7 @@ def load(pid: str) -> dict:
     tickets.migrate(p)
     stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     if (p.get("plan") or {}).get("sprints"):
-        from .sprints import reconcile
+        from ..loop.sprints import reconcile
         reconcile(p["plan"], p.get("stories") or [], p.get("tickets") or [])
     return p
 
@@ -155,10 +157,10 @@ def _mirror(p: dict) -> None:
     if p.get("tickets"):
         (d / "tickets.json").write_text(json.dumps(p["tickets"], indent=2))
     if p.get("decisions"):
-        from .lifecycle import markdown
+        from ..project.lifecycle import markdown
         (d / "DECISIONS.md").write_text(markdown(p))
     if p.get("concept"):
-        from .discovery import concept_text
+        from ..loop.discovery import concept_text
         (d / "CONCEPT.md").write_text(f"# Product concept: {p['name']}\n\n{concept_text(p['concept'])}\n")
     if p.get("plan"):
         (d / "plan.json").write_text(json.dumps(p["plan"], indent=2))

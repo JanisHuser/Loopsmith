@@ -1,7 +1,7 @@
 """Sandbox image handling: use a local image, pull a registry image, build otherwise. No Docker needed."""
 import pytest
 
-from app import sandbox
+from app.workspace import sandbox
 
 
 class FakeImages:

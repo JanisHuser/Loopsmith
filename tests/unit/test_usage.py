@@ -1,6 +1,6 @@
 import json
 
-from app import usage
+from app.core import usage
 
 
 def _write(tmp_path, pid, rows):

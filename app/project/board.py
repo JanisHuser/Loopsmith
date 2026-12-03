@@ -3,7 +3,9 @@ links and comments, and handing a ticket to a worker. Each edit is loaded, appli
 committed in one step."""
 from collections.abc import Callable
 
-from . import pipeline, sprints, store, tickets
+from ..loop import pipeline, sprints
+from ..core import store
+from . import tickets
 
 
 def _edit(pid: str, what: str, fn: Callable[[dict], object]) -> dict:
@@ -74,7 +76,7 @@ def comment(pid: str, tid: str, text: str) -> dict:
 def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
     """Start a worker on one ticket now, outside the sprint loop (app/sprints.py work_on). `note`: the user's
     instructions, posted as a comment the worker reads and answers."""
-    from . import chat
+    from ..conversations import chat
     if pipeline.is_running(pid):
         raise RuntimeError("a job is already running for this project: stop it first")
     if chat._running:

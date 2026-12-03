@@ -7,7 +7,8 @@ Realist  – challenges the concept and turns it into requirements (verifiable) 
            to them, with scores (see app/stories.py); what it cannot resolve goes back as questions. Re-run it with
            "Refine" after changes.
 """
-from . import config, lifecycle, llm, notes, store, stories
+from ..core import config, llm, store
+from ..project import lifecycle, notes, stories
 
 CONCEPT_KEYS = ("problem", "goals", "functionality", "constraints", "open_questions", "decisions")
 

@@ -7,8 +7,9 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import config, longrun
-from .stories import lines
+from ..core import config
+from ..workspace import longrun
+from ..project.stories import lines
 
 IGNORE_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache",
                ".mypy_cache", "target", ".next", ".idea", ".vscode"}
@@ -235,7 +236,7 @@ def _truncate(s: str, limit: int | None = None) -> str:
 
 def run_shell(cmd: str, cwd: Path, timeout: int) -> tuple[int, str]:
     """Runs in the project's sandbox container when sandboxes are on, otherwise locally."""
-    from . import sandbox
+    from ..workspace import sandbox
     pid = sandbox.pid_for(cwd)
     if pid and sandbox.enabled():
         try:

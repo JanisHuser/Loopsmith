@@ -1,4 +1,5 @@
-from app import guidance, quality
+from app.core import guidance
+from app.workspace import quality
 
 
 def defaults(**over):

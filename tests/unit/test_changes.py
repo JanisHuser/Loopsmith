@@ -2,7 +2,8 @@ import threading
 
 import pytest
 
-from app import changes, discovery, llm, pipeline, sprints, store
+from app.loop import changes, discovery, pipeline, sprints
+from app.core import llm, store
 
 
 @pytest.fixture

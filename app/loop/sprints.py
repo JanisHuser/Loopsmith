@@ -17,7 +17,10 @@ The pure helpers (normalize, assign_new, scope, ...) hold the rules; run() drive
 """
 from typing import Any
 
-from . import branches, config, guidance, scrum, store, stories, tickets
+from ..workspace import branches
+from ..core import config, guidance, store
+from ..agents import scrum_master as scrum
+from ..project import stories, tickets
 
 ARCH_ID = "S0"
 FUNCTIONAL_GATES = ("tests", "run")

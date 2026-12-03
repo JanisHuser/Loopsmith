@@ -7,7 +7,7 @@ Two modes:
 import json
 import uuid
 
-from . import config, llm, store
+from ..core import config, llm, store
 from .tools import ToolBox
 
 NUDGE = ("You did not call a tool. Continue working by calling a tool. "

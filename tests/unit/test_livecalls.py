@@ -1,6 +1,6 @@
 import pytest
 
-from app import livecalls
+from app.core import livecalls
 
 
 @pytest.fixture(autouse=True)

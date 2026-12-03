@@ -1,6 +1,7 @@
 import pytest
 
-from app import config, github
+from app.core import config
+from app.workspace import github
 
 
 @pytest.mark.parametrize("name, expected", [

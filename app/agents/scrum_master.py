@@ -1,7 +1,8 @@
 """The Scrum Master agent: sprint planning. Turns one sprint into the tickets the builder agents then take."""
-from . import store, stories, tickets
-from .agent import run_agent
-from .stories import lines
+from ..core import store
+from ..project import stories, tickets
+from .runtime import run_agent
+from ..project.stories import lines
 from .tools import ToolBox, id_list
 
 SYSTEM = """You are the Scrum Master and technical project manager of an autonomous software team. At sprint
@@ -21,7 +22,7 @@ planning you turn ONE sprint into a sprint backlog: tickets that builder agents 
 
 
 def _context(p: dict, sprint: dict) -> str:
-    from .pipeline import _req_brief  # pipeline imports this module
+    from ..loop.pipeline import _req_brief  # pipeline imports this module
     reqs = {r["id"]: r for r in p["requirements"]}
     planned = [t for t in p["plan"]["tasks"] if t.get("sprint") == sprint["id"]]
     later = [s for s in p["plan"]["sprints"] if int(s["id"][1:]) > int(sprint["id"][1:])]

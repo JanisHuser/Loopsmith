@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from app import config, llm
+from app.core import config, llm
 
 
 class FakeResponse:
@@ -112,7 +112,7 @@ def test_stall_timeout_zero_uses_a_plain_request(monkeypatch):
 
 def test_the_debug_page_sees_output_while_it_streams(server, monkeypatch):
     monkeypatch.setattr(llm.usage, "record", lambda m, **kw: None)
-    from app import livecalls
+    from app.core import livecalls
     queue, _ = server
     seen = []
 
@@ -130,7 +130,7 @@ def test_the_debug_page_sees_output_while_it_streams(server, monkeypatch):
 
 
 def test_a_failed_call_shows_its_error_on_the_debug_page(server):
-    from app import livecalls
+    from app.core import livecalls
     queue, _ = server
     queue.append(FakeResponse(body={"error": "bad model"}, status=404))
     with pytest.raises(llm.LLMError):

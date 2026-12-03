@@ -2,7 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import notes, store
+from app.project import notes
+from app.core import store
 
 
 @pytest.fixture

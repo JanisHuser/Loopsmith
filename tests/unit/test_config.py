@@ -1,6 +1,6 @@
 import pytest
 
-from app import config
+from app.core import config
 
 
 def test_guidance_fields_are_part_of_settings():

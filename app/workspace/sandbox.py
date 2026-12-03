@@ -15,12 +15,12 @@ import os
 import threading
 from pathlib import Path
 
-from . import config
-from .config import DATA_DIR
+from ..core import config
+from ..core.config import DATA_DIR
 
 DATA_VOLUME = os.environ.get("LOOPSMITH_DATA_VOLUME", "")
 DATA_HOST_PATH = os.environ.get("LOOPSMITH_DATA_HOST_PATH", "")
-BUILD_CONTEXT = Path(__file__).resolve().parent.parent / "sandbox"
+BUILD_CONTEXT = Path(__file__).resolve().parents[2] / "sandbox"
 LABEL = "loopsmith.project"
 DISPLAY = ":99"
 
@@ -160,7 +160,7 @@ def env_script_command() -> list[str]:
 
 
 def _apply_env_script(pid: str, c) -> None:
-    from . import store
+    from ..core import store
     res = c.exec_run(env_script_command(), workdir="/workspace", environment={"CI": "1", "TERM": "dumb"})
     if res.exit_code:
         out = (res.output or b"").decode("utf-8", "replace")

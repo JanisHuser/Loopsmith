@@ -2,8 +2,10 @@ import json
 
 import pytest
 
-from app import branches, clarify, pipeline, tickets
-from app.tools import ToolBox
+from app.workspace import branches
+from app.project import clarify, tickets
+from app.loop import pipeline
+from app.agents.tools import ToolBox
 
 from .gitrepo import commit, init
 

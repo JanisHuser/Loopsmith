@@ -13,7 +13,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import phases, store
+from . import phases
+from ..core import store
 
 DIR = "screenshots"
 KEEP = 30  # newest screenshots kept per project

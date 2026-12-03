@@ -1,6 +1,8 @@
 import pytest
 
-from app import store, task_tools, tickets
+from app.core import store
+from app.agents import task_tools
+from app.project import tickets
 
 
 @pytest.fixture

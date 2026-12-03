@@ -2,7 +2,9 @@ import threading
 
 import pytest
 
-from app import chat, discovery, pipeline, store
+from app.conversations import chat
+from app.loop import discovery, pipeline
+from app.core import store
 
 
 @pytest.fixture

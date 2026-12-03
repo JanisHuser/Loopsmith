@@ -5,7 +5,8 @@ here. Everything they say about it goes into its comment thread, which the user 
 """
 from collections.abc import Callable
 
-from . import store, tickets
+from ..core import store
+from ..project import tickets
 
 NAMES = ["read_task", "read_comments", "write_comment"]
 

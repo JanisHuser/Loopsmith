@@ -12,7 +12,7 @@ import shlex
 import uuid
 from pathlib import Path
 
-from .tools import run_shell
+from ..agents.tools import run_shell
 
 MARK = "@@LOOPSMITH@@"
 

@@ -2,7 +2,9 @@ import threading
 
 import pytest
 
-from app import environment, pipeline, sandbox, store
+from app.loop import environment, pipeline
+from app.workspace import sandbox
+from app.core import store
 
 
 @pytest.fixture

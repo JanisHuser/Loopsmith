@@ -3,7 +3,9 @@ import threading
 
 import pytest
 
-from app import branches, config, pipeline, sprints, store
+from app.workspace import branches
+from app.core import config, store
+from app.loop import pipeline, sprints
 
 REQS = ["REQ-1", "REQ-2", "REQ-3", "REQ-4"]
 
@@ -171,7 +173,7 @@ def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, m
     monkeypatch.setattr(pipeline, "_run_builder", builder)
     monkeypatch.setenv("TASK_MAX_RETRIES", "1")
     p = store.load(project)
-    from app import tickets
+    from app.project import tickets
     tickets.add(p, "S1", "hard one", "story", requirements=["REQ-1"])
     store.save(p)
     pipeline._to_development(project)
@@ -181,7 +183,7 @@ def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, m
 
 
 def test_a_worker_question_leaves_the_ticket_blocked(project, monkeypatch):
-    from app import clarify, tickets
+    from app.project import clarify, tickets
 
     def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
         p = store.load(pid)
@@ -241,7 +243,7 @@ def test_smoke_failures_do_not_block_sprints():
 
 
 def test_reopen_a_carried_sprint(project, monkeypatch):
-    from app import tickets
+    from app.project import tickets
     p = store.load(project)
     p["plan"]["sprints"][0]["status"] = "carried"
     p["plan"]["sprints"][1]["status"] = "active"
@@ -260,7 +262,7 @@ def test_reopen_a_carried_sprint(project, monkeypatch):
 
 
 def test_a_failing_story_reopens_its_ticket_and_the_fixer_works_on_it(project, monkeypatch):
-    from app import tickets
+    from app.project import tickets
     p = store.load(project)
     story = tickets.add(p, "S1", "story 2", "story", requirements=["REQ-2"])
     tickets.comment(p, story["id"], "user", "mind negative numbers")
@@ -290,7 +292,7 @@ def test_a_failing_story_reopens_its_ticket_and_the_fixer_works_on_it(project, m
 
 
 def test_workers_use_the_task_tools_on_their_ticket(project):
-    from app import tickets
+    from app.project import tickets
     p = store.load(project)
     t = tickets.add(p, "S1", "a")
     store.save(p)
@@ -305,7 +307,7 @@ def test_workers_use_the_task_tools_on_their_ticket(project):
 
 
 def test_a_ticket_given_to_the_worker_is_built_on_its_own_branch(project, monkeypatch):
-    from app import tickets
+    from app.project import tickets
     seen = []
 
     def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):

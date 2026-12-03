@@ -12,7 +12,7 @@ import hashlib
 import json
 import time
 
-from . import config
+from ..core import config
 
 STAGES = ("idea", "discovery", "requirements", "planning", "implementation", "qa", "completed")
 GATES = {  # gate -> (setting, title, stage the project returns to on rejection)

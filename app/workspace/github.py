@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 
-from . import config
+from ..core import config
 
 API = "https://api.github.com"
 

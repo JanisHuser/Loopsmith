@@ -2,7 +2,9 @@ import threading
 
 import pytest
 
-from app import scrum, sprints, store
+from app.agents import scrum_master as scrum
+from app.loop import sprints
+from app.core import store
 
 
 @pytest.fixture

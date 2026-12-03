@@ -8,7 +8,8 @@ assistant messages in that session, so the user can follow along and reply there
 """
 import threading
 
-from . import pipeline, store
+from ..loop import pipeline
+from ..core import store
 
 MODE = "implementation"
 TITLE = "Implementation"

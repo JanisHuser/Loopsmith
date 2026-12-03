@@ -1,6 +1,8 @@
 import pytest
 
-from app import chat, implementation, pipeline, store
+from app.conversations import chat, implementation
+from app.loop import pipeline
+from app.core import store
 
 
 @pytest.fixture

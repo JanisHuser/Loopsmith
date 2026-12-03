@@ -1,7 +1,7 @@
 import pytest
 
-from app import longrun
-from app.tools import ToolBox
+from app.workspace import longrun
+from app.agents.tools import ToolBox
 
 
 @pytest.mark.parametrize("cmd", [

@@ -11,9 +11,12 @@ import json
 import threading
 import traceback
 
-from . import discovery, guidance, implementation, lifecycle, mockups, notes, pipeline, stories, store
-from .agent import loop
-from .tools import ToolBox
+from ..loop import discovery, pipeline
+from ..core import guidance, store
+from . import implementation
+from ..project import lifecycle, mockups, notes, stories
+from ..agents.runtime import loop
+from ..agents.tools import ToolBox
 
 # Every conversation shows "Waiting for you" after a turn unless the assistant says nothing is open.
 INPUT_RULE = """- Waiting for the user: after your turn the conversation shows "Waiting for you" unless you call

@@ -2,7 +2,9 @@ import json
 
 import pytest
 
-from app import chat, mockups, store
+from app.conversations import chat
+from app.project import mockups
+from app.core import store
 
 HTML = "<!doctype html><html><body><button>Save</button></body></html>"
 

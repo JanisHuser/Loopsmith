@@ -7,7 +7,7 @@ doc. Older projects kept them hidden in .loopsmith/knowledge/; `migrate` moves t
 import re
 from pathlib import Path
 
-from . import store
+from ..core import store
 
 NOTES_DIR = "docs/notes"
 _OLD_DIR = "knowledge"  # under .loopsmith/

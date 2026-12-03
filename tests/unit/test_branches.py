@@ -1,6 +1,6 @@
 import pytest
 
-from app import branches
+from app.workspace import branches
 
 from .gitrepo import commit, git, init
 

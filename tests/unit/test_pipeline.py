@@ -1,4 +1,5 @@
-from app import guidance, pipeline
+from app.core import guidance
+from app.loop import pipeline
 
 
 def test_plan_gets_separate_test_run_and_structure_blocks():

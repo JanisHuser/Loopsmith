@@ -12,7 +12,8 @@ import threading
 import time
 from typing import Any
 
-from . import lifecycle, store
+from ..project import lifecycle
+from ..core import store
 
 _lock = threading.Lock()
 

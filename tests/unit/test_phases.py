@@ -1,7 +1,7 @@
 import socket
 import sys
 
-from app import phases
+from app.workspace import phases
 
 PY = sys.executable
 

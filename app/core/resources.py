@@ -11,7 +11,8 @@ import urllib.parse
 
 import httpx
 
-from . import config, sandbox
+from . import config
+from ..workspace import sandbox
 
 try:
     import psutil

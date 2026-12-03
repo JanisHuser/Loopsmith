@@ -2,7 +2,8 @@ import threading
 
 import pytest
 
-from app import discovery, llm, pipeline, store
+from app.loop import discovery, pipeline
+from app.core import llm, store
 
 CONCEPT = {"problem": "Slow math", "goals": ["fast"], "functionality": "- add\n- sub", "constraints": [],
            "open_questions": ["floats?"], "decisions": ["CLI only"]}

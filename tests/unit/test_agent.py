@@ -1,7 +1,8 @@
 import pytest
 
-from app import agent, llm, tools
-from app.tools import ToolBox
+from app.agents import runtime as agent, tools
+from app.core import llm
+from app.agents.tools import ToolBox
 
 XML_500 = llm.LLMError('LLM HTTP 500: {"error":{"message":"XML syntax error on line 12: unexpected EOF"}}')
 

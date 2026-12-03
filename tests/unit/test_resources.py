@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from app import config, resources
+from app.core import config, resources
 
 
 def test_local_reports_cpu_memory_and_disk():

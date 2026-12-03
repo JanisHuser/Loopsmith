@@ -1,6 +1,6 @@
 import pytest
 
-from app import tickets
+from app.project import tickets
 
 
 @pytest.fixture

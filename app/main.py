@@ -10,9 +10,12 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (board, changes, chat, config, discovery, github, gitview, guidance, implementation, livecalls, llm,
-               mockups, models, notes, pipeline, quality, resources, sandbox, screenshots, store, usage)
-from .tools import IGNORE_DIRS
+from .project import board, mockups, notes
+from .loop import changes, discovery, pipeline
+from .conversations import chat, implementation
+from .core import config, guidance, livecalls, llm, models, resources, store, usage
+from .workspace import github, gitview, quality, sandbox, screenshots
+from .agents.tools import IGNORE_DIRS
 
 app = FastAPI(title="Loopsmith")
 STATIC = Path(__file__).parent / "static"
@@ -774,7 +777,7 @@ def put_settings(body: dict):
 # --------------------------------------------------------------------------- development guidance
 @app.get("/api/guidance/presets")
 def guidance_presets():
-    from .guidance_defaults import STRUCTURE_PRESETS
+    from .core.guidance_defaults import STRUCTURE_PRESETS
     return STRUCTURE_PRESETS
 
 

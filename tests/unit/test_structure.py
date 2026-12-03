@@ -1,5 +1,5 @@
-from app import structure
-from app.structure import match, parse_rules
+from app.workspace import structure
+from app.workspace.structure import match, parse_rules
 
 
 def rules_of(findings):

@@ -1,4 +1,5 @@
-from app import sprints, stories
+from app.loop import sprints
+from app.project import stories
 
 
 def req(rid, crit=("works",), **kw):

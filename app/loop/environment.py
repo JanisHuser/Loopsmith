@@ -12,9 +12,9 @@ import hashlib
 import json
 import time
 
-from . import config, store
-from .agent import run_agent
-from .tools import ToolBox
+from ..core import config, store
+from ..agents.runtime import run_agent
+from ..agents.tools import ToolBox
 
 SCRIPT = "sandbox/setup.sh"  # under .loopsmith/
 
@@ -33,7 +33,7 @@ each tool answers (`--version`).
 
 
 def mode_on() -> bool:
-    from . import sandbox
+    from ..workspace import sandbox
     mode = config.SANDBOX_ENV_AGENT
     return mode == "always" or (mode == "auto" and sandbox.enabled())
 

@@ -2,7 +2,9 @@ import threading
 
 import pytest
 
-from app import lifecycle, pipeline, store
+from app.project import lifecycle
+from app.loop import pipeline
+from app.core import store
 
 
 def proj(**kw):

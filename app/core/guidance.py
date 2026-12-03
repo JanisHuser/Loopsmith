@@ -8,7 +8,8 @@
 Global defaults come from Settings (config.GUIDANCE_KEYS). A project can override any key; overrides live in
 project["guidance"] and are mirrored to .loopsmith/guidance.json so they travel with the repo.
 """
-from . import config, structure
+from . import config
+from ..workspace import structure
 from .guidance_defaults import STRUCTURE_PRESETS
 
 

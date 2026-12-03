@@ -1,6 +1,6 @@
 import pytest
 
-from app import config, guidance
+from app.core import config, guidance
 
 
 def test_project_overrides_win_over_settings():
