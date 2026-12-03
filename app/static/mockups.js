@@ -75,7 +75,8 @@ async function loadMockup() {
   const name = mk.name;
   const cur = await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(name)}`);
   if (name !== mk.name) return;
-  const keepEdits = mk.cur && mk.cur.name === cur.name && mk.saveTimer;
+  // Unsaved or in-progress edits win over the server copy (only the HTML is taken).
+  const keepEdits = mk.cur && mk.cur.name === cur.name && (mk.saveTimer || editingMark());
   if (!keepEdits) mk.cur = cur; else mk.cur.html = cur.html;
   mk.sid = cur.session || (mk.sid && mk.session?.mockup === name ? mk.sid : null);
   $("#mockup-title").textContent = cur.title;
@@ -105,9 +106,16 @@ function visibleMarks() {
   const showDone = $("#mockup-show-done").checked;
   return (mk.cur?.markups || []).filter((m) => showDone || m.status === "open");
 }
+// The comment box that has the focus, so a redraw can put the cursor back where it was.
+function editingMark() {
+  const ta = document.activeElement;
+  return ta?.tagName === "TEXTAREA" && ta.closest("#mockup-marks li[data-mark]") ? ta : null;
+}
 function renderMarks() {
   if (!mk.cur) return;
   const marks = visibleMarks();
+  const ta = editingMark();
+  const typing = ta && { id: ta.closest("li").dataset.mark, start: ta.selectionStart, end: ta.selectionEnd, top: ta.scrollTop };
   $("#mockup-overlay").innerHTML = marks.map((m) => {
     const pin = !m.w && !m.h;
     const pos = pin ? `left:${markPct(m.x)};top:${markPct(m.y)}` : `left:${markPct(m.x)};top:${markPct(m.y)};width:${markPct(m.w)};height:${markPct(m.h)}`;
@@ -132,19 +140,26 @@ function renderMarks() {
     const m = mk.cur.markups.find((x) => x.id === +li.dataset.mark);
     li.onmouseenter = () => $(`#mockup-overlay [data-mark="${m.id}"]`)?.classList.add("hot");
     li.onmouseleave = () => $(`#mockup-overlay [data-mark="${m.id}"]`)?.classList.remove("hot");
-    li.onclick = (e) => { if (!e.target.closest("button")) selectMark(m.id, false); };
+    li.onclick = (e) => { if (!e.target.closest("button, textarea")) selectMark(m.id, false); };
+    $("textarea", li).onfocus = () => { if (mk.sel !== m.id) selectMark(m.id, false); };
     $("textarea", li).oninput = (e) => { m.comment = e.target.value; scheduleSave(); };
     $("[data-mark-status]", li).onclick = () => { m.status = m.status === "open" ? "done" : "open"; scheduleSave(); renderMarks(); };
     $("[data-mark-del]", li).onclick = () => {
       mk.cur.markups = mk.cur.markups.filter((x) => x !== m); scheduleSave(); renderMarks();
     };
   });
+  if (typing) {
+    const back = $(`#mockup-marks li[data-mark="${typing.id}"] textarea`);
+    if (back) { back.focus(); back.setSelectionRange(typing.start, typing.end); back.scrollTop = typing.top; }
+  }
   const sendable = open > 0;
   $("#btn-mockup-send").textContent = sendable ? `Send ${open} markup${open > 1 ? "s" : ""} ↗` : "Send ↗";
 }
 
+// Selecting only moves the highlight and never redraws, so a comment box being clicked keeps its focus.
 function selectMark(id, focus) {
-  mk.sel = id; renderMarks();
+  mk.sel = id;
+  $$("#mockup-overlay [data-mark], #mockup-marks li[data-mark]").forEach((el) => el.classList.toggle("sel", +el.dataset.mark === id));
   const li = $(`#mockup-marks li[data-mark="${id}"]`);
   li?.scrollIntoView({ block: "nearest" });
   if (focus) $("textarea", li)?.focus();
@@ -204,7 +219,7 @@ $("#mockup-overlay").addEventListener("mousedown", (e) => {
     const id = Math.max(0, ...mk.cur.markups.map((m) => m.id)) + 1;
     mk.cur.markups.push({ id, x: r.x / box.width, y: r.y / box.height, w: r.w / box.width, h: r.h / box.height,
       comment: "", targets: coveredElements(r), status: "open" });
-    scheduleSave(); selectMark(id, true);
+    mk.sel = id; scheduleSave(); renderMarks(); selectMark(id, true);
   };
   window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
 });
