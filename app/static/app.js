@@ -277,7 +277,7 @@ function setHtmlKeepScroll(el, html) {
 function setHtml(el, html) {
   if (!el || el._html === html) return false;
   const all = (sel) => [...el.querySelectorAll(sel)];
-  const SCROLLERS = "pre, .tk-desc, .scroll-x, .bl-body, .note-view, ol, ul";
+  const SCROLLERS = "pre, .tk-desc, .scroll-x, .bl-body, .note-view, .wk-dbody, ol, ul";
   const top = el.scrollTop, scrolls = all(SCROLLERS).map((x) => [x.scrollTop, x.scrollLeft]), open = all("details").map((d) => d.open);
   const fields = all("input, textarea, select"), values = fields.map((x) => x.value);
   const focus = fields.indexOf(document.activeElement);
@@ -629,9 +629,9 @@ function renderLoop() {
 }
 const taskItem = (t) => `<li>${t.done ? "✅" : "⬜"} ${esc(t.title)} <span class="muted">(${esc(t.requirements.join(", ") || "—")})</span></li>`;
 // Once the Scrum Master planned a sprint, its tickets are what the workers build: show them with live status.
-const TICKET_ICON = { done: "✅", in_progress: "▶", assigned: "▶", review: "🔍", qa: "🔍", rework: "↻", blocked: "⚠", failed: "✕", cancelled: "–" };
+const TICKET_ICON = { done: "✅", in_progress: "▶", assigned: "▶", review: "🔍", qa: "🔍", reopened: "↻", blocked: "⚠", failed: "✕", cancelled: "–" };
 const ticketItem = (t) => `<li class="tk-li ${esc(t.status)}" data-ticket="${esc(t.id)}" data-sprint="${esc(t.sprint)}">${TICKET_ICON[t.status] || "⬜"}
-  <span class="mono small">${esc(t.id)}</span> ${esc(t.title)} <span class="muted small">${esc(t.status.replace("_", " "))}${t.type === "bug" ? " · bug" : ""}</span></li>`;
+  <span class="mono small">${esc(t.id)}</span> ${esc(t.title)} <span class="muted small">${esc(t.status.replace("_", " "))}${t.type === "bug" ? " · bug" : ""}${t.parent ? ` · under ${esc(t.parent)}` : ""}</span></li>`;
 const SPRINT_BADGE = { done: ["pass", "done"], carried: ["fail", "carried over"], active: ["building", "in progress"], todo: ["", "planned"] };
 function sprintList(plan, tickets = []) {
   return `<div class="sprints">` + plan.sprints.slice().reverse().map((sp) => {  // newest first

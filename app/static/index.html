@@ -48,16 +48,18 @@
           <button id="btn-stop" class="btn danger">■ Stop</button><button id="btn-build" class="btn primary">▶ Run loop</button></div></div>
       <div id="next-step"></div>
       <div id="board-questions"></div>
-      <div class="board-toolbar">
-        <div id="board-bar" class="board-bar"></div>
-        <div class="title-actions"><span class="subtle" id="work-done"></span>
-          <div class="board-filters" id="board-filter" role="group" aria-label="Filter work items">
+      <nav class="wk-views" id="board-views" role="tablist" aria-label="Work views">
+        <button data-view="board" role="tab">Board</button><button data-view="backlog" role="tab">Backlog</button><button data-view="history" role="tab">Task history</button></nav>
+      <div id="board-summary"></div>
+      <div class="wk-toolbar">
+        <div class="wk-filters"><input id="board-search" class="wk-search" type="search" placeholder="⌕  Search tickets" aria-label="Search tickets">
+          <span id="board-bar"></span>
+          <div class="wk-seg" id="board-filter" role="group" aria-label="Filter work items">
             <button data-filter="all" class="active">All</button><button data-filter="open">Open</button><button data-filter="done">Done</button></div></div>
+        <button class="btn" id="board-new" title="A new top-level ticket in the chosen sprint (else the active one)">＋ New ticket</button>
       </div>
-      <div class="board-wrap">
-        <section class="board-main"><div id="board-head"></div><div id="board"></div></section>
-        <aside id="ticket-drawer" class="surface drawer" hidden></aside>
-      </div>
+      <div id="board"></div>
+      <aside id="ticket-drawer" class="wk-detail" aria-label="Ticket" aria-hidden="true" inert></aside>
       <details class="disclosure" id="log-box"><summary>Activity log</summary>
         <div id="pipe-activity" class="activity muted">Idle.</div>
         <label class="inline small"><input type="checkbox" id="log-hide-chat" checked> hide chat events</label>

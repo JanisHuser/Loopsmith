@@ -18,7 +18,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import config, github, stories
+from . import config, github, stories, tickets
 from .config import PROJECTS_DIR
 
 _lock = threading.RLock()
@@ -124,6 +124,7 @@ def load(pid: str) -> dict:
     with _lock:
         p = json.loads((project_dir(pid) / "project.json").read_text())
     stories.migrate(p)
+    tickets.migrate(p)
     stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     if (p.get("plan") or {}).get("sprints"):
         from .sprints import reconcile

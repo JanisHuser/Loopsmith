@@ -98,7 +98,8 @@ DEFS = {
                            "command": {"type": "string", "description": "Run from the workspace root"},
                            "description": {"type": "string"}}, ["req_id", "command"]),
     "create_ticket": _fn("create_ticket",
-                         "Add a ticket to this sprint's backlog. Returns its id (use it in depends_on of later tickets).",
+                         "Add a ticket to this sprint's backlog. Returns its id (use it in depends_on or parent "
+                         "of later tickets).",
                          {"title": {"type": "string"},
                           "type": {"type": "string", "enum": ["story", "task", "chore"]},
                           "description": {"type": "string",
@@ -106,8 +107,14 @@ DEFS = {
                           "acceptance": _lines("Done when ... (observable outcomes)"),
                           "story": {"type": "string", "description": "The user story id it belongs to (US-n)"},
                           "requirements": _ids("Requirement ids this ticket serves"),
-                          "depends_on": _ids("Ticket ids that must be done first")},
+                          "depends_on": _ids("Ticket ids that must be done first"),
+                          "parent": {"type": "string",
+                                     "description": "Ticket id this one is a sub-task of (any type, any depth)"}},
                          ["title", "type", "description"]),
+    "comment_ticket": _fn("comment_ticket",
+                          "Write a comment on your ticket's thread: answer a question or remark from the user or a "
+                          "teammate, or leave a note for whoever works on the ticket next.",
+                          {"text": {"type": "string"}}, ["text"]),
     "write_env_script": _fn("write_env_script",
                             "Save the idempotent bash script that installs everything this project needs in the "
                             "sandbox. It is re-run whenever the sandbox is recreated.",

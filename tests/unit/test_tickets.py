@@ -33,12 +33,6 @@ def test_lifecycle_backlog_to_review(p):
     assert [h["status"] for h in a["history"]] == ["backlog", "ready", "assigned", "in_progress", "review"]
 
 
-def test_bugs_are_taken_first(p):
-    tickets.add(p, "S1", "a")
-    bug = tickets.file_bug(p, "S1", "REQ-1", "REQ-1 fails", "x", ["REQ-1"], 1)
-    assert bug["status"] == "ready" and tickets.take(p, "S1", "w")["id"] == bug["id"]
-
-
 def test_waiting_dependencies_never_deadlock(p):
     a = tickets.add(p, "S1", "a")
     b = tickets.add(p, "S1", "b", depends_on=[a["id"]])
@@ -63,24 +57,144 @@ def test_retry_then_fail(p):
     assert a["attempts"] == 2 and "gave up after 2 attempts" in a["history"][-1]["note"]
 
 
-def test_qa_per_story_pass_fail_rework_and_bugs(p):
+def deliver(p, sid, *ts):
+    for t in ts:
+        tickets.set_status(p, t["id"], "review", "w")
+    return tickets.to_qa(p, sid)
+
+
+def test_qa_failure_reopens_the_same_ticket_with_the_finding(p):
     s1 = tickets.add(p, "S1", "story 1", "story", requirements=["REQ-1"])
     s2 = tickets.add(p, "S1", "story 2", "story", requirements=["REQ-2"])
     chore = tickets.add(p, "S1", "setup", "chore")
-    for t in (s1, s2, chore):
-        tickets.take(p, "S1", "w")
-        tickets.submit(p, t["id"], "w")
-    assert tickets.to_qa(p, "S1") == [s1["id"], s2["id"], chore["id"]]
-    tickets.apply_qa(p, "S1", passed={"REQ-1"}, failed={"REQ-2"}, gates_ok=True, round_no=1)
-    bug = tickets.file_bug(p, "S1", "REQ-2", "REQ-2 fails QA", "defect", ["REQ-2"], 1)
-    assert states(p) == {s1["id"]: "done", s2["id"]: "rework", chore["id"]: "done", bug["id"]: "ready"}
-    tickets.set_status(p, bug["id"], "qa", "fixer")  # fix delivered
+    assert deliver(p, "S1", s1, s2, chore) == [s1["id"], s2["id"], chore["id"]]
+    tickets.apply_qa(p, "S1", passed={"REQ-1"}, failed={"REQ-2"}, gates_ok=True, round_no=1,
+                     details={"REQ-2": "exit 1: boom"})
+    assert states(p) == {s1["id"]: "done", s2["id"]: "reopened", chore["id"]: "done"}  # no new ticket
+    assert s2["reopens"] == 1 and s2["findings"][0]["round"] == 1 and s2["findings"][0]["text"] == "exit 1: boom"
+    assert s2["history"][-1]["note"] == "FAIL in QA round 1: REQ-2"
+    tickets.set_status(p, s2["id"], "qa", "fixer")  # fix delivered, still failing
     tickets.apply_qa(p, "S1", passed=set(), failed={"REQ-2"}, gates_ok=True, round_no=2)
-    again = tickets.file_bug(p, "S1", "REQ-2", "REQ-2 fails QA", "defect 2", ["REQ-2"], 2)
-    assert again is bug and bug["status"] == "ready" and bug["description"] == "defect 2"
-    tickets.set_status(p, bug["id"], "qa", "fixer")
+    assert s2["status"] == "reopened" and s2["reopens"] == 2 and s2["findings"][-1]["text"] == "REQ-2 fails QA"
+    assert s1["status"] == "done"  # a done ticket whose story passed is left alone
+    tickets.set_status(p, s2["id"], "qa", "fixer")
     tickets.apply_qa(p, "S1", passed={"REQ-1", "REQ-2"}, failed=set(), gates_ok=True, round_no=3)
-    assert set(states(p).values()) == {"done"}
+    assert set(states(p).values()) == {"done"} and len(p["tickets"]) == 3
+
+
+def test_a_done_ticket_whose_story_fails_later_is_reopened(p):
+    s1 = tickets.add(p, "S1", "story 1", "story", requirements=["REQ-1"])
+    deliver(p, "S1", s1)
+    tickets.apply_qa(p, "S1", {"REQ-1"}, set(), True, 1)
+    tickets.apply_qa(p, "S1", set(), {"REQ-1"}, True, 2)
+    assert s1["status"] == "reopened"
+
+
+def test_failure_reopens_the_topmost_owner_and_its_sub_tasks_wait(p):
+    parent = tickets.add(p, "S1", "story", "story", requirements=["REQ-2"])
+    a = tickets.add(p, "S1", "api", requirements=["REQ-2"], parent=parent["id"])
+    b = tickets.add(p, "S1", "ui", parent=parent["id"])
+    assert [t["id"] for t in tickets.owners(p, "S1", "REQ-2")] == [parent["id"]]
+    deliver(p, "S1", a, b)
+    assert parent["status"] == "qa"  # rolled up: all sub-tasks delivered, then forwarded with them
+    tickets.apply_qa(p, "S1", set(), {"REQ-2"}, True, 1)
+    assert (parent["status"], a["status"], b["status"]) == ("reopened", "qa", "done")
+    tickets.set_status(p, parent["id"], "qa", "fixer")
+    tickets.apply_qa(p, "S1", {"REQ-2"}, set(), True, 2)
+    assert (parent["status"], a["status"]) == ("done", "done")
+
+
+def test_a_container_is_done_only_when_all_its_children_are(p):
+    top = tickets.add(p, "S1", "top")
+    mid = tickets.add(p, "S1", "mid", parent=top["id"])
+    leaf = tickets.add(p, "S1", "leaf", requirements=["REQ-1"], parent=mid["id"])
+    deliver(p, "S1", leaf)
+    assert (top["status"], mid["status"]) == ("qa", "qa")
+    tickets.apply_qa(p, "S1", set(), set(), True, 1)  # REQ-1 not judged yet: the leaf waits, so do its parents
+    assert (top["status"], mid["status"], leaf["status"]) == ("qa", "qa", "qa")
+    tickets.apply_qa(p, "S1", {"REQ-1"}, set(), True, 2)
+    assert (top["status"], mid["status"], leaf["status"]) == ("done", "done", "done")
+
+
+def test_only_leaves_are_taken_and_containers_follow_their_children(p):
+    top = tickets.add(p, "S1", "top", "story")
+    a = tickets.add(p, "S1", "a", parent=top["id"])
+    b = tickets.add(p, "S1", "b", "bug", parent=a["id"])  # any type can be a parent, at any depth
+    assert tickets.take(p, "S1", "w")["id"] == b["id"]
+    tickets.set_status(p, b["id"], "in_progress", "w")
+    tickets.refresh(p, "S1")
+    assert (top["status"], a["status"]) == ("in_progress", "in_progress")
+    tickets.submit(p, b["id"], "w")
+    assert tickets.take(p, "S1", "w") is None  # nothing left to build
+    assert (top["status"], a["status"]) == ("review", "review")
+
+
+def test_a_failure_nobody_owns_becomes_a_bug_linked_to_the_earlier_ticket(p):
+    old = tickets.add(p, "S1", "story 1", "story", requirements=["REQ-1"])
+    tickets.set_status(p, old["id"], "done", "qa")
+    bug = tickets.file_bug(p, "S2", "REQ-1", "REQ-1 fails QA", "regressed", ["REQ-1"], 1)
+    assert bug["sprint"] == "S2" and bug["links"] == [{"type": "regression_of", "ticket": old["id"]}]
+    assert tickets.incoming(p, old["id"]) == [{"type": "regression_of", "ticket": bug["id"]}]
+    assert tickets.owners(p, "S2", "REQ-1") == [bug]  # serves REQ-1, but bugs are never reopened
+    tickets.set_status(p, bug["id"], "qa", "fixer")
+    tickets.apply_qa(p, "S2", set(), {"REQ-1"}, True, 2)
+    assert bug["status"] == "qa" and bug["reopens"] == 0
+
+
+def test_bugs_are_taken_first(p):
+    tickets.add(p, "S1", "a")
+    bug = tickets.file_bug(p, "S1", "REQ-1", "REQ-1 fails", "x", ["REQ-1"], 1)
+    assert bug["status"] == "ready" and tickets.take(p, "S1", "w")["id"] == bug["id"]
+
+
+def test_set_parent_refuses_cycles_and_unknown_tickets(p):
+    a, b = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "b")
+    c = tickets.add(p, "S1", "c", parent=b["id"])
+    tickets.set_parent(p, b["id"], a["id"])
+    assert [x["id"] for x in tickets.ancestors(p, c["id"])] == [b["id"], a["id"]]
+    assert [x["id"] for x in tickets.descendants(p, a["id"])] == [b["id"], c["id"]]
+    assert b["history"][-1]["note"] == f"moved under {a['id']}"
+    for bad in (c["id"], a["id"]):
+        with pytest.raises(ValueError):
+            tickets.set_parent(p, a["id"], bad)
+    with pytest.raises(ValueError):
+        tickets.set_parent(p, a["id"], "TKT-99")
+    tickets.set_parent(p, b["id"], "")
+    assert b["parent"] == "" and tickets.depth(p, c["id"]) == 1
+    assert tickets.add(p, "S1", "d", parent="TKT-99")["parent"] == ""
+
+
+def test_links(p):
+    a, b = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "b")
+    tickets.link(p, a["id"], "relates_to", b["id"])
+    tickets.link(p, a["id"], "relates_to", b["id"])  # no duplicates
+    assert a["links"] == [{"type": "relates_to", "ticket": b["id"]}]
+    for kind, other in (("blocks", b["id"]), ("relates_to", a["id"]), ("relates_to", "TKT-9")):
+        with pytest.raises(ValueError):
+            tickets.link(p, a["id"], kind, other)
+    tickets.unlink(p, a["id"], "relates_to", b["id"])
+    assert a["links"] == [] and tickets.incoming(p, b["id"]) == []
+
+
+def test_comments(p):
+    a = tickets.add(p, "S1", "a")
+    c = tickets.comment(p, a["id"], "user", "  please use Decimal ")
+    tickets.comment(p, a["id"], "builder:TKT-1", "done, see calc.py")
+    assert (c["id"], c["text"]) == (1, "please use Decimal") and len(a["comments"]) == 2
+    with pytest.raises(ValueError):
+        tickets.comment(p, a["id"], "user", "  ")
+    with pytest.raises(KeyError):
+        tickets.comment(p, "TKT-9", "user", "x")
+    for i in range(14):
+        tickets.comment(p, a["id"], "user", f"n{i}")
+    assert "(4 earlier comment(s) not shown)" in tickets.brief(a)
+
+
+def test_migrate_old_tickets(p):
+    p["tickets"] = [{"id": "TKT-1", "status": "rework"}]
+    tickets.migrate(p)
+    assert p["tickets"][0] == {"id": "TKT-1", "status": "reopened", "parent": "", "links": [], "findings": [],
+                               "reopens": 0, "comments": []}
 
 
 def test_tickets_without_story_wait_for_the_gates(p):
@@ -121,6 +235,22 @@ def test_brief_and_listing(p):
     assert tickets.listing(p, "S9") == "(none)"
 
 
+def test_brief_shows_the_tree_the_finding_and_the_comments(p):
+    top = tickets.add(p, "S1", "Calculator", "story")
+    a = tickets.add(p, "S1", "Parse", requirements=["REQ-1"], parent=top["id"])
+    b = tickets.add(p, "S1", "Tokens", parent=a["id"])
+    tickets.reopen(p, a["id"], "REQ-1", "exit 1", 2)
+    tickets.comment(p, a["id"], "user", "keep it small")
+    text = tickets.brief(a, p)
+    assert text.startswith("TICKET TKT-2 (task, reopened 1x): Parse\nPart of: TKT-1 Calculator\n")
+    assert f"Sub-tasks:\n- {b['id']} [backlog] Tokens" in text
+    assert "QA FOUND (round 2, REQ-1):\nexit 1" in text and "[1] user: keep it small" in text
+    assert "QA FOUND" not in tickets.brief(a, p, findings=False)
+    assert tickets.listing(p, "S1").splitlines() == ["TKT-1 [backlog] story: Calculator",
+                                                     "  TKT-2 [reopened] task: Parse (REQ-1)",
+                                                     "    TKT-3 [backlog] task: Tokens"]
+
+
 def test_ticket_story_must_exist(p):
     p["stories"] = [{"id": "US-1"}]
     assert tickets.add(p, "S1", "a", story="US-1")["story"] == "US-1"
@@ -135,3 +265,17 @@ def test_orphaned_tickets_go_back_to_ready(p):
     assert tickets.requeue_orphans(p, "S1") == [a["id"], b["id"]]
     assert (a["status"], b["status"], c["status"]) == ("ready", "ready", "done")
     assert b["history"][-1]["note"] == "worker stopped; taken again"
+
+
+def test_edit_changes_only_what_differs(p):
+    a = tickets.add(p, "S1", "Parse", "task", "old", ["works"])
+    tickets.edit(p, a["id"], "user", title=" Parse input ", description="old", acceptance=["works", " ", "fast"],
+                 kind="story")
+    assert (a["title"], a["type"], a["acceptance"]) == ("Parse input", "story", ["works", "fast"])
+    assert a["history"][-1]["note"] == "edited: title, acceptance, type"
+    n = len(a["history"])
+    tickets.edit(p, a["id"], "user", title="Parse input")
+    assert len(a["history"]) == n  # nothing changed, nothing noted
+    for bad in ({"title": " "}, {"kind": "epic"}):
+        with pytest.raises(ValueError):
+            tickets.edit(p, a["id"], "user", **bad)

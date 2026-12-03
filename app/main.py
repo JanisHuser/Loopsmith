@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import changes, chat, config, discovery, github, gitview, guidance, llm, models, notes, pipeline, quality, sandbox, store, usage
+from . import board, changes, chat, config, discovery, github, gitview, guidance, llm, models, notes, pipeline, quality, sandbox, store, usage
 from .tools import IGNORE_DIRS
 
 app = FastAPI(title="Loopsmith")
@@ -193,6 +193,70 @@ def put_concept(pid: str, body: dict):
     store.update(pid, concept=discovery.normalize_concept(body))
     store.git_commit(pid, "edit product concept")
     return store.load(pid)
+
+
+class TicketIn(BaseModel):
+    title: str
+    type: str = "task"
+    description: str = ""
+    parent: str = ""
+    sprint: str = ""
+
+
+class TicketEditIn(BaseModel):
+    title: str | None = None
+    type: str | None = None
+    description: str | None = None
+    acceptance: list[str] | None = None
+
+
+class ParentIn(BaseModel):
+    parent: str = ""
+
+
+class LinkIn(BaseModel):
+    type: str
+    ticket: str
+
+
+class CommentIn(BaseModel):
+    text: str
+
+
+@app.post("/api/projects/{pid}/tickets")
+def add_ticket(pid: str, body: TicketIn):
+    _guard(board.add_ticket, pid, body.title, body.type, body.description, body.parent, body.sprint)
+    return _proj(pid)
+
+
+@app.patch("/api/projects/{pid}/tickets/{tid}")
+def edit_ticket(pid: str, tid: str, body: TicketEditIn):
+    _guard(board.edit_ticket, pid, tid, body.title, body.description, body.acceptance, body.type)
+    return _proj(pid)
+
+
+@app.put("/api/projects/{pid}/tickets/{tid}/parent")
+def set_ticket_parent(pid: str, tid: str, body: ParentIn):
+    _guard(board.set_parent, pid, tid, body.parent)
+    return _proj(pid)
+
+
+@app.post("/api/projects/{pid}/tickets/{tid}/links")
+def link_ticket(pid: str, tid: str, body: LinkIn):
+    _guard(board.link, pid, tid, body.type, body.ticket)
+    return _proj(pid)
+
+
+@app.post("/api/projects/{pid}/tickets/{tid}/links/remove")
+def unlink_ticket(pid: str, tid: str, body: LinkIn):
+    _guard(board.unlink, pid, tid, body.type, body.ticket)
+    return _proj(pid)
+
+
+@app.post("/api/projects/{pid}/tickets/{tid}/comments")
+def comment_ticket(pid: str, tid: str, body: CommentIn):
+    _guard(board.comment, pid, tid, body.text)
+    return _proj(pid)
 
 
 class AnswerIn(BaseModel):

@@ -49,3 +49,20 @@ def test_without_tickets_the_planned_tasks_become_tickets(project, monkeypatch):
     t = store.load(project)["tickets"]
     assert [(x["sprint"], x["type"], x["title"]) for x in t] == [("S0", "task", "Skeleton"),
                                                                  ("S1", "story", "Addition")]
+
+
+def test_scrum_master_builds_a_ticket_tree(project, monkeypatch):
+    def agent(pid, role, system, task, tb, **kw):
+        assert "Big work becomes a tree" in system
+        top = tb.execute("create_ticket", {"title": "Calculator", "type": "story", "description": "all of it"})[0]
+        mid = tb.execute("create_ticket", {"title": "Parser", "type": "task", "description": "p",
+                                           "parent": top.split()[1]})[0]
+        tb.execute("create_ticket", {"title": "Tokens", "type": "chore", "description": "t", "parent": mid.split()[1]})
+        assert tb.execute("create_ticket", {"title": "x", "type": "task", "description": "x",
+                                            "parent": "TKT-99"})[0].startswith("error: parent TKT-99")
+        return {"result": "planned"}
+
+    monkeypatch.setattr(scrum, "run_agent", agent)
+    scrum.plan_sprint(project, threading.Event(), store.load(project)["plan"]["sprints"][1], {})
+    t = store.load(project)["tickets"]
+    assert [(x["id"], x["parent"]) for x in t] == [("TKT-1", ""), ("TKT-2", "TKT-1"), ("TKT-3", "TKT-2")]

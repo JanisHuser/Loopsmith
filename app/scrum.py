@@ -12,6 +12,9 @@ planning you turn ONE sprint into a sprint backlog: tickets that builder agents 
   Types: story = user-visible behaviour (name its user story and requirement ids), task = technical work,
   chore = setup/docs/config.
 - Write a precise description (files, functions, which part of the contract) and acceptance notes ("Done when").
+- Big work becomes a tree: create the parent first, then its sub-tasks with parent=<its id>, as deep as it needs.
+  Any type can be a parent. Only the leaves are built; a parent is done when all its sub-tasks are. Split only
+  until each leaf fits one builder session; a ticket that already fits gets no sub-tasks.
 - Use depends_on only for real ordering constraints, with ticket ids create_ticket returned.
 - Cover every requirement and planned task of THIS sprint. Never plan work that belongs to a later sprint.
 - When the backlog is complete, call finish with the sprint goal in one or two sentences."""
@@ -43,14 +46,18 @@ def plan_sprint(pid: str, stop_ev, sprint: dict, meter: dict) -> list[str]:
     sid = sprint["id"]
     created: list[str] = []
 
-    def create_ticket(title, description="", acceptance=None, requirements=None, depends_on=None, story="", **kw):
+    def create_ticket(title, description="", acceptance=None, requirements=None, depends_on=None, story="",
+                      parent="", **kw):
         p = store.load(pid)
         kind = str(kw.get("type") or "task")  # the tool argument is called `type`
+        parent = str(parent or "").strip()
+        if parent and parent not in created:
+            return f"error: parent {parent} is not a ticket you created in this sprint ({', '.join(created) or 'none'})"
         t = tickets.add(p, sid, str(title), kind, str(description), lines(acceptance), id_list(requirements),
-                        id_list(depends_on), story=str(story or "").strip())
+                        id_list(depends_on), story=str(story or "").strip(), parent=parent)
         store.save(p)
         created.append(t["id"])
-        return f"created {t['id']}"
+        return f"created {t['id']}" + (f" under {parent}" if parent else "")
 
     def list_tickets():
         return tickets.listing(store.load(pid), sid)
