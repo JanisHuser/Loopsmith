@@ -3,8 +3,8 @@ import threading
 import pytest
 
 from app.agents import scrum_master
-from app.loop import sprints
 from app.core import store
+from app.project import sprint_plan
 
 
 @pytest.fixture
@@ -17,7 +17,7 @@ def project(monkeypatch, tmp_path):
         {"title": "Skeleton", "details": "cli", "requirements": [], "sprint": "S0"},
         {"title": "Addition", "details": "add", "requirements": ["REQ-1"], "sprint": "S1"}],
         "sprints": [{"id": "S1", "goal": "Add", "requirements": ["REQ-1"]}]}
-    sprints.normalize(p["plan"], ["REQ-1"])
+    sprint_plan.normalize(p["plan"], ["REQ-1"])
     store.save(p)
     return p["id"]
 

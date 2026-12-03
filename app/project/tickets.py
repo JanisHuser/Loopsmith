@@ -10,7 +10,7 @@ takes its build status from them: IN_PROGRESS while one of them is being worked 
 It is DONE only when all its children are.
 
 Comments (`comments`): a thread on the ticket. The user and the agents write there. Agents work with a ticket only
-through tools (app/task_tools.py): read_task, read_comments, write_comment. A worker's finish report is posted to the
+through tools (app/agents/task_tools.py): read_task, read_comments, write_comment. A worker's finish report is posted to the
 thread as its comment (kind "report"), a QA failure as QA's comment (kind "finding"); there is no separate report
 or findings store.
 

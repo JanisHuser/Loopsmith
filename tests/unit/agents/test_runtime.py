@@ -3,6 +3,7 @@ import pytest
 from app.agents import runtime, tools
 from app.core import llm
 from app.agents.tools import ToolBox
+from app.project import stories
 
 XML_500 = llm.LLMError('LLM HTTP 500: {"error":{"message":"XML syntax error on line 12: unexpected EOF"}}')
 
@@ -49,7 +50,7 @@ def test_list_parameters_are_text_and_handlers_accept_both(tmp_path):
     def arrays(schema):
         return [k for k, v in schema["function"]["parameters"]["properties"].items() if v.get("type") == "array"]
     assert {n: arrays(s) for n, s in tools.DEFS.items() if arrays(s)} == {}
-    assert tools.id_list("REQ-1, REQ-2\nREQ-3") == ["REQ-1", "REQ-2", "REQ-3"] == tools.id_list(["REQ-1", "REQ-2",
+    assert stories.ids("REQ-1, REQ-2\nREQ-3") == ["REQ-1", "REQ-2", "REQ-3"] == stories.ids(["REQ-1", "REQ-2",
                                                                                                 "REQ-3"])
     tb = ToolBox(tmp_path, "builder", ["finish"])
     tb.t_finish("done", tests_run="pytest -q\nnode --test", known_limitations=["a"])

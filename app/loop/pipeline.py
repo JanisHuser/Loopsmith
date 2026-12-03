@@ -12,7 +12,7 @@ verify.py, fixing.py, sprints.py. User decisions on a running or stopped loop ar
 """
 from ..agents.briefs import all_reqs, req_brief
 from ..core import config, guidance, store
-from ..project import lifecycle
+from ..project import lifecycle, sprint_plan
 from ..project.concept import concept_text
 from ..workspace import branches
 from . import acceptance, build, changes, discovery, environment, fixing, planning, report, runner, sprints, verify
@@ -77,7 +77,7 @@ def between_iterations(pid: str, stop_ev, where: str, only: set[str] | None = No
         return False
     p = store.load(pid)
     if (p.get("plan") or {}).get("sprints"):
-        sprints.assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
+        sprint_plan.assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
         store.save(p)
     acceptance.ensure_checks(pid, stop_ev, only=only)
     return True
@@ -94,7 +94,7 @@ def _approved_until_build(pid: str, stop_ev) -> bool:
         planning.make_plan(pid, stop_ev)
     p = store.load(pid)
     if checkpoint(pid, "architecture", f"Stack: {p['plan']['stack']}\n\n"
-                  + (f"Sprints:\n{sprints.summary(p['plan'])}\n\n" if p["plan"].get("sprints") else "")
+                  + (f"Sprints:\n{sprint_plan.summary(p['plan'])}\n\n" if p["plan"].get("sprints") else "")
                   + f"CONTRACT:\n{p['plan']['contract']}"):
         return False
     return not (p.get("plan_reqs") and scope_summary(p) and checkpoint(pid, "scope", scope_summary(p)))

@@ -11,19 +11,13 @@ from ..project.stories import lines
 
 
 # List parameters are plain text on purpose: local models (qwen3-coder via Ollama) often emit broken XML for
-# array arguments, which the server cannot parse. Handlers accept real lists too (see lines() / id_list()).
+# array arguments, which the server cannot parse. Handlers accept real lists too (see stories.lines() / stories.ids()).
 def _lines(description: str = "") -> dict:
     return {"type": "string", "description": f"{description + ' ' if description else ''}(one item per line)"}
 
 
 def _ids(description: str) -> dict:
     return {"type": "string", "description": f"{description} (comma-separated, e.g. REQ-1, REQ-2)"}
-
-
-def id_list(v) -> list[str]:
-    """'REQ-1, REQ-2' / 'REQ-1\nREQ-2' / ['REQ-1'] -> ['REQ-1', 'REQ-2']"""
-    items = v if isinstance(v, list) else re.split(r"[,\s]+", str(v or ""))
-    return [str(x).strip() for x in items if str(x).strip()]
 
 
 def _fn(name, description, props, required):

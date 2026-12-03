@@ -21,9 +21,9 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from ..workspace import gitview
 from ..core import store
-from ..agents.tools import id_list
+from ..workspace import gitview
+from .stories import ids as id_list
 
 MOCKUPS_DIR = "docs/mockups"
 MAX_HTML = 200_000

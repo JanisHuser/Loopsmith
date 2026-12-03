@@ -5,6 +5,7 @@ from app.loop import sprints
 from app.core import store
 from app.loop import actions
 from app.loop import runner
+from app.project import sprint_plan
 
 
 @pytest.fixture
@@ -15,7 +16,7 @@ def project(monkeypatch, tmp_path):
                           "verification": "automated", "priority": "must"}]
     p["plan"] = {"stack": "py", "contract": "c", "tasks": [],
                  "sprints": [{"id": "S1", "goal": "a", "requirements": ["REQ-1"]}]}
-    sprints.normalize(p["plan"], ["REQ-1"])
+    sprint_plan.normalize(p["plan"], ["REQ-1"])
     store.save(p)
     return p["id"]
 

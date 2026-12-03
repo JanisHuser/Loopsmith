@@ -208,13 +208,13 @@ Layer rules need no extra tool: `structure.py` resolves Python and JS/TS imports
 
 | Concern | Module |
 |---|---|
-| Settings fields, defaults, presets | `app/config.py`, `app/guidance_defaults.py` |
-| Effective guidance, agent prompt block | `app/guidance.py` |
-| Structure rules | `app/structure.py` |
-| Test + Run phases | `app/phases.py` |
-| Static analysis, goals, baseline | `app/quality.py` |
-| Plan schema, tools, verify loop, gates, report | `app/pipeline.py`, `app/tools.py` |
-| API | `app/main.py` (`/api/projects/{id}/guidance`, `/quality`, `/quality/run`, `/quality/baseline`) |
+| Settings fields, defaults, presets | `app/core/config.py`, `app/core/guidance_defaults.py` |
+| Effective guidance, agent prompt block | `app/core/guidance.py` |
+| Structure rules | `app/workspace/structure.py` |
+| Test + Run phases | `app/workspace/phases.py` |
+| Static analysis, goals, baseline | `app/workspace/quality.py` |
+| Plan schema, tools, verify loop, gates, report | `app/agents/architect.py` (plan schema), `app/agents/tools.py`, `app/loop/verify.py`, `app/loop/report.py` |
+| API | `app/api/settings.py` (`/api/projects/{id}/guidance`, `/quality`, `/quality/run`, `/quality/baseline`) |
 | UI | `app/static/guidance.js` (Guidance + Quality tabs), `models.js` (Settings), `app.js` (matrix gates) |
 
 ## 12. Implementation order (done)

@@ -16,7 +16,7 @@ services:
       - path: .env        # optional: everything can be configured in the web UI instead
         required: false
     environment:
-      # Each project's commands run in its own sandbox container (see app/sandbox.py). Loopsmith needs the Docker
+      # Each project's commands run in its own sandbox container (see app/workspace/sandbox.py). Loopsmith needs the Docker
       # socket to manage those containers; the sandboxes themselves never get it. The sandbox image is pulled from
       # the registry on first use (and built from sandbox/Dockerfile if the pull fails).
       LOOPSMITH_DATA_VOLUME: loopsmith-data

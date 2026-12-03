@@ -4,7 +4,7 @@ start() launches the build loop (loop/pipeline.start_build, the same entry point
 session of mode "implementation", titled "Implementation". While the loop runs, the events the pipeline already
 emits (plan, sprints, builds, verification, Run phase, approvals, questions, errors) are turned into short
 assistant messages in that session, so the user can follow along and reply there. Screenshots of the running app
-(app/screenshots.py) appear inline as `![Screenshot](screenshots/<name>)`.
+(app/workspace/screenshots.py) appear inline as `![Screenshot](screenshots/<name>)`.
 """
 import threading
 

@@ -1,6 +1,6 @@
 """Reports in the project's .loopsmith/: the verification report (REPORT.md) and a QA report per requirement."""
 from ..core import store, usage
-from . import sprints
+from ..project import sprint_plan
 
 GATES: tuple[str, ...] = ("tests", "run", "structure", "quality")
 
@@ -55,7 +55,7 @@ def write_report(pid: str) -> None:
                      f"{'—' if not v else ('pass' if v.get('passed') else 'fail')} | "
                      f"{'✅' if res.get('passed') else ('❌' if res else '⏳')} |")
     if (p.get("plan") or {}).get("sprints"):
-        lines += ["", "## Sprints", "", *[f"- {x}" for x in sprints.summary(p["plan"]).splitlines()]]
+        lines += ["", "## Sprints", "", *[f"- {x}" for x in sprint_plan.summary(p["plan"]).splitlines()]]
     gates = p.get("gates") or {}
     lines += ["", "## Gates", "", "| Gate | Result | Detail |", "|---|---|---|"]
     for k in GATES:

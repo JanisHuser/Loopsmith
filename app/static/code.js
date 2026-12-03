@@ -18,7 +18,7 @@ function showCodePane(mode) {
   $("#code-commit").hidden = mode !== "commit";
 }
 
-// Project notes are markdown files in docs/notes/ (see app/notes.py): they can be edited right here.
+// Project notes are markdown files in docs/notes/ (see app/project/notes.py): they can be edited right here.
 const NOTES_DIR = "docs/notes/";
 const isNote = (path) => path.startsWith(NOTES_DIR) && path.endsWith(".md") && !path.slice(NOTES_DIR.length).includes("/");
 

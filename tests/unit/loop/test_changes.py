@@ -2,10 +2,11 @@ import threading
 
 import pytest
 
-from app.loop import changes, discovery, pipeline, sprints
+from app.loop import changes, discovery, pipeline
 from app.core import llm, store
 from app.loop import acceptance
 from app.loop import runner
+from app.project import sprint_plan
 
 
 @pytest.fixture
@@ -82,7 +83,7 @@ def test_realist_change_pass_keeps_ids_and_unchanged_tests(project, monkeypatch)
 def test_between_iterations_puts_new_stories_into_a_sprint_and_writes_tests(project, monkeypatch):
     p = store.load(project)
     p["plan"] = {"stack": "py", "contract": "c", "tasks": [], "sprints": [{"id": "S1", "stories": ["US-1"]}]}
-    sprints.normalize(p["plan"], ["REQ-1"], p["stories"])
+    sprint_plan.normalize(p["plan"], ["REQ-1"], p["stories"])
     store.save(p)
 
     def apply_changes(pid, texts):

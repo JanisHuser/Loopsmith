@@ -4,7 +4,7 @@ from ..project import stories, tickets
 from ..project.stories import lines
 from .briefs import file_tree, req_brief
 from .runtime import run_agent
-from .tools import ToolBox, id_list
+from .tools import ToolBox
 
 SYSTEM = """You are the Scrum Master and technical project manager of an autonomous software team. At sprint
 planning you turn ONE sprint into a sprint backlog: tickets that builder agents take one at a time.
@@ -54,8 +54,8 @@ def plan_sprint(pid: str, stop_ev, sprint: dict, meter: dict) -> list[str]:
         parent = str(parent or "").strip()
         if parent and parent not in created:
             return f"error: parent {parent} is not a ticket you created in this sprint ({', '.join(created) or 'none'})"
-        t = tickets.add(p, sid, str(title), kind, str(description), lines(acceptance), id_list(requirements),
-                        id_list(depends_on), story=str(story or "").strip(), parent=parent)
+        t = tickets.add(p, sid, str(title), kind, str(description), lines(acceptance), stories.ids(requirements),
+                        stories.ids(depends_on), story=str(story or "").strip(), parent=parent)
         store.save(p)
         created.append(t["id"])
         return f"created {t['id']}" + (f" under {parent}" if parent else "")

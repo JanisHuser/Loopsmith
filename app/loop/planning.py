@@ -2,9 +2,9 @@
 findings, up to three times), sprints are normalized, and the plan is saved and committed."""
 from ..agents import architect
 from ..core import config, guidance, store
-from ..project import lifecycle
+from ..project import lifecycle, sprint_plan
 from ..workspace import structure
-from . import runner, sprints
+from . import runner
 
 ATTEMPTS = 3
 
@@ -36,7 +36,7 @@ def make_plan(pid: str, stop_ev) -> None:
         feedback = (f"\n\nYOUR PREVIOUS PLAN BROKE THESE STRUCTURE RULES. Produce the whole plan again and fix the "
                     f"layout and contract:\n{structure.format_findings(violations, 40)}")
     if in_sprints:
-        sprints.normalize(plan, [r["id"] for r in p["requirements"]], p.get("stories") or [])
+        sprint_plan.normalize(plan, [r["id"] for r in p["requirements"]], p.get("stories") or [])
     else:
         plan.pop("sprints", None)
     p = store.load(pid)
@@ -44,5 +44,5 @@ def make_plan(pid: str, stop_ev) -> None:
     lifecycle.set_stage(p, "planning", f"architect planned {len(plan['tasks'])} tasks", "planner")
     store.save(p)
     store.emit(pid, "plan", f"Plan: {plan['stack']} — {len(plan['tasks'])} tasks"
-               + (f" in {len(plan['sprints'])} sprints:\n{sprints.summary(plan)}" if in_sprints else ""))
+               + (f" in {len(plan['sprints'])} sprints:\n{sprint_plan.summary(plan)}" if in_sprints else ""))
     store.git_commit(pid, "plan + contract")

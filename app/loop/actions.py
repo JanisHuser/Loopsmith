@@ -1,7 +1,7 @@
 """What the user decides about the loop: draft/refine stories, answer clarifications, approve or reject at an
 approval point, re-run the DevOps agent, skip or reopen a sprint, hand a ticket to a worker, discard the plan."""
 from ..core import store
-from ..project import board, clarify, lifecycle, tickets
+from ..project import board, clarify, lifecycle, sprint_plan, tickets
 from . import discovery, environment, pipeline, runner, sprints
 
 
@@ -79,7 +79,7 @@ def skip_sprint(pid: str, sid: str) -> dict:
     sprint = next((s for s in (p.get("plan") or {}).get("sprints") or [] if s["id"] == sid), None)
     if sprint is None or sprint["status"] in ("done", "carried"):
         raise RuntimeError(f"{sid} is not an open sprint")
-    sprints.carry_over(p, sid, "skipped by the user")
+    sprint_plan.carry_over(p, sid, "skipped by the user")
     store.save(p)
     store.git_commit(pid, f"sprint {sid} skipped")
     store.emit(pid, "sprint", f"Sprint {sid} skipped by you: the loop continues with the next sprint", sprint=sid)

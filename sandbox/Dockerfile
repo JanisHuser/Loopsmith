@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         tigervnc-standalone-server fluxbox xterm scrot socat chromium fonts-dejavu-core fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir pytest
-# Static analysis + coverage for the quality gate (see app/quality.py). Versions pinned for reproducible gates.
+# Static analysis + coverage for the quality gate (see app/workspace/quality.py). Versions pinned for reproducible gates.
 RUN pip install --no-cache-dir ruff==0.8.4 mypy==1.14.1 pytest-cov==6.0.0 \
     && npm install -g --no-fund --no-audit eslint@9.17.0 prettier@3.4.2 typescript@5.7.2 c8@10.1.3 jscpd@4.0.5 \
     && npm cache clean --force
