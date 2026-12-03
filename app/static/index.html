@@ -35,6 +35,7 @@
       <button data-tab="work" class="active">Work <span id="board-count" class="tab-count" hidden></span></button>
       <button data-tab="requirements">Requirements <span id="req-count" class="tab-count" hidden></span></button>
       <button data-tab="conversations">Conversations <span id="chat-waiting" class="tab-count wait" hidden></span></button>
+      <button data-tab="mockups">Mockups <span id="mockup-open" class="tab-count" hidden></span></button>
       <button data-tab="guidance">Guidance</button>
       <button data-tab="quality">Quality</button>
       <button data-tab="code">Code</button>
@@ -124,6 +125,55 @@
             </form>
           </div>
         </section>
+      </div>
+    </div>
+
+    <!-- MOCKUPS: the designer agent drafts screens; you mark what needs to change right on the preview -->
+    <div class="tab" id="tab-mockups" hidden>
+      <div class="panel-title"><div><h2>Mockups</h2><p>Screens the designer agent draws for you. Mark what should change directly on the preview.</p></div>
+        <div class="title-actions"><button class="btn primary" id="btn-new-mockup">＋ New mockup</button></div></div>
+      <div class="mockup-layout">
+        <aside class="surface mockup-list"><h3>Screens</h3><ul id="mockup-list" class="threads"></ul></aside>
+        <section class="surface mockup-stage">
+          <div id="mockup-new" class="mockup-new" hidden>
+            <h3>Describe a screen</h3>
+            <p class="muted small">What is it for, who uses it, what should be on it? The designer reads your user stories too.</p>
+            <form id="mockup-new-form"><textarea id="mockup-new-text" rows="5" placeholder="e.g. A login screen with email and password, a 'forgot password' link and an error state for wrong credentials"></textarea>
+              <div class="composer-bottom"><span class="notice">The designer saves the screen under docs/mockups/.</span>
+                <button class="btn primary" type="submit">Design it ↗</button></div></form>
+          </div>
+          <div id="mockup-view" hidden>
+            <div class="conversation-head"><div class="grow"><strong id="mockup-title"></strong> <span class="subtle mono" id="mockup-path"></span></div>
+              <div class="seg" role="group" aria-label="Markup tool">
+                <button class="on" data-mtool="box" title="Drag a box over what should change">▭ Box</button>
+                <button data-mtool="pin" title="Click to pin a comment">📍 Pin</button>
+                <button data-mtool="none" title="Look at the screen without marking">Look</button></div>
+              <label class="inline small"><input type="checkbox" id="mockup-show-done"> show done</label>
+              <button class="btn small" id="btn-mockup-build" title="Ask the build loop to implement this screen">Use for build</button>
+              <button class="btn small danger" id="btn-mockup-delete">Delete</button></div>
+            <div class="mockup-canvas" id="mockup-canvas">
+              <iframe id="mockup-frame" title="Mockup preview" sandbox="allow-same-origin"></iframe>
+              <div id="mockup-overlay" class="mockup-overlay tool-box"></div>
+            </div>
+          </div>
+          <div id="mockup-empty" class="muted pad-box">No mockups yet. Press <b>＋ New mockup</b> and describe a screen: the
+            designer agent draws it as an HTML page. Then drag boxes over anything that should change, write what you want,
+            and send the markups back to the designer.</div>
+        </section>
+        <aside class="surface mockup-side">
+          <div class="mockup-marks"><div class="chat-group-title">Markups <span class="spacer"></span><span id="mockup-mark-count" class="subtle"></span></div>
+            <ol id="mockup-marks" class="marks"></ol></div>
+          <div class="mockup-chat">
+            <div class="chat-group-title">Designer <span class="spacer"></span><span id="mockup-agent-state" class="state"></span>
+              <a href="#" id="mockup-open-chat" class="subtle small" hidden>open chat</a></div>
+            <div id="mockup-messages" class="messages compact"></div>
+            <form id="mockup-form" class="composer">
+              <textarea id="mockup-input" rows="2" placeholder="Anything else for the designer? (optional)"></textarea>
+              <div class="composer-bottom"><button type="button" id="btn-mockup-stop" class="btn danger small" hidden>Stop</button>
+                <span class="spacer"></span><button class="btn primary" type="submit" id="btn-mockup-send">Send markups ↗</button></div>
+            </form>
+          </div>
+        </aside>
       </div>
     </div>
 
@@ -380,5 +430,6 @@
 <script src="/static/stories.js"></script>
 <script src="/static/lifecycle.js"></script>
 <script src="/static/work.js"></script>
+<script src="/static/mockups.js"></script>
 </body>
 </html>

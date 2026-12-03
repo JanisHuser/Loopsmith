@@ -67,10 +67,11 @@ async function loadProjects() {
 
 // --------------------------------------------------------------- routing
 // Every view has a URL, so reload, back/forward and bookmarks work:
-//   #/p/<project>/<tab>[/<session>]   #/models/<host|ollama>   #/settings   #/setup   #/
+//   #/p/<project>/<tab>[/<session or mockup>]   #/models/<host|ollama>   #/settings   #/setup   #/
 function currentHash() {
   if (state.page === "project" && state.pid) {
-    return `#/p/${encodeURIComponent(state.pid)}/${state.tab}` + (state.tab === "conversations" && state.sid ? `/${encodeURIComponent(state.sid)}` : "");
+    const sub = state.tab === "conversations" ? state.sid : state.tab === "mockups" ? window.mockupName?.() : null;
+    return `#/p/${encodeURIComponent(state.pid)}/${state.tab}` + (sub ? `/${encodeURIComponent(sub)}` : "");
   }
   if (state.page === "models") return `#/models/${typeof ms !== "undefined" ? ms.tab : "host"}`;
   if (state.page === "settings") return "#/settings";
@@ -103,6 +104,7 @@ async function applyRoute(hash) {
         if (sid && sid !== state.sid) await loadSession(sid).catch(() => toast("Chat session not found", true));
         if (!sid && state.sid) { state.sid = null; state.session = null; loadSessions(); }
       }
+      if (tab === "mockups") window.openMockup?.(sid || null);
     } else if (parts[0] === "models") {
       showPage("models");
       if (parts[1] && window.switchModelTab) window.switchModelTab(parts[1]);
@@ -226,6 +228,7 @@ function switchTab(tab) {
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
   ({ history: renderHistory, work: () => { window.renderBoard?.(); renderLoop(); }, requirements: renderReqs, conversations: loadSessions,
      code: () => { loadFiles(); loadRepo(); loadSandbox(); renderLoop(); }, usage: loadUsage,
+     mockups: () => window.loadMockups?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
      quality: () => { window.loadQuality?.(); renderLoop(); } }[tab] || (() => {}))();
   syncHash();
@@ -710,6 +713,7 @@ async function pollEvents() {
   if (atBottom) log.scrollTop = log.scrollHeight;
   if (events.some((e) => ["phase", "iteration", "verdict", "check", "requirements", "plan"].includes(e.kind))) refreshProject();
   if (state.sid && events.some((e) => e.session === state.sid)) loadSession(state.sid);
+  if (events.some((e) => e.kind === "mockup" || e.kind === "chat_done")) window.mockupEvents?.(events);
 }
 $("#log-hide-chat").onchange = () => { $("#log").innerHTML = ""; state.offset = 0; pollEvents(); };
 $("#btn-replan").onclick = guard(async () => {
@@ -723,6 +727,7 @@ const CHAT_SECTIONS = [
   { mode: "requirements", title: "Requirements", hint: "The assistant interviews you and writes requirements" },
   { mode: "ask", title: "Ask", hint: "Questions about the code, plan or status (read-only)" },
   { mode: "build", title: "Build", hint: "Interactive coding in the project's sandbox" },
+  { mode: "mockup", title: "Mockups", hint: "The designer draws UI screens and revises them from your markups" },
 ];
 const ST_LABEL = { draft: "Draft", working: "Working", waiting: "Waiting for you", done: "Done" };
 const stChip = (st) => `<span class="st ${st}">${ST_LABEL[st] || esc(st)}</span>`;
@@ -783,7 +788,8 @@ async function loadSession(sid) {
   if (!s.messages.length) setHtml(box, `<div class="muted">${{
     requirements: "Describe what you want to build. I'll ask questions and write the requirements as we go.",
     ask: "Ask anything about the project, code, plan or verification status.",
-    build: "Tell me what to change. I'll edit, run and check the code." }[s.mode]}</div>`);
+    build: "Tell me what to change. I'll edit, run and check the code.",
+    mockup: "Describe a screen and I'll draw it as a mockup. Mark changes on it in the Mockups tab." }[s.mode]}</div>`);
   if (atBottom) box.scrollTop = box.scrollHeight;
   $("#btn-send").disabled = s.busy; $("#btn-chat-stop").hidden = !s.busy;
   if (changed) { loadSessions(); syncHash(); } else $$("#session-list li").forEach((li) => li.classList.toggle("active", li.dataset.id === sid));

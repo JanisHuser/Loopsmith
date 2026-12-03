@@ -1,0 +1,330 @@
+// Mockups tab: the designer agent's screens (docs/mockups/*.html) with the user's markups drawn on the preview.
+// A markup is a box or a pin in fractions of the page size, a comment, and the elements it covers (read from the
+// preview's DOM, so a text-only model knows what was marked). Uses helpers from app.js ($, $$, esc, api, guard,
+// toast, state, md, switchTab, syncHash, loadSession, ST_LABEL).
+
+const mk = { pid: null, list: [], name: null, cur: null, html: null, tool: "box", sel: null, sid: null, newSid: null,
+  creating: false, saveTimer: null, pollTimer: null, seq: 0, session: null };
+
+window.mockupName = () => mk.name;
+
+function resetForProject() {
+  if (mk.pid === state.pid) return;
+  Object.assign(mk, { pid: state.pid, list: [], name: null, cur: null, html: null, sel: null, sid: null, newSid: null,
+    creating: false, session: null });
+}
+
+async function loadMockups() {
+  if (!state.pid) return;
+  resetForProject();
+  const seq = ++mk.seq;
+  const list = await api(`/api/projects/${state.pid}/mockups`);
+  if (seq !== mk.seq) return;
+  mk.list = list;
+  if (mk.name && !list.some((m) => m.name === mk.name)) mk.name = null;
+  if (!mk.name && !mk.newSid && !mk.creating && list.length) mk.name = list[0].name;
+  renderMockupList();
+  if (mk.name) await loadMockup(); else { renderStage(); renderDesigner(); }
+  syncHash();
+}
+window.loadMockups = guard(loadMockups);
+
+// From the URL: #/p/<pid>/mockups/<name>
+window.openMockup = guard(async (name) => {
+  resetForProject();
+  if (name) { mk.name = name; mk.creating = false; }
+  await loadMockups();
+});
+
+function updateMockupBadge() {
+  const n = mk.list.reduce((a, m) => a + m.open, 0);
+  $("#mockup-open").hidden = !n; $("#mockup-open").textContent = n;
+  $("#mockup-open").title = `${n} open markup(s)`;
+}
+
+function renderMockupList() {
+  updateMockupBadge();
+  const drawing = mk.newSid && !mk.name ? `<li class="chat-thread active"><span class="ttl">New screen…</span><small>designer is drawing</small></li>` : "";
+  $("#mockup-list").innerHTML = drawing + mk.list.map((m) => `<li class="chat-thread ${m.name === mk.name ? "active" : ""}" data-mockup="${esc(m.name)}">
+      <span class="ttl">${esc(m.title)}</span><small>${m.open ? `<span class="st waiting">${m.open} open</span>` : `<span class="st done">no open markups</span>`}
+      ${m.stories.length ? esc(m.stories.join(", ")) : ""}</small></li>`).join("")
+    || `<li class="chat-thread hint" data-new-mockup>Describe a screen to start</li>`;
+  $$("#mockup-list [data-mockup]").forEach((li) => li.onclick = guard(async () => {
+    await flushMarkups();
+    Object.assign(mk, { name: li.dataset.mockup, creating: false, newSid: null, sel: null });
+    renderMockupList(); await loadMockup(); syncHash();
+  }));
+  $$("#mockup-list [data-new-mockup]").forEach((li) => li.onclick = startNewMockup);
+}
+
+function renderStage() {
+  const has = !!(mk.name && mk.cur);
+  $("#mockup-new").hidden = !mk.creating;
+  $("#mockup-view").hidden = mk.creating || !has;
+  $("#mockup-empty").hidden = mk.creating || has;
+  if (!mk.creating && !has) {
+    $("#mockup-empty").innerHTML = mk.newSid
+      ? `<div class="typing">The designer is drawing the screen… it appears here as soon as it is saved.</div>`
+      : `No mockups yet. Press <b>＋ New mockup</b> and describe a screen: the designer agent draws it as an HTML page.
+         Then drag boxes over anything that should change, write what you want, and send the markups back to the designer.`;
+  }
+  $("#mockup-form").hidden = !has && !mk.newSid;
+}
+
+async function loadMockup() {
+  const name = mk.name;
+  const cur = await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(name)}`);
+  if (name !== mk.name) return;
+  const keepEdits = mk.cur && mk.cur.name === cur.name && mk.saveTimer;
+  if (!keepEdits) mk.cur = cur; else mk.cur.html = cur.html;
+  mk.sid = cur.session || (mk.sid && mk.session?.mockup === name ? mk.sid : null);
+  $("#mockup-title").textContent = cur.title;
+  $("#mockup-path").textContent = cur.path;
+  renderStage();
+  if (cur.html !== mk.html) {
+    mk.html = cur.html;
+    $("#mockup-frame").srcdoc = cur.html;  // sandboxed without scripts; sized and marked on load
+  } else renderMarks();
+  if (mk.sid) await loadDesigner(); else renderDesigner();
+}
+
+// ---------------------------------------------------------------- preview + markups
+const frame = () => $("#mockup-frame");
+function sizeFrame() {
+  const doc = frame().contentDocument;
+  if (!doc?.documentElement) return;
+  frame().style.height = "0px";  // measure the content, not the old frame height
+  frame().style.height = `${Math.max(420, doc.documentElement.scrollHeight)}px`;
+  renderMarks();
+}
+frame().addEventListener("load", sizeFrame);
+new ResizeObserver(() => { if (!$("#mockup-view").hidden) sizeFrame(); }).observe($("#mockup-canvas"));
+
+const pct = (v) => `${(v * 100).toFixed(2)}%`;
+function visibleMarks() {
+  const showDone = $("#mockup-show-done").checked;
+  return (mk.cur?.markups || []).filter((m) => showDone || m.status === "open");
+}
+function renderMarks() {
+  if (!mk.cur) return;
+  const marks = visibleMarks();
+  $("#mockup-overlay").innerHTML = marks.map((m) => {
+    const pin = !m.w && !m.h;
+    const pos = pin ? `left:${pct(m.x)};top:${pct(m.y)}` : `left:${pct(m.x)};top:${pct(m.y)};width:${pct(m.w)};height:${pct(m.h)}`;
+    return `<div class="mark ${pin ? "pin" : ""} ${m.status} ${m.id === mk.sel ? "sel" : ""}" data-mark="${m.id}" style="${pos}"
+      title="${esc(m.comment || "no comment yet")}"><span class="mark-no">${m.id}</span></div>`;
+  }).join("");
+  $$("#mockup-overlay .mark").forEach((el) => {
+    el.onmousedown = (e) => e.stopPropagation();
+    el.onclick = () => selectMark(+el.dataset.mark, true);
+  });
+  const all = mk.cur.markups, open = all.filter((m) => m.status === "open").length;
+  $("#mockup-mark-count").textContent = all.length ? `${open} open · ${all.length - open} done` : "";
+  $("#mockup-marks").innerHTML = marks.map((m) => `<li class="markup ${m.status} ${m.id === mk.sel ? "sel" : ""}" data-mark="${m.id}">
+      <div class="markup-head"><span class="mark-no">${m.id}</span><span class="subtle">${!m.w && !m.h ? "pin" : "box"}${m.status === "done" ? " · done" : ""}</span>
+        <span class="spacer"></span>
+        <button class="btn small" data-mark-status title="${m.status === "open" ? "Mark as done" : "Reopen"}">${m.status === "open" ? "✓" : "↺"}</button>
+        <button class="btn small" data-mark-del title="Remove this markup">✕</button></div>
+      <textarea rows="2" placeholder="What should change here?" ${m.status === "done" ? "readonly" : ""}>${esc(m.comment)}</textarea>
+      ${m.targets.length ? `<div class="covers" title="${esc(m.targets.join("\n"))}">covers ${esc(m.targets[0])}${m.targets.length > 1 ? ` +${m.targets.length - 1}` : ""}</div>` : ""}
+    </li>`).join("") || `<li class="muted small">${mk.cur.markups.length ? "All markups are done." : "Drag a box (or drop a pin) on the screen where something should change."}</li>`;
+  $$("#mockup-marks li[data-mark]").forEach((li) => {
+    const m = mk.cur.markups.find((x) => x.id === +li.dataset.mark);
+    li.onmouseenter = () => $(`#mockup-overlay [data-mark="${m.id}"]`)?.classList.add("hot");
+    li.onmouseleave = () => $(`#mockup-overlay [data-mark="${m.id}"]`)?.classList.remove("hot");
+    li.onclick = (e) => { if (!e.target.closest("button")) selectMark(m.id, false); };
+    $("textarea", li).oninput = (e) => { m.comment = e.target.value; scheduleSave(); };
+    $("[data-mark-status]", li).onclick = () => { m.status = m.status === "open" ? "done" : "open"; scheduleSave(); renderMarks(); };
+    $("[data-mark-del]", li).onclick = () => {
+      mk.cur.markups = mk.cur.markups.filter((x) => x !== m); scheduleSave(); renderMarks();
+    };
+  });
+  const sendable = open > 0;
+  $("#btn-mockup-send").textContent = sendable ? `Send ${open} markup${open > 1 ? "s" : ""} ↗` : "Send ↗";
+}
+
+function selectMark(id, focus) {
+  mk.sel = id; renderMarks();
+  const li = $(`#mockup-marks li[data-mark="${id}"]`);
+  li?.scrollIntoView({ block: "nearest" });
+  if (focus) $("textarea", li)?.focus();
+  else $(`#mockup-overlay [data-mark="${id}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+// What the box covers, as short element descriptions: `button.primary "Save" in form.login`.
+function describe(el) {
+  const name = (e) => e.tagName.toLowerCase() + (e.id ? `#${e.id}` : "") +
+    [...e.classList].slice(0, 2).map((c) => `.${c}`).join("");
+  const text = (el.innerText || el.getAttribute("alt") || el.getAttribute("placeholder") || el.value || "").trim().replace(/\s+/g, " ");
+  const path = [];
+  for (let p = el.parentElement; p && p.tagName !== "BODY" && path.length < 2; p = p.parentElement) path.unshift(name(p));
+  return `${name(el)}${text ? ` "${text.slice(0, 60)}${text.length > 60 ? "…" : ""}"` : ""}${path.length ? ` in ${path.join(" > ")}` : ""}`;
+}
+function coveredElements(r) {
+  const doc = frame().contentDocument;
+  if (!doc?.body) return [];
+  if (!r.w || !r.h) {
+    const el = doc.elementFromPoint(r.x, r.y);
+    return el && el !== doc.body && el !== doc.documentElement ? [describe(el)] : [];
+  }
+  const inside = [];
+  doc.body.querySelectorAll("*").forEach((el) => {
+    const b = el.getBoundingClientRect();
+    if (!b.width || !b.height || ["SCRIPT", "STYLE"].includes(el.tagName)) return;
+    const ix = Math.max(0, Math.min(b.right, r.x + r.w) - Math.max(b.left, r.x));
+    const iy = Math.max(0, Math.min(b.bottom, r.y + r.h) - Math.max(b.top, r.y));
+    if (ix * iy >= 0.8 * b.width * b.height) inside.push(el);
+  });
+  const top = inside.filter((el) => !inside.some((o) => o !== el && o.contains(el)));  // outermost covered elements
+  if (top.length) return top.slice(0, 5).map(describe);
+  const el = doc.elementFromPoint(r.x + r.w / 2, r.y + r.h / 2);  // the box sits inside one element
+  return el && el !== doc.body ? [describe(el)] : [];
+}
+
+// Drawing: drag for a box, click (or the pin tool) for a pin.
+$("#mockup-overlay").addEventListener("mousedown", (e) => {
+  if (mk.tool === "none" || e.button !== 0 || !mk.cur) return;
+  e.preventDefault();
+  const ov = $("#mockup-overlay"), box = ov.getBoundingClientRect();
+  const sx = e.clientX - box.left, sy = e.clientY - box.top;
+  const ghost = document.createElement("div");
+  ghost.className = "mark drawing";
+  ov.appendChild(ghost);
+  let r = { x: sx, y: sy, w: 0, h: 0 };
+  const move = (ev) => {
+    if (mk.tool === "pin") return;
+    const cx = Math.min(Math.max(ev.clientX - box.left, 0), box.width), cy = Math.min(Math.max(ev.clientY - box.top, 0), box.height);
+    r = { x: Math.min(sx, cx), y: Math.min(sy, cy), w: Math.abs(cx - sx), h: Math.abs(cy - sy) };
+    Object.assign(ghost.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` });
+  };
+  const up = () => {
+    window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
+    ghost.remove();
+    if (r.w < 8 || r.h < 8) r = { x: sx, y: sy, w: 0, h: 0 };  // a click is a pin
+    const id = Math.max(0, ...mk.cur.markups.map((m) => m.id)) + 1;
+    mk.cur.markups.push({ id, x: r.x / box.width, y: r.y / box.height, w: r.w / box.width, h: r.h / box.height,
+      comment: "", targets: coveredElements(r), status: "open" });
+    scheduleSave(); selectMark(id, true);
+  };
+  window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+});
+
+$$("[data-mtool]").forEach((b) => b.onclick = () => {
+  mk.tool = b.dataset.mtool;
+  $$("[data-mtool]").forEach((x) => x.classList.toggle("on", x === b));
+  $("#mockup-overlay").className = `mockup-overlay tool-${mk.tool}`;
+});
+$("#mockup-show-done").onchange = renderMarks;
+
+function scheduleSave() {
+  clearTimeout(mk.saveTimer);
+  mk.saveTimer = setTimeout(() => flushMarkups().catch((e) => toast(e.message, true)), 700);
+}
+async function flushMarkups() {
+  if (!mk.saveTimer || !mk.cur) return;
+  clearTimeout(mk.saveTimer); mk.saveTimer = null;
+  const cur = mk.cur;
+  await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(cur.name)}/markups`, { method: "PUT", body: { markups: cur.markups } });
+  const row = mk.list.find((m) => m.name === cur.name);
+  if (row) { row.open = cur.markups.filter((m) => m.status === "open").length; renderMockupList(); }
+}
+
+// ---------------------------------------------------------------- designer conversation
+function designerSid() { return mk.sid || mk.newSid; }
+async function loadDesigner() {
+  const sid = designerSid();
+  if (!sid) return renderDesigner();
+  mk.session = await api(`/api/projects/${state.pid}/sessions/${sid}`).catch(() => null);
+  renderDesigner();
+  clearTimeout(mk.pollTimer);
+  if (mk.session?.busy) mk.pollTimer = setTimeout(guard(pollDesigner), 1500);
+}
+async function pollDesigner() {
+  if (state.tab !== "mockups") return;
+  const wasBusy = mk.session?.busy;
+  await loadDesigner();
+  const s = mk.session;
+  if (!s || s.busy || !wasBusy) return;
+  // The designer finished a turn: pick up the saved screen and resolved markups.
+  if (mk.newSid && s.mockup) Object.assign(mk, { name: s.mockup, sid: mk.newSid, newSid: null });
+  await loadMockups();
+}
+window.mockupEvents = (events) => {
+  if (state.tab !== "mockups") return;
+  if (events.some((e) => e.kind === "mockup") && !mk.session?.busy) loadMockups().catch(() => {});
+};
+
+function renderDesigner() {
+  const s = mk.session && mk.session.id === designerSid() ? mk.session : null;
+  $("#mockup-agent-state").textContent = s ? (s.busy ? "Working" : ST_LABEL[s.status] || s.status) : "";
+  $("#mockup-agent-state").className = `state ${s?.busy ? "active" : s ? "wait" : ""}`;
+  $("#mockup-agent-state").hidden = !s;
+  $("#mockup-open-chat").hidden = !s;
+  $("#btn-mockup-stop").hidden = !s?.busy;
+  $("#btn-mockup-send").disabled = !!s?.busy;
+  const box = $("#mockup-messages");
+  if (!s) { box.innerHTML = `<div class="muted small">The designer's replies appear here.</div>`; return; }
+  const html = s.messages.map((m) => {
+    if (m.role === "user") return `<article class="message user"><div class="message-body">${esc(m.content)}</div></article>`;
+    if (m.role !== "assistant") return "";
+    const tools = (m.tool_calls || []).map((c) => `<div class="tool-event">↳ ${esc(c.function.name)}</div>`).join("");
+    return (m.content ? `<article class="message assistant">${md(m.content)}</article>` : "") + tools;
+  }).join("") + (s.busy ? `<div class="typing">designing… (local models can be slow)</div>` : "");
+  if (box._html !== html) { box.innerHTML = html; box._html = html; box.scrollTop = box.scrollHeight; }
+}
+
+$("#mockup-open-chat").onclick = guard(async (e) => {
+  e.preventDefault();
+  switchTab("conversations"); await loadSession(designerSid());
+});
+$("#btn-mockup-stop").onclick = guard(() => api(`/api/projects/${state.pid}/sessions/${designerSid()}/stop`, { method: "POST" }));
+
+$("#mockup-form").onsubmit = guard(async (e) => {
+  e.preventDefault();
+  const text = $("#mockup-input").value.trim();
+  if (!mk.cur) {  // still drawing a new screen: talk to that conversation
+    if (!text || !mk.newSid) return;
+    await api(`/api/projects/${state.pid}/sessions/${mk.newSid}/message`, { method: "POST", body: { text } });
+  } else {
+    await flushMarkups();
+    const r = await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(mk.cur.name)}/revise`, { method: "POST", body: { text } });
+    mk.sid = r.session;
+  }
+  $("#mockup-input").value = "";
+  await loadDesigner();
+});
+$("#mockup-input").onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#mockup-form").requestSubmit(); } };
+
+// ---------------------------------------------------------------- new / build / delete
+function startNewMockup() {
+  flushMarkups().catch(() => {});
+  Object.assign(mk, { creating: true, name: null, cur: null, html: null, sid: null, newSid: null, session: null, sel: null });
+  renderMockupList(); renderStage(); renderDesigner(); syncHash();
+  $("#mockup-new-text").focus();
+}
+$("#btn-new-mockup").onclick = startNewMockup;
+$("#mockup-new-form").onsubmit = guard(async (e) => {
+  e.preventDefault();
+  const text = $("#mockup-new-text").value.trim();
+  if (!text) return toast("Describe the screen first", true);
+  const r = await api(`/api/projects/${state.pid}/mockups/new`, { method: "POST", body: { text } });
+  $("#mockup-new-text").value = "";
+  Object.assign(mk, { creating: false, newSid: r.session });
+  renderMockupList(); renderStage();
+  await loadDesigner();
+});
+$("#mockup-new-text").onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#mockup-new-form").requestSubmit(); } };
+
+$("#btn-mockup-build").onclick = guard(async () => {
+  if (!mk.cur) return;
+  if (!confirm(`Ask the build loop to implement "${mk.cur.title}" as designed?\n\nThis queues a change request; it is applied when the loop runs.`)) return;
+  state.project = await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(mk.cur.name)}/build`, { method: "POST" });
+  toast("Queued as a change request for the build loop");
+});
+$("#btn-mockup-delete").onclick = guard(async () => {
+  if (!mk.cur || !confirm(`Delete the mockup "${mk.cur.title}"? (It stays in git history.)`)) return;
+  clearTimeout(mk.saveTimer); mk.saveTimer = null;
+  await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(mk.cur.name)}`, { method: "DELETE" });
+  Object.assign(mk, { name: null, cur: null, html: null, sid: null, session: null });
+  await loadMockups();
+});

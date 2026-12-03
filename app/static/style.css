@@ -886,3 +886,56 @@ tr.gate-row:hover td { background: var(--panel2); }
   .gates, .usage-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metric strong { font-size: 18px; }
 }
+
+/* mockups: list · preview with markups · markups + designer */
+.mockup-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr) 300px; gap: 12px; min-height: 560px; height: calc(100vh - 190px); }
+.mockup-list { padding: 14px; overflow-y: auto; }
+.mockup-list h3 { margin: 0 0 8px; font-size: 12.5px; }
+.mockup-stage { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+.mockup-stage #mockup-view { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.mockup-stage #mockup-view[hidden] { display: none; }
+.mockup-stage .conversation-head { flex-wrap: wrap; }
+.mockup-stage .seg button { padding: 4px 9px; font-size: 11px; }
+.mockup-new { padding: 18px; }
+.mockup-new h3 { margin: 0 0 4px; }
+.mockup-new textarea { margin-top: 8px; background: var(--code); }
+.mockup-canvas { position: relative; flex: 1; min-height: 0; overflow: auto; background: var(--panel2); }
+#mockup-frame { display: block; width: 100%; height: 420px; border: 0; background: #fff; }
+.mockup-overlay { position: absolute; inset: 0; }
+.mockup-overlay.tool-box { cursor: crosshair; }
+.mockup-overlay.tool-pin { cursor: copy; }
+.mockup-overlay.tool-none { pointer-events: none; }
+.mockup-overlay.tool-none .mark { pointer-events: auto; }
+.mark { position: absolute; border: 2px solid #e5484d; background: rgba(229, 72, 77, .10); border-radius: 4px; cursor: pointer; }
+.mark.drawing { border-style: dashed; pointer-events: none; }
+.mark.done { border: 2px dashed #3aa76d; background: rgba(58, 167, 109, .08); }
+.mark.sel, .mark.hot { box-shadow: 0 0 0 3px rgba(229, 72, 77, .35); background: rgba(229, 72, 77, .18); }
+.mark.pin { width: 0; height: 0; border: 0; background: none; }
+.mark .mark-no { position: absolute; left: -11px; top: -11px; }
+.mark.pin .mark-no { left: -11px; top: -22px; border-radius: 11px 11px 11px 2px; }
+.mark-no { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px;
+  border-radius: 10px; background: #e5484d; color: #fff; font: 700 11px/1 Inter, system-ui, sans-serif; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+.done .mark-no { background: #3aa76d; }
+.mockup-side { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.mockup-marks { padding: 12px; border-bottom: 1px solid var(--border); max-height: 48%; overflow-y: auto; flex-shrink: 0; }
+.marks { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.markup { border: 1px solid var(--border); border-radius: 8px; padding: 7px; }
+.markup.sel { border-color: #e5484d; }
+.markup.done { opacity: .7; }
+.markup-head { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; font-size: 11px; }
+.markup-head .btn { padding: 2px 7px; }
+.markup textarea { font-size: 12px; background: var(--code); min-height: 44px; }
+.markup .covers { margin-top: 4px; color: var(--muted); font: 10.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mockup-chat { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 12px 0 0; }
+.mockup-chat > .chat-group-title { padding: 0 12px; }
+.messages.compact { padding: 10px 12px; gap: 8px; }
+.messages.compact .message { padding: 8px 10px; font-size: 12px; }
+.messages.compact .message.user .message-body { max-height: 140px; overflow: auto; }
+#mockup-form.composer { padding: 10px 12px; border-top: 1px solid var(--border); }
+#mockup-form textarea { min-height: 44px; }
+@media (max-width: 1100px) {
+  .mockup-layout { grid-template-columns: 1fr; height: auto; }
+  .mockup-canvas { max-height: 70vh; }
+  .mockup-list { max-height: 200px; }
+}
+#mockup-view .conversation-head .grow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

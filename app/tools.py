@@ -128,6 +128,23 @@ DEFS = {
                           ["passed", "evidence"]),
 }
 
+# The mockup agent's tools (handlers in mockups.tool_hooks: they write only under docs/mockups/).
+DEFS.update({
+    "list_mockups": _fn("list_mockups", "List the project's UI mockups with their open markups.", {}, []),
+    "read_mockup": _fn("read_mockup", "Read a mockup: its HTML and the user's open markups (numbered).",
+                       {"name": {"type": "string"}}, ["name"]),
+    "save_mockup": _fn(
+        "save_mockup",
+        "Create or replace a UI mockup: ONE self-contained HTML document (inline <style>, no scripts, no external "
+        "files; use realistic sample content). Saved to docs/mockups/<name>.html.",
+        {"name": {"type": "string", "description": "short kebab-case name, e.g. login-screen"},
+         "html": {"type": "string", "description": "the complete HTML document"},
+         "title": {"type": "string", "description": "human title of the screen"},
+         "stories": _ids("User story ids the screen serves"),
+         "resolved": _ids("Numbers of the markups this version addresses (e.g. 1, 3)")},
+        ["name", "html"]),
+})
+
 DEFS.update({
     "list_requirements": _fn("list_requirements", "Show the current requirements specification.", {}, []),
     "upsert_requirement": _fn(

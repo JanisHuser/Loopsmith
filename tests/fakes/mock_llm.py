@@ -96,7 +96,47 @@ TESTS = {
 }
 
 
-def tc(name, **args):
+def mockup_html(changes: list[str]) -> str:
+    """The mock designer's calculator screen; a revision lists the markups it worked in."""
+    done = "".join(f"<li>{c}</li>" for c in changes)
+    note = f'<section class="note"><b>Revised</b><ul>{done}</ul></section>' if changes else ""
+    return ("<!doctype html><html><head><meta charset='utf-8'><title>Calculator</title><style>"
+            "body{font-family:system-ui,sans-serif;margin:0;background:#f4f6fb;color:#1b1f24}"
+            "header{background:#2f6fde;color:#fff;padding:16px 24px;font-size:20px;font-weight:600}"
+            "main{max-width:420px;margin:32px auto;background:#fff;border-radius:12px;padding:24px;"
+            "box-shadow:0 2px 12px rgba(0,0,0,.08)}"
+            ".row{display:flex;gap:8px;margin-bottom:12px}input{flex:1;padding:10px;font-size:18px;"
+            "border:1px solid #ccd;border-radius:8px}button{padding:10px 16px;font-size:16px;border-radius:8px;"
+            "border:0;background:#2f6fde;color:#fff}button.alt{background:#e8edf7;color:#1b1f24}"
+            ".result{font-size:32px;font-weight:700;text-align:right;padding:12px 0}"
+            ".error{color:#c62828;font-size:13px}.note{max-width:420px;margin:0 auto 32px;font-size:13px}"
+            "</style></head><body><header>calc</header><main>"
+            "<div class='row'><input value='7' aria-label='first number'>"
+            "<input value='2' aria-label='second number'></div>"
+            "<div class='row'><button>add</button><button class='alt'>sub</button></div>"
+            "<div class='result'>5</div><div class='error'>x is not a number</div>"
+            f"</main>{note}</body></html>")
+
+
+def _designer(task, steps, prompt):
+    """New screen: save it. Revision (markups listed as '#n comment'): read it, save it resolving every markup."""
+    marks = re.findall(r"^#(\d+) (.*)$", task, re.M)
+    name = (re.search(r"docs/mockups/([a-z0-9-]+)\.html", task) or [None, "calculator"])[1]
+    if not marks and "revise the mockup" not in task:
+        if steps == 0:
+            return reply("", [tc("save_mockup", name="calculator", title="Calculator", stories="US-1",
+                                 html=mockup_html([]))], prompt)
+        return reply("I drew the **Calculator** screen: two inputs, add/sub buttons, the result and an error line. "
+                     "Mark anything you want changed.", prompt=prompt)
+    if steps == 0:
+        return reply("", [tc("read_mockup", name=name)], prompt)
+    if steps == 1:
+        return reply("", [tc("save_mockup", name=name, html=mockup_html([c for _, c in marks]),
+                             resolved=", ".join(i for i, _ in marks))], prompt)
+    return reply(f"Revised **{name}**: worked in {len(marks)} markup(s). Anything else?", prompt=prompt)
+
+
+def tc(name, /, **args):
     return {"id": uuid.uuid4().hex[:10], "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
 
@@ -183,6 +223,8 @@ async def chat(req: Request):
                                  evidence="calc.py exits 2 correctly, but the check runs under `set -e`, so the "
                                           "script aborts before it tests the exit code. The check is invalid.")], prompt)
         return reply("", [tc("submit_verdict", passed=True, evidence="Behaviour matches all acceptance criteria.")], prompt)
+    if "You are the UI designer" in system:
+        return _designer(task, steps, prompt)
     if "interactive elicitation" in system:
         if re.search(r"\b(ready|go ahead|hand (it )?over)\b", task, re.I):
             if steps == 0:

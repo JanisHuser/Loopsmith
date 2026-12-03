@@ -4,16 +4,17 @@ Modes:
   requirements – interview the user and maintain the requirements spec through tools
   ask          – read-only Q&A about the code, plan and status
   build        – interactive coding with the builder's tools (acceptance files stay locked)
+  mockup       – design UI mockups (HTML screens in docs/mockups/) and revise them from the user's markups
 """
 import json
 import threading
 import traceback
 
-from . import discovery, guidance, lifecycle, notes, pipeline, stories, store
+from . import discovery, guidance, lifecycle, mockups, notes, pipeline, stories, store
 from .agent import loop
 from .tools import ToolBox
 
-MODES = ("requirements", "ask", "build")
+MODES = ("requirements", "ask", "build", "mockup")
 
 REQ_CHAT = """You are the Thinker: product discovery in an interactive elicitation session with the user.
 Goal: understand what the user actually wants to achieve, before anyone jumps into implementation, and capture
@@ -44,6 +45,21 @@ ASK_CHAT = """You are an expert engineer answering questions about this project.
 workspace and may run read-only commands (tests, builds, inspection). Be concrete; cite files and lines.
 Save lasting decisions or facts the user tells you with save_knowledge."""
 
+MOCKUP_CHAT = """You are the UI designer: you create mockups of the product's screens and revise them with the user.
+A mockup is ONE self-contained, static HTML document (inline <style>, no scripts, no external files or fonts) that
+shows a screen as it should look: real labels, realistic sample data, the important states (empty, error, selected)
+side by side when they matter. It is a design reference for the builder, not the implementation.
+
+How to work:
+- Base screens on the user stories and requirements; ask (at most 3 questions) when the purpose of a screen is unclear.
+- Create a screen with save_mockup (short kebab-case name, a title, the story ids it serves). One screen per mockup.
+- The user marks places on the rendered screen. Each markup has a number, a comment, its position on the page and
+  the elements it covers. To revise: read_mockup, change exactly what the markups ask for (keep everything else as it
+  is), save the whole document again with save_mockup and list the markup numbers you addressed in `resolved`.
+- Clean, accessible design: clear hierarchy, consistent spacing, enough contrast, readable at 1280 px wide.
+- After saving, tell the user in one or two sentences what changed and what you would suggest next.
+- Save lasting design decisions (colours, layout conventions) with save_knowledge."""
+
 BUILD_CHAT = pipeline.BUILDER_SYSTEM + """
 
 You are in an interactive session: do what the user asks, then reply in plain text with what you did and the
@@ -63,7 +79,8 @@ def _context(p: dict) -> str:
         plan = f"\n\nSTACK: {p['plan'].get('stack')}\nCONTRACT:\n{p['plan']['contract'][:4000]}"
     status = f"\n\nSTATUS: {p['status']} — {p.get('phase_detail', '')} (iteration {p['iteration']})"
     return (f"PROJECT: {p['name']}\n{p['description']}\n\nPRODUCT CONCEPT:\n{concept}\n\nUSER STORIES:\n{sts}\n\nREQUIREMENTS:\n{reqs}{plan}{status}"
-            f"{notes.context(p['id'])}{pipeline._notes(p)}{guidance.prompt(p, 'builder')}\n\nFILES:\n{tree}")
+            f"{notes.context(p['id'])}{mockups.context(p['id'])}{pipeline._notes(p)}{guidance.prompt(p, 'builder')}"
+            f"\n\nFILES:\n{tree}")
 
 
 def _req_hooks(pid: str):
@@ -173,7 +190,7 @@ def _req_hooks(pid: str):
             "delete_requirement": delete_requirement, "update_concept": update_concept}
 
 
-def _toolbox(pid: str, mode: str) -> ToolBox:
+def _toolbox(pid: str, mode: str, session: dict | None = None) -> ToolBox:
     hooks = {"save_knowledge": lambda name, content: f"saved {notes.NOTES_DIR}/{notes.write(pid, name, content, commit=False)}"}
     ws = store.workspace(pid)
     if mode == "requirements":
@@ -183,6 +200,14 @@ def _toolbox(pid: str, mode: str) -> ToolBox:
                                         "list_files", "read_file", "search"], hooks)
     if mode == "ask":
         return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "run_command", "save_knowledge"], hooks)
+    if mode == "mockup":
+        def bind(name: str) -> None:  # a new mockup chat belongs to the first mockup it saves
+            if session is not None and not session.get("mockup"):
+                session["mockup"] = name
+        hooks.update(mockups.tool_hooks(pid, on_save=bind))
+        hooks["list_requirements"] = _req_hooks(pid)["list_requirements"]
+        return ToolBox(ws, "reviewer", ["list_mockups", "read_mockup", "save_mockup", "list_requirements",
+                                        "save_knowledge", "list_files", "read_file", "search"], hooks)
     hooks.update(pipeline.phase_tool_hooks(pid))
     return ToolBox(ws, "builder", ["list_files", "read_file", "write_file", "edit_file", "search", "run_command",
                                    "run_tests", "run_app", "run_quality", "save_knowledge"], hooks,
@@ -204,6 +229,27 @@ def send(pid: str, sid: str, text: str) -> None:
     threading.Thread(target=_turn, args=(pid, sid, ev), daemon=True).start()
 
 
+def find_mockup_session(pid: str, name: str) -> dict | None:
+    """The newest open conversation bound to this mockup."""
+    for row in store.list_sessions(pid, set(_running)):
+        if row["mode"] == "mockup" and row["status"] != "done":
+            s = store.load_session(pid, row["id"])
+            if s.get("mockup") == name:
+                return s
+    return None
+
+
+def mockup_session(pid: str, name: str) -> dict:
+    """The open mockup conversation for a mockup, or a new one bound to it."""
+    found = find_mockup_session(pid, name)
+    if found:
+        return found
+    s = store.create_session(pid, "mockup", f"Mockup: {name}")
+    s["mockup"] = name
+    store.save_session(pid, s)
+    return s
+
+
 def stop(sid: str):
     if sid in _running:
         _running[sid].set()
@@ -213,7 +259,7 @@ def _turn(pid: str, sid: str, ev: threading.Event):
     s = store.load_session(pid, sid)
     try:
         p = store.load(pid)
-        system = {"requirements": REQ_CHAT, "ask": ASK_CHAT, "build": BUILD_CHAT}[s["mode"]]
+        system = {"requirements": REQ_CHAT, "ask": ASK_CHAT, "build": BUILD_CHAT, "mockup": MOCKUP_CHAT}[s["mode"]]
         messages = [{"role": "system", "content": f"{system}\n\n=== CURRENT PROJECT STATE ===\n{_context(p)}"}]
         messages += s["messages"]
 
@@ -221,7 +267,7 @@ def _turn(pid: str, sid: str, ev: threading.Event):
             s["messages"] = messages[1:]
             store.save_session(pid, s)
 
-        res = loop(pid, f"chat-{s['mode']}", messages, _toolbox(pid, s["mode"]), mode="chat",
+        res = loop(pid, f"chat-{s['mode']}", messages, _toolbox(pid, s["mode"], s), mode="chat",
                    max_steps=40, should_stop=ev.is_set, meter={"session": sid}, on_step=persist,
                    tag={"session": sid})
         if not res["ok"]:

@@ -14,6 +14,7 @@ app/                 FastAPI backend, one module per concern
   guidance.py          effective guidance (global + project overrides), agent prompt block
   structure.py         structure rules: parse, validate a planned layout, check a workspace (no LLM)
   phases.py            Test phase (run_tests + coverage) and Run phase (start → ready → smoke → stop)
+  mockups.py           UI mockups (docs/mockups/*.html + .json markups) and the designer agent's tools
   quality.py           static analysis, quality goals, locked analyzer configs, baseline
   pipeline.py          the loop: plan, acceptance checks, build/fix, verify (gates), report
   tools.py / agent.py  agent tools and the tool-calling loop
@@ -30,7 +31,7 @@ docs/                design specs
   Settings page renders them automatically. Types: str, int, float, secret, text, bool, select.
 - Everything an agent writes into a project goes through `ToolBox`; `.loopsmith/` stays locked for the builder.
 - Keep the mock LLM (`tests/fakes/mock_llm.py`) in step with prompt changes: it matches on phrases in the
-  system prompts ("implementation plan", "senior software engineer", "FAILS verification", …).
+  system prompts ("implementation plan", "senior software engineer", "FAILS verification", "UI designer", …).
 
 ## Test
 
@@ -69,7 +70,7 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081
 - Open http://localhost:8090, create a local project, draft requirements, run the loop. The mock builds a
   calculator with a deliberate bug and a deliberately broken check, so the fix and dispute paths both run.
 - After UI changes, check the page in the browser (Settings → Development guidance; project tabs Work, Requirements,
-  Conversations, Guidance, Quality incl. the requirement matrix, Code, Usage) and the browser console for errors.
+  Conversations, Mockups (draw a box, send markups), Guidance, Quality incl. the requirement matrix, Code, Usage) and the browser console for errors.
 - Project notes are markdown files in the project's `docs/notes/` (`app/notes.py`); there is no separate knowledge store.
 - Stop the servers afterwards.
 

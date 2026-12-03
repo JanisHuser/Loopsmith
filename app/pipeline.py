@@ -12,8 +12,8 @@ import threading
 import time
 import traceback
 
-from . import (branches, changes, clarify, config, discovery, environment, github, guidance, lifecycle, llm, notes,
-               phases, quality, sprints, stories, store, structure, tickets)
+from . import (branches, changes, clarify, config, discovery, environment, github, guidance, lifecycle, llm,
+               mockups, notes, phases, quality, sprints, stories, store, structure, tickets)
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -267,7 +267,7 @@ def _make_plan(pid, stop_ev):
     _step(pid, "architect", "Architect: planning architecture, contract and sprints")
     user = (f"Project: {p['name']}\n\n{p['description']}\n\nUser stories:\n{_all_stories(p) or '(none)'}"
             f"\n\nRequirements:\n{_all_reqs(p)}{_notes(p)}"
-            f"{notes.context(pid)}{guidance.prompt(p, 'planner')}")
+            f"{notes.context(pid)}{mockups.context(pid)}{guidance.prompt(p, 'planner')}")
     tree = ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", 3)
     user += f"\n\nExisting files in the repository (build on them if present):\n{tree}"
     if p.get("plan_feedback"):
@@ -496,7 +496,8 @@ def _builder_context(p, focus: list[str] | None = None):
     return (f"Project: {p['name']}\n{p['description']}\n\nStack: {p['plan']['stack']}\n"
             f"Setup command: {p['plan']['setup_command']}\n{_commands(p['plan'])}\n\nCONTRACT:\n{p['plan']['contract']}\n\n"
             f"{reqs}\n\nACCEPTANCE CHECK COMMANDS:\n{chr(10).join(checks) or '(none for this task)'}\n\n"
-            f"CURRENT FILES:\n{tree}{notes.context(p['id'])}{_notes(p)}{guidance.prompt(p, 'builder')}")
+            f"CURRENT FILES:\n{tree}{notes.context(p['id'])}{mockups.context(p['id'])}{_notes(p)}"
+            f"{guidance.prompt(p, 'builder')}")
 
 
 def _commands(plan: dict) -> str:

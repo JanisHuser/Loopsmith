@@ -340,7 +340,7 @@ def list_sessions(pid: str, running: set | frozenset = frozenset()) -> list[dict
     for f in sorted(d.glob("*.json"), reverse=True):
         s = json.loads(f.read_text())
         is_running = s["id"] in running
-        out.append({k: s.get(k) for k in ("id", "mode", "title", "updated")} |
+        out.append({k: s.get(k) for k in ("id", "mode", "title", "updated", "mockup")} |
                    {"busy": is_running, "status": session_status(s, is_running),
                     "count": sum(1 for m in s["messages"] if m["role"] == "user")})
     return out
