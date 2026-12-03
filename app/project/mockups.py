@@ -17,7 +17,6 @@ import difflib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -49,7 +48,7 @@ def _meta_file(pid: str, name: str) -> Path:
     return folder(pid) / f"{name_of(name)}.json"
 
 
-def _meta(pid: str, name: str) -> dict:
+def load_meta(pid: str, name: str) -> dict:
     f = _meta_file(pid, name)
     try:
         data = json.loads(f.read_text()) if f.exists() else {}
@@ -99,7 +98,7 @@ def list_(pid: str) -> list[dict]:
         return []
     out = []
     for f in sorted(d.glob("*.html")):
-        meta = _meta(pid, f.stem)
+        meta = load_meta(pid, f.stem)
         out.append({"name": f.stem, "title": meta["title"], "path": f"{MOCKUPS_DIR}/{f.name}",
                     "stories": meta["stories"], "open": sum(1 for m in meta["markups"] if m["status"] == "open"),
                     "review": sum(1 for m in meta["markups"] if m["status"] == "review"),
@@ -112,7 +111,7 @@ def get(pid: str, name: str) -> dict:
     if not f.exists():
         raise FileNotFoundError(f"no mockup {name_of(name)}")
     return {"name": name_of(name), "path": f"{MOCKUPS_DIR}/{f.name}", "html": f.read_text(errors="replace"),
-            **_meta(pid, name)}
+            **load_meta(pid, name)}
 
 
 def save(pid: str, name: str, html: str, title: str = "", stories: Any = None, commit: bool = True) -> dict:
@@ -122,7 +121,7 @@ def save(pid: str, name: str, html: str, title: str = "", stories: Any = None, c
     if len(html) > MAX_HTML:
         raise ValueError(f"the mockup is too large ({len(html)} characters, at most {MAX_HTML})")
     n = name_of(name)
-    meta = _meta(pid, n)
+    meta = load_meta(pid, n)
     if title:
         meta["title"] = str(title).strip()[:120]
     if stories is not None:
@@ -140,7 +139,7 @@ def set_markups(pid: str, name: str, markups: list[dict]) -> dict:
     """Replace the markups of a mockup (the UI sends the whole list). Ids are kept; missing ids are numbered on."""
     if not exists(pid, name):
         raise FileNotFoundError(f"no mockup {name_of(name)}")
-    meta = _meta(pid, name)
+    meta = load_meta(pid, name)
     out: list[dict] = []
     for m in markups:
         nm = normalize_markup(m, max((x["id"] for x in out), default=0) + 1)
@@ -156,7 +155,7 @@ def set_markups(pid: str, name: str, markups: list[dict]) -> dict:
 def resolve(pid: str, name: str, ids: Any) -> list[int]:
     """The designer addressed these markups: open → review (the user checks them). Returns the ids moved."""
     wanted = {int(i.lstrip("#")) for i in id_list(ids) if i.lstrip("#").isdigit()}
-    meta = _meta(pid, name)
+    meta = load_meta(pid, name)
     moved = []
     for m in meta["markups"]:
         if m["id"] in wanted and m["status"] == "open":
@@ -224,7 +223,7 @@ def change_report(old: str, new: str) -> dict:
     return rep
 
 
-def _report_text(rep: dict) -> str:
+def report_text(rep: dict) -> str:
     what = [k for k in ("text", "styles", "structure") if rep[k]]
     return f"{rep['lines']} line(s) changed; visible changes: {', '.join(what) or 'none'}"
 
@@ -313,49 +312,3 @@ def context(pid: str) -> str:
     rows = [f"- {m['path']}: {m['title']}" + (f" ({', '.join(m['stories'])})" if m["stories"] else "") for m in items]
     return ("\n\nUI MOCKUPS (the agreed screen designs; match them when you build UI — read_file the one you need):\n"
             + "\n".join(rows))
-
-
-def tool_hooks(pid: str, on_save: Callable[[str], None] | None = None) -> dict:
-    """The mockup agent's tools; they write only inside docs/mockups/. on_save(name) runs after every save."""
-    def list_mockups():
-        items = list_(pid)
-        return "\n".join(f"{m['name']}: {m['title']} — {m['open']} open markup(s)" for m in items) or "(no mockups yet)"
-
-    def read_mockup(name):
-        try:
-            mk = get(pid, name)
-        except FileNotFoundError as e:
-            return f"error: {e}"
-        marks = markup_text(mk["markups"]) or "(none)"
-        checking = markup_text(mk["markups"], "review") or "(none)"
-        return (f"MOCKUP {mk['name']} — {mk['title']} (stories: {', '.join(mk['stories']) or 'none'})\n\n"
-                f"OPEN MARKUPS:\n{marks}\n\nADDRESSED, WAITING FOR THE USER TO CHECK:\n{checking}\n\n"
-                f"HTML:\n{mk['html']}")
-
-    def save_mockup(name, html, title="", stories=None, resolved=None):
-        old = get(pid, name)["html"] if exists(pid, name) else ""
-        if old and old == html:
-            return ("error: this HTML is identical to the saved version, so the user would see no change. Make the "
-                    "change the markups ask for, then save.")
-        rep = change_report(old, str(html or ""))
-        try:
-            mk = save(pid, name, html, title, stories, commit=False)
-        except ValueError as e:
-            return f"error: {e}"
-        moved = resolve(pid, mk["name"], resolved) if resolved and rep["visible"] else []
-        ids = ", #".join(map(str, moved))
-        store.git_commit(pid, f"mockup: {mk['name']}" + (f" (addresses #{ids})" if moved else ""))
-        store.emit(pid, "mockup", f"Mockup saved: {mk['title']} ({_report_text(rep)})", mockup=mk["name"])
-        if on_save:
-            on_save(mk["name"])
-        left = [m["id"] for m in _meta(pid, mk["name"])["markups"] if m["status"] == "open"]
-        out = f"saved {mk['path']} ({_report_text(rep)})"
-        if resolved and not rep["visible"]:
-            out += ("\nWARNING: nothing the user can see changed (same text, same styles, same element structure), so "
-                    "the markups stay open. Markups describe what the user SEES on the screen: make a visible change, "
-                    "or ask the user what they mean.")
-        if moved:
-            out += f"; #{', #'.join(map(str, moved))} now wait for the user to check them"
-        return out + (f"; still open: #{', #'.join(map(str, left))}" if left else "; no open markups")
-
-    return {"list_mockups": list_mockups, "read_mockup": read_mockup, "save_mockup": save_mockup}

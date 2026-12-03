@@ -5,6 +5,8 @@ import pytest
 from app.project import lifecycle
 from app.loop import pipeline
 from app.core import store
+from app.loop import actions
+from app.loop import runner
 
 
 def proj(**kw):
@@ -75,13 +77,13 @@ def project(monkeypatch, tmp_path):
 
 def test_architecture_checkpoint_stops_then_resumes(project, monkeypatch):
     monkeypatch.setenv("APPROVE_ARCHITECTURE", "true")
-    pipeline._pipeline(project, threading.Event())  # stops before building anything
+    pipeline.run(project, threading.Event())  # stops before building anything
     p = store.load(project)
     assert p["status"] == "awaiting_approval" and p["approval"]["gate"] == "architecture"
     assert "CONTRACT:\nc" in p["approval"]["summary"]
     started = []
     monkeypatch.setattr(pipeline, "start_build", lambda pid: started.append(pid))
-    pipeline.resolve_approval(project, True, "ok")
+    actions.resolve_approval(project, True, "ok")
     p = store.load(project)
     assert started == [project] and p["approval"] is None and lifecycle.approved(p, "architecture")
     assert (store.workspace(project) / ".loopsmith" / "DECISIONS.md").read_text().count("approval") >= 1
@@ -89,8 +91,8 @@ def test_architecture_checkpoint_stops_then_resumes(project, monkeypatch):
 
 def test_rejected_architecture_is_replanned_with_feedback(project, monkeypatch):
     monkeypatch.setenv("APPROVE_ARCHITECTURE", "true")
-    pipeline._pipeline(project, threading.Event())
-    pipeline.resolve_approval(project, False, "use a web UI")
+    pipeline.run(project, threading.Event())
+    actions.resolve_approval(project, False, "use a web UI")
     p = store.load(project)
     assert p["plan"] is None and p["plan_feedback"] == "use a web UI" and p["status"] == "draft"
 
@@ -100,7 +102,7 @@ def test_scope_change_needs_approval(project, monkeypatch):
     p = store.load(project)
     p["requirements"].append({"id": "REQ-2", "title": "new", "acceptance_criteria": ["x"]})
     store.save(p)
-    pipeline._pipeline(project, threading.Event())
+    pipeline.run(project, threading.Event())
     p = store.load(project)
     assert p["approval"]["gate"] == "scope" and "REQ-2" in p["approval"]["summary"]
     assert "REQ-1" not in p["approval"]["summary"]
@@ -111,26 +113,26 @@ def test_acceptance_rejection_becomes_guidance(project, monkeypatch):
     lifecycle.request(p, "acceptance", "report")
     p["status"] = "awaiting_approval"
     store.save(p)
-    pipeline.resolve_approval(project, False, "the output needs colours")
+    actions.resolve_approval(project, False, "the output needs colours")
     p = store.load(project)
     assert p["status"] == "needs_attention" and p["notes"][-1] == "Acceptance feedback: the output needs colours"
     assert lifecycle.stage(p) == "implementation"
 
 
 def test_orchestrator_step_is_recorded_and_cleared_when_the_run_ends(project):
-    pipeline._step(project, "setup", "Setup: `pip install -r requirements.txt`")
+    runner.step(project, "setup", "Setup: `pip install -r requirements.txt`")
     p = store.load(project)
     assert p["orch"]["step"] == "setup" and p["phase_detail"].startswith("Setup:") and p["orch"]["since"] > 0
 
     def job(pid, stop_ev):
-        pipeline._step(pid, "worker", "Worker TKT-1: build it")
+        runner.step(pid, "worker", "Worker TKT-1: build it")
 
     def failing(pid, stop_ev):
-        pipeline._step(pid, "review", "QA reviewing REQ-1")
+        runner.step(pid, "review", "QA reviewing REQ-1")
         raise ValueError("boom")
 
     for target in (job, failing):
-        pipeline._launch(project, target)
-        pipeline._threads[project].join(5)
+        runner.launch(project, target)
+        runner._threads[project].join(5)
         assert store.load(project)["orch"] is None
     assert store.load(project)["status"] == "error"

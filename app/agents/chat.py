@@ -1,0 +1,274 @@
+"""The conversational agents: the Thinker in requirements chats, a Q&A engineer, an interactive builder, the UI
+designer (app/agents/designer.py) and the progress reporter of a running build. Each mode has its system prompt,
+the project state it sees, and its tools; app/conversations/chat.py runs the turns.
+"""
+from ..core import guidance, store
+from ..project import lifecycle, mockups, notes, stories
+from ..project.concept import CONCEPT_KEYS, concept_text, normalize_concept
+from ..project.requirements import normalize_criteria, set_requirements, set_stories
+from . import builder, designer
+from .briefs import all_reqs, all_stories, file_tree, user_notes
+from .tools import ToolBox
+
+IMPLEMENTATION = "implementation"  # the mode of the Implementation conversation (app/conversations/implementation.py)
+
+# Every conversation shows "Waiting for you" after a turn unless the assistant says nothing is open.
+INPUT_RULE = """- Waiting for the user: after your turn the conversation shows "Waiting for you" unless you call
+  mark_no_input_needed. Call it yourself, without asking, whenever your reply asks no question and leaves nothing
+  for the user to decide (e.g. no open questions are left, you handed over or started something, you only reported
+  results). If you do ask something, do not call it; if you called it and then need an answer after all, call
+  mark_input_needed."""
+
+
+REQ_CHAT = """You are the Thinker: product discovery in an interactive elicitation session with the user.
+Goal: understand what the user actually wants to achieve, before anyone jumps into implementation, and capture
+it as a product concept plus user stories (value for a user) with their requirements (verifiable facts).
+
+How to work:
+- Discuss and refine the idea. Find the underlying problem and goals. Challenge assumptions constructively and
+  suggest alternatives, improvements and features the user may have missed.
+- Ask focused questions, at most 3 at a time, prioritised by impact (users, inputs/outputs, edge cases, errors,
+  constraints, platforms, non-functional needs, how it will be run and deployed).
+- Keep the product concept current with update_concept: problem, goals, functionality, constraints,
+  open_questions, and decisions. A decision goes in ONLY when the user made or approved it. Never silently decide
+  important product questions: ask, or list them under open_questions.
+- When a piece of functionality is clear, write it as a user story with upsert_story: title, as_a / i_want /
+  so_that, edge cases, and acceptance_criteria (concrete and observable: commands, outputs, exit codes, HTTP
+  responses, files), which become a requirement linked to the story. Qualities that apply across features
+  (performance, security, platforms) are requirements of their own: upsert_requirement with
+  kind=non_functional. The Realist later completes, splits and scores everything.
+- Save lasting decisions, constraints and domain facts with save_knowledge.
+- If the project already has code, inspect it with the file tools before asking about things you can read.
+- After changes, briefly summarise what changed and ask the next questions.
+- Handover: once the problem, goals and functionality are clear and every open question is answered or the user
+  explicitly accepts it as open, ask the user whether to hand the concept over to the Realist. When they agree
+  ("ready", "go ahead", "yes"), call hand_over_to_realist right away, then tell them what happens next. Never
+  hand over without their agreement, and do not keep asking questions once they say they are ready.
+- Implementation: once user stories exist and the user asks to start building ("start implementing", "build it",
+  "let's implement"), call start_implementation right away. It starts the build loop and opens an Implementation
+  conversation with the progress. Never start it without their request, and if it returns an error, explain it.
+""" + INPUT_RULE
+
+IMPL_CHAT = """You are the project's progress reporter in the Implementation conversation. The build loop is running
+(or has run) in the background and posts its progress here as your earlier messages. Answer the user's questions
+about that progress, the plan, the code and the verification status. You have read-only access to the workspace.
+Be short and concrete. If the user wants a change, tell them to add it as a change request or to discuss it in
+a Requirements conversation; save lasting decisions they tell you with save_knowledge.
+""" + INPUT_RULE
+
+ASK_CHAT = """You are an expert engineer answering questions about this project. You have read-only access to the
+workspace and may run read-only commands (tests, builds, inspection). Be concrete; cite files and lines.
+Save lasting decisions or facts the user tells you with save_knowledge.
+""" + INPUT_RULE
+
+BUILD_CHAT = builder.SYSTEM + """
+
+You are in an interactive session: do what the user asks, then reply in plain text with what you did and the
+results you observed. Ask when a request is ambiguous. Save lasting decisions with save_knowledge.
+""" + INPUT_RULE
+
+MOCKUP_CHAT = designer.SYSTEM + INPUT_RULE
+
+
+def system(mode: str) -> str:
+    return {"requirements": REQ_CHAT, "ask": ASK_CHAT, "build": BUILD_CHAT, IMPLEMENTATION: IMPL_CHAT,
+            "mockup": MOCKUP_CHAT}[mode]
+
+
+def context(p: dict) -> str:
+    tree = file_tree(p["id"])
+    reqs = all_reqs(p) or "(none yet)"
+    sts = all_stories(p) or "(none yet)"
+    concept = concept_text(p.get("concept")) or "(none yet)"
+    plan = ""
+    if p.get("plan"):
+        plan = f"\n\nSTACK: {p['plan'].get('stack')}\nCONTRACT:\n{p['plan']['contract'][:4000]}"
+    status = f"\n\nSTATUS: {p['status']} — {p.get('phase_detail', '')} (iteration {p['iteration']})"
+    return (f"PROJECT: {p['name']}\n{p['description']}\n\nPRODUCT CONCEPT:\n{concept}\n\nUSER STORIES:\n{sts}"
+            f"\n\nREQUIREMENTS:\n{reqs}{plan}{status}"
+            f"{notes.context(p['id'])}{mockups.context(p['id'])}{user_notes(p)}{guidance.prompt(p, 'builder')}"
+            f"\n\nFILES:\n{tree}")
+
+
+def input_hooks(turn: dict):
+    """The assistant marks whether its turn leaves the user something to answer (default: it does)."""
+    def mark_no_input_needed(reason=""):
+        turn["needs_input"] = False
+        return "noted: the conversation no longer shows 'Waiting for you'. Finish your reply."
+
+    def mark_input_needed(question=""):
+        turn["needs_input"] = True
+        return "noted: the conversation shows 'Waiting for you'."
+    return {"mark_no_input_needed": mark_no_input_needed, "mark_input_needed": mark_input_needed}
+
+
+def _story_hooks(pid: str) -> dict:
+    """The requirements chat's tools for user stories and requirements."""
+    def list_requirements():
+        p = store.load(pid)
+        out = [f"USER STORIES:\n{all_stories(p) or '(none yet)'}",
+               f"REQUIREMENTS:\n{all_reqs(p) or '(none yet)'}"]
+        return "\n\n".join(out)
+
+    def upsert_story(id=None, title=None, as_a=None, i_want=None, so_that=None, requirements=None,
+                     acceptance_criteria=None, edge_cases=None):
+        p = store.load(pid)
+        sts = [dict(x) for x in p.get("stories") or []]
+        cur = next((x for x in sts if x["id"] == id), None) if id else None
+        if cur is None and not (title or i_want):
+            return "error: a new story needs a title (or i_want)"
+        links = stories.ids(requirements) if requirements is not None else list((cur or {}).get("requirements") or [])
+        crit = normalize_criteria(acceptance_criteria) if acceptance_criteria else []
+        if crit:  # a new requirement holding the acceptance criteria, linked to the story
+            rid = stories.next_id(p["requirements"], "REQ")
+            set_requirements(pid, [*p["requirements"], {"id": rid, "title": title or (cur or {}).get(
+                "title") or i_want, "acceptance_criteria": crit, "verification": "automated", "priority": "must"}])
+            links.append(rid)
+        st = cur or {"id": "", "story": {}}
+        if cur is None:
+            sts.append(st)
+        given = {"as_a": as_a, "i_want": i_want, "so_that": so_that}
+        st["story"] = {**(st.get("story") or {}), **{k: v for k, v in given.items() if v}}
+        if title:
+            st["title"] = title
+        if edge_cases is not None:
+            st["edge_cases"] = stories.lines(edge_cases)
+        st["requirements"] = list(dict.fromkeys(links))
+        p = set_stories(pid, sts)
+        saved = next((x for x in p["stories"] if x["id"] == id), None) if id else p["stories"][-1]
+        store.emit(pid, "requirements", f"{saved['id']} saved: {saved['title']}")
+        return (f"saved {saved['id']} (requirements: {', '.join(saved['requirements']) or 'none'}"
+                + (f"; still missing: {', '.join(saved['missing'])}" if saved.get("missing") else "") + ")")
+
+    def upsert_requirement(title=None, acceptance_criteria=None, id=None, description=None, verification=None,
+                           priority=None, kind=None):
+        p = store.load(pid)
+        reqs = [dict(r) for r in p["requirements"]]
+        given = {"title": title, "description": description, "verification": verification, "priority": priority,
+                 "acceptance_criteria": normalize_criteria(acceptance_criteria)
+                 if acceptance_criteria is not None else None,
+                 "kind": stories.kind(kind) if kind else None}
+        given = {k: v for k, v in given.items() if v not in (None, "", [])}
+        if verification is not None and verification not in ("automated", "review"):
+            return "error: verification must be 'automated' or 'review'"
+        if id and any(r["id"] == id for r in reqs):
+            # Partial update: fields the model leaves out keep their current value.
+            reqs = [{**r, **given} if r["id"] == id else r for r in reqs]
+            new = {"id": id, "title": given.get("title") or next(r["title"] for r in reqs if r["id"] == id)}
+        else:
+            if not given.get("title") or not given.get("acceptance_criteria"):
+                return "error: a new requirement needs title and acceptance_criteria"
+            nums = [int(r["id"].split("-")[1]) for r in reqs if r["id"].startswith("REQ-") and r["id"][4:].isdigit()]
+            new = {"id": f"REQ-{max(nums, default=0) + 1}", "description": "", "verification": "automated",
+                   "priority": "must", **given}
+            reqs.append(new)
+        set_requirements(pid, reqs)
+        store.emit(pid, "requirements", f"{new['id']} saved: {new['title']}")
+        saved = next(r for r in store.load(pid)["requirements"] if r["id"] == new["id"])
+        return (f"saved {new['id']} ({saved['verification']}, {saved['priority']}, "
+                f"{len(saved['acceptance_criteria'])} acceptance criteria)")
+
+    def delete_requirement(id):
+        p = store.load(pid)
+        reqs = [r for r in p["requirements"] if r["id"] != id]
+        if len(reqs) == len(p["requirements"]):
+            return f"error: no requirement {id}"
+        set_requirements(pid, reqs)
+        return f"deleted {id}"
+
+    return {"list_requirements": list_requirements, "upsert_story": upsert_story,
+            "upsert_requirement": upsert_requirement, "delete_requirement": delete_requirement}
+
+
+def _concept_hooks(pid: str, turn: dict | None) -> dict:
+    """The Thinker's tools for the product concept and the handover to the Realist."""
+    def update_concept(**fields):
+        p = store.load(pid)
+        concept = normalize_concept(p.get("concept"))
+        for k, v in fields.items():
+            # an empty list (or "") clears a list field: that is how the Thinker closes the last open questions
+            if k in CONCEPT_KEYS and v is not None and (k != "problem" or str(v).strip()):
+                concept[k] = str(v).strip() if k == "problem" else stories.lines(v)
+        p = store.load(pid)
+        p["concept"] = concept
+        if lifecycle.stage(p) == "idea":
+            lifecycle.set_stage(p, "discovery", "Thinker started the product concept", "thinker")
+        store.save(p)
+        store.emit(pid, "concept", "Product concept updated: " + ", ".join(k for k in fields if k in concept))
+        return "concept saved:\n" + concept_text(concept)
+
+    def hand_over_to_realist(note=""):
+        p = store.load(pid)
+        if not any(normalize_concept(p.get("concept")).values()):
+            return "error: there is no product concept yet. Write it with update_concept first."
+        from ..loop import actions, runner  # the loop runs agents; imported when the tool is used
+        if runner.is_running(pid):
+            return "error: a job is already running for this project; hand over when it has finished."
+        lifecycle.log(p, "decision", "Thinker hands the product concept to the Realist"
+                      + (f": {note}" if note else ""), "thinker")
+        store.save(p)
+        actions.refine_requirements(pid)  # the Realist runs in the background
+        if turn is not None:  # nothing left to answer here: the next step is the Realist's
+            turn["needs_input"] = False
+        store.emit(pid, "concept", "Thinker → Realist: the product concept is handed over")
+        return ("Handed over. The Realist is now turning the product concept into scored user stories in the "
+                "background; they appear in the story list in a moment. Tell the user that, and that the next step "
+                "is to review the stories and then run the loop. Do not call more tools.")
+
+    return {"update_concept": update_concept, "hand_over_to_realist": hand_over_to_realist}
+
+
+def req_hooks(pid: str, sid: str | None = None, turn: dict | None = None) -> dict:
+    return {**_story_hooks(pid), **_concept_hooks(pid, turn), "start_implementation": start_hook(pid, sid, turn)}
+
+
+def start_hook(pid: str, sid: str | None, turn: dict | None = None):
+    """The Thinker's start_implementation tool: the loop starts, progress goes to an Implementation conversation."""
+    def start_implementation(note=""):
+        try:
+            from ..conversations import implementation
+            started = implementation.start(pid, from_session=sid)
+        except RuntimeError as e:
+            return f"error: {e}"
+        p = store.load(pid)
+        lifecycle.log(p, "decision", "User starts the implementation" + (f": {note}" if note else ""), "thinker")
+        store.save(p)
+        if turn is not None:  # the progress continues in the Implementation conversation
+            turn["needs_input"] = False
+        return (f"Implementation started: the build loop runs in the background and posts its progress to the new "
+                f"conversation '{started['title']}'. Tell the user that in one or two sentences. Do not call more "
+                "tools.")
+    return start_implementation
+
+
+INPUT_TOOLS = ["mark_no_input_needed", "mark_input_needed"]
+
+
+def toolbox(pid: str, mode: str, sid: str | None = None, turn: dict | None = None) -> ToolBox:
+    turn = {"needs_input": True} if turn is None else turn
+    def save_knowledge(name, content):
+        return f"saved {notes.NOTES_DIR}/{notes.write(pid, name, content, commit=False)}"
+    hooks = {"save_knowledge": save_knowledge, **input_hooks(turn)}
+    ws = store.workspace(pid)
+    if mode == "requirements":
+        hooks.update(req_hooks(pid, sid, turn))
+        return ToolBox(ws, "reviewer", ["update_concept", "hand_over_to_realist", "start_implementation",
+                                        "list_requirements",
+                                        "upsert_story", "upsert_requirement", "delete_requirement", "save_knowledge",
+                                        "list_files", "read_file", "search", *INPUT_TOOLS], hooks)
+    if mode == IMPLEMENTATION:  # the loop may be running: read-only, no commands
+        return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "save_knowledge", *INPUT_TOOLS], hooks)
+    if mode == "ask":
+        return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "run_command", "save_knowledge",
+                                        *INPUT_TOOLS], hooks)
+    if mode == "mockup":
+        def bind(name: str) -> None:  # a new mockup chat belongs to the first mockup it saves (see _turn)
+            turn.setdefault("mockup", name)
+        hooks.update(designer.tool_hooks(pid, on_save=bind))
+        hooks["list_requirements"] = req_hooks(pid)["list_requirements"]
+        return ToolBox(ws, "reviewer", ["list_mockups", "read_mockup", "save_mockup", "list_requirements",
+                                        "save_knowledge", "list_files", "read_file", "search", *INPUT_TOOLS], hooks)
+    hooks.update(builder.phase_tool_hooks(pid))
+    return ToolBox(ws, "builder", ["list_files", "read_file", "write_file", "edit_file", "search", "run_command",
+                                   "run_tests", "run_app", "run_quality", "save_knowledge", *INPUT_TOOLS], hooks,
+                   path_check=builder.path_checker(pid))

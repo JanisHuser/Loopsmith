@@ -1,6 +1,6 @@
 """Starting the implementation from the requirements chat, and reporting on it in its own conversation.
 
-start() launches the build loop (pipeline.start_build, the same entry point as the Build button) and opens a chat
+start() launches the build loop (loop/pipeline.start_build, the same entry point as the Build button) and opens a chat
 session of mode "implementation", titled "Implementation". While the loop runs, the events the pipeline already
 emits (plan, sprints, builds, verification, Run phase, approvals, questions, errors) are turned into short
 assistant messages in that session, so the user can follow along and reply there. Screenshots of the running app
@@ -8,10 +8,11 @@ assistant messages in that session, so the user can follow along and reply there
 """
 import threading
 
-from ..loop import pipeline
+from ..agents import chat as chat_agent
 from ..core import store
+from ..loop import pipeline, runner
 
-MODE = "implementation"
+MODE = chat_agent.IMPLEMENTATION
 TITLE = "Implementation"
 KEY = "implementation_session"  # project field: the session progress is posted to
 
@@ -29,7 +30,7 @@ def start(pid: str, from_session: str | None = None) -> dict:
     """Start the build loop and open the Implementation conversation. RuntimeError when it cannot start.
     `from_session` is the requirements chat asking for it: its own (still running) turn does not block the start."""
     p = store.load(pid)
-    if pipeline.is_running(pid):
+    if runner.is_running(pid):
         raise RuntimeError("a job is already running for this project; wait for it or stop it first")
     if not p.get("stories") and not p.get("requirements"):
         raise RuntimeError("there are no user stories or requirements yet; write them before implementing")

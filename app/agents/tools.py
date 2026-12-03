@@ -1,19 +1,13 @@
 """Sandboxed file/shell tools the agents use. Everything is confined to the project workspace."""
 import json
-import os
 import re
-import shutil
-import signal
-import subprocess
 from pathlib import Path
 
 from ..core import config
 from ..workspace import longrun
+from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.stories import lines
 
-IGNORE_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache",
-               ".mypy_cache", "target", ".next", ".idea", ".vscode"}
-PROTECTED = ".loopsmith"  # acceptance tests + checks live here; the builder may not touch them
 
 
 # List parameters are plain text on purpose: local models (qwen3-coder via Ollama) often emit broken XML for
@@ -145,7 +139,7 @@ DEFS = {
                           ["passed", "evidence"]),
 }
 
-# The mockup agent's tools (handlers in mockups.tool_hooks: they write only under docs/mockups/).
+# The mockup agent's tools (handlers in designer.tool_hooks: they write only under docs/mockups/).
 DEFS.update({
     "list_mockups": _fn("list_mockups", "List the project's UI mockups with their open markups.", {}, []),
     "read_mockup": _fn("read_mockup", "Read a mockup: its HTML and the user's open markups (numbered).",
@@ -232,33 +226,6 @@ def _truncate(s: str, limit: int | None = None) -> str:
         return s
     half = limit // 2
     return s[:half] + f"\n... [{len(s) - limit} chars truncated] ...\n" + s[-half:]
-
-
-def run_shell(cmd: str, cwd: Path, timeout: int) -> tuple[int, str]:
-    """Runs in the project's sandbox container when sandboxes are on, otherwise locally."""
-    from ..workspace import sandbox
-    pid = sandbox.pid_for(cwd)
-    if pid and sandbox.enabled():
-        try:
-            return sandbox.run(pid, cmd, timeout)
-        except Exception as e:  # noqa: BLE001
-            return 125, f"sandbox error: {e}"
-    shell_exe = shutil.which("bash")
-    kwargs = {"cwd": cwd, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True,
-              "errors": "replace", "env": {**os.environ, "CI": "1", "TERM": "dumb"}}
-    if os.name == "posix":
-        kwargs["start_new_session"] = True
-    proc = subprocess.Popen(cmd, shell=True, executable=shell_exe, **kwargs)
-    try:
-        out, _ = proc.communicate(timeout=timeout)
-        return proc.returncode, out
-    except subprocess.TimeoutExpired:
-        if os.name == "posix":
-            os.killpg(proc.pid, signal.SIGKILL)
-        else:
-            proc.kill()
-        out, _ = proc.communicate()
-        return 124, (out or "") + f"\n[timed out after {timeout}s and was killed]"
 
 
 class ToolBox:

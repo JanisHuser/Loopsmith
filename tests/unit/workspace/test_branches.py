@@ -2,7 +2,7 @@ import pytest
 
 from app.workspace import branches
 
-from .gitrepo import commit, git, init
+from ..gitrepo import commit, git, init
 
 
 @pytest.fixture

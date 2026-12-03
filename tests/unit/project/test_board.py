@@ -3,6 +3,8 @@ import pytest
 from app.project import board, tickets
 from app.loop import sprints
 from app.core import store
+from app.loop import actions
+from app.loop import runner
 
 
 @pytest.fixture
@@ -74,30 +76,28 @@ def test_edit_ticket(project):
 
 
 def test_give_to_worker_hands_the_ticket_over_and_starts_a_job(project, monkeypatch):
-    from app.loop import pipeline
     started = []
-    monkeypatch.setattr(pipeline, "_launch", lambda pid, fn, *a: started.append((pid, fn, a)))
+    monkeypatch.setattr(runner, "launch", lambda pid, fn, *a: started.append((pid, fn, a)))
     activate(project, "S1")
     board.add_ticket(project, "parent")
     board.add_ticket(project, "leaf", parent="TKT-1")
     with pytest.raises(ValueError, match="has sub-tasks"):
-        board.give_to_worker(project, "TKT-1")
-    p = board.give_to_worker(project, "TKT-2", "  use Decimal ")
+        actions.give_to_worker(project, "TKT-1")
+    p = actions.give_to_worker(project, "TKT-2", "  use Decimal ")
     t = tickets.get(p, "TKT-2")
     assert (t["status"], t["assignee"], t["comments"][-1]["text"]) == ("assigned", "worker-1", "use Decimal")
     assert started == [(project, sprints.work_on, ("TKT-2",))]
-    monkeypatch.setattr(pipeline, "is_running", lambda pid: True)
+    monkeypatch.setattr(runner, "is_running", lambda pid: True)
     with pytest.raises(RuntimeError, match="already running"):
-        board.give_to_worker(project, "TKT-2")
+        actions.give_to_worker(project, "TKT-2")
 
 
 def test_give_to_worker_needs_a_ticket_in_a_planned_sprint(project, monkeypatch):
-    from app.loop import pipeline
-    monkeypatch.setattr(pipeline, "_launch", lambda *a: pytest.fail("must not start"))
+    monkeypatch.setattr(runner, "launch", lambda *a: pytest.fail("must not start"))
     with pytest.raises(ValueError, match="unknown ticket TKT-9"):
-        board.give_to_worker(project, "TKT-9")
+        actions.give_to_worker(project, "TKT-9")
     p = store.load(project)
     tickets.add(p, "S7", "stray")
     store.save(p)
     with pytest.raises(ValueError, match="no sprint in the plan"):
-        board.give_to_worker(project, "TKT-1")
+        actions.give_to_worker(project, "TKT-1")

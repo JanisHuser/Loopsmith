@@ -2,7 +2,6 @@
 """Stands in for llama-server: same CLI flags, serves /health and forwards chat to the mock LLM."""
 import argparse
 import json
-import sys
 import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

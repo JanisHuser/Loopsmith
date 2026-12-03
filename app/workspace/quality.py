@@ -25,7 +25,7 @@ from pathlib import Path
 
 from ..core import guidance
 from . import structure
-from ..agents.tools import run_shell
+from .shell import run_shell
 
 QDIR = ".loopsmith/quality"
 EXCLUDE = ".loopsmith,node_modules,.venv,venv,dist,build,coverage,htmlcov,__pycache__"

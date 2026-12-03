@@ -1,0 +1,143 @@
+"""The Builder: a senior engineer who implements tasks and tickets and fixes what verification finds.
+
+Workers (a task or ticket) and fixers (a failing requirement or gate) are both builder runs. The builder can test,
+run and quality-check its work with the same phases the verify loop uses, dispute an acceptance check it believes
+is wrong, and ask the user for clarification. app/loop/build.py commits each run and handles the disputes.
+"""
+from ..core import config, guidance, store
+from ..project import clarify, mockups, notes
+from ..workspace import phases, quality, structure
+from ..workspace.shell import PROTECTED
+from . import task_tools
+from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
+from .runtime import run_agent
+from .tools import ToolBox
+
+SYSTEM = f"""You are a senior software engineer working autonomously in a project workspace.
+
+Work method (follow strictly):
+1. Look before you change: list_files / read_file the relevant code.
+2. Make small, complete changes. Write real, working code: no placeholders, TODOs, or stubs (only an
+   architecture sprint may leave clearly marked "not implemented yet" stubs for features of later sprints).
+3. Follow the CONTRACT exactly (names, paths, signatures, commands). Acceptance tests depend on it.
+4. TEST and RUN are separate steps:
+   - TEST: run_tests runs the project's own unit tests; run the relevant acceptance check command with
+     run_command. Read failures carefully, fix the root cause, re-run. Do not claim success without seeing it pass.
+   - RUN: run_app starts the app in the background, waits until it is ready, runs the smoke command and always
+     stops it. Use it after changes a user would notice. Never start servers with run_command.
+   - QUALITY: run_quality checks structure rules, lint, types, complexity and the other quality goals.
+5. `{PROTECTED}/` holds locked acceptance tests: read them to understand expectations, never try to edit
+   them or special-case them. If a check truly contradicts the requirement, call dispute_check.
+6. Keep a README.md with how to install, run and test the project.
+7. Missing information: never silently guess on something that matters. Call ask_clarification, with the
+   assumption you continue on, or without one when you cannot go on (then finish). Do not change approved
+   requirements, and do not touch unrelated functionality.
+   Working on a ticket: read it with read_task and its thread with read_comments before you start (the thread
+   holds remarks from the user and teammates, earlier reports and what QA found). Answer the remarks addressed to
+   you with write_comment (what you did about it, or why not), and leave a comment for whoever works on the ticket
+   after you. Your finish report is posted to the thread as your comment.
+8. When done, call finish with your report: summary, tests_run, test_results, known_limitations, open_issues.
+   Compiling is not done: done means the relevant tests and checks pass."""
+
+TOOLS = ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
+         "run_quality", "dispute_check", "ask_clarification", "finish"]
+
+
+def phase_tool_hooks(pid: str) -> dict:
+    """run_tests / run_app / run_quality for agents: the same phases the verify loop runs."""
+    def run_tests(target: str = ""):
+        p = store.load(pid)
+        quality.write_configs(store.lsdir(pid), guidance.effective(p))
+        r = phases.run_tests(store.workspace(pid), p.get("plan"), target=target, timeout=config.COMMAND_TIMEOUT)
+        return phases.summary("tests", r) if r["skipped"] or r["passed"] else \
+            f"tests: FAIL (`{r['command']}` exit {r['exit']})\n{r['output'][-config.TOOL_OUTPUT_LIMIT:]}"
+
+    def run_app():
+        p = store.load(pid)
+        g = guidance.effective(p)
+        r = phases.run_app(store.workspace(pid), (p.get("plan") or {}).get("run"), g["RUN_READY_TIMEOUT"],
+                           g["RUN_SMOKE_TIMEOUT"])
+        if r["skipped"] or not r["passed"]:
+            return phases.summary("run", r)
+        return f"run: PASS: {r['detail']}\nsmoke output:\n{r['output'][-2000:]}"
+
+    def run_quality():
+        p = store.load(pid)
+        res = quality.analyze(store.workspace(pid), store.lsdir(pid), p,
+                              tests=None, make_baseline=False)
+        return quality.summary(res, 40) + "\n(coverage is measured in verification rounds, not here)"
+
+    return {"run_tests": run_tests, "run_app": run_app, "run_quality": run_quality}
+
+
+def path_checker(pid: str):
+    """Warn (not block) when the builder writes a file that breaks a structure rule."""
+    def check(rel: str) -> str:
+        p = store.load(pid)
+        g = guidance.effective(p)
+        if not guidance.gate_active(g, "STRUCTURE_GATE"):
+            return ""
+        hits = structure.check_path(rel, guidance.rules(p, g))
+        return ("\nWARNING: this path breaks the structure rules:\n" + structure.format_findings(hits)) if hits else ""
+    return check
+
+
+def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None) -> tuple[ToolBox, list[dict]]:
+    """The builder's tools, and the list its dispute_check calls are collected in.
+    ref: what a clarification is about, ('ticket', id) or ('story', id)."""
+    disputes: list[dict] = []
+
+    def dispute_check(req_id, reason):
+        disputes.append({"req_id": req_id, "reason": reason})
+        return "dispute recorded; an independent verifier will review the check after your turn. Continue."
+
+    def ask_clarification(question, assumption=""):
+        if ref is None:
+            return "noted, but there is no ticket or story to attach it to: state your assumption in finish"
+        p = store.load(pid)
+        c = clarify.ask(p, ref[0], ref[1], str(question), role, str(assumption or ""))
+        store.save(p)
+        store.emit(pid, "clarification", f"{c['id']} {ref[1]}: {c['question']}"
+                   + (f" (assuming: {c['assumption']})" if c["assumption"] else " (waiting for the user)"))
+        return (f"{c['id']} recorded; continue on your assumption." if c["assumption"] else
+                f"{c['id']} sent to the user; this {ref[0]} waits for the answer. Call finish now.")
+
+    names = list(TOOLS)
+    ticket_hooks = {}
+    if ref is not None and ref[0] == "ticket":
+        names[-1:-1] = task_tools.NAMES
+        ticket_hooks = task_tools.hooks(pid, role, ref[1])
+    tb = ToolBox(store.workspace(pid), "builder", names,
+                 hooks={"dispute_check": dispute_check, "ask_clarification": ask_clarification,
+                        **ticket_hooks, **phase_tool_hooks(pid)}, path_check=path_checker(pid))
+    return tb, disputes
+
+
+def context(p: dict, focus: list[str] | None = None) -> str:
+    """Full text for the requirements this task serves; one-line titles for the rest (they are still verified)."""
+    wanted = set(focus or [])
+    if wanted:
+        full = "\n\n".join(req_brief(r) for r in p["requirements"] if r["id"] in wanted)
+        others = "\n".join(f"- {r['id']}: {r['title']}" for r in p["requirements"] if r["id"] not in wanted)
+        reqs = f"REQUIREMENTS FOR THIS TASK:\n{full}\n\nOTHER REQUIREMENTS (do not break them):\n{others or '-'}"
+    else:
+        reqs = f"ALL REQUIREMENTS:\n{all_reqs(p)}"
+    checks = [f"- {r['id']}: `{r['check']['command']}`" for r in p["requirements"]
+              if (r.get("check") or {}).get("command") and (not wanted or r["id"] in wanted)]
+    return (f"Project: {p['name']}\n{p['description']}\n\nStack: {p['plan']['stack']}\n"
+            f"Setup command: {p['plan']['setup_command']}\n{commands(p['plan'])}\n\n"
+            f"CONTRACT:\n{p['plan']['contract']}\n\n"
+            f"{reqs}\n\nACCEPTANCE CHECK COMMANDS:\n{chr(10).join(checks) or '(none for this task)'}\n\n"
+            f"CURRENT FILES:\n{file_tree(p['id'])}{notes.context(p['id'])}{mockups.context(p['id'])}{user_notes(p)}"
+            f"{guidance.prompt(p, 'builder')}")
+
+
+def build(pid: str, role: str, instruction: str, focus: list[str] | None = None, ref: tuple[str, str] | None = None,
+          should_stop=lambda: False, meter: dict | None = None) -> tuple[dict, ToolBox, list[dict]]:
+    """One builder run. Returns the agent result, its toolbox (tb.report holds the finish report) and the checks it
+    disputed."""
+    p = store.load(pid)
+    tb, disputes = toolbox(pid, role, ref)
+    task = f"{context(p, focus)}\n\n=== YOUR TASK ===\n{instruction}"
+    res = run_agent(pid, role, SYSTEM, task, tb, should_stop=should_stop, meter=meter, lean=True)
+    return res, tb, disputes

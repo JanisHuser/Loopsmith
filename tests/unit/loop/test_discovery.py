@@ -4,6 +4,10 @@ import pytest
 
 from app.loop import discovery, pipeline
 from app.core import llm, store
+from app.project.concept import concept_text
+from app.project.concept import normalize_concept
+from app.project import requirements
+from app.loop import runner
 
 CONCEPT = {"problem": "Slow math", "goals": ["fast"], "functionality": "- add\n- sub", "constraints": [],
            "open_questions": ["floats?"], "decisions": ["CLI only"]}
@@ -58,7 +62,7 @@ def test_draft_runs_thinker_then_realist(project, model):
 
 def test_existing_concept_skips_the_thinker(project, model):
     calls, _ = model
-    store.update(project, concept=discovery.normalize_concept(CONCEPT))
+    store.update(project, concept=normalize_concept(CONCEPT))
     discovery.draft(project, threading.Event())
     assert [c[0] for c in calls] == ["realist"]
 
@@ -70,11 +74,11 @@ def test_edits_keep_the_check_and_story_edits_never_touch_it(project, model):
     store.save(p)
     reqs = [dict(r) for r in store.load(project)["requirements"]]
     reqs[0]["kind"] = "non_functional"  # kind and priority do not invalidate the test
-    pipeline.set_requirements(project, reqs)
+    requirements.set_requirements(project, reqs)
     sts = [dict(x) for x in store.load(project)["stories"]]
     sts[0]["edge_cases"] = ["zero"]
     sts[0]["scores"] = {"clarity": 2}
-    pipeline.set_stories(project, sts)
+    requirements.set_stories(project, sts)
     p = store.load(project)
     r, st = p["requirements"][0], p["stories"][0]
     assert r["check"] == {"command": "bash t.sh"} and r["kind"] == "non_functional"
@@ -84,14 +88,14 @@ def test_edits_keep_the_check_and_story_edits_never_touch_it(project, model):
 def test_set_stories_assigns_ids_and_drops_derived_fields(project, model):
     discovery.draft(project, threading.Event())
     sts = [dict(x) for x in store.load(project)["stories"]]
-    pipeline.set_stories(project, [*sts, {"title": "New", "ready": True, "missing": []}])
+    requirements.set_stories(project, [*sts, {"title": "New", "ready": True, "missing": []}])
     p = store.load(project)
     assert p["stories"][-1]["id"] == "US-3" and p["stories"][-1]["ready"] is False
 
 
 def test_gate_blocks_or_warns(project, model, monkeypatch):
     discovery.draft(project, threading.Event())
-    monkeypatch.setattr(pipeline, "_launch", lambda *a: None)
+    monkeypatch.setattr(runner, "launch", lambda *a: None)
     monkeypatch.setenv("STORY_GATE", "block")
     with pytest.raises(RuntimeError, match="US-2: clarity 1 < 3"):
         pipeline.start_build(project)
@@ -102,10 +106,10 @@ def test_gate_blocks_or_warns(project, model, monkeypatch):
 
 
 def test_concept_text_and_normalize():
-    c = discovery.normalize_concept({"problem": " p ", "goals": "- a", "junk": 1})
+    c = normalize_concept({"problem": " p ", "goals": "- a", "junk": 1})
     assert c == {"problem": "p", "goals": ["a"], "functionality": [], "constraints": [], "open_questions": [],
                  "decisions": []}
-    assert discovery.concept_text(c) == "Problem: p\nGoals:\n- a" and discovery.concept_text(None) == ""
+    assert concept_text(c) == "Problem: p\nGoals:\n- a" and concept_text(None) == ""
 
 
 def test_last_activity_keeps_the_latest_event_per_role(project):

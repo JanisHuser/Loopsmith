@@ -1,0 +1,188 @@
+"""One verification round, in separate phases:
+     setup -> TEST (acceptance checks + unit tests) -> STATIC (structure + quality) -> RUN -> REVIEW
+The project-level gates (tests, run, structure, quality) are decided here; the Reviewer agent
+(app/agents/reviewer.py) judges each requirement."""
+import json
+
+from ..agents import reviewer
+from ..core import config, guidance, store
+from ..project import clarify
+from ..workspace import phases, quality, screenshots
+from ..workspace.shell import run_shell
+from . import acceptance, report, runner
+from .report import GATES
+
+
+
+def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = True,
+           label: str = "") -> tuple[list[dict], dict]:
+    """`scope` limits the round to those requirements (a sprint); the gates always cover the whole project.
+    Returns (per-requirement results, project-level gates)."""
+    p = store.load(pid)
+    reqs = [r for r in p["requirements"] if scope is None or r["id"] in scope]
+    ws = store.workspace(pid)
+    g = guidance.effective(p)
+    runner.phase(pid, "verifying", f"Iteration {p['iteration']}: verifying {len(reqs)} requirements")
+    acceptance.run_setup(pid)
+    quality.write_configs(store.lsdir(pid), g)
+    checks = _run_checks(pid, stop_ev, p, reqs)
+    runner.step(pid, "unit_tests", f"Iteration {p['iteration']}: unit tests and coverage")
+    tests = phases.run_tests(ws, p["plan"], timeout=900, coverage=True)
+    store.emit(pid, "gate", phases.summary("tests", tests).split("\n")[0], gate="tests", passed=tests["passed"])
+    runner.check(stop_ev)
+    analysis = _static(pid, p, tests)
+    run = _run_app(pid, stop_ev, p, g, smoke_blocks) if g["RUN_IN_VERIFY"] else None
+    gates = {"tests": slim_tests(tests), "run": run, "structure": slim(analysis["structure"]),
+             "quality": slim(analysis["quality"]), "iteration": p["iteration"]}
+    round_info = "\n".join([phases.summary("tests", tests), phases.summary("run", run) if run else "run: off",
+                            quality.summary(analysis, 15)])
+    results = []
+    for req in reqs:
+        runner.check(stop_ev)
+        runner.step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
+        result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info)
+        results.append({"id": req["id"], **result})
+    p = store.load(pid)
+    p["gates"] = gates
+    p["history"].append({"iteration": p["iteration"], "label": label or f"it {p['iteration']}",
+                         "passed": [r["id"] for r in results if r["passed"]],
+                         "failed": [r["id"] for r in results if not r["passed"]],
+                         "gates": {k: (gates[k] or {}).get("passed") for k in GATES}})
+    store.save(p)
+    report.write_report(pid)
+    return results, gates
+
+
+def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict]) -> dict[str, dict]:
+    """TEST: the locked acceptance checks."""
+    checks: dict[str, dict] = {}
+    for req in reqs:
+        runner.check(stop_ev)
+        cmd = (req.get("check") or {}).get("command")
+        if cmd:
+            runner.step(pid, "acceptance_tests", f"Iteration {p['iteration']}: acceptance test of {req['id']}")
+            code, out = run_shell(cmd, store.workspace(pid), config.COMMAND_TIMEOUT)
+            checks[req["id"]] = {"exit": code, "passed": code == 0, "output": out[-4000:]}
+            store.emit(pid, "check", f"{req['id']} check {'PASS' if code == 0 else 'FAIL'} (exit {code})",
+                       req=req["id"], passed=code == 0)
+    return checks
+
+
+def _static(pid: str, p: dict, tests: dict) -> dict:
+    """STATIC: structure rules + quality goals (deterministic)."""
+    runner.step(pid, "static_analysis", f"Iteration {p['iteration']}: structure and quality analysis")
+    analysis = quality.analyze(store.workspace(pid), store.lsdir(pid), p, tests=tests,
+                               make_baseline=(p.get("repo") or {}).get("mode") == "clone")
+    (store.project_dir(pid) / "quality.json").write_text(json.dumps(analysis))
+    for key in ("structure", "quality"):
+        if analysis[key]["passed"] is not None:
+            store.emit(pid, "gate", f"{key}: {'PASS' if analysis[key]['passed'] else 'FAIL'} "
+                                    f"({analysis[key]['new']} new findings, gate {analysis[key]['gate']})",
+                       gate=key, passed=analysis[key]["passed"])
+    return analysis
+
+
+def _run_app(pid: str, stop_ev, p: dict, g: dict, smoke_blocks: bool) -> dict:
+    """RUN: start -> ready -> smoke -> stop, with a screenshot when the app has a UI."""
+    runner.check(stop_ev)
+    runner.step(pid, "run_app", f"Iteration {p['iteration']}: start → ready → smoke → stop")
+    run, shot = screenshots.run_app(pid, store.workspace(pid), p["plan"].get("run"), g["RUN_READY_TIMEOUT"],
+                                    g["RUN_SMOKE_TIMEOUT"])
+    note = run.pop("screenshot_note", "")
+    if not smoke_blocks:
+        run = smoke_not_blocking(run)
+    store.emit(pid, "gate", phases.summary("run", run).split("\n")[0], gate="run", passed=run["passed"],
+               **({"screenshot": shot} if shot else {}), **({"screenshot_note": note} if note else {}))
+    return run
+
+
+def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info: str) -> dict:
+    """REVIEW: the verdict on one requirement, saved on it (with its QA report)."""
+    cmd = (req.get("check") or {}).get("command")
+    verdict = None
+    streak = (req.get("fail_streak", 0) + 1) if (check and not check["passed"]) else 0
+    if check and not check["passed"] and streak < 2:
+        # Deterministic failure: the test output is the feedback. No need to spend a review.
+        passed = False
+    elif req.get("passed_review") and check and check["passed"]:
+        # Reviewed before and the check still passes: no regression, keep the verdict.
+        passed = True
+        verdict = (req.get("result") or {}).get("verdict")
+    elif (open_c := clarify.open_for(p, "story", req["id"])) is not None:
+        # NEEDS REVIEW is waiting for the user's answer: no point in reviewing again.
+        passed = False
+        verdict = {"passed": False, "outcome": "NEEDS_REVIEW", "evidence": f"waiting for {open_c['id']}",
+                   "missing": open_c["question"], "fix_instructions": "", "check_is_wrong": False,
+                   "repro_steps": []}
+    else:
+        # Also reached when a check keeps failing: the reviewer then judges whether the CHECK is wrong.
+        check_txt = f"command: {cmd}\nexit {check['exit']}\n{check['output'][-2500:]}" if check else ""
+        if streak >= 2:
+            check_txt += (f"\n\nNOTE: this check has failed {streak} verification rounds in a row despite fixes. "
+                          f"Read the check script itself critically: if it cannot pass for a correct "
+                          f"implementation, set check_is_wrong=true.")
+        verdict = reviewer.review(pid, req, check_txt, round_info, should_stop=stop_ev.is_set,
+                                  meter=runner.meter(p))
+        runner.check(stop_ev)
+        passed = bool(verdict["passed"]) and (check is None or check["passed"])
+        if verdict.get("outcome") == "NEEDS_REVIEW":
+            escalate(pid, req, verdict)
+        store.emit(pid, "verdict", f"{req['id']} review {'PASS' if verdict['passed'] else 'FAIL'}: "
+                                   f"{verdict['evidence'][:400]}", req=req["id"], passed=passed)
+    result = {"passed": passed, "check": check, "verdict": verdict, "iteration": p["iteration"],
+              "outcome": outcome(passed, check, verdict)}
+    report.qa_report(pid, req, result)
+    acceptance.set_req(pid, req["id"], result=result, fail_streak=streak,
+                       passed_review=bool(passed and verdict and verdict.get("passed")))
+    return result
+
+
+def smoke_not_blocking(run: dict) -> dict:
+    """During sprints the app must start and get ready; the smoke test exercises the main feature path, which only
+    exists once the feature sprints are done. A failing smoke is reported to QA but does not block the sprint; the
+    hardening loop enforces it."""
+    if run.get("stage") != "smoke" or run.get("passed"):
+        return run
+    return {**run, "passed": True, "smoke_failed": True,
+            "detail": f"{run['detail']} (not blocking during sprints: the smoke test needs later features)"}
+
+
+def outcome(passed: bool, check: dict | None, verdict: dict | None) -> str:
+    if passed:
+        return "PASS"
+    if (verdict or {}).get("outcome") == "NEEDS_REVIEW" and (check is None or check["passed"]):
+        return "NEEDS_REVIEW"
+    return "FAIL"
+
+
+def escalate(pid: str, req: dict, verdict: dict) -> None:
+    """QA could not verify a story: ask the user (once per open question)."""
+    p = store.load(pid)
+    c = clarify.ask(p, "story", req["id"], verdict.get("missing") or verdict.get("evidence") or "QA needs more "
+                    "information to verify this story", f"reviewer:{req['id']}")
+    store.save(p)
+    store.emit(pid, "clarification", f"{c['id']} {req['id']} NEEDS REVIEW: {c['question'][:300]}")
+
+
+def slim(x: dict) -> dict:
+    """Gate result without the long findings list (that stays in data/projects/<id>/quality.json)."""
+    return {k: v for k, v in x.items() if k != "findings"}
+
+
+def slim_tests(t: dict) -> dict:
+    return {**t, "output": (t.get("output") or "")[-3000:]}
+
+
+def failing_gates(gates: dict, g: dict) -> list[str]:
+    """Project-level gates that keep the project from being done. Tests and run always block when they ran and
+    failed; structure and quality only with gate=block."""
+    out = []
+    for k in ("tests", "run"):
+        r = gates.get(k)
+        if r and not r.get("skipped") and r.get("passed") is False:
+            out.append(k)
+    for k, key in (("structure", "STRUCTURE_GATE"), ("quality", "QUALITY_GATE")):
+        r = gates.get(k) or {}
+        if guidance.blocking(g, key) and r.get("passed") is False:
+            out.append(k)
+    return out

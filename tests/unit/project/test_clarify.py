@@ -4,10 +4,12 @@ import pytest
 
 from app.workspace import branches
 from app.project import clarify, tickets
-from app.loop import pipeline
 from app.agents.tools import ToolBox
+from app.agents import briefs
+from app.loop import fixing
+from app.loop import verify
 
-from .gitrepo import commit, init
+from ..gitrepo import commit, init
 
 
 @pytest.fixture
@@ -45,7 +47,7 @@ def test_story_answer_is_added_to_the_story_and_reopens_review(p):
     clarify.answer(p, c["id"], "no")
     r = p["requirements"][0]
     assert r["clarifications"] == [{"q": "Is 0 positive?", "a": "no"}] and r["passed_review"] is False
-    assert "A: no" in clarify.story_lines(r) and "A: no" in pipeline._req_brief(r)
+    assert "A: no" in clarify.story_lines(r) and "A: no" in briefs.req_brief(r)
     with pytest.raises(ValueError):
         clarify.answer(p, clarify.ask(p, "story", "REQ-1", "x?", "r")["id"], "  ")
 
@@ -64,11 +66,11 @@ def test_finish_report_and_verdict_outcomes(tmp_path):
 
 def test_outcome_and_fix_items_skip_needs_review():
     nr = {"outcome": "NEEDS_REVIEW"}
-    assert pipeline._outcome(False, None, nr) == "NEEDS_REVIEW"
-    assert pipeline._outcome(False, {"passed": False}, nr) == "FAIL"  # a failing check is a defect
-    assert pipeline._outcome(True, None, None) == "PASS"
+    assert verify.outcome(False, None, nr) == "NEEDS_REVIEW"
+    assert verify.outcome(False, {"passed": False}, nr) == "FAIL"  # a failing check is a defect
+    assert verify.outcome(True, None, None) == "PASS"
     p = {"requirements": [{"id": "REQ-1", "title": "a", "acceptance_criteria": []}]}
-    assert pipeline.fix_items(p, [{"id": "REQ-1", "outcome": "NEEDS_REVIEW"}], [], {}, False) == []
+    assert fixing.fix_items(p, [{"id": "REQ-1", "outcome": "NEEDS_REVIEW"}], [], {}, False) == []
 
 
 def test_changed_files(tmp_path):

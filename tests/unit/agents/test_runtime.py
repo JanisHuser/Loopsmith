@@ -1,6 +1,6 @@
 import pytest
 
-from app.agents import runtime as agent, tools
+from app.agents import runtime, tools
 from app.core import llm
 from app.agents.tools import ToolBox
 
@@ -19,29 +19,29 @@ def scripted(monkeypatch, replies):
         return item
 
     monkeypatch.setattr(llm, "chat", chat)
-    monkeypatch.setattr(agent.store, "emit", lambda *a, **k: None)
+    monkeypatch.setattr(runtime.store, "emit", lambda *a, **k: None)
     return sent
 
 
 def test_malformed_tool_call_is_retried_and_the_nudge_dropped(monkeypatch, tmp_path):
     sent = scripted(monkeypatch, [XML_500, {"role": "assistant", "content": "Here is my answer."}])
     messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}]
-    res = agent.loop("p", "chat-requirements", messages, ToolBox(tmp_path, "reviewer", ["list_files"]), mode="chat")
+    res = runtime.loop("p", "chat-requirements", messages, ToolBox(tmp_path, "reviewer", ["list_files"]), mode="chat")
     assert res == {"ok": True, "tool": None, "result": "Here is my answer."}
-    assert sent[1][-1]["content"] == agent.MALFORMED  # the model was told what went wrong
+    assert sent[1][-1]["content"] == runtime.MALFORMED  # the model was told what went wrong
     assert [m["role"] for m in messages] == ["system", "user", "assistant"]  # nudge not kept
 
 
 def test_gives_up_after_the_retries(monkeypatch, tmp_path):
-    scripted(monkeypatch, [XML_500] * (agent.MALFORMED_RETRIES + 1))
+    scripted(monkeypatch, [XML_500] * (runtime.MALFORMED_RETRIES + 1))
     with pytest.raises(llm.LLMError, match="XML syntax error"):
-        agent.loop("p", "r", [{"role": "user", "content": "x"}], ToolBox(tmp_path, "reviewer", []), mode="chat")
+        runtime.loop("p", "r", [{"role": "user", "content": "x"}], ToolBox(tmp_path, "reviewer", []), mode="chat")
 
 
 def test_other_llm_errors_are_not_retried(monkeypatch, tmp_path):
     sent = scripted(monkeypatch, [llm.LLMError("LLM HTTP 404: model not found")])
     with pytest.raises(llm.LLMError, match="404"):
-        agent.loop("p", "r", [{"role": "user", "content": "x"}], ToolBox(tmp_path, "reviewer", []), mode="chat")
+        runtime.loop("p", "r", [{"role": "user", "content": "x"}], ToolBox(tmp_path, "reviewer", []), mode="chat")
     assert len(sent) == 1
 
 

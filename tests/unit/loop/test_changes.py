@@ -4,6 +4,8 @@ import pytest
 
 from app.loop import changes, discovery, pipeline, sprints
 from app.core import llm, store
+from app.loop import acceptance
+from app.loop import runner
 
 
 @pytest.fixture
@@ -92,7 +94,7 @@ def test_between_iterations_puts_new_stories_into_a_sprint_and_writes_tests(proj
 
     checks = []
     monkeypatch.setattr(discovery, "apply_changes", apply_changes)
-    monkeypatch.setattr(pipeline, "_ensure_checks", lambda pid, ev, only=None: checks.append(only))
+    monkeypatch.setattr(acceptance, "ensure_checks", lambda pid, ev, only=None: checks.append(only))
     assert pipeline.between_iterations(project, threading.Event(), "now") is False  # nothing queued
     changes.request(project, "also subtract")
     assert pipeline.between_iterations(project, threading.Event(), "now", only={"REQ-1"}) is True
@@ -104,7 +106,7 @@ def test_edits_while_running_are_queued(project, monkeypatch):
     from fastapi.testclient import TestClient
 
     from app import main
-    monkeypatch.setattr(pipeline, "is_running", lambda pid: True)
+    monkeypatch.setattr(runner, "is_running", lambda pid: True)
     client = TestClient(main.app)
     r = client.put(f"/api/projects/{project}/stories", json={"stories": [{"id": "US-1", "title": "Queued title"}]})
     body = r.json()

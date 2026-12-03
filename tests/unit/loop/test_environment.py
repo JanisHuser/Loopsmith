@@ -2,9 +2,11 @@ import threading
 
 import pytest
 
-from app.loop import environment, pipeline
+from app.loop import environment
 from app.workspace import sandbox
 from app.core import store
+from app.loop import actions
+from app.agents import devops
 
 
 @pytest.fixture
@@ -42,7 +44,7 @@ def test_configure_writes_the_script_and_records_it(project, monkeypatch):
         tb.execute("write_env_script", {"content": "apt-get update && apt-get install -y graphviz"})
         return {"ok": True, "result": "installed graphviz"}
 
-    monkeypatch.setattr(environment, "run_agent", agent)
+    monkeypatch.setattr(devops, "run_agent", agent)
     assert environment.needed(store.load(project))
     env = environment.configure(project, threading.Event())
     script = (store.lsdir(project) / "sandbox" / "setup.sh").read_text()
@@ -59,7 +61,7 @@ def test_configure_writes_the_script_and_records_it(project, monkeypatch):
 
 def test_no_script_means_failed(project, monkeypatch):
     monkeypatch.setenv("SANDBOX_ENV_AGENT", "always")
-    monkeypatch.setattr(environment, "run_agent", lambda *a, **k: {"ok": True, "result": "done"})
+    monkeypatch.setattr(devops, "run_agent", lambda *a, **k: {"ok": True, "result": "done"})
     env = environment.configure(project, threading.Event())
     assert env["status"] == "failed" and env["summary"].startswith("the DevOps agent wrote no environment script")
 
@@ -67,7 +69,7 @@ def test_no_script_means_failed(project, monkeypatch):
 def test_reconfigure_needs_the_agent_and_a_plan(project, monkeypatch):
     monkeypatch.setenv("SANDBOX_ENV_AGENT", "off")
     with pytest.raises(RuntimeError, match="DevOps agent is off"):
-        pipeline.reconfigure_environment(project)
+        actions.reconfigure_environment(project)
 
 
 def test_new_sandboxes_run_the_script_when_there_is_one():

@@ -10,12 +10,12 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .project import board, mockups, notes
-from .loop import changes, discovery, pipeline
 from .conversations import chat, implementation
 from .core import config, guidance, livecalls, llm, models, resources, store, usage
+from .loop import actions, changes, pipeline, runner, verify
+from .project import board, concept, mockups, notes, requirements
 from .workspace import github, gitview, quality, sandbox, screenshots
-from .agents.tools import IGNORE_DIRS
+from .workspace.shell import IGNORE_DIRS
 
 app = FastAPI(title="Loopsmith")
 STATIC = Path(__file__).parent / "static"
@@ -50,7 +50,7 @@ def _guard(fn, *a, **kw):
 
 def _proj(pid):
     p = _guard(store.load, pid)
-    p["running"] = pipeline.is_running(pid)
+    p["running"] = runner.is_running(pid)
     p["activity"] = store.last_activity(pid)
     p["changes"] = changes.all_(pid)
     return p
@@ -125,16 +125,16 @@ def _queued(pid: str, target: str, items: list[dict]) -> dict:
 
 @app.put("/api/projects/{pid}/requirements")
 def put_reqs(pid: str, body: ReqsIn):
-    if pipeline.is_running(pid):
+    if runner.is_running(pid):
         return _queued(pid, "requirements", body.requirements)
-    _guard(pipeline.set_requirements, pid, body.requirements)
+    _guard(requirements.set_requirements, pid, body.requirements)
     store.git_commit(pid, "edit requirements")
     return _proj(pid)
 
 
 @app.post("/api/projects/{pid}/draft-requirements")
 def draft(pid: str):
-    _guard(pipeline.draft_requirements, pid)
+    _guard(actions.draft_requirements, pid)
     return {"ok": True}
 
 
@@ -144,16 +144,16 @@ class StoriesIn(BaseModel):
 
 @app.put("/api/projects/{pid}/stories")
 def put_stories(pid: str, body: StoriesIn):
-    if pipeline.is_running(pid):
+    if runner.is_running(pid):
         return _queued(pid, "stories", body.stories)
-    _guard(pipeline.set_stories, pid, body.stories)
+    _guard(requirements.set_stories, pid, body.stories)
     store.git_commit(pid, "edit user stories")
     return _proj(pid)
 
 
 @app.post("/api/projects/{pid}/sprints/{sid}/skip")
 def skip_sprint(pid: str, sid: str):
-    return _guard(pipeline.skip_sprint, pid, sid)
+    return _guard(actions.skip_sprint, pid, sid)
 
 
 class ChangeIn(BaseModel):
@@ -176,24 +176,24 @@ def cancel_change(pid: str, cid: str):
 
 @app.post("/api/projects/{pid}/environment")
 def reconfigure_environment(pid: str):
-    _guard(pipeline.reconfigure_environment, pid)
+    _guard(actions.reconfigure_environment, pid)
     return {"ok": True}
 
 
 @app.post("/api/projects/{pid}/sprints/{sid}/reopen")
 def reopen_sprint(pid: str, sid: str):
-    return _guard(pipeline.reopen_sprint, pid, sid)
+    return _guard(actions.reopen_sprint, pid, sid)
 
 
 @app.post("/api/projects/{pid}/refine-requirements")
 def refine(pid: str):
-    _guard(pipeline.refine_requirements, pid)
+    _guard(actions.refine_requirements, pid)
     return {"ok": True}
 
 
 @app.put("/api/projects/{pid}/concept")
 def put_concept(pid: str, body: dict):
-    store.update(pid, concept=discovery.normalize_concept(body))
+    store.update(pid, concept=concept.normalize_concept(body))
     store.git_commit(pid, "edit product concept")
     return store.load(pid)
 
@@ -262,7 +262,7 @@ class WorkIn(BaseModel):
 
 @app.post("/api/projects/{pid}/tickets/{tid}/work")
 def give_ticket_to_worker(pid: str, tid: str, body: WorkIn):
-    _guard(board.give_to_worker, pid, tid, body.note)
+    _guard(actions.give_to_worker, pid, tid, body.note)
     return _proj(pid)
 
 
@@ -278,7 +278,7 @@ class AnswerIn(BaseModel):
 
 @app.post("/api/projects/{pid}/clarifications/{cid}")
 def answer_clarification(pid: str, cid: str, body: AnswerIn):
-    return _guard(pipeline.answer_clarification, pid, cid, body.answer)
+    return _guard(actions.answer_clarification, pid, cid, body.answer)
 
 
 class DecisionIn(BaseModel):
@@ -288,7 +288,7 @@ class DecisionIn(BaseModel):
 
 @app.post("/api/projects/{pid}/approval")
 def approval(pid: str, body: DecisionIn):
-    return _guard(pipeline.resolve_approval, pid, body.approve, body.feedback)
+    return _guard(actions.resolve_approval, pid, body.approve, body.feedback)
 
 
 @app.post("/api/projects/{pid}/build")
@@ -314,13 +314,13 @@ def screenshot(pid: str, name: str):
 
 @app.post("/api/projects/{pid}/stop")
 def stop(pid: str):
-    pipeline.stop(pid)
+    runner.stop(pid)
     return {"ok": True}
 
 
 @app.post("/api/projects/{pid}/replan")
 def replan(pid: str):
-    _guard(pipeline.replan, pid)
+    _guard(actions.replan, pid)
     return _proj(pid)
 
 
@@ -345,7 +345,7 @@ def sandbox_status(pid: str):
 @app.post("/api/projects/{pid}/sandbox/{action}")
 def sandbox_action(pid: str, action: str):
     _guard(store.load, pid)
-    if pipeline.is_running(pid):
+    if runner.is_running(pid):
         raise HTTPException(400, "stop the build loop first")
     if action == "reset":
         _guard(sandbox.reset, pid)
@@ -403,7 +403,7 @@ def app_start(pid: str, body: AppIn):
     p = _guard(store.load, pid)
     if not sandbox.enabled():
         raise HTTPException(400, "Start app needs per-project sandboxes (Settings → Sandbox)")
-    if pipeline.is_running(pid):
+    if runner.is_running(pid):
         raise HTTPException(400, "stop the build loop first: it starts the app itself to verify it")
     o, d = dict(p.get("app_run") or {}), _app_defaults(p)
     for k in ("command", "url"):
@@ -732,7 +732,7 @@ def git_pull(pid: str):
     p = store.load(pid)
     if not p["repo"].get("url"):
         raise HTTPException(400, "project has no remote repository")
-    if pipeline.is_running(pid):
+    if runner.is_running(pid):
         raise HTTPException(400, "stop the build loop first")
     store.git_commit(pid, "save before pull", push=False)
     code, out = github.pull(store.workspace(pid), p["repo"]["branch"])
@@ -795,7 +795,7 @@ def get_guidance(pid: str):
 @app.put("/api/projects/{pid}/guidance")
 def put_guidance(pid: str, body: dict):
     """{KEY: value} sets a project override; {KEY: null} inherits the global setting again."""
-    if pipeline.is_running(pid):
+    if runner.is_running(pid):
         raise HTTPException(400, "stop the running loop before changing guidance")
     p = _guard(store.load, pid)
     _guard(guidance.set_overrides, p, body)
@@ -816,7 +816,7 @@ def get_quality(pid: str):
 @app.post("/api/projects/{pid}/quality/run")
 def run_quality(pid: str):
     """Static analysis now, outside the loop (coverage comes from the last verification round)."""
-    if pipeline.is_running(pid):
+    if runner.is_running(pid):
         raise HTTPException(400, "the loop is running; it analyses every round")
     p = _guard(store.load, pid)
     tests = (p.get("gates") or {}).get("tests")
@@ -829,15 +829,15 @@ def _store_analysis(pid: str, data: dict) -> None:
     """Keep the full findings on disk and the gate summary on the project, so every view shows the same result."""
     (store.project_dir(pid) / "quality.json").write_text(json.dumps(data))
     p = store.load(pid)
-    p["gates"] = {**(p.get("gates") or {}), "structure": pipeline._slim(data["structure"]),
-                  "quality": pipeline._slim(data["quality"])}
+    p["gates"] = {**(p.get("gates") or {}), "structure": verify.slim(data["structure"]),
+                  "quality": verify.slim(data["quality"])}
     store.save(p)
 
 
 @app.post("/api/projects/{pid}/quality/baseline")
 def quality_baseline(pid: str, body: dict):
     """action=create: accept today's findings as the baseline · action=clear: every finding counts again."""
-    if pipeline.is_running(pid):
+    if runner.is_running(pid):
         raise HTTPException(400, "stop the running loop first")
     p = _guard(store.load, pid)
     f = store.lsdir(pid) / "quality" / "baseline.json"
@@ -1005,7 +1005,7 @@ def debug_live(pid: str = ""):
     """Model calls in flight and the latest finished ones, plus which loops and chats are running."""
     rows = store.list_projects(set(chat._running))
     loops = [{"pid": p["id"], "name": p["name"], "status": p["status"], "iteration": p["iteration"]}
-             for p in rows if pipeline.is_running(p["id"])]
+             for p in rows if runner.is_running(p["id"])]
     return {**livecalls.snapshot(pid or None), "loops": loops, "chats": len(chat._running),
             "names": {p["id"]: p["name"] for p in rows}}
 

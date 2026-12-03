@@ -32,7 +32,7 @@ def test_extract_reads_the_png_or_says_why_not():
 
 
 def test_shell_snippet_reports_a_missing_browser(tmp_path):
-    from app.agents.tools import run_shell
+    from app.workspace.shell import run_shell
     _, out = run_shell(f"PATH=/nonexistent; {screenshots.shell('http://localhost:1/')}".replace(
         "/Applications/", "/nonexistent/"), tmp_path, 30)
     assert screenshots.extract(out)[0] is None and screenshots.NONE in out

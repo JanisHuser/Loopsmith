@@ -1,8 +1,9 @@
 """The Scrum Master agent: sprint planning. Turns one sprint into the tickets the builder agents then take."""
 from ..core import store
 from ..project import stories, tickets
-from .runtime import run_agent
 from ..project.stories import lines
+from .briefs import file_tree, req_brief
+from .runtime import run_agent
 from .tools import ToolBox, id_list
 
 SYSTEM = """You are the Scrum Master and technical project manager of an autonomous software team. At sprint
@@ -22,11 +23,10 @@ planning you turn ONE sprint into a sprint backlog: tickets that builder agents 
 
 
 def _context(p: dict, sprint: dict) -> str:
-    from ..loop.pipeline import _req_brief  # pipeline imports this module
     reqs = {r["id"]: r for r in p["requirements"]}
     planned = [t for t in p["plan"]["tasks"] if t.get("sprint") == sprint["id"]]
     later = [s for s in p["plan"]["sprints"] if int(s["id"][1:]) > int(sprint["id"][1:])]
-    tree = ToolBox(store.workspace(p["id"]), "reviewer", ["list_files"]).t_list_files(".", 2)
+    tree = file_tree(p["id"])
     return "\n".join([
         f"Project: {p['name']}\nStack: {p['plan']['stack']}\n\nCONTRACT:\n{p['plan']['contract']}", "",
         f"SPRINT TO PLAN: {sprint['id']}: {sprint['goal']}"
@@ -34,7 +34,7 @@ def _context(p: dict, sprint: dict) -> str:
         "USER STORIES OF THIS SPRINT:", *([stories.brief(st) for st in p.get("stories") or []
                                            if st["id"] in (sprint.get("stories") or [])] or ["(none)"]), "",
         "REQUIREMENTS OF THIS SPRINT (each is verified by its own acceptance test):",
-        *([_req_brief(reqs[r]) for r in sprint["requirements"] if r in reqs] or ["(none: technical sprint)"]), "",
+        *([req_brief(reqs[r]) for r in sprint["requirements"] if r in reqs] or ["(none: technical sprint)"]), "",
         "PLANNED TASKS (from the architect; refine them into tickets):",
         *[f"PLANNED TASK {t['id']}: {t['title']}: {t.get('details', '')} ({', '.join(t['requirements'])})"
           for t in planned], "",

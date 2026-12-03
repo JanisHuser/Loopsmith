@@ -160,7 +160,7 @@ def _mirror(p: dict) -> None:
         from ..project.lifecycle import markdown
         (d / "DECISIONS.md").write_text(markdown(p))
     if p.get("concept"):
-        from ..loop.discovery import concept_text
+        from ..project.concept import concept_text
         (d / "CONCEPT.md").write_text(f"# Product concept: {p['name']}\n\n{concept_text(p['concept'])}\n")
     if p.get("plan"):
         (d / "plan.json").write_text(json.dumps(p["plan"], indent=2))

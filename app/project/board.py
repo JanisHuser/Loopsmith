@@ -1,14 +1,13 @@
 """The user's edits of tickets from the board: new tickets and sub-tasks, editing a ticket, moving it in the tree,
-links and comments, and handing a ticket to a worker. Each edit is loaded, applied (app/tickets.py), saved and
+and links and comments. Each edit is loaded, applied (app/project/tickets.py), saved and
 committed in one step."""
 from collections.abc import Callable
 
-from ..loop import pipeline, sprints
 from ..core import store
 from . import tickets
 
 
-def _edit(pid: str, what: str, fn: Callable[[dict], object]) -> dict:
+def commit_edit(pid: str, what: str, fn: Callable[[dict], object]) -> dict:
     p = store.load(pid)
     try:
         fn(p)
@@ -45,53 +44,29 @@ def add_ticket(pid: str, title: str, kind: str = "task", description: str = "", 
     def go(p: dict) -> None:
         t = tickets.add(p, _sprint_for(p, parent, sprint), title, kind, description, by="user", parent=parent)
         tickets.set_status(p, t["id"], "ready", "user", f"created under {parent}" if parent else "created")
-    return _edit(pid, f"ticket added: {title.strip()[:60]}", go)
+    return commit_edit(pid, f"ticket added: {title.strip()[:60]}", go)
 
 
 def edit_ticket(pid: str, tid: str, title: str | None = None, description: str | None = None,
                 acceptance: list[str] | None = None, kind: str | None = None) -> dict:
-    return _edit(pid, f"{tid} edited",
+    return commit_edit(pid, f"{tid} edited",
                  lambda p: tickets.edit(p, tid, "user", title, description, acceptance, kind))
 
 
 def set_parent(pid: str, tid: str, parent: str) -> dict:
-    return _edit(pid, f"{tid} moved under {parent or 'the top level'}",
+    return commit_edit(pid, f"{tid} moved under {parent or 'the top level'}",
                  lambda p: tickets.set_parent(p, tid, parent, "user"))
 
 
 def link(pid: str, tid: str, kind: str, other: str) -> dict:
-    return _edit(pid, f"{tid} {kind} {other}", lambda p: tickets.link(p, tid, kind, other))
+    return commit_edit(pid, f"{tid} {kind} {other}", lambda p: tickets.link(p, tid, kind, other))
 
 
 def unlink(pid: str, tid: str, kind: str, other: str) -> dict:
-    return _edit(pid, f"{tid} no longer {kind} {other}", lambda p: tickets.unlink(p, tid, kind, other))
+    return commit_edit(pid, f"{tid} no longer {kind} {other}", lambda p: tickets.unlink(p, tid, kind, other))
 
 
 def comment(pid: str, tid: str, text: str) -> dict:
-    out = _edit(pid, f"comment on {tid}", lambda p: tickets.comment(p, tid, "user", text))
+    out = commit_edit(pid, f"comment on {tid}", lambda p: tickets.comment(p, tid, "user", text))
     store.emit(pid, "comment", f"{tid} · you: {text.strip()[:300]}")
-    return out
-
-
-def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
-    """Start a worker on one ticket now, outside the sprint loop (app/sprints.py work_on). `note`: the user's
-    instructions, posted as a comment the worker reads and answers."""
-    from ..conversations import chat
-    if pipeline.is_running(pid):
-        raise RuntimeError("a job is already running for this project: stop it first")
-    if chat._running:
-        raise RuntimeError("a chat session is still answering; wait or stop it first")
-
-    def go(p: dict) -> None:
-        t = tickets.get(p, tid)
-        if t is None:
-            raise KeyError(tid)
-        if not any(s["id"] == t["sprint"] for s in (p.get("plan") or {}).get("sprints") or []):
-            raise ValueError(f"{tid} has no sprint in the plan: run the loop once to plan the project")
-        if note.strip():
-            tickets.comment(p, tid, "user", note)
-        tickets.hand_over(p, tid, "worker-1")
-    out = _edit(pid, f"{tid} given to the worker", go)
-    store.emit(pid, "info", f"{tid} given to the worker by you" + (f": {note.strip()[:300]}" if note.strip() else ""))
-    pipeline._launch(pid, sprints.work_on, tid)
     return out

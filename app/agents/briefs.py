@@ -1,0 +1,38 @@
+"""Prompt text about the project that several agents share: requirements, stories, the user's notes, commands."""
+from ..core import store
+from ..project import clarify, stories
+from .tools import ToolBox
+
+
+def req_brief(r: dict) -> str:
+    crit = "\n".join(f"    - {c}" for c in r.get("acceptance_criteria", []))
+    extra = "\n".join(x for x in (stories.requirement_lines(r), clarify.story_lines(r)) if x)
+    tag = r.get("priority", "must") + (", non-functional" if r.get("kind") == "non_functional" else "")
+    return (f"{r['id']} [{tag}] {r['title']}\n  {r.get('description', '')}\n"
+            f"{extra + chr(10) if extra else ''}  Acceptance criteria:\n{crit}")
+
+
+def all_stories(p: dict) -> str:
+    return "\n\n".join(stories.brief(s) for s in p.get("stories") or [])
+
+
+def all_reqs(p: dict) -> str:
+    return "\n\n".join(req_brief(r) for r in p["requirements"])
+
+
+def user_notes(p: dict) -> str:
+    """The user's standing guidance for every agent."""
+    if not p.get("notes"):
+        return ""
+    return "\n\nGuidance from the user (always follow):\n" + "\n".join(f"- {n}" for n in p["notes"])
+
+
+def commands(plan: dict) -> str:
+    t, r = plan.get("test") or {}, plan.get("run") or {}
+    return (f"Unit test command (run_tests): {t.get('command') or '(none yet)'}\n"
+            f"Run (run_app): start `{r.get('start') or '-'}` · ready `{r.get('ready') or '-'}` · "
+            f"smoke `{r.get('smoke') or '-'}`")
+
+
+def file_tree(pid: str, depth: int = 2) -> str:
+    return ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", depth)

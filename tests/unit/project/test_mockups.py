@@ -5,6 +5,8 @@ import pytest
 from app.conversations import chat
 from app.project import mockups
 from app.core import store
+from app.agents import chat as chat_agent
+from app.agents import designer
 
 HTML = "<!doctype html><html><body><button>Save</button></body></html>"
 
@@ -75,7 +77,7 @@ def test_agent_tools_save_and_send_markups_to_the_user_for_checking(project):
     mockups.save(project, "login", HTML)
     mockups.set_markups(project, "login", [{"x": 0, "y": 0, "comment": "a"}, {"x": 0, "y": 0, "comment": "b"}])
     saved = []
-    hooks = mockups.tool_hooks(project, on_save=saved.append)
+    hooks = designer.tool_hooks(project, on_save=saved.append)
     assert "OPEN MARKUPS:\n#1 a" in hooks["read_mockup"]("login")
     out = hooks["save_mockup"](name="login", html=HTML.replace("Save", "Store"), resolved="#1")
     assert out == ("saved docs/mockups/login.html (2 line(s) changed; visible changes: text); #1 now wait for the user "
@@ -90,7 +92,7 @@ def test_agent_tools_save_and_send_markups_to_the_user_for_checking(project):
 
 def test_an_identical_save_is_refused(project):
     mockups.save(project, "login", HTML)
-    out = mockups.tool_hooks(project)["save_mockup"](name="login", html=HTML, resolved="1")
+    out = designer.tool_hooks(project)["save_mockup"](name="login", html=HTML, resolved="1")
     assert out.startswith("error: this HTML is identical")
 
 
@@ -103,7 +105,7 @@ def test_a_class_rename_is_no_visible_change_and_keeps_markups_open(project):
     mockups.save(project, "calc", GRID.format(c="function-card"))
     mark = {"x": 0, "y": 0, "w": 0.5, "h": 0.5, "comment": "one grid for all functions"}
     mockups.set_markups(project, "calc", [mark])
-    out = mockups.tool_hooks(project)["save_mockup"](name="calc", html=GRID.format(c="function-item"), resolved="#1")
+    out = designer.tool_hooks(project)["save_mockup"](name="calc", html=GRID.format(c="function-item"), resolved="#1")
     assert "visible changes: none" in out and "WARNING: nothing the user can see changed" in out
     assert mockups.get(project, "calc")["markups"][0]["status"] == "open"
 
@@ -156,7 +158,7 @@ def test_delete_removes_both_files(project):
 def test_mockup_chat_mode_has_designer_tools_and_binds_its_session(project):
     s = store.create_session(project, "mockup")
     turn: dict = {}
-    tb = chat._toolbox(project, "mockup", s["id"], turn)
+    tb = chat_agent.toolbox(project, "mockup", s["id"], turn)
     names = [x["function"]["name"] for x in tb.schemas]
     assert {"save_mockup", "read_mockup", "list_mockups"} <= set(names) and "write_file" not in names
     tb.execute("save_mockup", {"name": "home", "html": HTML})

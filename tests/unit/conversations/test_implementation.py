@@ -3,6 +3,8 @@ import pytest
 from app.conversations import chat, implementation
 from app.loop import pipeline
 from app.core import store
+from app.agents import chat as chat_agent
+from app.loop import runner
 
 
 @pytest.fixture
@@ -38,7 +40,7 @@ def test_start_refuses_while_a_job_runs_or_without_requirements(project, builds,
     store.update(project, requirements=[])
     with pytest.raises(RuntimeError, match="no user stories or requirements"):
         implementation.start(project)
-    monkeypatch.setattr(pipeline, "is_running", lambda pid: True)
+    monkeypatch.setattr(runner, "is_running", lambda pid: True)
     with pytest.raises(RuntimeError, match="already running"):
         implementation.start(project)
     assert builds == [] and store.list_sessions(project) == []
@@ -104,35 +106,35 @@ def test_posts_during_a_chat_turn_wait_for_its_save(project, builds, monkeypatch
 
 
 def test_thinker_starts_the_implementation(project, builds):
-    names = [x["function"]["name"] for x in chat._toolbox(project, "requirements", "sid-1").schemas]
-    assert "start_implementation" in names and "start_implementation" in chat.REQ_CHAT
-    out = chat._req_hooks(project, "sid-1")["start_implementation"](note="user said go")
+    names = [x["function"]["name"] for x in chat_agent.toolbox(project, "requirements", "sid-1").schemas]
+    assert "start_implementation" in names and "start_implementation" in chat_agent.REQ_CHAT
+    out = chat_agent.req_hooks(project, "sid-1")["start_implementation"](note="user said go")
     assert out.startswith("Implementation started") and builds == [(project, "sid-1")]
     assert "user said go" in store.load(project)["decisions"][-1]["text"]
 
 
 def test_thinker_gets_the_refusal_as_an_error(project, builds, monkeypatch):
-    monkeypatch.setattr(pipeline, "is_running", lambda pid: True)
-    assert chat._req_hooks(project)["start_implementation"]().startswith("error: a job is already running")
+    monkeypatch.setattr(runner, "is_running", lambda pid: True)
+    assert chat_agent.req_hooks(project)["start_implementation"]().startswith("error: a job is already running")
 
 
 def test_the_implementation_chat_answers_while_the_loop_runs(project, builds, monkeypatch):
     s = implementation.start(project)
-    monkeypatch.setattr(pipeline, "is_running", lambda pid: True)
+    monkeypatch.setattr(runner, "is_running", lambda pid: True)
     monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: None)
     chat.send(project, s["id"], "how far is it?")
     chat._running.pop(s["id"], None)
     other = store.create_session(project, "ask")
     with pytest.raises(RuntimeError, match="build loop is running"):
         chat.send(project, other["id"], "hi")
-    names = [x["function"]["name"] for x in chat._toolbox(project, "implementation").schemas]
+    names = [x["function"]["name"] for x in chat_agent.toolbox(project, "implementation").schemas]
     assert "run_command" not in names and "write_file" not in names
 
 
 def test_start_build_lets_the_asking_chat_through(project, monkeypatch):
     monkeypatch.setitem(chat._running, "req-chat", object())
     launched = []
-    monkeypatch.setattr(pipeline, "_launch", lambda pid, target: launched.append(pid))
+    monkeypatch.setattr(runner, "launch", lambda pid, target: launched.append(pid))
     with pytest.raises(RuntimeError, match="chat session is still answering"):
         pipeline.start_build(project)
     pipeline.start_build(project, allow_session="req-chat")

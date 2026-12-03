@@ -4,7 +4,7 @@
   run_app    starts the app in the background, waits until it is ready, runs one smoke command, collects the
              log and ALWAYS stops it again. It never counts as a test.
 
-Both run through tools.run_shell, so they execute in the project's sandbox container when sandboxes are on.
+Both run through shell.run_shell, so they execute in the project's sandbox container when sandboxes are on.
 """
 import json
 import re
@@ -12,7 +12,7 @@ import shlex
 import uuid
 from pathlib import Path
 
-from ..agents.tools import run_shell
+from .shell import run_shell
 
 MARK = "@@LOOPSMITH@@"
 

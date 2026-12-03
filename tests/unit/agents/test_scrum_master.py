@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from app.agents import scrum_master as scrum
+from app.agents import scrum_master
 from app.loop import sprints
 from app.core import store
 
@@ -33,9 +33,9 @@ def test_scrum_master_tickets_are_stored(project, monkeypatch):
                                      "depends_on": [out.split()[-1]]})
         return {"result": "planned"}
 
-    monkeypatch.setattr(scrum, "run_agent", agent)
+    monkeypatch.setattr(scrum_master, "run_agent", agent)
     p = store.load(project)
-    ids = scrum.plan_sprint(project, threading.Event(), p["plan"]["sprints"][1], {})
+    ids = scrum_master.plan_sprint(project, threading.Event(), p["plan"]["sprints"][1], {})
     t = store.load(project)["tickets"]
     assert ids == ["TKT-1", "TKT-2"] and t[1]["depends_on"] == ["TKT-1"] and t[0]["sprint"] == "S1"
     assert seen["role"] == "scrum:S1" and "create_ticket" in seen["tools"]
@@ -44,10 +44,10 @@ def test_scrum_master_tickets_are_stored(project, monkeypatch):
 
 
 def test_without_tickets_the_planned_tasks_become_tickets(project, monkeypatch):
-    monkeypatch.setattr(scrum, "run_agent", lambda *a, **k: {"result": "confused"})
+    monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "confused"})
     p = store.load(project)
-    scrum.plan_sprint(project, threading.Event(), p["plan"]["sprints"][0], {})
-    scrum.plan_sprint(project, threading.Event(), p["plan"]["sprints"][1], {})
+    scrum_master.plan_sprint(project, threading.Event(), p["plan"]["sprints"][0], {})
+    scrum_master.plan_sprint(project, threading.Event(), p["plan"]["sprints"][1], {})
     t = store.load(project)["tickets"]
     assert [(x["sprint"], x["type"], x["title"]) for x in t] == [("S0", "task", "Skeleton"),
                                                                  ("S1", "story", "Addition")]
@@ -64,7 +64,7 @@ def test_scrum_master_builds_a_ticket_tree(project, monkeypatch):
                                             "parent": "TKT-99"})[0].startswith("error: parent TKT-99")
         return {"result": "planned"}
 
-    monkeypatch.setattr(scrum, "run_agent", agent)
-    scrum.plan_sprint(project, threading.Event(), store.load(project)["plan"]["sprints"][1], {})
+    monkeypatch.setattr(scrum_master, "run_agent", agent)
+    scrum_master.plan_sprint(project, threading.Event(), store.load(project)["plan"]["sprints"][1], {})
     t = store.load(project)["tickets"]
     assert [(x["id"], x["parent"]) for x in t] == [("TKT-1", ""), ("TKT-2", "TKT-1"), ("TKT-3", "TKT-2")]

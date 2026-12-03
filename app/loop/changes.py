@@ -89,14 +89,15 @@ def _mark(pid: str, ids: list[str], status: str, note: str) -> None:
 
 def apply(pid: str, where: str) -> list[str]:
     """Apply everything queued (called by the orchestrator between iterations). Returns the applied ids."""
-    from . import discovery, pipeline
+    from ..project import requirements
+    from . import discovery
     todo = pending(pid)
     if not todo:
         return []
     done: list[str] = []
     for c in [c for c in todo if c["kind"] == "edit"]:
         try:
-            (pipeline.set_stories if c["target"] == "stories" else pipeline.set_requirements)(pid, c["items"])
+            (requirements.set_stories if c["target"] == "stories" else requirements.set_requirements)(pid, c["items"])
             _mark(pid, [c["id"]], "applied", f"applied {where}")
             done.append(c["id"])
         except Exception as e:  # a bad edit must not stop the run
