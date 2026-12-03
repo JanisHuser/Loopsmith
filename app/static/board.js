@@ -397,7 +397,7 @@ function renderDrawer(p) {
       <div class="wk-dtop"><span>${esc(t.id)}</span>${typeTag(t.type)}${pill(t)}<button class="wk-close" data-close aria-label="Close">×</button></div>
       ${up.length ? `<div class="wk-crumbs">${up.map((a) => `<a href="#" class="mono" data-goto="${esc(a.id)}" title="${esc(a.title)}">${esc(a.id)}</a>`).join(" › ")} › ${esc(t.id)}</div>` : ""}
       <h2>${esc(t.title)}</h2><div class="wk-dmeta">${meta}</div>
-      <div class="wk-dactions"><button class="btn" data-edit>${board.editing === t.id ? "Editing…" : "Edit ticket"}</button>
+      <div class="wk-dactions">${giveButton(p, t)}<button class="btn" data-edit>${board.editing === t.id ? "Editing…" : "Edit ticket"}</button>
         <details class="wk-more"><summary class="btn">More ⌄</summary><div class="wk-menu">
           <label class="small muted" for="tk-parent">Move under</label>
           <div class="row gap"><input id="tk-parent" value="${esc(t.parent || "")}" placeholder="TKT-n (empty: top level)"><button class="btn" id="tk-parent-set">Move</button></div>
@@ -409,6 +409,20 @@ function renderDrawer(p) {
     <div class="wk-dbody">${board.dtab === "qa" ? detailQa(t) : board.dtab === "history" ? detailHistory(t) : detailOverview(p, t)}</div>`);
   if (other) $(".wk-dbody", dr).scrollTop = 0;
   bindDrawer(dr, t);
+}
+
+// A worker builds the ticket now, outside the sprint loop; the instructions become a comment it answers.
+function giveButton(p, t) {
+  const busy = ["assigned", "in_progress"].includes(t.status) && p.running;
+  if (busy) return `<span class="wk-pill run">Worker on it</span>`;
+  const why = p.running ? "A job is running for this project: stop it first"
+    : kidsOf(p.tickets || [], t.id).some((c) => c.status !== "cancelled") ? "Has sub-tasks: give those to the worker"
+    : !(p.plan?.sprints || []).some((s) => s.id === t.sprint) ? "Run the loop once to plan the project" : "";
+  return `<details class="wk-more wk-give"><summary class="btn primary${why ? " disabled" : ""}" ${why ? `title="${esc(why)}" aria-disabled="true"` : ""}>▶ Give to worker</summary>
+    ${why ? "" : `<div class="wk-menu"><label class="small muted" for="tk-give-note">Instructions for the worker <span>(optional, posted as a comment)</span></label>
+      <textarea id="tk-give-note" rows="4" placeholder="e.g. Keep the public API unchanged; add a test for the empty input."></textarea>
+      <button class="btn primary" id="tk-give">Start the worker</button>
+      <p class="muted small">The worker builds this ticket now on its own branch, merged into development. It then waits in Review for QA.</p></div>`}</details>`;
 }
 
 function bindDrawer(dr, t) {
@@ -445,6 +459,9 @@ function bindDrawer(dr, t) {
   });
   on("#tk-parent-set", () => send(`${base}/parent`, { parent: $("#tk-parent", dr).value.trim().toUpperCase() }, "PUT"));
   on("[data-copy]", () => { navigator.clipboard?.writeText(t.id).then(() => toast(`${t.id} copied`), () => toast(t.id)); });
+  const give = $(".wk-give > summary", dr);
+  if (give?.getAttribute("aria-disabled")) give.onclick = (e) => { e.preventDefault(); toast(give.title); };
+  on("#tk-give", () => send(`${base}/work`, { note: $("#tk-give-note", dr).value.trim() }, "POST", () => toast(`${t.id}: worker started`)));
   on("#tk-comment-add", () => {
     const text = $("#tk-comment", dr).value.trim(); if (!text) return;
     $("#tk-comment", dr).value = "";

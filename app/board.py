@@ -1,8 +1,9 @@
 """The user's edits of tickets from the board: new tickets and sub-tasks, editing a ticket, moving it in the tree,
-links and comments. Each edit is loaded, applied (app/tickets.py), saved and committed in one step."""
+links and comments, and handing a ticket to a worker. Each edit is loaded, applied (app/tickets.py), saved and
+committed in one step."""
 from collections.abc import Callable
 
-from . import store, tickets
+from . import pipeline, sprints, store, tickets
 
 
 def _edit(pid: str, what: str, fn: Callable[[dict], object]) -> dict:
@@ -67,4 +68,28 @@ def unlink(pid: str, tid: str, kind: str, other: str) -> dict:
 def comment(pid: str, tid: str, text: str) -> dict:
     out = _edit(pid, f"comment on {tid}", lambda p: tickets.comment(p, tid, "user", text))
     store.emit(pid, "comment", f"{tid} · you: {text.strip()[:300]}")
+    return out
+
+
+def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
+    """Start a worker on one ticket now, outside the sprint loop (app/sprints.py work_on). `note`: the user's
+    instructions, posted as a comment the worker reads and answers."""
+    from . import chat
+    if pipeline.is_running(pid):
+        raise RuntimeError("a job is already running for this project: stop it first")
+    if chat._running:
+        raise RuntimeError("a chat session is still answering; wait or stop it first")
+
+    def go(p: dict) -> None:
+        t = tickets.get(p, tid)
+        if t is None:
+            raise KeyError(tid)
+        if not any(s["id"] == t["sprint"] for s in (p.get("plan") or {}).get("sprints") or []):
+            raise ValueError(f"{tid} has no sprint in the plan: run the loop once to plan the project")
+        if note.strip():
+            tickets.comment(p, tid, "user", note)
+        tickets.hand_over(p, tid, "worker-1")
+    out = _edit(pid, f"{tid} given to the worker", go)
+    store.emit(pid, "info", f"{tid} given to the worker by you" + (f": {note.strip()[:300]}" if note.strip() else ""))
+    pipeline._launch(pid, sprints.work_on, tid)
     return out

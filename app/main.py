@@ -253,6 +253,16 @@ def unlink_ticket(pid: str, tid: str, body: LinkIn):
     return _proj(pid)
 
 
+class WorkIn(BaseModel):
+    note: str = ""
+
+
+@app.post("/api/projects/{pid}/tickets/{tid}/work")
+def give_ticket_to_worker(pid: str, tid: str, body: WorkIn):
+    _guard(board.give_to_worker, pid, tid, body.note)
+    return _proj(pid)
+
+
 @app.post("/api/projects/{pid}/tickets/{tid}/comments")
 def comment_ticket(pid: str, tid: str, body: CommentIn):
     _guard(board.comment, pid, tid, body.text)

@@ -1063,3 +1063,5 @@ tr.gate-row:hover td { background: var(--panel2); }
 .dbg-recent td:nth-child(2) b { white-space: nowrap; }
 .dbg-result { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dbg-calls:has(.dbg-detail:not([hidden])) .dbg-recent .opt { display: none; }
+.wk-give > summary.disabled { opacity: .5; cursor: not-allowed; }
+.wk-give textarea { width: 100%; box-sizing: border-box; resize: vertical; }

@@ -297,6 +297,28 @@ def _work(pid: str, stop_ev, sprint: dict, t: dict, label: str) -> None:
         _mutate(pid, lambda p: tickets.retry(p, t["id"], role, res["result"][:200], config.TASK_MAX_RETRIES))
 
 
+def work_on(pid: str, stop_ev, tid: str) -> None:
+    """A worker builds one ticket the user handed over, outside the sprint loop, on its own branch `ticket-<id>`
+    that is merged into the development branch. The ticket ends in REVIEW (QA verifies it when its sprint is
+    verified) or back in READY / FAILED; the project keeps the status it had."""
+    p = store.load(pid)
+    before = p["status"]
+    t = tickets.get(p, tid)
+    sprint = next((s for s in (p.get("plan") or {}).get("sprints") or [] if t and s["id"] == t["sprint"]), None)
+    if t is None or sprint is None:
+        raise RuntimeError(f"{tid} has no sprint in the plan")
+    ws = store.workspace(pid)
+    store.git_commit(pid, f"before {tid}", push=False)
+    name = branches.start(ws, f"ticket-{tid.lower()}")
+    _work(pid, stop_ev, sprint, t, f"{tid} (given by you)")
+    store.git_commit(pid, f"{tid}: bookkeeping", push=False)
+    branches.finish(ws, name)
+    t = tickets.get(store.load(pid), tid) or t
+    store.update(pid, status=before, phase_detail=f"{tid}: {t['status']} after the worker run")
+    store.emit(pid, "info", f"{tid}: worker finished, ticket is {t['status']}; merged {name} into "
+               f"{branches.DEV_BRANCH}")
+
+
 def _mutate(pid: str, fn):
     """Load, change and save the project in one step; returns what fn returned."""
     p = store.load(pid)

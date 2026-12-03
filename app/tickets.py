@@ -310,6 +310,16 @@ def take(p: dict, sid: str, worker: str) -> dict | None:
     return set_status(p, r[0]["id"], "assigned", worker)
 
 
+def hand_over(p: dict, tid: str, worker: str) -> dict:
+    """The user gives a ticket to a worker now, whatever its status. Only leaves: a ticket with open sub-tasks is
+    built through them. A question the ticket waited on no longer holds it back."""
+    t = _need(p, tid)
+    if not is_leaf(p, t):
+        raise ValueError(f"{tid} has sub-tasks: give those to the worker")
+    t["waiting_on"] = ""
+    return set_status(p, tid, "assigned", worker, "given to the worker by the user")
+
+
 def submit(p: dict, tid: str, worker: str, report: dict | None = None) -> dict:
     t = set_status(p, tid, "review", worker, (report or {}).get("summary", "")[:300])
     t["report"] = report

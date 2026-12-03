@@ -279,3 +279,19 @@ def test_edit_changes_only_what_differs(p):
     for bad in ({"title": " "}, {"kind": "epic"}):
         with pytest.raises(ValueError):
             tickets.edit(p, a["id"], "user", **bad)
+
+
+def test_hand_over_takes_any_leaf_and_frees_it_from_a_question(p):
+    a = tickets.add(p, "S1", "a")
+    b = tickets.add(p, "S1", "b", parent=a["id"])
+    tickets.set_status(p, b["id"], "done", "qa")
+    b["waiting_on"] = "CLR-1"
+    with pytest.raises(ValueError, match="has sub-tasks"):
+        tickets.hand_over(p, a["id"], "worker-1")
+    t = tickets.hand_over(p, b["id"], "worker-1")
+    assert (t["status"], t["assignee"], t["waiting_on"]) == ("assigned", "worker-1", "")
+    assert t["history"][-1]["note"] == "given to the worker by the user"
+    tickets.set_status(p, b["id"], "cancelled", "user")
+    assert tickets.hand_over(p, a["id"], "worker-1")["status"] == "assigned"  # only cancelled sub-tasks left
+    with pytest.raises(KeyError):
+        tickets.hand_over(p, "TKT-9", "w")

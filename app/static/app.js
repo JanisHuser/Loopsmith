@@ -288,21 +288,37 @@ function setHtmlKeepScroll(el, html) {
 }
 // Live views re-render on every poll. Only touch the DOM when the HTML changed, and then keep what the reader is
 // doing: scroll positions, opened <details>, typed text, focus and caret. Returns whether it re-rendered.
+// Fields and <details> are matched by id, else by class and position, so one that appears or goes away does not
+// pass its state on to its neighbours.
+function stateKeys(list) {
+  const seen = {};
+  return list.map((x) => {
+    if (x.id) return `#${x.id}`;
+    const k = `${x.tagName}.${x.className}.${x.name || ""}`;
+    seen[k] = (seen[k] || 0) + 1;
+    return `${k}:${seen[k]}`;
+  });
+}
 function setHtml(el, html) {
   if (!el || el._html === html) return false;
   const all = (sel) => [...el.querySelectorAll(sel)];
   const SCROLLERS = "pre, .tk-desc, .scroll-x, .bl-body, .note-view, .wk-dbody, ol, ul";
-  const top = el.scrollTop, scrolls = all(SCROLLERS).map((x) => [x.scrollTop, x.scrollLeft]), open = all("details").map((d) => d.open);
-  const fields = all("input, textarea, select"), values = fields.map((x) => x.value);
-  const focus = fields.indexOf(document.activeElement);
-  const caret = focus >= 0 && "selectionStart" in fields[focus] ? [fields[focus].selectionStart, fields[focus].selectionEnd] : null;
+  const top = el.scrollTop, scrolls = all(SCROLLERS).map((x) => [x.scrollTop, x.scrollLeft]);
+  const details = all("details"), open = new Map(stateKeys(details).map((k, i) => [k, details[i].open]));
+  const fields = all("input, textarea, select"), keys = stateKeys(fields);
+  const values = new Map(keys.map((k, i) => [k, fields[i].value]));
+  const fi = fields.indexOf(document.activeElement), focus = fi >= 0 ? keys[fi] : null;
+  const caret = fi >= 0 && "selectionStart" in fields[fi] ? [fields[fi].selectionStart, fields[fi].selectionEnd] : null;
   el.innerHTML = html; el._html = html;
   el.scrollTop = top;
   all(SCROLLERS).forEach((x, i) => { if (scrolls[i]) [x.scrollTop, x.scrollLeft] = scrolls[i]; });
-  all("details").forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
-  all("input, textarea, select").forEach((x, i) => {
-    if (values[i] !== undefined && values[i] !== "" && x.type !== "checkbox" && x.type !== "radio") x.value = values[i];
-    if (i === focus) { x.focus(); if (caret) try { x.setSelectionRange(...caret); } catch (e) { /* not a text field */ } }
+  const nd = all("details");
+  stateKeys(nd).forEach((k, i) => { if (open.has(k)) nd[i].open = open.get(k); });
+  const nf = all("input, textarea, select");
+  stateKeys(nf).forEach((k, i) => {
+    const x = nf[i], v = values.get(k);
+    if (v !== undefined && v !== "" && x.type !== "checkbox" && x.type !== "radio") x.value = v;
+    if (k === focus) { x.focus(); if (caret) try { x.setSelectionRange(...caret); } catch (e) { /* not a text field */ } }
   });
   return true;
 }

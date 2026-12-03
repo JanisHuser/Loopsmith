@@ -298,3 +298,31 @@ def test_workers_comment_on_their_ticket(project):
     assert store.load(project)["tickets"][0]["comments"][0]["by"] == "builder:TKT-1"
     tb, _ = pipeline._builder_toolbox(project, "fixer:REQ-1", ("story", "REQ-1"))
     assert "comment_ticket" not in tb.names
+
+
+def test_a_ticket_given_to_the_worker_is_built_on_its_own_branch(project, monkeypatch):
+    from app import tickets
+    seen = []
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        (store.workspace(pid) / "x.txt").write_text("x")
+        seen.append((role, ref, branches.current_branch(store.workspace(pid)), "keep it small" in instruction))
+        store.git_commit(pid, role)
+        return {"ok": True, "result": "built", "report": {"summary": "built x"}}
+
+    monkeypatch.setattr(pipeline, "_run_builder", builder)
+    p = store.load(project)
+    t = tickets.add(p, "S1", "x", requirements=["REQ-1"])
+    tickets.comment(p, t["id"], "user", "keep it small")
+    tickets.hand_over(p, t["id"], "worker-1")
+    p["status"] = "stopped"
+    store.save(p)
+    pipeline._to_development(project)
+    sprints.work_on(project, threading.Event(), t["id"])
+    p = store.load(project)
+    assert seen == [("builder:TKT-1", ("ticket", "TKT-1"), "ticket-tkt-1", True)]
+    t = p["tickets"][0]
+    assert t["status"] == "review" and t["report"]["summary"] == "built x"
+    assert p["status"] == "stopped"  # the project keeps its status
+    ws = store.workspace(project)
+    assert branches.current_branch(ws) == "development" and (ws / "x.txt").exists()
