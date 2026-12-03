@@ -37,16 +37,16 @@ window.openMockup = guard(async (name) => {
 });
 
 function updateMockupBadge() {
-  const n = mk.list.reduce((a, m) => a + m.open, 0);
+  const n = mk.list.reduce((a, m) => a + m.open + (m.review || 0), 0);
   $("#mockup-open").hidden = !n; $("#mockup-open").textContent = n;
-  $("#mockup-open").title = `${n} open markup(s)`;
+  $("#mockup-open").title = `${n} markup(s) open or waiting for your check`;
 }
 
 function renderMockupList() {
   updateMockupBadge();
   const drawing = mk.newSid && !mk.name ? `<li class="chat-thread active"><span class="ttl">New screen…</span><small>designer is drawing</small></li>` : "";
   $("#mockup-list").innerHTML = drawing + mk.list.map((m) => `<li class="chat-thread ${m.name === mk.name ? "active" : ""}" data-mockup="${esc(m.name)}">
-      <span class="ttl">${esc(m.title)}</span><small>${m.open ? `<span class="st waiting">${m.open} open</span>` : `<span class="st done">no open markups</span>`}
+      <span class="ttl">${esc(m.title)}</span><small>${m.review ? `<span class="st waiting">${m.review} to check</span> ` : ""}${m.open ? `<span class="st">${m.open} open</span>` : m.review ? "" : `<span class="st done">no open markups</span>`}
       ${m.stories.length ? esc(m.stories.join(", ")) : ""}</small></li>`).join("")
     || `<li class="chat-thread hint" data-new-mockup>Describe a screen to start</li>`;
   $$("#mockup-list [data-mockup]").forEach((li) => li.onclick = guard(async () => {
@@ -83,8 +83,10 @@ async function loadMockup() {
   $("#mockup-path").textContent = cur.path;
   renderStage();
   if (cur.html !== mk.html) {
-    mk.html = cur.html;
+    const replaced = mk.html !== null && mk.shownName === name;  // a new version of the screen being looked at
+    mk.html = cur.html; mk.shownName = name; mk.comparing = false;
     $("#mockup-frame").srcdoc = cur.html;  // sandboxed without scripts; sized and marked on load
+    await loadVersions(replaced);
   } else renderMarks();
   if (mk.sid) await loadDesigner(); else renderDesigner();
 }
@@ -103,8 +105,17 @@ new ResizeObserver(() => { if (!$("#mockup-view").hidden) sizeFrame(); }).observ
 
 const markPct = (v) => `${(v * 100).toFixed(2)}%`;
 function visibleMarks() {
+  if (mk.comparing) return [];  // the previous version: markups belong to the current one
   const showDone = $("#mockup-show-done").checked;
-  return (mk.cur?.markups || []).filter((m) => showDone || m.status === "open");
+  return (mk.cur?.markups || []).filter((m) => showDone || m.status !== "done");
+}
+const MARK_STATE = { open: "", review: " · changed", done: " · done" };
+const checkRow = (m) => m.status !== "review" ? "" : `<div class="markup-check"><span>Did the designer get it right?</span>
+  <button class="btn small primary" data-mark-accept title="Accept the change">✓ Yes</button>
+  <button class="btn small" data-mark-back title="Not what I meant: send it back to the designer">↺ Not yet</button></div>`;
+function markButtons(m) {
+  if (m.status === "review") return "";  // the check row below the comment has the buttons
+  return `<button class="btn small" data-mark-status title="${m.status === "open" ? "Mark as done" : "Reopen"}">${m.status === "open" ? "✓" : "↺"}</button>`;
 }
 // The comment box that has the focus, so a redraw can put the cursor back where it was.
 function editingMark() {
@@ -126,16 +137,16 @@ function renderMarks() {
     el.onmousedown = (e) => e.stopPropagation();
     el.onclick = () => selectMark(+el.dataset.mark, true);
   });
-  const all = mk.cur.markups, open = all.filter((m) => m.status === "open").length;
-  $("#mockup-mark-count").textContent = all.length ? `${open} open · ${all.length - open} done` : "";
+  const all = mk.cur.markups, count = (st) => all.filter((m) => m.status === st).length;
+  const open = count("open"), review = count("review");
+  $("#mockup-mark-count").textContent = all.length ? [open && `${open} open`, review && `${review} to check`, `${count("done")} done`].filter(Boolean).join(" · ") : "";
   $("#mockup-marks").innerHTML = marks.map((m) => `<li class="markup ${m.status} ${m.id === mk.sel ? "sel" : ""}" data-mark="${m.id}">
-      <div class="markup-head"><span class="mark-no">${m.id}</span><span class="subtle">${!m.w && !m.h ? "pin" : "box"}${m.status === "done" ? " · done" : ""}</span>
-        <span class="spacer"></span>
-        <button class="btn small" data-mark-status title="${m.status === "open" ? "Mark as done" : "Reopen"}">${m.status === "open" ? "✓" : "↺"}</button>
+      <div class="markup-head"><span class="mark-no">${m.id}</span><span class="subtle">${!m.w && !m.h ? "pin" : "box"}${MARK_STATE[m.status]}${m.returned ? ` · sent back ${m.returned}×` : ""}</span>
+        <span class="spacer"></span>${markButtons(m)}
         <button class="btn small" data-mark-del title="Remove this markup">✕</button></div>
-      <textarea rows="2" placeholder="What should change here?" ${m.status === "done" ? "readonly" : ""}>${esc(m.comment)}</textarea>
+      <textarea rows="2" placeholder="What should change here?" ${m.status === "done" ? "readonly" : ""}>${esc(m.comment)}</textarea>${checkRow(m)}
       ${m.targets.length ? `<div class="covers" title="${esc(m.targets.join("\n"))}">covers ${esc(m.targets[0])}${m.targets.length > 1 ? ` +${m.targets.length - 1}` : ""}</div>` : ""}
-    </li>`).join("") || `<li class="muted small">${mk.cur.markups.length ? "All markups are done." : "Drag a box (or drop a pin) on the screen where something should change."}</li>`;
+    </li>`).join("") || `<li class="muted small">${mk.comparing ? "Showing the previous version." : mk.cur.markups.length ? "All markups are done." : "Drag a box (or drop a pin) on the screen where something should change."}</li>`;
   $$("#mockup-marks li[data-mark]").forEach((li) => {
     const m = mk.cur.markups.find((x) => x.id === +li.dataset.mark);
     li.onmouseenter = () => $(`#mockup-overlay [data-mark="${m.id}"]`)?.classList.add("hot");
@@ -143,7 +154,10 @@ function renderMarks() {
     li.onclick = (e) => { if (!e.target.closest("button, textarea")) selectMark(m.id, false); };
     $("textarea", li).onfocus = () => { if (mk.sel !== m.id) selectMark(m.id, false); };
     $("textarea", li).oninput = (e) => { m.comment = e.target.value; scheduleSave(); };
-    $("[data-mark-status]", li).onclick = () => { m.status = m.status === "open" ? "done" : "open"; scheduleSave(); renderMarks(); };
+    const set = (sel, fn) => { const b = $(sel, li); if (b) b.onclick = () => { fn(); scheduleSave(); renderMarks(); renderMockupCounts(); }; };
+    set("[data-mark-status]", () => { m.status = m.status === "open" ? "done" : "open"; });
+    set("[data-mark-accept]", () => { m.status = "done"; });
+    set("[data-mark-back]", () => { m.status = "open"; m.returned = (m.returned || 0) + 1; selectMark(m.id, true); });
     $("[data-mark-del]", li).onclick = () => {
       mk.cur.markups = mk.cur.markups.filter((x) => x !== m); scheduleSave(); renderMarks();
     };
@@ -198,7 +212,7 @@ function coveredElements(r) {
 
 // Drawing: drag for a box, click (or the pin tool) for a pin.
 $("#mockup-overlay").addEventListener("mousedown", (e) => {
-  if (mk.tool === "none" || e.button !== 0 || !mk.cur) return;
+  if (mk.tool === "none" || e.button !== 0 || !mk.cur || mk.comparing) return;
   e.preventDefault();
   const ov = $("#mockup-overlay"), box = ov.getBoundingClientRect();
   const sx = e.clientX - box.left, sy = e.clientY - box.top;
@@ -240,9 +254,48 @@ async function flushMarkups() {
   clearTimeout(mk.saveTimer); mk.saveTimer = null;
   const cur = mk.cur;
   await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(cur.name)}/markups`, { method: "PUT", body: { markups: cur.markups } });
-  const row = mk.list.find((m) => m.name === cur.name);
-  if (row) { row.open = cur.markups.filter((m) => m.status === "open").length; renderMockupList(); }
+  renderMockupCounts();
 }
+// The screen list's "open / to check" counts follow local changes right away.
+function renderMockupCounts() {
+  const row = mk.cur && mk.list.find((m) => m.name === mk.cur.name);
+  if (!row) return;
+  row.open = mk.cur.markups.filter((m) => m.status === "open").length;
+  row.review = mk.cur.markups.filter((m) => m.status === "review").length;
+  renderMockupList();
+}
+
+// ---------------------------------------------------------------- versions: what changed, and the one before
+async function loadVersions(replaced) {
+  const name = mk.name;
+  const vs = await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(name)}/versions`).catch(() => []);
+  if (name !== mk.name) return;
+  mk.versions = vs;
+  renderVersionBar();
+  if (replaced) {  // make a new version impossible to miss
+    const bar = $("#mockup-version");
+    bar.classList.remove("flash"); void bar.offsetWidth; bar.classList.add("flash");
+    toast(`New version of "${mk.cur.title}" from the designer`);
+  }
+}
+function renderVersionBar() {
+  const vs = mk.versions || [];
+  $("#mockup-version-label").textContent = !vs.length ? "" : mk.comparing
+    ? `Showing the previous version (v${vs.length - 1} · ${vs[1].when}) — markups are hidden`
+    : `Version ${vs.length} · saved ${vs[0].when}`;
+  $("#btn-mockup-compare").hidden = vs.length < 2;
+  $("#btn-mockup-compare").textContent = mk.comparing ? "Back to the latest" : "◐ Compare with previous";
+  $("#mockup-version").classList.toggle("comparing", !!mk.comparing);
+}
+$("#btn-mockup-compare").onclick = guard(async () => {
+  const vs = mk.versions || [];
+  if (vs.length < 2) return;
+  mk.comparing = !mk.comparing;
+  frame().srcdoc = mk.comparing
+    ? (await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(mk.name)}/versions/${vs[1].ref}`)).html
+    : mk.html;
+  renderVersionBar(); renderMarks();
+});
 
 // ---------------------------------------------------------------- designer conversation
 function designerSid() { return mk.sid || mk.newSid; }

@@ -91,3 +91,14 @@ def test_file_history_lists_only_commits_touching_the_file(ws):
         gitview.log(ws, "HEAD", path="../outside.py")
     with pytest.raises(ValueError):
         gitview.log(ws, "HEAD", path="--output=x")
+
+
+def test_file_at_returns_an_older_version_and_rejects_bad_refs(ws):
+    first = git(ws, "rev-parse", "HEAD").strip()
+    commit(ws, {"app.py": "changed\n"}, "change")
+    assert gitview.file_at(ws, first, "app.py") == "a\nb\nc\n"
+    assert gitview.file_at(ws, "HEAD", "app.py") == "changed\n"
+    with pytest.raises(ValueError):
+        gitview.file_at(ws, "--output=x", "app.py")
+    with pytest.raises(ValueError):
+        gitview.file_at(ws, "HEAD", "../outside.txt")

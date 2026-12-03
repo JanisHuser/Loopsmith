@@ -1118,3 +1118,15 @@ tr.gate-row:hover td { background: var(--panel2); }
   .mockup-list { max-height: 200px; }
 }
 #mockup-view .conversation-head .grow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mockup-version { display: flex; align-items: center; gap: 10px; padding: 6px 16px; border-bottom: 1px solid var(--border);
+  color: var(--muted); font-size: 11.5px; }
+.mockup-version:empty { display: none; }
+.mockup-version.comparing { background: var(--warn-bg); color: var(--warn); }
+.mockup-version.flash { animation: mockup-flash 2.4s ease-out; }
+@keyframes mockup-flash { 0%, 30% { background: var(--ok-bg); color: var(--ok); } 100% { background: transparent; } }
+.mark.review { border-color: #d89614; background: rgba(216, 150, 20, .12); }
+.review .mark-no { background: #d89614; }
+.markup.review { border-color: #d89614; background: color-mix(in srgb, #d89614 7%, transparent); }
+.markup-head .btn.primary { color: #fff; }
+.markup-check { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11px; color: var(--warn); }
+.markup-check span { flex: 1; }

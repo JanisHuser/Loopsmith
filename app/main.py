@@ -620,6 +620,16 @@ def get_mockup(pid: str, name: str):
     return _mockup(pid, name)
 
 
+@app.get("/api/projects/{pid}/mockups/{name}/versions")
+def mockup_versions(pid: str, name: str):
+    return mockups.versions(pid, name)
+
+
+@app.get("/api/projects/{pid}/mockups/{name}/versions/{ref}")
+def mockup_version(pid: str, name: str, ref: str):
+    return {"ref": ref, "html": _guard(mockups.version_html, pid, name, ref)}
+
+
 @app.put("/api/projects/{pid}/mockups/{name}/markups")
 def put_markups(pid: str, name: str, body: MarkupsIn):
     _guard(mockups.set_markups, pid, name, body.markups)

@@ -76,6 +76,12 @@ How to work:
 - The user marks places on the rendered screen. Each markup has a number, a comment, its position on the page and
   the elements it covers. To revise: read_mockup, change exactly what the markups ask for (keep everything else as it
   is), save the whole document again with save_mockup and list the markup numbers you addressed in `resolved`.
+- Markups describe what the user SEES. Every change must be visible in the rendered screen: renaming classes or
+  restructuring markup that looks the same is not a change. Read the comment the way a user means it (e.g. "one
+  grid for all functions" on a page of function graphs means one shared plot, not a CSS grid). When a comment can mean
+  different things, ask before you save. save_mockup reports what visibly changed; if it says nothing did, fix that.
+- The user checks every addressed markup and may send it back ("SENT BACK"): then your last attempt was not what they
+  meant, so do something clearly different or ask.
 - Clean, accessible design: clear hierarchy, consistent spacing, enough contrast, readable at 1280 px wide.
 - After saving, tell the user in one or two sentences what changed and what you would suggest next.
 - Save lasting design decisions (colours, layout conventions) with save_knowledge.

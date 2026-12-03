@@ -68,6 +68,11 @@ def log(ws: Path, ref: str, n: int = 200, path: str = "") -> list[dict]:
     return rows
 
 
+def file_at(ws: Path, ref: str, path: str) -> str:
+    """A file's content as it was in commit `ref`."""
+    return _git(ws, "show", f"{resolve(ws, ref)}:{_path(ws, path)}")
+
+
 def _name_status(raw: str) -> list[dict[str, Any]]:
     parts, i = raw.split("\0"), 0
     files: list[dict[str, Any]] = []

@@ -69,18 +69,73 @@ def test_revision_request_needs_something_to_send(project):
         mockups.revision_request(project, "login")
 
 
-def test_agent_tools_save_and_resolve_markups(project):
+def test_agent_tools_save_and_send_markups_to_the_user_for_checking(project):
     mockups.save(project, "login", HTML)
     mockups.set_markups(project, "login", [{"x": 0, "y": 0, "comment": "a"}, {"x": 0, "y": 0, "comment": "b"}])
     saved = []
     hooks = mockups.tool_hooks(project, on_save=saved.append)
     assert "OPEN MARKUPS:\n#1 a" in hooks["read_mockup"]("login")
-    out = hooks["save_mockup"](name="login", html=HTML, resolved="#1")
-    assert out == "saved docs/mockups/login.html; resolved #1; still open: #2" and saved == ["login"]
-    assert [m["status"] for m in mockups.get(project, "login")["markups"]] == ["done", "open"]
+    out = hooks["save_mockup"](name="login", html=HTML.replace("Save", "Store"), resolved="#1")
+    assert out == ("saved docs/mockups/login.html (2 line(s) changed; visible changes: text); #1 now wait for the user "
+                   "to check them; still open: #2") and saved == ["login"]
+    assert [m["status"] for m in mockups.get(project, "login")["markups"]] == ["review", "open"]
+    assert "ADDRESSED, WAITING FOR THE USER TO CHECK:\n#1 a" in hooks["read_mockup"]("login")
     assert hooks["save_mockup"](name="x", html="").startswith("error:")
     assert hooks["read_mockup"]("missing").startswith("error:")
     assert "login: login — 1 open markup(s)" in hooks["list_mockups"]()
+    assert mockups.list_(project)[0]["review"] == 1
+
+
+def test_an_identical_save_is_refused(project):
+    mockups.save(project, "login", HTML)
+    out = mockups.tool_hooks(project)["save_mockup"](name="login", html=HTML, resolved="1")
+    assert out.startswith("error: this HTML is identical")
+
+
+GRID = ("<html><head><style>.{c}{{display:grid;gap:8px}}</style></head><body>"
+        "<div class='{c}'><h3>sin(x)</h3></div><div class='{c}'><h3>x^2</h3></div></body></html>")
+
+
+def test_a_class_rename_is_no_visible_change_and_keeps_markups_open(project):
+    """What happened in practice: asked for 'one grid for all functions', the model only renamed a CSS class."""
+    mockups.save(project, "calc", GRID.format(c="function-card"))
+    mark = {"x": 0, "y": 0, "w": 0.5, "h": 0.5, "comment": "one grid for all functions"}
+    mockups.set_markups(project, "calc", [mark])
+    out = mockups.tool_hooks(project)["save_mockup"](name="calc", html=GRID.format(c="function-item"), resolved="#1")
+    assert "visible changes: none" in out and "WARNING: nothing the user can see changed" in out
+    assert mockups.get(project, "calc")["markups"][0]["status"] == "open"
+
+
+def test_change_report_sees_text_style_and_structure():
+    base = "<style>p{color:red}</style><p>Hi</p>"
+    assert mockups.change_report(base, base.replace("red", "blue"))["styles"]
+    assert mockups.change_report(base, base.replace("Hi", "Hello"))["text"]
+    assert mockups.change_report(base, base + "<canvas></canvas>")["structure"]
+    assert mockups.change_report("", base)["visible"]
+
+
+def test_sent_back_markups_tell_the_designer_its_last_try_missed(project):
+    mockups.save(project, "calc", HTML)
+    mockups.set_markups(project, "calc", [{"x": 0, "y": 0, "comment": "one plot", "status": "open", "returned": 2}])
+    text = mockups.revision_request(project, "calc")
+    assert "#1 one plot" in text and "SENT BACK 2x" in text
+
+
+def test_a_message_without_new_markups_carries_the_ones_waiting_for_a_check(project):
+    mockups.save(project, "calc", HTML)
+    mockups.set_markups(project, "calc", [{"x": 0, "y": 0, "comment": "one plot", "status": "review"}])
+    text = mockups.revision_request(project, "calc", "i don't see the changes")
+    assert "Markups you addressed last time (I have not accepted them yet):\n#1 one plot" in text
+
+
+def test_versions_are_the_git_history_of_the_html(project):
+    mockups.save(project, "calc", HTML)
+    mockups.save(project, "calc", HTML.replace("Save", "Store"))
+    vs = mockups.versions(project, "calc")
+    assert len(vs) == 2 and vs[0]["subject"] == "mockup: calc"
+    assert "Store" in mockups.version_html(project, "calc", vs[0]["ref"])
+    assert "Save" in mockups.version_html(project, "calc", vs[1]["ref"])
+    assert mockups.versions(project, "missing") == []
 
 
 def test_context_and_build_request(project):

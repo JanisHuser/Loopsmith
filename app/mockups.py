@@ -6,21 +6,28 @@ can read it like any other doc:
   <name>.json   {"title", "stories", "markups": [...]}
 
 A markup is a box (or a pin, w = h = 0) the user drew on the preview, in fractions of the page size, with a comment
-and the elements the box covers (so a text-only model knows what was marked). Its status is "open" until the agent
-resolves it in a revision ("done"); the user can reopen it.
+and the elements the box covers (so a text-only model knows what was marked). Its status:
+  open    waiting for the designer
+  review  the designer says it is addressed; the user checks it and accepts (done) or sends it back (open again,
+          `returned` counts how often, so the designer knows its last attempt was not what the user meant)
+  done    accepted by the user
+Every save is a commit, so the versions of a screen are the git history of its HTML file.
 """
+import difflib
 import json
 import re
-from pathlib import Path
+from collections import Counter
 from collections.abc import Callable
+from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 
-from . import store
+from . import gitview, store
 from .tools import id_list
 
 MOCKUPS_DIR = "docs/mockups"
 MAX_HTML = 200_000
-STATUSES = ("open", "done")
+STATUSES = ("open", "review", "done")
 
 
 def name_of(name: str) -> str:
@@ -72,9 +79,13 @@ def normalize_markup(m: dict, default_id: int) -> dict:
         mid = default_id
     x, y = _frac(m.get("x")), _frac(m.get("y"))
     targets = [str(t)[:300] for t in (m.get("targets") or [])][:5]
+    try:
+        returned = max(0, int(m.get("returned") or 0))
+    except (TypeError, ValueError):
+        returned = 0
     return {"id": mid, "x": x, "y": y, "w": min(_frac(m.get("w")), 1 - x), "h": min(_frac(m.get("h")), 1 - y),
             "comment": str(m.get("comment") or "").strip()[:2000], "targets": targets,
-            "status": m.get("status") if m.get("status") in STATUSES else "open"}
+            "status": m.get("status") if m.get("status") in STATUSES else "open", "returned": returned}
 
 
 def exists(pid: str, name: str) -> bool:
@@ -90,6 +101,7 @@ def list_(pid: str) -> list[dict]:
         meta = _meta(pid, f.stem)
         out.append({"name": f.stem, "title": meta["title"], "path": f"{MOCKUPS_DIR}/{f.name}",
                     "stories": meta["stories"], "open": sum(1 for m in meta["markups"] if m["status"] == "open"),
+                    "review": sum(1 for m in meta["markups"] if m["status"] == "review"),
                     "updated": f.stat().st_mtime})
     return out
 
@@ -141,17 +153,95 @@ def set_markups(pid: str, name: str, markups: list[dict]) -> dict:
 
 
 def resolve(pid: str, name: str, ids: Any) -> list[int]:
-    """Mark markups done. Returns the ids that were open and are now done."""
+    """The designer addressed these markups: open → review (the user checks them). Returns the ids moved."""
     wanted = {int(i.lstrip("#")) for i in id_list(ids) if i.lstrip("#").isdigit()}
     meta = _meta(pid, name)
-    done = []
+    moved = []
     for m in meta["markups"]:
         if m["id"] in wanted and m["status"] == "open":
-            m["status"] = "done"
-            done.append(m["id"])
-    if done:
+            m["status"] = "review"
+            moved.append(m["id"])
+    if moved:
         _write_meta(pid, name, meta)
-    return done
+    return moved
+
+
+# ---------------------------------------------------------------- what a new version changes for the viewer
+class _Visible(HTMLParser):
+    """What a viewer sees, roughly: element structure, visible text and CSS declarations (selectors left out, so
+    renaming a class everywhere counts as no visible change)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tags: list[str] = []
+        self.text: list[str] = []
+        self.css: Counter[str] = Counter()
+        self._in: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append(tag)
+        if tag in ("style", "script"):
+            self._in = tag
+        for k, v in attrs:
+            if k == "style" and v:
+                self.css.update(_declarations(v))
+            elif k in ("src", "href", "type", "value", "placeholder", "alt", "colspan", "rowspan") and v:
+                self.text.append(f"{k}={v}")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == self._in:
+            self._in = None
+
+    def handle_data(self, data: str) -> None:
+        if self._in == "style":
+            for block in re.findall(r"\{([^{}]*)\}", data):
+                self.css.update(_declarations(block))
+        elif self._in is None and data.strip():
+            self.text.append(" ".join(data.split()))
+
+
+def _declarations(block: str) -> list[str]:
+    return [re.sub(r"\s+", "", d).lower() for d in block.split(";") if ":" in d]
+
+
+def _visible(html: str) -> _Visible:
+    v = _Visible()
+    v.feed(html)
+    v.close()
+    return v
+
+
+def change_report(old: str, new: str) -> dict:
+    """How a new version differs from the old one: changed lines, and whether text, styles or structure changed."""
+    if not old:
+        return {"lines": len(new.splitlines()), "text": True, "styles": True, "structure": True, "visible": True}
+    a, b = _visible(old), _visible(new)
+    diff = difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0)
+    lines = sum(1 for d in diff if d[:1] in "+-" and not d.startswith(("+++", "---")))
+    rep = {"lines": lines, "text": a.text != b.text, "styles": a.css != b.css, "structure": a.tags != b.tags}
+    rep["visible"] = rep["text"] or rep["styles"] or rep["structure"]
+    return rep
+
+
+def _report_text(rep: dict) -> str:
+    what = [k for k in ("text", "styles", "structure") if rep[k]]
+    return f"{rep['lines']} line(s) changed; visible changes: {', '.join(what) or 'none'}"
+
+
+# ---------------------------------------------------------------- versions (the git history of the HTML file)
+def versions(pid: str, name: str, n: int = 30) -> list[dict]:
+    """Saved versions of a mockup, newest first: {ref, when, subject}."""
+    path = f"{MOCKUPS_DIR}/{name_of(name)}.html"
+    try:
+        rows = gitview.log(store.workspace(pid), "HEAD", n, path)
+    except ValueError:
+        return []
+    return [{"ref": r["short"], "when": r["when"], "subject": r["subject"]} for r in rows]
+
+
+def version_html(pid: str, name: str, ref: str) -> str:
+    """The mockup's HTML as it was in commit `ref`."""
+    return gitview.file_at(store.workspace(pid), ref, f"{MOCKUPS_DIR}/{name_of(name)}.html")
 
 
 def delete(pid: str, name: str) -> None:
@@ -172,14 +262,17 @@ def _where(m: dict) -> str:
             "(left,top → right,bottom of the page)")
 
 
-def markup_text(markups: list[dict], only_open: bool = True) -> str:
-    """The markups as a numbered list an agent can act on."""
+def markup_text(markups: list[dict], status: str = "open") -> str:
+    """The markups with this status as a numbered list an agent can act on."""
     rows = []
     for m in markups:
-        if only_open and m["status"] != "open":
+        if m["status"] != status:
             continue
+        back = (f"\n   SENT BACK {m['returned']}x: the user checked your last change and it did not do what they "
+                "meant. Read the comment again and make a clearly different, visible change, or ask what they mean."
+                if m["returned"] else "")
         rows.append(f"#{m['id']} {m['comment'] or '(no comment)'}\n   where: {_where(m)}" +
-                    "".join(f"\n   covers: {t}" for t in m["targets"]))
+                    "".join(f"\n   covers: {t}" for t in m["targets"]) + back)
     return "\n".join(rows)
 
 
@@ -192,6 +285,9 @@ def revision_request(pid: str, name: str, extra: str = "") -> str:
     parts = [f"Please revise the mockup \"{mk['title']}\" ({mk['path']})."]
     if marks:
         parts.append(f"I marked these places on the screen:\n{marks}")
+    checking = markup_text(mk["markups"], "review")
+    if checking and not marks:  # a message without new markups is usually about the last revision
+        parts.append(f"Markups you addressed last time (I have not accepted them yet):\n{checking}")
     if extra.strip():
         parts.append(extra.strip())
     parts.append("Read the mockup, change what each markup asks for, save it with save_mockup and pass the numbers "
@@ -230,21 +326,35 @@ def tool_hooks(pid: str, on_save: Callable[[str], None] | None = None) -> dict:
         except FileNotFoundError as e:
             return f"error: {e}"
         marks = markup_text(mk["markups"]) or "(none)"
+        checking = markup_text(mk["markups"], "review") or "(none)"
         return (f"MOCKUP {mk['name']} — {mk['title']} (stories: {', '.join(mk['stories']) or 'none'})\n\n"
-                f"OPEN MARKUPS:\n{marks}\n\nHTML:\n{mk['html']}")
+                f"OPEN MARKUPS:\n{marks}\n\nADDRESSED, WAITING FOR THE USER TO CHECK:\n{checking}\n\n"
+                f"HTML:\n{mk['html']}")
 
     def save_mockup(name, html, title="", stories=None, resolved=None):
+        old = get(pid, name)["html"] if exists(pid, name) else ""
+        if old and old == html:
+            return ("error: this HTML is identical to the saved version, so the user would see no change. Make the "
+                    "change the markups ask for, then save.")
+        rep = change_report(old, str(html or ""))
         try:
             mk = save(pid, name, html, title, stories, commit=False)
         except ValueError as e:
             return f"error: {e}"
-        done = resolve(pid, mk["name"], resolved) if resolved else []
-        store.git_commit(pid, f"mockup: {mk['name']}" + (f" (resolves #{', #'.join(map(str, done))})" if done else ""))
-        store.emit(pid, "mockup", f"Mockup saved: {mk['title']}", mockup=mk["name"])
+        moved = resolve(pid, mk["name"], resolved) if resolved and rep["visible"] else []
+        ids = ", #".join(map(str, moved))
+        store.git_commit(pid, f"mockup: {mk['name']}" + (f" (addresses #{ids})" if moved else ""))
+        store.emit(pid, "mockup", f"Mockup saved: {mk['title']} ({_report_text(rep)})", mockup=mk["name"])
         if on_save:
             on_save(mk["name"])
         left = [m["id"] for m in _meta(pid, mk["name"])["markups"] if m["status"] == "open"]
-        return (f"saved {mk['path']}" + (f"; resolved #{', #'.join(map(str, done))}" if done else "")
-                + (f"; still open: #{', #'.join(map(str, left))}" if left else "; no open markups"))
+        out = f"saved {mk['path']} ({_report_text(rep)})"
+        if resolved and not rep["visible"]:
+            out += ("\nWARNING: nothing the user can see changed (same text, same styles, same element structure), so "
+                    "the markups stay open. Markups describe what the user SEES on the screen: make a visible change, "
+                    "or ask the user what they mean.")
+        if moved:
+            out += f"; #{', #'.join(map(str, moved))} now wait for the user to check them"
+        return out + (f"; still open: #{', #'.join(map(str, left))}" if left else "; no open markups")
 
     return {"list_mockups": list_mockups, "read_mockup": read_mockup, "save_mockup": save_mockup}
