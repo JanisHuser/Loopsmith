@@ -108,3 +108,33 @@ def _steps(rows: list[dict], gap_s: float = 600) -> list[dict]:
         s["wall_s"] = round(s["end"] - s["start"], 1)
         s["tokens"] = s["prompt"] + s["completion"]
     return steps
+
+
+def _rows(pid: str) -> list[dict]:
+    f = PROJECTS_DIR / pid / "usage.jsonl"
+    return [json.loads(line) for line in f.read_text().splitlines() if line.strip()] if f.exists() else []
+
+
+def overall(now: float | None = None) -> dict:
+    """Tokens and cost over all projects, for the last hour, the last 24 hours and all time, plus per model."""
+    now = now or time.time()
+    windows = {"hour": now - 3600, "day": now - 86400, "all": 0.0}
+    tot: dict[str, dict] = {w: {"calls": 0, "prompt": 0, "completion": 0, "ms": 0} for w in windows}
+    by_model: dict[str, dict] = defaultdict(lambda: {"calls": 0, "prompt": 0, "completion": 0, "ms": 0})
+    by_project: dict[str, dict] = defaultdict(lambda: {"calls": 0, "prompt": 0, "completion": 0, "ms": 0})
+    dirs = sorted(d.name for d in PROJECTS_DIR.iterdir() if d.is_dir()) if PROJECTS_DIR.exists() else []
+    for pid in dirs:
+        for r in _rows(pid):
+            buckets = [tot[w] for w, since in windows.items() if r["t"] >= since]
+            buckets += [by_model[r.get("model") or "?"], by_project[pid]]
+            for a in buckets:
+                a["calls"] += 1
+                a["prompt"] += r["prompt"]
+                a["completion"] += r["completion"]
+                a["ms"] += r["ms"]
+    for a in [*tot.values(), *by_model.values(), *by_project.values()]:
+        a["cost"] = cost(a["prompt"], a["completion"], a["ms"])
+    return {"currency": config.COST_CURRENCY,
+            "pricing": {"input_per_m": config.PRICE_INPUT_PER_M, "output_per_m": config.PRICE_OUTPUT_PER_M,
+                        "gpu_watts": config.GPU_WATTS, "kwh_price": config.KWH_PRICE},
+            "windows": tot, "by_model": dict(by_model), "by_project": dict(by_project)}

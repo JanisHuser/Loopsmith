@@ -40,15 +40,39 @@ def gpu_info() -> list[dict]:
     if not exe:
         return []
     try:
-        out = subprocess.run([exe, "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader,nounits"],
+        out = subprocess.run([exe, "--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu,"
+                                   "power.draw,power.limit", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=10).stdout
         gpus = []
         for line in out.strip().splitlines():
-            name, total, used = [x.strip() for x in line.split(",")]
-            gpus.append({"name": name, "vram_total": int(total) * 2**20, "vram_used": int(used) * 2**20})
+            name, total, used, util, temp, power, limit = [x.strip() for x in line.split(",")]
+            gpus.append({"name": name, "vram_total": int(total) * 2**20, "vram_used": int(used) * 2**20,
+                         "util": _num(util), "temp": _num(temp), "power": _num(power), "power_limit": _num(limit)})
         return gpus
     except Exception:  # noqa: BLE001
         return []
+
+
+def _num(v: str):
+    """nvidia-smi prints "[N/A]" or "[Not Supported]" for values a GPU does not report."""
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
+def cpu_load() -> dict:
+    try:
+        one, five, _ = os.getloadavg()
+        return {"cores": os.cpu_count(), "load1": round(one, 2), "load5": round(five, 2)}
+    except (AttributeError, OSError):  # Windows has no load average
+        return {"cores": os.cpu_count(), "load1": None, "load5": None}
+
+
+def stats() -> dict:
+    """Cheap, frequently polled live numbers for Loopsmith's Debug page (no network, no installer lookups)."""
+    return {"gpus": gpu_info(), "ram": ram_info(), "cpu": cpu_load(),
+            "server": {"state": server_state(), "model": SERVER["model"], "started": SERVER["started"]}}
 
 
 def cuda_driver() -> str:
@@ -510,6 +534,8 @@ class Handler(BaseHTTPRequestHandler):
             p = u.path.rstrip("/")
             if method == "GET" and p == "/status":
                 return self._send(200, status())
+            if method == "GET" and p == "/stats":
+                return self._send(200, stats())
             if method == "GET" and p == "/models":
                 return self._send(200, local_models())
             if method == "DELETE" and p == "/models":

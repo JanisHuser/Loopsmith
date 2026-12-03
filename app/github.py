@@ -61,17 +61,46 @@ def repo_name(name: str) -> str:
     return f"{REPO_PREFIX}-{name}" if name else REPO_PREFIX
 
 
-def create_repo(name: str, private: bool = True, description: str = "") -> str:
-    if not config.GITHUB_TOKEN:
-        raise RuntimeError("GITHUB_TOKEN is not set")
-    name = repo_name(name)
-    me = httpx.get(f"{API}/user", headers=_headers(), timeout=10).json().get("login")
-    url = f"{API}/user/repos" if not config.GITHUB_OWNER or config.GITHUB_OWNER == me else f"{API}/orgs/{config.GITHUB_OWNER}/repos"
+def _login() -> str:
+    return httpx.get(f"{API}/user", headers=_headers(), timeout=10).json().get("login") or ""
+
+
+def _find_repo(owner: str, name: str) -> str | None:
+    """Clone URL of owner/name, or None if it does not exist (or the token cannot see it)."""
+    r = httpx.get(f"{API}/repos/{owner}/{name}", headers=_headers(), timeout=10)
+    return r.json().get("clone_url") if r.status_code == 200 else None
+
+
+def _create(owner: str, name: str, private: bool, description: str, me: str) -> str:
+    url = f"{API}/user/repos" if owner == me else f"{API}/orgs/{owner}/repos"
     r = httpx.post(url, headers=_headers(), timeout=30,
                    json={"name": name, "private": private, "description": description[:300], "auto_init": False})
     if r.status_code not in (200, 201):
         raise RuntimeError(f"GitHub create repo failed: {r.status_code} {r.text[:300]}")
     return r.json()["clone_url"]
+
+
+def create_repo(name: str, private: bool = True, description: str = "") -> str:
+    if not config.GITHUB_TOKEN:
+        raise RuntimeError("GITHUB_TOKEN is not set")
+    me = _login()
+    return _create(config.GITHUB_OWNER or me, repo_name(name), private, description, me)
+
+
+def ensure_repo(name: str, private: bool = True, description: str = "") -> tuple[str, bool]:
+    """The repo loopsmith-<name> under GITHUB_OWNER (or the token's user): reused if it exists, else created.
+    Returns (clone URL, created)."""
+    if not config.GITHUB_TOKEN:
+        raise RuntimeError("no GitHub token: set GITHUB_TOKEN in Settings")
+    me = _login()
+    owner, name = config.GITHUB_OWNER or me, repo_name(name)
+    url = _find_repo(owner, name)
+    return (url, False) if url else (_create(owner, name, private, description, me), True)
+
+
+def set_remote(ws: Path, url: str) -> None:
+    code, _ = git(ws, "remote", "get-url", "origin")
+    git(ws, "remote", "set-url" if code == 0 else "add", "origin", url)
 
 
 def clone(url: str, dest: Path, branch: str | None = None) -> None:
@@ -87,6 +116,21 @@ def clone(url: str, dest: Path, branch: str | None = None) -> None:
 
 def push(ws: Path, branch: str) -> tuple[int, str]:
     return git(ws, "push", "-u", "origin", f"HEAD:refs/heads/{branch}", timeout=300)
+
+
+def push_or_create(ws: Path, url: str, branch: str, private: bool = True,
+                   description: str = "") -> tuple[int, str, bool]:
+    """Push; if GitHub says the remote repo does not exist, create it (same owner and name) and push again.
+    Returns (exit code, output, created)."""
+    code, out = push(ws, branch)
+    if code == 0 or not config.GITHUB_TOKEN or "not found" not in out.lower() or "github.com" not in url:
+        return code, out, False
+    owner, name = _owner_repo(url)
+    if _find_repo(owner, name):
+        return code, out, False  # it exists: the push failed for another reason
+    _create(owner, name, private, description, _login())
+    code, out = push(ws, branch)
+    return code, f"Created {owner}/{name} on GitHub.\n{out}", True
 
 
 def pull(ws: Path, branch: str) -> tuple[int, str]:

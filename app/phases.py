@@ -79,7 +79,7 @@ def _parse_coverage(raw: str) -> float | None:
 
 
 RUN_SCRIPT = r"""
-START={start}; READY={ready}; SMOKE={smoke}; RT={rt}; ST={st}; LOG={log}
+START={start}; READY={ready}; SMOKE={smoke}; RT={rt}; ST={st}; LOG={log}; AFTER={after}
 stage() {{ echo "{mark}STAGE $1 $2"; }}
 finish() {{
   if [ -n "$PID" ]; then
@@ -103,6 +103,7 @@ if [ -n "$START" ]; then
   done
   if [ "$ok" != 1 ]; then stage ready 124; exit 4; fi
   stage ready 0
+  if [ -n "$AFTER" ]; then echo "{mark}AFTER"; bash -c "$AFTER" 2>&1; echo "{mark}AFTEREND"; fi
 fi
 if [ -n "$SMOKE" ]; then
   echo "{mark}SMOKE"
@@ -116,8 +117,11 @@ stage ok 0
 """
 
 
-def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: int = 60) -> dict:
-    """start (background) -> wait for ready -> smoke -> always stop. Returns where it got and the logs."""
+def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: int = 60,
+            after_ready: str = "") -> dict:
+    """start (background) -> wait for ready -> smoke -> always stop. Returns where it got and the logs.
+    `after_ready` is a shell snippet run once the started app is ready (e.g. a screenshot); its output comes back
+    as `after_ready` in the result. It never changes whether the run passed."""
     run = run or {}
     start, ready, smoke = (run.get(k, "").strip() for k in ("start", "ready", "smoke"))
     if not start and not smoke:
@@ -125,8 +129,13 @@ def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: 
                 "detail": "no run.start or run.smoke command in the plan"}
     script = RUN_SCRIPT.format(start=shlex.quote(start), ready=shlex.quote(ready), smoke=shlex.quote(smoke),
                                rt=int(ready_timeout), st=int(smoke_timeout), log=shlex.quote(_tmp() + ".log"),
-                               mark=MARK)
-    code, out = run_shell(script, ws, ready_timeout + smoke_timeout + 30)
+                               after=shlex.quote(after_ready if start else ""), mark=MARK)
+    code, out = run_shell(script, ws, ready_timeout + smoke_timeout + (90 if after_ready else 30))
+    extra = ""
+    if f"{MARK}AFTER\n" in out:
+        head, _, rest = out.partition(f"{MARK}AFTER\n")
+        extra, _, tail = rest.partition(f"{MARK}AFTEREND")
+        out = head + tail
     stages = re.findall(rf"{MARK}STAGE (\w+) (-?\d+)", out)
     main, _, log = out.partition(f"{MARK}LOG")
     smoke_out = main.split(f"{MARK}SMOKE", 1)[1] if f"{MARK}SMOKE" in main else ""
@@ -138,9 +147,12 @@ def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: 
               "start": f"the app exited during start-up (exit {last[1]})",
               "ready": f"not ready within {ready_timeout}s (`{ready or 'process alive'}`)",
               "smoke": f"smoke command failed (exit {last[1]})"}.get(failed_at, f"run failed (exit {code})")
-    return {"skipped": False, "passed": passed, "stage": failed_at, "detail": detail, "exit": code,
-            "output": smoke_out[-4000:], "log": log.strip()[-6000:],
-            "commands": {"start": start, "ready": ready, "smoke": smoke}}
+    res = {"skipped": False, "passed": passed, "stage": failed_at, "detail": detail, "exit": code,
+           "output": smoke_out[-4000:], "log": log.strip()[-6000:],
+           "commands": {"start": start, "ready": ready, "smoke": smoke}}
+    if after_ready:
+        res["after_ready"] = extra
+    return res
 
 
 def summary(kind: str, r: dict | None) -> str:

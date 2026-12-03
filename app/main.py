@@ -2,7 +2,6 @@
 import asyncio
 import json
 import os
-import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
@@ -11,7 +10,8 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import board, changes, chat, config, discovery, github, gitview, guidance, llm, models, notes, pipeline, quality, sandbox, store, usage
+from . import (board, changes, chat, config, discovery, github, gitview, guidance, implementation, livecalls, llm,
+               models, notes, pipeline, quality, resources, sandbox, screenshots, store, usage)
 from .tools import IGNORE_DIRS
 
 app = FastAPI(title="Loopsmith")
@@ -284,6 +284,21 @@ def build(pid: str):
     return {"ok": True}
 
 
+class ImplementationIn(BaseModel):
+    session: str | None = None  # the requirements chat the user started it from
+
+
+@app.post("/api/projects/{pid}/implementation")
+def start_implementation(pid: str, body: ImplementationIn):
+    """Start the build loop and open the Implementation conversation that reports on it."""
+    return _guard(implementation.start, pid, body.session)
+
+
+@app.get("/api/projects/{pid}/screenshots/{name}")
+def screenshot(pid: str, name: str):
+    return FileResponse(_guard(screenshots.path, pid, name), media_type="image/png")
+
+
 @app.post("/api/projects/{pid}/stop")
 def stop(pid: str):
     pipeline.stop(pid)
@@ -340,26 +355,6 @@ def sandbox_screenshot(pid: str, q: int = 70):
     return Response(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
-_URL_RE = re.compile(r"https?://[^\s'\"`]+")
-_HOST_RE = re.compile(r"\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})\b")
-_PORT_RE = re.compile(r"(?:--port[ =]|-p |\bPORT=)(\d{2,5})\b")
-
-
-def _guess_url(run: dict) -> str:
-    """Where a web app will listen, from the plan's run commands (ready first: it usually curls the app)."""
-    for key in ("ready", "smoke", "start"):
-        cmd = run.get(key) or ""
-        if m := _URL_RE.search(cmd):
-            u = m.group(0).replace("0.0.0.0", "localhost")
-            # a health/readiness endpoint is not a page: open the site root instead
-            return re.sub(r"(://[^/]+)(/[^?#]*)?/(health\w*|ready\w*|status|ping|alive)/?$", r"\1/", u)
-        if m := _HOST_RE.search(cmd):
-            return f"http://localhost:{m.group(1)}/"
-    if m := _PORT_RE.search(run.get("start") or ""):
-        return f"http://localhost:{m.group(1)}/"
-    return ""
-
-
 def _app_defaults(p: dict) -> dict:
     """What Start app runs unless the user changed it: setup + run.start (web/GUI), or setup + run.smoke (CLI)."""
     plan = p.get("plan") or {}
@@ -368,7 +363,7 @@ def _app_defaults(p: dict) -> dict:
     setup = plan.get("setup_command") or ""
     web = bool(run.get("start"))
     return {"command": f"{setup} && {start}" if setup and start else start,
-            "url": _guess_url(run) if web else "", "ready": (run.get("ready") or "") if web else ""}
+            "url": screenshots.guess_url(run) if web else "", "ready": (run.get("ready") or "") if web else ""}
 
 
 def _app_config(p: dict) -> dict:
@@ -614,12 +609,36 @@ def git_commit_diff(pid: str, ref: str):
 
 @app.post("/api/projects/{pid}/git/push")
 def git_push(pid: str):
+    """Push to the project's remote; a GitHub repo that no longer exists is created again first."""
     p = store.load(pid)
     if not p["repo"].get("url"):
-        raise HTTPException(400, "project has no remote repository")
+        raise HTTPException(400, "project has no remote repository: publish it to GitHub first")
     store.git_commit(pid, "manual save", push=False)
-    code, out = github.push(store.workspace(pid), p["repo"]["branch"])
+    code, out, _ = _guard(github.push_or_create, store.workspace(pid), p["repo"]["url"], p["repo"]["branch"],
+                          True, p.get("description", ""))
     return {"ok": code == 0, "output": out[-2000:]}
+
+
+class PublishIn(BaseModel):
+    name: str = ""  # repo name without the loopsmith- prefix; empty = project name
+    private: bool = True
+
+
+@app.post("/api/projects/{pid}/git/publish")
+def git_publish(pid: str, body: PublishIn):
+    """Give a local project a GitHub remote: reuse loopsmith-<name> if it exists, else create it; then push."""
+    p = store.load(pid)
+    if p["repo"].get("url"):
+        raise HTTPException(400, "project already has a remote repository")
+    url, created = _guard(github.ensure_repo, body.name.strip() or p["name"], body.private, p.get("description", ""))
+    ws = store.workspace(pid)
+    github.set_remote(ws, url)
+    p["repo"].update(mode="new", url=url)
+    store.save(p)
+    store.git_commit(pid, "connect GitHub repository", push=False)
+    code, out = github.push(ws, p["repo"]["branch"])
+    note = f"{'Created' if created else 'Using existing'} {url}\n"
+    return {"ok": code == 0, "created": created, "repo_url": url, "output": (note + out)[-2000:]}
 
 
 @app.post("/api/projects/{pid}/git/pull")
@@ -877,6 +896,42 @@ class UseIn(BaseModel):
 @app.post("/api/models/use")
 def use_model(body: UseIn):
     config.update({"LLM_BASE_URL": body.base_url, "LLM_MODEL": body.model})
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- debug
+@app.get("/api/debug/resources")
+def debug_resources():
+    return resources.snapshot()
+
+
+@app.get("/api/debug/cost")
+def debug_cost():
+    names = {p["id"]: p["name"] for p in store.list_projects()}
+    out = usage.overall()
+    out["names"] = names
+    out["endpoint"] = resources.endpoint()
+    return out
+
+
+@app.get("/api/debug/live")
+def debug_live(pid: str = ""):
+    """Model calls in flight and the latest finished ones, plus which loops and chats are running."""
+    rows = store.list_projects(set(chat._running))
+    loops = [{"pid": p["id"], "name": p["name"], "status": p["status"], "iteration": p["iteration"]}
+             for p in rows if pipeline.is_running(p["id"])]
+    return {**livecalls.snapshot(pid or None), "loops": loops, "chats": len(chat._running),
+            "names": {p["id"]: p["name"] for p in rows}}
+
+
+@app.get("/api/debug/calls/{cid}")
+def debug_call(cid: int, since: int = 0):
+    return _guard(livecalls.detail, cid, since)
+
+
+@app.post("/api/debug/clear")
+def debug_clear():
+    livecalls.clear()
     return {"ok": True}
 
 

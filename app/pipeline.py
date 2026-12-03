@@ -13,7 +13,7 @@ import time
 import traceback
 
 from . import (branches, changes, clarify, config, discovery, environment, github, guidance, lifecycle, llm, notes,
-               phases, quality, sprints, stories, store, structure, tickets)
+               phases, quality, screenshots, sprints, stories, store, structure, tickets)
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -680,10 +680,13 @@ def _verify(pid, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = Tr
         if stop_ev.is_set():
             raise _Stopped()
         _step(pid, "run_app", f"Iteration {p['iteration']}: start → ready → smoke → stop")
-        run = phases.run_app(ws, p["plan"].get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"])
+        run, shot = screenshots.run_app(pid, ws, p["plan"].get("run"), g["RUN_READY_TIMEOUT"],
+                                        g["RUN_SMOKE_TIMEOUT"])
+        note = run.pop("screenshot_note", "")
         if not smoke_blocks:
             run = smoke_not_blocking(run)
-        store.emit(pid, "gate", phases.summary("run", run).split("\n")[0], gate="run", passed=run["passed"])
+        store.emit(pid, "gate", phases.summary("run", run).split("\n")[0], gate="run", passed=run["passed"],
+                   **({"screenshot": shot} if shot else {}), **({"screenshot_note": note} if note else {}))
 
     gates = {"tests": _slim_tests(tests), "run": run, "structure": _slim(analysis["structure"]),
              "quality": _slim(analysis["quality"]), "iteration": p["iteration"]}
@@ -914,9 +917,11 @@ def _fix_instruction(req, r, stalled):
 
 
 # --------------------------------------------------------------------------- the loop
-def start_build(pid: str):
+def start_build(pid: str, allow_session: str | None = None):
+    """Start the loop. `allow_session`: the chat session asking for it (app/implementation.py), whose own turn
+    is still finishing and must not block the start."""
     from . import chat
-    if chat._running:
+    if set(chat._running) - {allow_session}:
         raise RuntimeError("a chat session is still answering; wait or stop it first")
     p = store.load(pid)
     if not p["requirements"]:
