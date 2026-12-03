@@ -27,8 +27,10 @@ def test_lifecycle_backlog_to_review(p):
     assert states(p) == {"TKT-1": "assigned", "TKT-2": "backlog"}
     assert tickets.take(p, "S1", "worker-2") is None  # b waits for a; a is being worked on
     tickets.set_status(p, a["id"], "in_progress", "worker-1")
-    tickets.submit(p, a["id"], "worker-1", {"summary": "did a"})
-    assert a["report"] == {"summary": "did a"} and a["assignee"] == "worker-1"
+    tickets.submit(p, a["id"], "worker-1", {"summary": "did a", "tests_run": ["pytest -q"]})
+    assert "report" not in a and a["assignee"] == "worker-1"
+    assert a["comments"][-1] == {"id": 1, "t": a["comments"][-1]["t"], "by": "worker-1",
+                                 "text": "Report: did a\n\nTests run:\n- pytest -q", "kind": "report"}
     assert tickets.take(p, "S1", "worker-1")["id"] == b["id"]  # a delivered -> b ready
     assert [h["status"] for h in a["history"]] == ["backlog", "ready", "assigned", "in_progress", "review"]
 
@@ -71,11 +73,14 @@ def test_qa_failure_reopens_the_same_ticket_with_the_finding(p):
     tickets.apply_qa(p, "S1", passed={"REQ-1"}, failed={"REQ-2"}, gates_ok=True, round_no=1,
                      details={"REQ-2": "exit 1: boom"})
     assert states(p) == {s1["id"]: "done", s2["id"]: "reopened", chore["id"]: "done"}  # no new ticket
-    assert s2["reopens"] == 1 and s2["findings"][0]["round"] == 1 and s2["findings"][0]["text"] == "exit 1: boom"
+    assert s2["reopens"] == 1 and "findings" not in s2
+    assert s2["comments"][0]["by"] == "qa" and s2["comments"][0]["kind"] == "finding"
+    assert s2["comments"][0]["text"] == "QA round 1: REQ-2 FAILS.\nexit 1: boom"
     assert s2["history"][-1]["note"] == "FAIL in QA round 1: REQ-2"
     tickets.set_status(p, s2["id"], "qa", "fixer")  # fix delivered, still failing
     tickets.apply_qa(p, "S1", passed=set(), failed={"REQ-2"}, gates_ok=True, round_no=2)
-    assert s2["status"] == "reopened" and s2["reopens"] == 2 and s2["findings"][-1]["text"] == "REQ-2 fails QA"
+    assert s2["status"] == "reopened" and s2["reopens"] == 2
+    assert s2["comments"][-1]["text"] == "QA round 2: REQ-2 FAILS.\nREQ-2 fails QA"
     assert s1["status"] == "done"  # a done ticket whose story passed is left alone
     tickets.set_status(p, s2["id"], "qa", "fixer")
     tickets.apply_qa(p, "S1", passed={"REQ-1", "REQ-2"}, failed=set(), gates_ok=True, round_no=3)
@@ -185,16 +190,35 @@ def test_comments(p):
         tickets.comment(p, a["id"], "user", "  ")
     with pytest.raises(KeyError):
         tickets.comment(p, "TKT-9", "user", "x")
-    for i in range(14):
+    for i in range(22):
         tickets.comment(p, a["id"], "user", f"n{i}")
-    assert "(4 earlier comment(s) not shown)" in tickets.brief(a)
+    text = tickets.thread_text(a)
+    assert text.startswith("COMMENTS ON TKT-1 (oldest first):\n(4 earlier comment(s) not shown)\n[5] user: n2")
+    assert "Comments: 24 — read them with read_comments." in tickets.brief(a)
 
 
 def test_migrate_old_tickets(p):
     p["tickets"] = [{"id": "TKT-1", "status": "rework"}]
     tickets.migrate(p)
-    assert p["tickets"][0] == {"id": "TKT-1", "status": "reopened", "parent": "", "links": [], "findings": [],
+    assert p["tickets"][0] == {"id": "TKT-1", "status": "reopened", "parent": "", "links": [],
                                "reopens": 0, "comments": []}
+
+
+def test_migrate_moves_old_reports_and_findings_into_the_thread(p):
+    p["tickets"] = [{"id": "TKT-1", "status": "reopened", "assignee": "builder:TKT-1",
+                     "report": {"summary": "built it", "files_changed": ["calc.py"]},
+                     "findings": [{"t": 30.0, "round": 1, "key": "REQ-1", "text": "exit 1"}],
+                     "comments": [{"id": 1, "t": 10.0, "by": "user", "text": "use Decimal"}],
+                     "history": [{"t": 20.0, "status": "review", "by": "builder:TKT-1"}]}]
+    tickets.migrate(p)
+    t = p["tickets"][0]
+    assert "report" not in t and "findings" not in t
+    assert [(c["id"], c["by"], c.get("kind", "")) for c in t["comments"]] == [
+        (1, "user", ""), (2, "builder:TKT-1", "report"), (3, "qa", "finding")]
+    assert t["comments"][1]["text"] == "Report: built it\n\nFiles changed:\n- calc.py" and t["comments"][1]["t"] == 20.0
+    assert t["comments"][2]["text"] == "QA round 1: REQ-1 FAILS.\nexit 1"
+    tickets.migrate(p)  # nothing left to move
+    assert len(t["comments"]) == 3
 
 
 def test_tickets_without_story_wait_for_the_gates(p):
@@ -229,13 +253,13 @@ def test_brief_and_listing(p):
     a = tickets.add(p, "S1", "Parse", "story", "Write parse()", ["parses 1+2"], ["REQ-1"])
     tickets.add(p, "S1", "CLI", depends_on=[a["id"]])
     assert tickets.brief(a) == ("TICKET TKT-1 (story): Parse\n\nWrite parse()\n\nDone when:\n- parses 1+2\n\n"
-                                "User stories: REQ-1")
+                                "User stories: REQ-1\n\nComments: none yet.")
     assert tickets.listing(p, "S1").splitlines() == ["TKT-1 [backlog] story: Parse (REQ-1)",
                                                      "TKT-2 [backlog] task: CLI after TKT-1"]
     assert tickets.listing(p, "S9") == "(none)"
 
 
-def test_brief_shows_the_tree_the_finding_and_the_comments(p):
+def test_brief_shows_the_tree_and_the_thread_holds_the_finding(p):
     top = tickets.add(p, "S1", "Calculator", "story")
     a = tickets.add(p, "S1", "Parse", requirements=["REQ-1"], parent=top["id"])
     b = tickets.add(p, "S1", "Tokens", parent=a["id"])
@@ -244,8 +268,10 @@ def test_brief_shows_the_tree_the_finding_and_the_comments(p):
     text = tickets.brief(a, p)
     assert text.startswith("TICKET TKT-2 (task, reopened 1x): Parse\nPart of: TKT-1 Calculator\n")
     assert f"Sub-tasks:\n- {b['id']} [backlog] Tokens" in text
-    assert "QA FOUND (round 2, REQ-1):\nexit 1" in text and "[1] user: keep it small" in text
-    assert "QA FOUND" not in tickets.brief(a, p, findings=False)
+    assert "exit 1" not in text and text.endswith("Comments: 2 — read them with read_comments.")
+    assert tickets.thread_text(a).splitlines()[1:] == ["[1] qa (finding): QA round 2: REQ-1 FAILS.", "exit 1",
+                                                       "[2] user: keep it small"]
+    assert tickets.pointer(a).startswith("TICKET TKT-2 (task): Parse\nStart by reading the ticket with read_task")
     assert tickets.listing(p, "S1").splitlines() == ["TKT-1 [backlog] story: Calculator",
                                                      "  TKT-2 [reopened] task: Parse (REQ-1)",
                                                      "    TKT-3 [backlog] task: Tokens"]

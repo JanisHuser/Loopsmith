@@ -9,8 +9,10 @@ it is. Leaves are the work: a worker only takes a ticket without open children. 
 takes its build status from them: IN_PROGRESS while one of them is being worked on, REVIEW once all are delivered.
 It is DONE only when all its children are.
 
-Comments (`comments`): a thread on the ticket. The user and the agents write there; a worker sees the thread in its
-brief and answers with the comment_ticket tool.
+Comments (`comments`): a thread on the ticket. The user and the agents write there. Agents work with a ticket only
+through tools (app/task_tools.py): read_task, read_comments, write_comment. A worker's finish report is posted to the
+thread as its comment (kind "report"), a QA failure as QA's comment (kind "finding"); there is no separate report
+or findings store.
 
 Links (`links`): typed references to other tickets (relates_to, regression_of, caused_by, duplicates). Ordering
 constraints stay in `depends_on` (shown as "blocked by").
@@ -48,15 +50,35 @@ def all_(p: dict) -> list[dict]:
 
 
 def migrate(p: dict) -> None:
-    """Older projects: tree and link fields, REWORK became REOPENED."""
+    """Older projects: tree and link fields, REWORK became REOPENED, report and findings moved into the thread."""
     for t in all_(p):
         t.setdefault("parent", "")
         t.setdefault("links", [])
-        t.setdefault("findings", [])
         t.setdefault("reopens", 0)
         t.setdefault("comments", [])
         if t["status"] == "rework":
             t["status"] = "reopened"
+        _legacy_to_comments(t)
+
+
+def _legacy_to_comments(t: dict) -> None:
+    """Older tickets kept the worker report and QA's findings apart from the thread: post them as comments, in time
+    order, and drop the old fields."""
+    rep, findings = t.pop("report", None), t.pop("findings", None) or []
+    added = [{"t": f.get("t") or _now(), "by": "qa", "text": finding_text(f.get("round", 0), f.get("key", ""),
+                                                                           f.get("text", "")), "kind": "finding"}
+             for f in findings if f.get("text")]
+    text = report_text(rep)
+    if text:
+        delivered = [h for h in t.get("history") or [] if h.get("status") in ("review", "qa")]
+        h = delivered[-1] if delivered else {}
+        added.append({"t": h.get("t") or _now(), "by": h.get("by") or t.get("assignee") or "worker",
+                      "text": "Report: " + text, "kind": "report"})
+    if not added:
+        return
+    t["comments"] = sorted(t["comments"] + added, key=lambda c: c["t"])
+    for i, c in enumerate(t["comments"], 1):
+        c["id"] = i
 
 
 def get(p: dict, tid: str) -> dict | None:
@@ -187,24 +209,55 @@ def edit(p: dict, tid: str, by: str, title: str | None = None, description: str 
 
 
 # --------------------------------------------------------------------------- comments
-def comment(p: dict, tid: str, by: str, text: str) -> dict:
-    """Add a comment to the ticket's thread. Returns the comment."""
+def comment(p: dict, tid: str, by: str, text: str, kind: str = "") -> dict:
+    """Add a comment to the ticket's thread. Returns the comment.
+    kind: "" (a remark), "report" (a worker's finish report) or "finding" (what QA found)."""
     t = _need(p, tid)
     text = text.strip()
     if not text:
         raise ValueError("empty comment")
     thread = t.setdefault("comments", [])
     c = {"id": len(thread) + 1, "t": _now(), "by": by, "text": text[:4000]}
+    if kind:
+        c["kind"] = kind
     thread.append(c)
     return c
 
 
-def _thread(t: dict, last: int = 12) -> list[str]:
+def report_text(rep: dict | None) -> str:
+    """A worker's finish report as comment text."""
+    rep = rep or {}
+    parts = [str(rep.get("summary") or "").strip()]
+    lists = (("Files changed", "files_changed"), ("Tests run", "tests_run"), ("Known limitations", "known_limitations"),
+             ("Open issues", "open_issues"))
+    if rep.get("test_results"):
+        parts.append(f"Test results: {rep['test_results']}")
+    for label, key in lists:
+        if rep.get(key):
+            parts.append(f"{label}:\n" + "\n".join(f"- {x}" for x in rep[key]))
+    return "\n\n".join(x for x in parts if x)
+
+
+def finding_text(round_no: int, key: str, text: str) -> str:
+    return f"QA round {round_no}: {key} FAILS.\n{text.strip()}"
+
+
+def attach_report(p: dict, tid: str, by: str, rep: dict | None) -> dict | None:
+    """Post the worker's finish report as the worker's comment. Returns the comment (None for an empty report)."""
+    text = report_text(rep)
+    return comment(p, tid, by, "Report: " + text, kind="report") if text else None
+
+
+def thread_text(t: dict, last: int = 20) -> str:
+    """The comment thread as an agent reads it (read_comments)."""
     thread = t.get("comments") or []
-    out = [f"[{c['id']}] {c['by']}: {c['text']}" for c in thread[-last:]]
+    if not thread:
+        return f"{t['id']} has no comments yet."
+    rows = [f"[{c['id']}] {c['by']}" + (f" ({c['kind']})" if c.get("kind") else "") + f": {c['text']}"
+            for c in thread[-last:]]
     if len(thread) > last:
-        out.insert(0, f"({len(thread) - last} earlier comment(s) not shown)")
-    return out
+        rows.insert(0, f"({len(thread) - last} earlier comment(s) not shown)")
+    return f"COMMENTS ON {t['id']} (oldest first):\n" + "\n".join(rows)
 
 
 # --------------------------------------------------------------------------- lifecycle
@@ -225,8 +278,8 @@ def add(p: dict, sprint: str, title: str, kind: str = "task", description: str =
         "parent": parent if parent in known else "",
         "links": [{"type": x["type"], "ticket": x["ticket"]} for x in links or []
                   if x.get("type") in LINK_TYPES and x.get("ticket") in known],
-        "findings": [], "reopens": 0, "comments": [],
-        "created_by": by, "assignee": "", "attempts": 0, "report": None, "waiting_on": "",
+        "reopens": 0, "comments": [],
+        "created_by": by, "assignee": "", "attempts": 0, "waiting_on": "",
         "history": [{"t": _now(), "status": "backlog", "by": by, "note": "created"}]}
     tickets.append(t)
     return t
@@ -322,7 +375,7 @@ def hand_over(p: dict, tid: str, worker: str) -> dict:
 
 def submit(p: dict, tid: str, worker: str, report: dict | None = None) -> dict:
     t = set_status(p, tid, "review", worker, (report or {}).get("summary", "")[:300])
-    t["report"] = report
+    attach_report(p, tid, worker, report)
     return t
 
 
@@ -356,9 +409,9 @@ def owners(p: dict, sid: str, key: str) -> list[dict]:
 
 
 def reopen(p: dict, tid: str, key: str, text: str, round_no: int, by: str = "qa") -> dict:
-    """QA failure: the ticket goes back with what QA found attached."""
+    """QA failure: the ticket goes back, with what QA found as QA's comment."""
     t = _need(p, tid)
-    t["findings"].append({"t": _now(), "round": round_no, "key": key, "text": text.strip()[:4000]})
+    comment(p, tid, by, finding_text(round_no, key, text), kind="finding")
     t["reopens"] += 1
     return set_status(p, tid, "reopened", by, f"FAIL in QA round {round_no}: {key}")
 
@@ -417,9 +470,9 @@ def close_sprint(p: dict, sid: str) -> list[str]:
 
 
 # --------------------------------------------------------------------------- text for agents
-def brief(t: dict, p: dict | None = None, findings: bool = True) -> str:
-    """The ticket as a worker sees it: where it sits in the tree (with p), its sub-tasks, the latest QA finding and
-    the comment thread."""
+def brief(t: dict, p: dict | None = None) -> str:
+    """The ticket as read_task shows it: where it sits in the tree (with p) and its sub-tasks. The comment thread
+    (reports, QA findings, remarks) is not included: agents read it with read_comments."""
     reopened = f", reopened {t['reopens']}x" if t.get("reopens") else ""
     lines = [f"TICKET {t['id']} ({t['type']}{reopened}): {t['title']}"]
     if p is not None:
@@ -434,12 +487,17 @@ def brief(t: dict, p: dict | None = None, findings: bool = True) -> str:
         lines += ["", f"User stories: {', '.join(t['requirements'])}"]
     if p is not None and (kids := children(p, t["id"])):
         lines += ["", "Sub-tasks:", *[f"- {c['id']} [{c['status']}] {c['title']}" for c in kids]]
-    if findings and t.get("findings"):
-        f = t["findings"][-1]
-        lines += ["", f"QA FOUND (round {f['round']}, {f['key']}):", f["text"]]
-    if t.get("comments"):
-        lines += ["", "COMMENTS (answer questions and remarks addressed to you with comment_ticket):", *_thread(t)]
+    n = len(t.get("comments") or [])
+    lines += ["", f"Comments: {n} — read them with read_comments." if n else "Comments: none yet."]
     return "\n".join(lines)
+
+
+def pointer(t: dict) -> str:
+    """What an agent's task says about its ticket: only which one, and how to read it."""
+    return (f"TICKET {t['id']} ({t['type']}): {t['title']}\n"
+            f"Start by reading the ticket with read_task and its comment thread with read_comments: they hold what "
+            f"to build, the latest QA finding and remarks from the user and teammates. Answer remarks addressed to "
+            f"you and leave notes for whoever comes next with write_comment.")
 
 
 def listing(p: dict, sid: str | None = None) -> str:

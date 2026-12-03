@@ -15,6 +15,8 @@ app/                 FastAPI backend, one module per concern
   structure.py         structure rules: parse, validate a planned layout, check a workspace (no LLM)
   phases.py            Test phase (run_tests + coverage) and Run phase (start → ready → smoke → stop)
   mockups.py           UI mockups (docs/mockups/*.html + .json markups) and the designer agent's tools
+  tickets.py           ticket pool (pure functions); reports and QA findings live in the comment thread
+  task_tools.py        read_task / read_comments / write_comment: how agents work with a ticket
   quality.py           static analysis, quality goals, locked analyzer configs, baseline
   pipeline.py          the loop: plan, acceptance checks, build/fix, verify (gates), report
   tools.py / agent.py  agent tools and the tool-calling loop

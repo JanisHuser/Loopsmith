@@ -285,7 +285,7 @@ def _work(pid: str, stop_ev, sprint: dict, t: dict, label: str) -> None:
     _mutate(pid, lambda p: tickets.set_status(p, t["id"], "in_progress", role))
     pl._phase(pid, "building", f"{label} · {t['id']}: {t['title']}")
     p = store.load(pid)
-    work = tickets.brief(tickets.get(p, t["id"]) or t, p)
+    work = tickets.pointer(tickets.get(p, t["id"]) or t)
     res = pl._run_builder(pid, stop_ev, role, task_instruction(p["plan"], sprint, work),
                           focus=t["requirements"] or sprint["requirements"] or None, squash=True,
                           ref=("ticket", t["id"]))
@@ -375,10 +375,10 @@ def _fix_hook(pid: str, sid: str):
         else:
             for t in targets:
                 tickets.set_status(p, t["id"], "qa", item["role"], "fix committed; QA verifies it next round")
-            lead["report"] = (res or {}).get("report")
+            tickets.attach_report(p, lead["id"], item["role"], (res or {}).get("report"))
         store.save(p)
         others = [t["id"] for t in targets[:-1]]
-        head = tickets.brief(lead, p, findings=False) + (f"\n(also fixes {', '.join(others)})" if others else "")
+        head = tickets.pointer(lead) + (f"\n(also fixes {', '.join(others)})" if others else "")
         return head + "\n\n" if phase == "start" else ""
     return on_item
 

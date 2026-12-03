@@ -13,7 +13,7 @@ import time
 import traceback
 
 from . import (branches, changes, clarify, config, discovery, environment, github, guidance, lifecycle, llm,
-               mockups, notes, phases, quality, screenshots, sprints, stories, store, structure, tickets)
+               mockups, notes, phases, quality, screenshots, sprints, stories, store, structure, task_tools, tickets)
 from .agent import run_agent
 from .tools import PROTECTED, ToolBox, run_shell
 
@@ -406,8 +406,10 @@ Work method (follow strictly):
 7. Missing information: never silently guess on something that matters. Call ask_clarification, with the
    assumption you continue on, or without one when you cannot go on (then finish). Do not change approved
    requirements, and do not touch unrelated functionality.
-   Your ticket may carry COMMENTS from the user or teammates: answer the ones addressed to you with comment_ticket
-   (what you did about it, or why not), and leave a comment for whoever works on the ticket after you.
+   Working on a ticket: read it with read_task and its thread with read_comments before you start (the thread
+   holds remarks from the user and teammates, earlier reports and what QA found). Answer the remarks addressed to
+   you with write_comment (what you did about it, or why not), and leave a comment for whoever works on the ticket
+   after you. Your finish report is posted to the thread as your comment.
 8. When done, call finish with your report: summary, tests_run, test_results, known_limitations, open_issues.
    Compiling is not done: done means the relevant tests and checks pass."""
 
@@ -431,22 +433,15 @@ def _builder_toolbox(pid, role: str = "builder", ref: tuple[str, str] | None = N
         return (f"{c['id']} recorded; continue on your assumption." if c["assumption"] else
                 f"{c['id']} sent to the user; this {ref[0]} waits for the answer. Call finish now.")
 
-    def comment_ticket(text):
-        if ref is None or ref[0] != "ticket":
-            return "there is no ticket to comment on: put it in your finish report"
-        p = store.load(pid)
-        c = tickets.comment(p, ref[1], role, str(text))
-        store.save(p)
-        store.emit(pid, "comment", f"{ref[1]} · {role}: {c['text'][:300]}")
-        return f"comment {c['id']} added to {ref[1]}"
-
     names = ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests",
              "run_app", "run_quality", "dispute_check", "ask_clarification", "finish"]
+    ticket_hooks = {}
     if ref is not None and ref[0] == "ticket":
-        names.insert(-1, "comment_ticket")
+        names[-1:-1] = task_tools.NAMES
+        ticket_hooks = task_tools.hooks(pid, role, ref[1])
     tb = ToolBox(store.workspace(pid), "builder", names,
                  hooks={"dispute_check": dispute_check, "ask_clarification": ask_clarification,
-                        "comment_ticket": comment_ticket, **phase_tool_hooks(pid)}, path_check=path_checker(pid))
+                        **ticket_hooks, **phase_tool_hooks(pid)}, path_check=path_checker(pid))
     return tb, disputes
 
 

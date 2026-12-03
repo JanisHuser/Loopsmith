@@ -111,10 +111,19 @@ DEFS = {
                           "parent": {"type": "string",
                                      "description": "Ticket id this one is a sub-task of (any type, any depth)"}},
                          ["title", "type", "description"]),
-    "comment_ticket": _fn("comment_ticket",
-                          "Write a comment on your ticket's thread: answer a question or remark from the user or a "
-                          "teammate, or leave a note for whoever works on the ticket next.",
-                          {"text": {"type": "string"}}, ["text"]),
+    "read_task": _fn("read_task",
+                     "Read a ticket: title, description, done-when criteria, user stories, where it sits in the tree "
+                     "and its sub-tasks. Without an id it reads your own ticket.",
+                     {"ticket": {"type": "string", "description": "Ticket id (TKT-n); empty for your own ticket"}}, []),
+    "read_comments": _fn("read_comments",
+                         "Read a ticket's comment thread, oldest first: remarks from the user and teammates, earlier "
+                         "workers' finish reports and what QA found. Without an id it reads your own ticket's thread.",
+                         {"ticket": {"type": "string", "description": "Ticket id (TKT-n); empty for your own ticket"}},
+                         []),
+    "write_comment": _fn("write_comment",
+                         "Write a comment on your ticket's thread: answer a question or remark from the user or a "
+                         "teammate, or leave a note for whoever works on the ticket next.",
+                         {"text": {"type": "string"}}, ["text"]),
     "write_env_script": _fn("write_env_script",
                             "Save the idempotent bash script that installs everything this project needs in the "
                             "sandbox. It is re-run whenever the sandbox is recreated.",

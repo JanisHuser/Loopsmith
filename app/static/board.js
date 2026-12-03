@@ -7,8 +7,9 @@
 //                 sections; user stories as rows with their ticket trees underneath.
 //   Task history  every status change of the tickets in view, newest first.
 // A summary bar (counts, progress, verdict) and a toolbar (search, sprint, All/Open/Done, new ticket) sit on top.
-// A ticket opens a detail panel with three tabs: Overview (description, criteria, requirements, sub-tasks, links,
-// latest QA finding, worker report, comments), QA & reports, and Task history; Edit and More (move, link) in the head.
+// A ticket opens a detail panel with two tabs: Overview (description, criteria, requirements, sub-tasks, links and
+// the comment thread, which also holds the workers' finish reports and QA's findings) and Task history; Edit and More
+// (move, link) in the head.
 // Uses helpers from app.js ($, $$, esc, state, setHtml, api, guard, toast) and overview.js (clarifications).
 
 const stored = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
@@ -280,8 +281,8 @@ function renderBacklog(p, sprints, tickets) {
 }
 
 // ---- ticket detail panel
-// A QA finding holds the whole fix instruction; the panel leads with a title and the gist (reviewer evidence, or the
-// failing check and the end of its output).
+// A QA finding (QA's comment, kind "finding") holds the whole fix instruction; the thread leads with a title and the
+// gist (reviewer evidence, or the failing check and the end of its output).
 function findingGist(f) {
   const lines = String(f.text || "").split("\n").map((s) => s.trim()).filter(Boolean);
   const title = f.key.startsWith("gate:") ? `The ${f.key.slice(5)} gate fails`
@@ -296,6 +297,20 @@ function findingGist(f) {
     gist = `${lines[check].replace(/\. Output \(tail\):$/, "")}${out.length ? `: ${out.slice(-3).join(" ")}` : ""}`;
   }
   return { title, gist: gist.length > 320 ? `${gist.slice(0, 317)}…` : gist };
+}
+
+const COMMENT_KIND = { report: "finish report", finding: "QA finding" };
+
+function commentBody(c) {
+  if (c.kind === "finding") {
+    const m = /^QA round (\d+): (\S+) FAILS\.\n?([\s\S]*)$/.exec(c.text);
+    const text = m ? m[3] : c.text;
+    const g = findingGist({ key: m ? m[2] : "QA", text });
+    return `<div class="wk-qa"><strong>${m ? `Round ${m[1]} · ` : ""}${esc(g.title)}</strong><p>${esc(g.gist)}</p>
+      <details><summary class="small">Full finding</summary><pre class="tk-desc">${esc(text)}</pre></details></div>`;
+  }
+  if (c.kind === "report") return `<div class="wk-report">${esc(c.text.replace(/^Report: /, ""))}</div>`;
+  return `<p>${esc(c.text)}</p>`;
 }
 
 function author(by) {
@@ -318,7 +333,6 @@ function reqCard(p, rid) {
 
 function detailOverview(p, t) {
   const all = p.tickets || [];
-  const rep = t.report || {};
   const desc = descOf(all, t.id);
   const verified = t.requirements.length && t.requirements.every((rid) => p.requirements.find((r) => r.id === rid)?.result?.passed);
   const links = [
@@ -326,8 +340,6 @@ function detailOverview(p, t) {
     ...all.filter((x) => x.depends_on.includes(t.id)).map((x) => ["blocks", x.id, ""]),
     ...(t.links || []).map((l) => [LINK_LABEL[l.type] || l.type, l.ticket, `${l.type}|${l.ticket}`]),
     ...all.flatMap((x) => (x.links || []).filter((l) => l.ticket === t.id).map((l) => [LINK_BACK[l.type] || l.type, x.id, ""]))];
-  const last = (t.findings || []).at(-1);
-  const gist = last && findingGist(last);
   const section = (title, body, side = "") => `<section class="wk-section"><div class="wk-sectiontitle">${title}${side ? ` <span>${side}</span>` : ""}</div>${body}</section>`;
   const edit = board.editing === t.id ? `<form class="wk-edit" id="tk-edit">
       <label>Title<input name="title" value="${esc(t.title)}" required></label>
@@ -347,30 +359,11 @@ function detailOverview(p, t) {
     + (links.length ? section("Links", `<ul class="tk-links">${links.map(([label, id, key]) => { const x = all.find((y) => y.id === id);
         return `<li><span class="muted">${esc(label)}</span> <a href="#" class="mono" data-goto="${esc(id)}">${esc(id)}</a>${x ? ` <span class="grow">${esc(x.title)}</span> ${pill(x)}` : ""}
         ${key ? `<button class="ghost small" data-unlink="${esc(key)}" title="Remove this link" aria-label="Remove this link">✕</button>` : ""}</li>`; }).join("")}</ul>`) : "")
-    + (gist ? section("Latest QA finding", `<div class="wk-qa"><strong>${esc(gist.title)}</strong><p>${esc(gist.gist)}</p>
-        <a href="#" class="small" data-dtab="qa">Full finding${t.findings.length > 1 ? ` and ${t.findings.length - 1} earlier` : ""} →</a></div>`, `Round ${last.round}`) : "")
-    + (rep.summary ? section("Worker report", `<div class="wk-report">${esc(rep.summary)}${rep.tests_run?.length ? `<br>Tests: ${esc(rep.tests_run.join(", "))}` : ""}${rep.test_results ? `<br>Result: ${esc(rep.test_results)}` : ""}</div>`) : "")
     + section("Comments", `${(t.comments || []).map((c) => { const [name, ini, cls] = author(c.by);
-        return `<div class="wk-comment"><div class="wk-avatar ${cls}" title="${esc(c.by)}">${esc(ini)}</div><div class="grow"><div class="wk-cby">${esc(name)} <span>· ${esc(when(c.t))}</span></div>
-          <p>${esc(c.text)}</p></div></div>`; }).join("") || `<p class="muted small">No comments yet. The worker on this ticket reads them and answers here.</p>`}
+        return `<div class="wk-comment"><div class="wk-avatar ${cls}" title="${esc(c.by)}">${esc(ini)}</div><div class="grow"><div class="wk-cby">${esc(name)} <span>· ${esc(when(c.t))}${COMMENT_KIND[c.kind] ? ` · ${COMMENT_KIND[c.kind]}` : ""}</span></div>
+          ${commentBody(c)}</div></div>`; }).join("") || `<p class="muted small">No comments yet. Workers read the thread, answer here and post their finish report; QA posts what it finds.</p>`}
         <textarea id="tk-comment" rows="2" placeholder="Add a comment… (the next agent on this ticket reads it)" aria-label="Comment"></textarea>
         <button class="btn" id="tk-comment-add">Add comment</button>`, (t.comments || []).length || "");
-}
-
-function detailQa(t) {
-  const rep = t.report || {};
-  const list = (title, xs) => xs?.length ? `<section class="wk-section"><div class="wk-sectiontitle">${title}</div><ul class="wk-list">${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></section>` : "";
-  const findings = (t.findings || []).slice().reverse();
-  return `<section class="wk-section"><div class="wk-sectiontitle">Verification history <span>${findings.length ? `${findings.length} finding(s)` : ""}</span></div>
-      ${findings.map((f) => { const g = findingGist(f);
-        return `<div class="wk-qa"><strong>Round ${f.round} · ${esc(g.title)}</strong> <span class="muted small">${esc(when(f.t))}</span><p>${esc(g.gist)}</p>
-          <details><summary class="small">Full finding</summary><pre class="tk-desc">${esc(f.text)}</pre></details></div>`; }).join("")
-        || `<p class="muted small">${t.reopens ? "" : "QA has not sent this ticket back."}</p>`}</section>
-    ${rep.summary ? `<section class="wk-section"><div class="wk-sectiontitle">Worker report</div><div class="wk-report">${esc(rep.summary)}</div></section>` : ""}
-    ${list("Files changed", rep.files_changed)}${list("Tests run", rep.tests_run)}
-    ${rep.test_results ? `<section class="wk-section"><div class="wk-sectiontitle">Test results</div><p class="wk-text">${esc(rep.test_results)}</p></section>` : ""}
-    ${list("Known limitations", rep.known_limitations)}${list("Open issues", rep.open_issues)}
-    ${!rep.summary && !findings.length ? `<p class="muted small">No worker report yet.</p>` : ""}`;
 }
 
 function detailHistory(t) {
@@ -389,7 +382,7 @@ function renderDrawer(p) {
   dr.dataset.tid = t.id;
   if (other) { dr._html = null; board.dtab = "overview"; if (board.editing !== t.id) board.editing = ""; }
   const up = upOf(all, t);
-  const tabs = [["overview", "Overview"], ["qa", `QA &amp; reports${t.findings?.length ? ` <span class="wk-count">${t.findings.length}</span>` : ""}`], ["history", "Task history"]];
+  const tabs = [["overview", "Overview"], ["history", "Task history"]];
   const meta = [`Sprint ${esc(t.sprint)}`, `Created by ${esc(t.created_by)}`, t.assignee ? `Assigned to ${esc(t.assignee)}` : "",
     t.reopens ? `<span class="wk-reopen">Reopened ${t.reopens} time${t.reopens > 1 ? "s" : ""}</span>` : "",
     t.attempts ? `${t.attempts} attempt(s)` : "", t.waiting_on ? `waits for ${esc(t.waiting_on)}` : ""].filter(Boolean).join(" &nbsp;·&nbsp; ");
@@ -406,7 +399,7 @@ function renderDrawer(p) {
             <input id="tk-link-to" placeholder="TKT-n"><button class="btn" id="tk-link-add">Link</button></div>
           <button class="btn" data-copy>Copy ID</button></div></details></div></div>
     <div class="wk-dtabs" role="tablist">${tabs.map(([k, v]) => `<button role="tab" data-dtab="${k}" class="${board.dtab === k ? "active" : ""}" aria-selected="${board.dtab === k}">${v}</button>`).join("")}</div>
-    <div class="wk-dbody">${board.dtab === "qa" ? detailQa(t) : board.dtab === "history" ? detailHistory(t) : detailOverview(p, t)}</div>`);
+    <div class="wk-dbody">${board.dtab === "history" ? detailHistory(t) : detailOverview(p, t)}</div>`);
   if (other) $(".wk-dbody", dr).scrollTop = 0;
   bindDrawer(dr, t);
 }

@@ -122,7 +122,7 @@ def test_sprint_is_done_when_its_requirements_pass(project, monkeypatch):
     assert calls == [{"REQ-1", "REQ-2"}] * 2 and fixes == [(1, ["REQ-2"])]
     bug = p["tickets"][0]  # QA filed a bug for REQ-2 and closed it once it passed
     assert (bug["type"], bug["key"], bug["status"], bug["created_by"]) == ("bug", "REQ-2", "done", "qa")
-    assert bug["report"] == {"summary": "fixed REQ-2"}
+    assert bug["comments"][-1]["text"] == "Report: fixed REQ-2" and bug["comments"][-1]["kind"] == "report"
 
 
 def test_sprint_carries_over_after_its_budget(project, monkeypatch):
@@ -280,24 +280,28 @@ def test_a_failing_story_reopens_its_ticket_and_the_fixer_works_on_it(project, m
     sprints._verify_fix(project, threading.Event(), "S1", "Sprint S1")
     t = store.load(project)["tickets"]
     assert len(t) == 1 and t[0]["status"] == "done" and t[0]["reopens"] == 1  # no bug ticket
-    assert "Requirement REQ-2 FAILS verification" in t[0]["findings"][0]["text"]
-    assert t[0]["report"] == {"summary": "fixed REQ-2"} and refs == [("ticket", story["id"])]
-    assert heads[0].startswith(f"TICKET {story['id']} (story, reopened 1x): story 2")
-    assert "mind negative numbers" in heads[0] and "QA FOUND" not in heads[0]  # the instruction carries it
+    user, finding, report = t[0]["comments"]
+    assert user["text"] == "mind negative numbers"
+    assert finding["by"] == "qa" and "Requirement REQ-2 FAILS verification" in finding["text"]
+    assert report["text"] == "Report: fixed REQ-2" and refs == [("ticket", story["id"])]
+    assert heads[0].startswith(f"TICKET {story['id']} (story): story 2\nStart by reading the ticket with read_task")
+    assert "mind negative numbers" not in heads[0]  # the fixer reads the thread with read_comments
     assert [h["status"] for h in t[0]["history"]][-5:] == ["reopened", "assigned", "in_progress", "qa", "done"]
 
 
-def test_workers_comment_on_their_ticket(project):
+def test_workers_use_the_task_tools_on_their_ticket(project):
     from app import tickets
     p = store.load(project)
     t = tickets.add(p, "S1", "a")
     store.save(p)
     tb, _ = pipeline._builder_toolbox(project, "builder:TKT-1", ("ticket", t["id"]))
-    out, _ = tb.execute("comment_ticket", {"text": "used Decimal as asked"})
+    assert {"read_task", "read_comments", "write_comment"} <= set(tb.names)
+    out, _ = tb.execute("write_comment", {"text": "used Decimal as asked"})
     assert out == "comment 1 added to TKT-1"
-    assert store.load(project)["tickets"][0]["comments"][0]["by"] == "builder:TKT-1"
+    assert tb.execute("read_comments", {})[0].endswith("[1] builder:TKT-1: used Decimal as asked")
+    assert tb.execute("read_task", {})[0].startswith("TICKET TKT-1 (task): a")
     tb, _ = pipeline._builder_toolbox(project, "fixer:REQ-1", ("story", "REQ-1"))
-    assert "comment_ticket" not in tb.names
+    assert not {"read_task", "read_comments", "write_comment"} & set(tb.names)
 
 
 def test_a_ticket_given_to_the_worker_is_built_on_its_own_branch(project, monkeypatch):
@@ -320,9 +324,9 @@ def test_a_ticket_given_to_the_worker_is_built_on_its_own_branch(project, monkey
     pipeline._to_development(project)
     sprints.work_on(project, threading.Event(), t["id"])
     p = store.load(project)
-    assert seen == [("builder:TKT-1", ("ticket", "TKT-1"), "ticket-tkt-1", True)]
+    assert seen == [("builder:TKT-1", ("ticket", "TKT-1"), "ticket-tkt-1", False)]  # comments: read_comments
     t = p["tickets"][0]
-    assert t["status"] == "review" and t["report"]["summary"] == "built x"
+    assert t["status"] == "review" and t["comments"][-1]["text"] == "Report: built x"
     assert p["status"] == "stopped"  # the project keeps its status
     ws = store.workspace(project)
     assert branches.current_branch(ws) == "development" and (ws / "x.txt").exists()

@@ -136,6 +136,14 @@ def _designer(task, steps, prompt):
     return reply(f"Revised **{name}**: worked in {len(marks)} markup(s). Anything else?", prompt=prompt)
 
 
+def on_ticket(task, seq):
+    """A ticket task names the ticket only: read it and its thread first, leave a note before finishing."""
+    if "read_task" not in task:
+        return seq
+    return [tc("read_task"), tc("read_comments"), *seq[:-1],
+            tc("write_comment", text="Mock worker: read the thread; nothing to answer."), seq[-1]]
+
+
 def tc(name, /, **args):
     return {"id": uuid.uuid4().hex[:10], "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
@@ -278,6 +286,7 @@ async def chat(req: Request):
                       known_limitations=["integers only"], open_issues=[] if buggy else ["no floats yet"])]
         if "interactive session" in system:
             return reply("Done — nothing to change in mock mode.", prompt=prompt)
+        seq = on_ticket(task, seq)
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
     return implementation_reply(system, task, msgs, steps, prompt) or \
         reply("Mock LLM: I can answer, but I'm only a test double.", prompt=prompt)
