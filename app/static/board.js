@@ -451,7 +451,7 @@ function bindDrawer(dr, t) {
     const [type, ticket] = b.dataset.unlink.split("|"); send(`${base}/links/remove`, { type, ticket });
   });
   on("#tk-parent-set", () => send(`${base}/parent`, { parent: $("#tk-parent", dr).value.trim().toUpperCase() }, "PUT"));
-  on("[data-copy]", () => { navigator.clipboard?.writeText(t.id).then(() => toast(`${t.id} copied`), () => toast(t.id)); });
+  on("[data-copy]", () => copyText(t.id, `${t.id} copied`));
   const give = $(".wk-give > summary", dr);
   if (give?.getAttribute("aria-disabled")) give.onclick = (e) => { e.preventDefault(); toast(give.title); };
   on("#tk-give", () => send(`${base}/work`, { note: $("#tk-give-note", dr).value.trim() }, "POST", () => toast(`${t.id}: worker started`)));

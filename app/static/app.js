@@ -20,6 +20,24 @@ function toast(msg, err = false) {
 }
 const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
 
+// Copy text to the clipboard. navigator.clipboard needs a secure context (https or localhost); when Loopsmith is
+// opened over plain http from another machine, fall back to a hidden textarea and execCommand.
+async function copyText(text, label = "Copied") {
+  try {
+    if (!navigator.clipboard) throw new Error("no clipboard API");
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    if (!ok) { toast("Copy failed: the browser blocked clipboard access", true); return false; }
+  }
+  toast(label);
+  return true;
+}
+
 // Tiny markdown: code fences, inline code, bold, headings, lists, paragraphs, and the project's own screenshots
 // (![alt](screenshots/<name>.png), posted by the Implementation conversation).
 function md(src) {

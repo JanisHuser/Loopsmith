@@ -42,6 +42,10 @@ function setNoteEditing(on) {
   if (on) { $("#file-editor").value = $("#file-view").textContent; $("#file-editor").focus(); }
 }
 $("#file-edit-btn").onclick = () => setNoteEditing(true);
+// While a note is being edited, Copy takes the editor's (possibly unsaved) text.
+$("#file-copy-btn").onclick = () => copyText($("#file-edit").hidden ? $("#file-view").textContent : $("#file-editor").value,
+  `${(state.file || "File").split("/").pop()} copied`);
+$("#file-copy-path-btn").onclick = () => copyText(state.file, "Path copied");
 $("#file-edit-cancel").onclick = () => setNoteEditing(false);
 $("#file-edit-save").onclick = guard(async () => {
   const path = state.file, name = path.slice(NOTES_DIR.length);
