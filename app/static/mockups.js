@@ -85,7 +85,7 @@ async function loadMockup() {
   if (cur.html !== mk.html) {
     const replaced = mk.html !== null && mk.shownName === name;  // a new version of the screen being looked at
     mk.html = cur.html; mk.shownName = name; mk.comparing = false;
-    $("#mockup-frame").srcdoc = cur.html;  // sandboxed without scripts; sized and marked on load
+    showInFrame(cur.html);  // sized and marked on load
     await loadVersions(replaced);
   } else renderMarks();
   if (mk.sid) await loadDesigner(); else renderDesigner();
@@ -93,6 +93,17 @@ async function loadMockup() {
 
 // ---------------------------------------------------------------- preview + markups
 const frame = () => $("#mockup-frame");
+// The frame is sandboxed without scripts (it shares the app's origin so markups can read its layout), so a screen's
+// scripts and inline handlers could never run; they are taken out before showing it instead of letting the browser
+// log "Blocked script execution" for each one. The saved file keeps them.
+function showInFrame(html) {
+  const doc = new DOMParser().parseFromString(html || "", "text/html");  // parsing runs no scripts
+  doc.querySelectorAll("script").forEach((s) => s.remove());
+  doc.querySelectorAll("*").forEach((el) => [...el.attributes].forEach((a) => {
+    if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
+  }));
+  frame().srcdoc = (doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : "") + doc.documentElement.outerHTML;
+}
 // The frame is as tall as the screen's content (at least the visible canvas), so the canvas scrolls it as a whole
 // and the overlay on top of it covers the full page.
 function sizeFrame() {
@@ -295,9 +306,9 @@ $("#btn-mockup-compare").onclick = guard(async () => {
   const vs = mk.versions || [];
   if (vs.length < 2) return;
   mk.comparing = !mk.comparing;
-  frame().srcdoc = mk.comparing
+  showInFrame(mk.comparing
     ? (await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(mk.name)}/versions/${vs[1].ref}`)).html
-    : mk.html;
+    : mk.html);
   renderVersionBar(); renderMarks();
 });
 
