@@ -93,11 +93,15 @@ async function loadMockup() {
 
 // ---------------------------------------------------------------- preview + markups
 const frame = () => $("#mockup-frame");
+// The frame is as tall as the screen's content (at least the visible canvas), so the canvas scrolls it as a whole
+// and the overlay on top of it covers the full page.
 function sizeFrame() {
   const doc = frame().contentDocument;
   if (!doc?.documentElement) return;
+  const canvas = $("#mockup-canvas"), top = canvas.scrollTop;
   frame().style.height = "0px";  // measure the content, not the old frame height
-  frame().style.height = `${Math.max(420, doc.documentElement.scrollHeight)}px`;
+  frame().style.height = `${Math.max(canvas.clientHeight, doc.documentElement.scrollHeight)}px`;
+  canvas.scrollTop = top;
   renderMarks();
 }
 frame().addEventListener("load", sizeFrame);
