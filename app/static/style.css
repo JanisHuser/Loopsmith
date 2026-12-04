@@ -1066,9 +1066,12 @@ tr.gate-row:hover td { background: var(--panel2); }
 .wk-give > summary.disabled { opacity: .5; cursor: not-allowed; }
 .wk-give textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 
-/* mockups: list · preview with markups · markups + designer */
-.mockup-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr) 300px; gap: 12px; min-height: 560px; height: calc(100vh - 190px); }
-.mockup-list { padding: 14px; overflow-y: auto; }
+/* mockups: screens, markups and designer on the left · the preview fills the rest of the window */
+#project:has(> #tab-mockups:not([hidden])) { max-width: none; height: 100%; padding-bottom: 12px; }
+#tab-mockups:not([hidden]) { display: flex; flex-direction: column; padding-bottom: 0; }
+.mockup-layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 12px; flex: 1; min-height: 480px; }
+.mockup-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.mockup-list { padding: 12px 14px; overflow-y: auto; flex: 0 1 auto; max-height: 30%; }
 .mockup-list h3 { margin: 0 0 8px; font-size: 12.5px; }
 .mockup-stage { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
 .mockup-stage #mockup-view { display: flex; flex-direction: column; min-height: 0; flex: 1; }
@@ -1078,7 +1081,9 @@ tr.gate-row:hover td { background: var(--panel2); }
 .mockup-new { padding: 18px; }
 .mockup-new h3 { margin: 0 0 4px; }
 .mockup-new textarea { margin-top: 8px; background: var(--code); }
-.mockup-canvas { position: relative; flex: 1; min-height: 0; overflow: auto; background: var(--panel2); }
+/* the canvas scrolls; the page wrapper is as tall as the screen, so markups cover all of it and scroll with it */
+.mockup-canvas { flex: 1; min-height: 0; overflow: auto; background: var(--panel2); }
+.mockup-page { position: relative; }
 #mockup-frame { display: block; width: 100%; height: 420px; border: 0; background: #fff; }
 .mockup-overlay { position: absolute; inset: 0; }
 .mockup-overlay.tool-box { cursor: crosshair; }
@@ -1095,8 +1100,8 @@ tr.gate-row:hover td { background: var(--panel2); }
 .mark-no { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px;
   border-radius: 10px; background: #e5484d; color: #fff; font: 700 11px/1 Inter, system-ui, sans-serif; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
 .done .mark-no { background: #3aa76d; }
-.mockup-side { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.mockup-marks { padding: 12px; border-bottom: 1px solid var(--border); max-height: 48%; overflow-y: auto; flex-shrink: 0; }
+.mockup-notes { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.mockup-marks { padding: 12px; border-bottom: 1px solid var(--border); max-height: 50%; overflow-y: auto; flex-shrink: 0; }
 .marks { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .markup { border: 1px solid var(--border); border-radius: 8px; padding: 7px; }
 .markup.sel { border-color: #e5484d; }
@@ -1113,9 +1118,11 @@ tr.gate-row:hover td { background: var(--panel2); }
 #mockup-form.composer { padding: 10px 12px; border-top: 1px solid var(--border); }
 #mockup-form textarea { min-height: 44px; }
 @media (max-width: 1100px) {
-  .mockup-layout { grid-template-columns: 1fr; height: auto; }
-  .mockup-canvas { max-height: 70vh; }
+  #project:has(> #tab-mockups:not([hidden])) { height: auto; }
+  .mockup-layout { grid-template-columns: 1fr; }
+  .mockup-stage { order: -1; height: 80vh; }
   .mockup-list { max-height: 200px; }
+  .mockup-notes { min-height: 420px; }
 }
 #mockup-view .conversation-head .grow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mockup-version { display: flex; align-items: center; gap: 10px; padding: 6px 16px; border-bottom: 1px solid var(--border);

@@ -136,7 +136,23 @@
       <div class="panel-title"><div><h2>Mockups</h2><p>Screens the designer agent draws for you. Mark what should change directly on the preview.</p></div>
         <div class="title-actions"><button class="btn primary" id="btn-new-mockup">＋ New mockup</button></div></div>
       <div class="mockup-layout">
-        <aside class="surface mockup-list"><h3>Screens</h3><ul id="mockup-list" class="threads"></ul></aside>
+        <aside class="mockup-side">
+          <div class="surface mockup-list"><h3>Screens</h3><ul id="mockup-list" class="threads"></ul></div>
+          <div class="surface mockup-notes">
+            <div class="mockup-marks"><div class="chat-group-title">Markups <span class="spacer"></span><span id="mockup-mark-count" class="subtle"></span></div>
+              <ol id="mockup-marks" class="marks"></ol></div>
+            <div class="mockup-chat">
+              <div class="chat-group-title">Designer <span class="spacer"></span><span id="mockup-agent-state" class="state"></span>
+                <a href="#" id="mockup-open-chat" class="subtle small" hidden>open chat</a></div>
+              <div id="mockup-messages" class="messages compact"></div>
+              <form id="mockup-form" class="composer">
+                <textarea id="mockup-input" rows="2" placeholder="Anything else for the designer? (optional)"></textarea>
+                <div class="composer-bottom"><button type="button" id="btn-mockup-stop" class="btn danger small" hidden>Stop</button>
+                  <span class="spacer"></span><button class="btn primary" type="submit" id="btn-mockup-send">Send markups ↗</button></div>
+              </form>
+            </div>
+          </div>
+        </aside>
         <section class="surface mockup-stage">
           <div id="mockup-new" class="mockup-new" hidden>
             <h3>Describe a screen</h3>
@@ -157,28 +173,15 @@
             <div class="mockup-version" id="mockup-version"><span id="mockup-version-label"></span>
               <button class="btn small" id="btn-mockup-compare" hidden>◐ Compare with previous</button></div>
             <div class="mockup-canvas" id="mockup-canvas">
-              <iframe id="mockup-frame" title="Mockup preview" sandbox="allow-same-origin"></iframe>
-              <div id="mockup-overlay" class="mockup-overlay tool-box"></div>
+              <div class="mockup-page" id="mockup-page">
+                <iframe id="mockup-frame" title="Mockup preview" sandbox="allow-same-origin"></iframe>
+                <div id="mockup-overlay" class="mockup-overlay tool-box"></div></div>
             </div>
           </div>
           <div id="mockup-empty" class="muted pad-box">No mockups yet. Press <b>＋ New mockup</b> and describe a screen: the
             designer agent draws it as an HTML page. Then drag boxes over anything that should change, write what you want,
             and send the markups back to the designer.</div>
         </section>
-        <aside class="surface mockup-side">
-          <div class="mockup-marks"><div class="chat-group-title">Markups <span class="spacer"></span><span id="mockup-mark-count" class="subtle"></span></div>
-            <ol id="mockup-marks" class="marks"></ol></div>
-          <div class="mockup-chat">
-            <div class="chat-group-title">Designer <span class="spacer"></span><span id="mockup-agent-state" class="state"></span>
-              <a href="#" id="mockup-open-chat" class="subtle small" hidden>open chat</a></div>
-            <div id="mockup-messages" class="messages compact"></div>
-            <form id="mockup-form" class="composer">
-              <textarea id="mockup-input" rows="2" placeholder="Anything else for the designer? (optional)"></textarea>
-              <div class="composer-bottom"><button type="button" id="btn-mockup-stop" class="btn danger small" hidden>Stop</button>
-                <span class="spacer"></span><button class="btn primary" type="submit" id="btn-mockup-send">Send markups ↗</button></div>
-            </form>
-          </div>
-        </aside>
       </div>
     </div>
 
