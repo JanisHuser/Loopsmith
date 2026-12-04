@@ -70,6 +70,15 @@ def test_parse_coverage_formats():
     assert phases._parse_coverage("not json") is None
 
 
+def test_parse_coverage_unknown_percentage():
+    # istanbul/c8 write "Unknown" when no lines were instrumented; that is no data, not a crash
+    assert phases._parse_coverage('{"total": {"lines": {"total": 0, "pct": "Unknown"}}}') is None
+    assert phases._parse_coverage('{"total": {"lines": {"pct": "72.5"}}}') == 72.5
+    assert phases._parse_coverage('{"total": {}}') is None
+    assert phases._parse_coverage('{"totals": {"percent_covered": null}}') is None
+    assert phases._parse_coverage("[1, 2]") is None
+
+
 def test_coverage_wrap_only_for_known_runners():
     assert phases._coverage_wrap("python3 -m pytest -q", "/tmp/x")[1] == "py"
     assert phases._coverage_wrap("npm test", "/tmp/x")[1] == "js"

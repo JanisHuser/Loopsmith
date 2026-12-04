@@ -71,11 +71,23 @@ def _parse_coverage(raw: str) -> float | None:
         data = json.loads(raw)
     except json.JSONDecodeError:
         return None
+    if not isinstance(data, dict):
+        return None
     if "totals" in data:  # coverage.py
-        return round(float(data["totals"].get("percent_covered", 0.0)), 1)
-    if "total" in data:  # c8 json-summary
-        return round(float(data["total"]["lines"]["pct"]), 1)
+        return _percent((data["totals"] or {}).get("percent_covered", 0.0))
+    if "total" in data:  # c8/istanbul json-summary; "pct" is "Unknown" when no lines were instrumented
+        return _percent(((data["total"] or {}).get("lines") or {}).get("pct"))
     return None
+
+
+def _percent(v: object) -> float | None:
+    """A rounded percentage, or None when the tool reported something that is not a number."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        return None
+    try:
+        return round(float(v), 1)
+    except ValueError:
+        return None
 
 
 RUN_SCRIPT = r"""
