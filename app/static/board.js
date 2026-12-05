@@ -357,7 +357,7 @@ function detailOverview(p, t) {
           <button class="btn" id="tk-sub-add">Add</button></div></details>`,
       desc.length ? `${desc.filter((c) => c.status === "done").length} / ${desc.length} completed` : "")
     + (links.length ? section("Links", `<ul class="tk-links">${links.map(([label, id, key]) => { const x = all.find((y) => y.id === id);
-        return `<li><span class="muted">${esc(label)}</span> <a href="#" class="mono" data-goto="${esc(id)}">${esc(id)}</a>${x ? ` <span class="grow">${esc(x.title)}</span> ${pill(x)}` : ""}
+        return `<li><span class="muted">${esc(label)}</span> <a href="#" class="mono" data-tk-open="${esc(id)}">${esc(id)}</a>${x ? ` <span class="grow">${esc(x.title)}</span> ${pill(x)}` : ""}
         ${key ? `<button class="ghost small" data-unlink="${esc(key)}" title="Remove this link" aria-label="Remove this link">✕</button>` : ""}</li>`; }).join("")}</ul>`) : "")
     + section("Comments", `${(t.comments || []).map((c) => { const [name, ini, cls] = author(c.by);
         return `<div class="wk-comment"><div class="wk-avatar ${cls}" title="${esc(c.by)}">${esc(ini)}</div><div class="grow"><div class="wk-cby">${esc(name)} <span>· ${esc(when(c.t))}${COMMENT_KIND[c.kind] ? ` · ${COMMENT_KIND[c.kind]}` : ""}</span></div>
@@ -389,7 +389,7 @@ function renderDrawer(p) {
     t.branch ? `Branch <code class="mono" title="The git branch this ticket's work is done on">${esc(t.branch)}</code>` : ""].filter(Boolean).join(" &nbsp;·&nbsp; ");
   setHtml(dr, `<div class="wk-dhead">
       <div class="wk-dtop"><span>${esc(t.id)}</span>${typeTag(t.type)}${pill(t)}<button class="wk-close" data-close aria-label="Close">×</button></div>
-      ${up.length ? `<div class="wk-crumbs">${up.map((a) => `<a href="#" class="mono" data-goto="${esc(a.id)}" title="${esc(a.title)}">${esc(a.id)}</a>`).join(" › ")} › ${esc(t.id)}</div>` : ""}
+      ${up.length ? `<div class="wk-crumbs">${up.map((a) => `<a href="#" class="mono" data-tk-open="${esc(a.id)}" title="${esc(a.title)}">${esc(a.id)}</a>`).join(" › ")} › ${esc(t.id)}</div>` : ""}
       <h2>${esc(t.title)}</h2><div class="wk-dmeta">${meta}</div>
       <div class="wk-dactions">${giveButton(p, t)}<button class="btn" data-edit>${board.editing === t.id ? "Editing…" : "Edit ticket"}</button>
         <details class="wk-more"><summary class="btn">More ⌄</summary><div class="wk-menu">
@@ -426,7 +426,8 @@ function bindDrawer(dr, t) {
   })();
   const on = (sel, fn) => { const el = $(sel, dr); if (el) el.onclick = fn; };
   on("[data-close]", () => { board.open = ""; board.editing = ""; renderBoard(); });
-  $$("[data-goto]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); board.open = a.dataset.goto; renderBoard(); });
+  // Not data-goto: the global handler in app.js reads that as a page name and would leave the project.
+  $$("[data-tk-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); board.open = a.dataset.tkOpen; renderBoard(); });
   $$(".tk-sub[data-tid]", dr).forEach((el) => el.onclick = () => { board.open = el.dataset.tid; renderBoard(); });
   $$("[data-dtab]", dr).forEach((b) => b.onclick = (e) => { e.preventDefault(); board.dtab = b.dataset.dtab; dr._html = null; renderDrawer(state.project); $(".wk-dbody", dr).scrollTop = 0; });
   $$(".wk-req[data-req]", dr).forEach((el) => el.onclick = () => window.openReq?.(el.dataset.req));
