@@ -473,6 +473,7 @@ tr.gate-row:hover td { background: var(--panel2); }
 .gdiff .note { padding: 6px 10px; color: var(--muted); font-size: 12px; }
 @media (max-width: 900px) { .gitb { grid-template-columns: 1fr; height: auto; } .gitb-side .items { max-height: 260px; } }
 .gref.sp { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+.gref.tk { color: var(--accent); border-color: var(--accent); }
 
 /* sprint plan (Overview) */
 .sprints { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }

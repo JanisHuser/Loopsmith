@@ -292,19 +292,13 @@ def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
 
 
 # --------------------------------------------------------------------------- git
-def git_commit(pid: str, message: str, push: bool = True) -> None:
+def git_commit(pid: str, message: str) -> None:
+    """Commit everything in the workspace on the checked-out branch (local only: the remote gets finished sprints,
+    app/loop/delivery.py)."""
     ws = workspace(pid)
     with _lock:
         subprocess.run(["git", "add", "-A"], cwd=ws, capture_output=True)
-        r = subprocess.run(["git", "commit", "-q", "-m", message[:200]], cwd=ws, capture_output=True, text=True)
-    if r.returncode != 0:
-        return  # nothing to commit
-    p = load(pid)
-    repo = p.get("repo") or {}
-    if push and repo.get("url") and repo.get("auto_push"):
-        code, out = github.push(ws, repo["branch"])
-        if code != 0:
-            emit(pid, "warn", f"git push failed: {out[-400:]}")
+        subprocess.run(["git", "commit", "-q", "-m", message[:200]], cwd=ws, capture_output=True, text=True)
 
 
 def git_log(pid: str, n: int = 30) -> list[dict]:

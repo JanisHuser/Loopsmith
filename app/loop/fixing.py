@@ -1,10 +1,11 @@
-"""Fix iterations: what failed verification becomes fix work for builder agents on branch iteration-<n>, which is
-then merged into the development branch. Checks a reviewer found invalid go back to the Verifier."""
+"""Fix iterations: what failed verification becomes fix work for builder agents, each on its ticket's branch (in a
+sprint) or on iteration-<n> (hardening), merged back into the branch that is verified next. Checks a reviewer found
+invalid go back to the Verifier."""
 import json
 
 from ..agents.briefs import req_brief
 from ..core import store
-from ..workspace import branches, github, phases, quality
+from ..workspace import branches, phases, quality
 from . import acceptance, build, runner
 
 
@@ -71,14 +72,15 @@ def fix_items(p: dict, failing: list[dict], blocked: list[str], gates: dict, sta
 
 
 def fix_iteration(pid: str, stop_ev, n: int, failing: list[dict], blocked: list[str], gates: dict, stalled: bool,
-                  on_item=None) -> None:
-    """Run the fix agents for iteration n on branch iteration-<n>, then merge it into development.
+                  on_item=None, base: str = branches.DEV_BRANCH) -> None:
+    """Run the fix agents for iteration n and merge their work into `base` (development, or the sprint's branch).
+    A fix works on the branch on_item gives it (item["branch"]: its ticket's branch), else on iteration-<n>.
     on_item(item, "start") may return text put before the item's instruction and may set item["ref"] (the ticket
-    the fix works on); on_item(item, "done", result) follows with the fix agent's result (its report included)."""
-    ws = store.workspace(pid)
+    the fix works on) and item["branch"]; on_item(item, "done", result) follows with the fix agent's result."""
     store.git_commit(pid, f"verification results before iteration {n}")  # keeps it out of the first fix commit
-    branches.start_iteration(ws, n)
-    store.emit(pid, "info", f"Iteration {n}: fixing on branch {branches.iteration_branch(n)}")
+    own = branches.iteration_branch(n)
+    current, used = build.enter(pid, own, base), False
+    store.emit(pid, "info", f"Iteration {n}: fixing off {base}")
     # Invalid checks go to the verifier, everything else to the builder.
     for r in failing:
         v = r.get("verdict") or {}
@@ -88,21 +90,15 @@ def fix_iteration(pid: str, stop_ev, n: int, failing: list[dict], blocked: list[
     for item in fix_items(store.load(pid), failing, blocked, gates, stalled):
         runner.phase(pid, "building", f"Iteration {n}: {item['label']}")
         head = (on_item(item, "start") or "") if on_item else ""
+        name = item.get("branch") or own
+        if name != current:
+            used = (build.leave(pid, current, base) and current == own) or used
+            current = build.enter(pid, name, base)
         res = build.run_builder(pid, stop_ev, item["role"], head + item["instruction"], focus=item["focus"],
                                 ref=item.get("ref"))
         if on_item:
             on_item(item, "done", res)
-    store.git_commit(pid, f"iteration {n}: bookkeeping", push=False)
-    branches.finish_iteration(ws, n)
-    store.emit(pid, "info", f"Iteration {n}: merged {branches.iteration_branch(n)} into {branches.DEV_BRANCH}")
-    push_branches(pid, [branches.iteration_branch(n), branches.DEV_BRANCH])
-
-
-def push_branches(pid: str, names: list[str]) -> None:
-    repo = store.load(pid).get("repo") or {}
-    if not (repo.get("url") and repo.get("auto_push")):
-        return
-    for name in names:
-        code, out = github.git(store.workspace(pid), "push", "-u", "origin", f"refs/heads/{name}:refs/heads/{name}")
-        if code != 0:
-            store.emit(pid, "warn", f"git push of {name} failed: {out[-400:]}")
+    used = (build.leave(pid, current, base) and current == own) or used
+    if not used:  # nothing was fixed on iteration-<n> itself: every fix went to a ticket's branch
+        branches.drop(store.workspace(pid), own)
+    store.emit(pid, "info", f"Iteration {n}: fixes merged into {base}")

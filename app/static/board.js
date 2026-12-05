@@ -385,7 +385,8 @@ function renderDrawer(p) {
   const tabs = [["overview", "Overview"], ["history", "Task history"]];
   const meta = [`Sprint ${esc(t.sprint)}`, `Created by ${esc(t.created_by)}`, t.assignee ? `Assigned to ${esc(t.assignee)}` : "",
     t.reopens ? `<span class="wk-reopen">Reopened ${t.reopens} time${t.reopens > 1 ? "s" : ""}</span>` : "",
-    t.attempts ? `${t.attempts} attempt(s)` : "", t.waiting_on ? `waits for ${esc(t.waiting_on)}` : ""].filter(Boolean).join(" &nbsp;·&nbsp; ");
+    t.attempts ? `${t.attempts} attempt(s)` : "", t.waiting_on ? `waits for ${esc(t.waiting_on)}` : "",
+    t.branch ? `Branch <code class="mono" title="The git branch this ticket's work is done on">${esc(t.branch)}</code>` : ""].filter(Boolean).join(" &nbsp;·&nbsp; ");
   setHtml(dr, `<div class="wk-dhead">
       <div class="wk-dtop"><span>${esc(t.id)}</span>${typeTag(t.type)}${pill(t)}<button class="wk-close" data-close aria-label="Close">×</button></div>
       ${up.length ? `<div class="wk-crumbs">${up.map((a) => `<a href="#" class="mono" data-goto="${esc(a.id)}" title="${esc(a.title)}">${esc(a.id)}</a>`).join(" › ")} › ${esc(t.id)}</div>` : ""}
@@ -415,7 +416,7 @@ function giveButton(p, t) {
     ${why ? "" : `<div class="wk-menu"><label class="small muted" for="tk-give-note">Instructions for the worker <span>(optional, posted as a comment)</span></label>
       <textarea id="tk-give-note" rows="4" placeholder="e.g. Keep the public API unchanged; add a test for the empty input."></textarea>
       <button class="btn primary" id="tk-give">Start the worker</button>
-      <p class="muted small">The worker builds this ticket now on its own branch, merged into development. It then waits in Review for QA.</p></div>`}</details>`;
+      <p class="muted small">The worker builds this ticket now on its own branch, merged into its sprint's branch (or development once the sprint has ended). It then waits in Review for QA.</p></div>`}</details>`;
 }
 
 function bindDrawer(dr, t) {

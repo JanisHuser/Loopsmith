@@ -114,22 +114,23 @@ def clone(url: str, dest: Path, branch: str | None = None) -> None:
             git(dest, "checkout", "-b", branch)
 
 
-def push(ws: Path, branch: str) -> tuple[int, str]:
-    return git(ws, "push", "-u", "origin", f"HEAD:refs/heads/{branch}", timeout=300)
+def push(ws: Path, branch: str, src: str = "HEAD") -> tuple[int, str]:
+    """Push local `src` (a branch name or HEAD) to the remote branch `branch`."""
+    return git(ws, "push", "-u", "origin", f"{src}:refs/heads/{branch}", timeout=300)
 
 
 def push_or_create(ws: Path, url: str, branch: str, private: bool = True,
-                   description: str = "") -> tuple[int, str, bool]:
+                   description: str = "", src: str = "HEAD") -> tuple[int, str, bool]:
     """Push; if GitHub says the remote repo does not exist, create it (same owner and name) and push again.
     Returns (exit code, output, created)."""
-    code, out = push(ws, branch)
+    code, out = push(ws, branch, src)
     if code == 0 or not config.GITHUB_TOKEN or "not found" not in out.lower() or "github.com" not in url:
         return code, out, False
     owner, name = _owner_repo(url)
     if _find_repo(owner, name):
         return code, out, False  # it exists: the push failed for another reason
     _create(owner, name, private, description, _login())
-    code, out = push(ws, branch)
+    code, out = push(ws, branch, src)
     return code, f"Created {owner}/{name} on GitHub.\n{out}", True
 
 

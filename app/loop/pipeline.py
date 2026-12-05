@@ -15,7 +15,8 @@ from ..core import config, guidance, store
 from ..project import lifecycle, sprint_plan
 from ..project.concept import concept_text
 from ..workspace import branches
-from . import acceptance, build, changes, discovery, environment, fixing, planning, report, runner, sprints, verify
+from . import (acceptance, build, changes, delivery, discovery, environment, fixing, planning, report, runner, sprints,
+               verify)
 
 
 def start_build(pid: str, allow_session: str | None = None) -> None:
@@ -45,9 +46,11 @@ def start_build(pid: str, allow_session: str | None = None) -> None:
 
 def to_development(pid: str) -> None:
     """The loop works on development; anything committed on another branch first (plan, build, a stopped
-    iteration or sprint) is merged into it."""
-    store.git_commit(pid, "save before switching to development", push=False)
+    iteration) is merged into it. A stopped ticket goes back into its sprint's branch; an unfinished sprint stays on
+    its branch until it ends (app/workspace/branches.py)."""
+    store.git_commit(pid, "save before switching to development")
     branches.ensure_dev(store.workspace(pid))
+    build.remirror(pid, "bookkeeping on development")
 
 
 def checkpoint(pid: str, gate: str, summary: str) -> bool:
@@ -152,6 +155,7 @@ def harden(pid: str, stop_ev) -> None:
                          f"Edit requirements, adjust guidance, or continue the loop.")
             report.write_report(pid)
             store.git_commit(pid, "verification report")
+            delivery.deliver(pid, "Hardening")
             return
         # Feed back on a fresh iteration branch; its merge into development is what the next round verifies.
         p = store.update(pid, iteration=p["iteration"] + 1)
@@ -163,6 +167,7 @@ def _done(pid: str, n: int, iteration: int) -> None:
     runner.phase(pid, "done", f"All {n} requirements verified in iteration {iteration}")
     report.write_report(pid)
     store.git_commit(pid, "verification report")
+    delivery.deliver(pid, "Hardening")
     if not checkpoint(pid, "acceptance", (store.lsdir(pid) / "REPORT.md").read_text()):
         p = store.load(pid)
         lifecycle.set_stage(p, "completed", "all user stories verified", "orchestrator")

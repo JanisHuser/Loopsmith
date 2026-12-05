@@ -27,7 +27,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          designer, chat (conversational modes)
   loop/                  orchestration only: runner (jobs, stop, status), pipeline (the loop), planning,
                          acceptance, build, verify (gates), fixing, report, sprints (runs them), discovery, environment,
-                         changes (queued edits), actions (user decisions)
+                         changes (queued edits), actions (user decisions), delivery (what reaches the remote: a
+                         sprint once it ends; branch flow in workspace/branches.py)
   conversations/         chat sessions (turns, persistence) and the Implementation progress conversation
   static/                vanilla JS UI, no build step (app.js core, one file per page/area)
 sandbox/               per-project sandbox image (analyzers are installed here)

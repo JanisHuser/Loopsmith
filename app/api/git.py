@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from ..core import store
 from ..loop import runner
-from ..workspace import github, gitview
+from ..workspace import branches, github, gitview
 from .deps import guard
 
 router = APIRouter()
@@ -34,13 +34,14 @@ def git_commit_diff(pid: str, ref: str):
 
 @router.post("/api/projects/{pid}/git/push")
 def git_push(pid: str):
-    """Push to the project's remote; a GitHub repo that no longer exists is created again first."""
+    """Push the development branch (the finished sprints) to the project's remote; a GitHub repo that no longer
+    exists is created again first."""
     p = store.load(pid)
     if not p["repo"].get("url"):
         raise HTTPException(400, "project has no remote repository: publish it to GitHub first")
-    store.git_commit(pid, "manual save", push=False)
+    store.git_commit(pid, "manual save")
     code, out, _ = guard(github.push_or_create, store.workspace(pid), p["repo"]["url"], p["repo"]["branch"],
-                          True, p.get("description", ""))
+                          True, p.get("description", ""), branches.published(store.workspace(pid)))
     return {"ok": code == 0, "output": out[-2000:]}
 
 
@@ -60,8 +61,8 @@ def git_publish(pid: str, body: PublishIn):
     github.set_remote(ws, url)
     p["repo"].update(mode="new", url=url)
     store.save(p)
-    store.git_commit(pid, "connect GitHub repository", push=False)
-    code, out = github.push(ws, p["repo"]["branch"])
+    store.git_commit(pid, "connect GitHub repository")
+    code, out = github.push(ws, p["repo"]["branch"], branches.published(ws))
     note = f"{'Created' if created else 'Using existing'} {url}\n"
     return {"ok": code == 0, "created": created, "repo_url": url, "output": (note + out)[-2000:]}
 
@@ -73,7 +74,7 @@ def git_pull(pid: str):
         raise HTTPException(400, "project has no remote repository")
     if runner.is_running(pid):
         raise HTTPException(400, "stop the build loop first")
-    store.git_commit(pid, "save before pull", push=False)
+    store.git_commit(pid, "save before pull")
     code, out = github.pull(store.workspace(pid), p["repo"]["branch"])
     return {"ok": code == 0, "output": out[-2000:]}
 
@@ -84,8 +85,9 @@ def git_pr(pid: str):
     repo = p["repo"]
     if not repo.get("url") or repo["branch"] == repo.get("base"):
         raise HTTPException(400, "PRs need a cloned repo with a working branch")
-    store.git_commit(pid, "save before PR", push=False)
-    code, out = github.push(store.workspace(pid), repo["branch"])
+    store.git_commit(pid, "save before PR")
+    ws = store.workspace(pid)
+    code, out = github.push(ws, repo["branch"], branches.published(ws))
     if code != 0:
         raise HTTPException(400, f"push failed: {out[-500:]}")
     body = (store.lsdir(pid) / "REPORT.md").read_text() if (store.lsdir(pid) / "REPORT.md").exists() else ""

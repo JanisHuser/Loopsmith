@@ -12,28 +12,34 @@ def ws(tmp_path):
     return tmp_path
 
 
-def test_branches_list_development_then_iterations_newest_first(ws):
+def test_branches_list_development_then_sprints_tickets_iterations_newest_first(ws):
     branches.ensure_dev(ws)
     for n in (1, 2, 10):
-        branches.start_iteration(ws, n)
-        branches.finish_iteration(ws, n)
+        branches.start(ws, branches.iteration_branch(n))
+        branches.finish(ws, branches.iteration_branch(n))
     for n in (0, 1):
-        branches.start(ws, branches.sprint_branch(n))
-        branches.finish(ws, branches.sprint_branch(n))
+        sprint = branches.start(ws, branches.sprint_branch(n, f"goal {n}"))
+        ticket = branches.start(ws, branches.ticket_branch(f"TKT-{n + 1}", "work"), sprint)
+        branches.finish(ws, ticket)
+        branches.finish(ws, sprint, "development")
+    git(ws, "branch", "sprint-3")  # a project from before the loopsmith-ai/ names
     names = [b["name"] for b in gitview.branches(ws)]
-    assert names == ["development", "sprint-1", "sprint-0", "iteration-10", "iteration-2", "iteration-1", "main"]
+    assert names == ["development", "sprint-3", "loopsmith-ai/sprint-1/goal-1", "loopsmith-ai/sprint-0/goal-0",
+                     "loopsmith-ai/ticket-2/work", "loopsmith-ai/ticket-1/work",
+                     "loopsmith-ai/iteration-10/fixes", "loopsmith-ai/iteration-2/fixes",
+                     "loopsmith-ai/iteration-1/fixes", "main"]
     assert [b["name"] for b in gitview.branches(ws) if b["current"]] == ["development"]
 
 
 def test_log_marks_merges_and_refs(ws):
     branches.ensure_dev(ws)
-    branches.start_iteration(ws, 1)
+    branches.start(ws, branches.iteration_branch(1))
     commit(ws, {"app.py": "a\nB\nc\n"}, "fixer:R1")
-    branches.finish_iteration(ws, 1)
+    branches.finish(ws, branches.iteration_branch(1))
     rows = gitview.log(ws, "development")
     assert rows[0]["merge"] and "development" in rows[0]["refs"]
     fix = next(r for r in rows if r["subject"] == "fixer:R1")
-    assert "iteration-1" in fix["refs"] and not fix["merge"]
+    assert branches.iteration_branch(1) in fix["refs"] and not fix["merge"]
 
 
 def test_commit_diff_has_status_counts_and_patch(ws):
@@ -56,10 +62,10 @@ def test_root_commit_diffs_against_the_empty_tree(ws):
 
 def test_merge_commit_shows_everything_the_iteration_brought_in(ws):
     branches.ensure_dev(ws)
-    branches.start_iteration(ws, 1)
+    branches.start(ws, branches.iteration_branch(1))
     commit(ws, {"x.py": "1\n"}, "fixer:R1")
     commit(ws, {"y.py": "2\n"}, "fixer:R2")
-    branches.finish_iteration(ws, 1)
+    branches.finish(ws, branches.iteration_branch(1))
     c = gitview.commit(ws, "development")
     assert c["merge"] and {f["path"] for f in c["files"]} == {"x.py", "y.py"}
 

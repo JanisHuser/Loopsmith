@@ -97,7 +97,7 @@ def test_ensure_repo_needs_a_token(monkeypatch):
 
 def test_push_or_create_recreates_a_deleted_repo(gh, monkeypatch, tmp_path):
     pushes = iter([(128, "remote: Repository not found."), (0, "ok")])
-    monkeypatch.setattr(github, "push", lambda ws, branch: next(pushes))
+    monkeypatch.setattr(github, "push", lambda ws, branch, src="HEAD": next(pushes))
     code, out, created = github.push_or_create(tmp_path, "https://github.com/acme/loopsmith-calc.git", "main")
     assert (code, created) == (0, True)
     assert gh["created"] == [("acme", "loopsmith-calc", True)]  # same owner and name as the remote
@@ -106,10 +106,10 @@ def test_push_or_create_recreates_a_deleted_repo(gh, monkeypatch, tmp_path):
 
 def test_push_or_create_leaves_other_failures_alone(gh, monkeypatch, tmp_path):
     gh["repos"].add("me/loopsmith-calc")
-    monkeypatch.setattr(github, "push", lambda ws, branch: (1, "remote: Repository not found."))
+    monkeypatch.setattr(github, "push", lambda ws, branch, src="HEAD": (1, "remote: Repository not found."))
     assert github.push_or_create(tmp_path, "https://github.com/me/loopsmith-calc.git", "main") == \
         (1, "remote: Repository not found.", False)
-    monkeypatch.setattr(github, "push", lambda ws, branch: (1, "rejected: non-fast-forward"))
+    monkeypatch.setattr(github, "push", lambda ws, branch, src="HEAD": (1, "rejected: non-fast-forward"))
     assert github.push_or_create(tmp_path, "https://github.com/me/x.git", "main")[2] is False
     assert gh["created"] == []
 

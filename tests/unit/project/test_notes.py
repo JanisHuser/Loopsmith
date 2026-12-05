@@ -12,7 +12,7 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "workspace", lambda pid: tmp_path)
     monkeypatch.setattr(store, "lsdir", lambda pid: tmp_path / store.LS)
     commits: list[str] = []
-    monkeypatch.setattr(store, "git_commit", lambda pid, msg, push=True: commits.append(msg))
+    monkeypatch.setattr(store, "git_commit", lambda pid, msg: commits.append(msg))
     monkeypatch.setattr(notes, "_migrated", set())
     return SimpleNamespace(path=tmp_path, commits=commits)
 

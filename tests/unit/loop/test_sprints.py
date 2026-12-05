@@ -14,6 +14,9 @@ from app.agents import builder as builder_agent
 from app.loop import fixing
 from app.agents import scrum_master
 from app.loop import verify
+from app.workspace import github
+
+from ..gitrepo import git
 
 REQS = ["REQ-1", "REQ-2", "REQ-3", "REQ-4"]
 
@@ -49,7 +52,7 @@ def scripted_verify(monkeypatch, rounds):
                  else None, "verdict": None} for r in sorted(scope)], {}
 
     monkeypatch.setattr(verify, "verify", fake_verify)
-    def fix(pid, ev, n, failing, blocked, gates, stalled, on_item=None):
+    def fix(pid, ev, n, failing, blocked, gates, stalled, on_item=None, base=None):
         fixes.append((n, [r["id"] for r in failing]))
         for item in fixing.fix_items(store.load(pid), failing, blocked, gates, stalled):
             assert on_item(item, "start").startswith("TICKET TKT-")
@@ -83,7 +86,8 @@ def test_sprint_carries_over_after_its_budget(project, monkeypatch):
 
 
 def test_run_builds_sprints_in_order_on_sprint_branches(project, monkeypatch):
-    built = []
+    built, verified, pushes = [], [], []
+    ws = store.workspace(project)
 
     def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
         sid = "S0" if "ARCHITECTURE" in instruction else "S1"
@@ -92,19 +96,72 @@ def test_run_builds_sprints_in_order_on_sprint_branches(project, monkeypatch):
         store.git_commit(pid, role)
         return {"ok": True, "result": f"built {sid}"}
 
+    def on_dev():
+        return sorted(f for f in git(ws, "ls-tree", "--name-only", "development").split() if f.endswith(".txt"))
+
+    def push(ws_, branch, src="HEAD"):
+        pushes.append((branch, src, on_dev()))
+        return 0, "ok"
+
     monkeypatch.setattr(build, "run_builder", builder)
     monkeypatch.setattr(acceptance, "ensure_checks", lambda *a, **k: None)
     monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
+    monkeypatch.setattr(github, "push", push)
     scripted_verify(monkeypatch, [[], []])
+    inner = verify.verify
+    monkeypatch.setattr(verify, "verify", lambda pid, ev, **kw: verified.append(
+        (branches.current_branch(ws), on_dev())) or inner(pid, ev, **kw))
+    p = store.load(project)
+    p["repo"].update(url="https://example.invalid/calc.git", auto_push=True)
+    store.save(p)
     pipeline.to_development(project)
     sprints.run(project, threading.Event())
     p = store.load(project)
-    assert built == [("builder:TKT-1", "sprint-0"), ("builder:TKT-2", "sprint-1")]
+    s0, s1 = (s["branch"] for s in p["plan"]["sprints"])
+    assert s0.startswith("loopsmith-ai/sprint-0/") and s1.startswith("loopsmith-ai/sprint-1/")
+    t1, t2 = (t["branch"] for t in p["tickets"])  # each ticket is linked to its own branch
+    assert t1.startswith("loopsmith-ai/ticket-1/") and t2.startswith("loopsmith-ai/ticket-2/")
+    assert built == [("builder:TKT-1", t1), ("builder:TKT-2", t2)]
+    # each sprint is verified on its own branch; development only gets a sprint once it has ended
+    assert verified == [(s0, []), (s1, ["S0.txt"])]
+    assert pushes == [("main", "development", ["S0.txt"]), ("main", "development", ["S0.txt", "S1.txt"])]
     assert [(t["sprint"], t["status"]) for t in p["tickets"]] == [("S0", "done"), ("S1", "done")]
     assert [s["status"] for s in p["plan"]["sprints"]] == ["done", "done"]
     assert p["built"] and p["max_iterations"] == p["iteration"] + config.MAX_ITERATIONS
-    ws = store.workspace(project)
     assert branches.current_branch(ws) == "development" and (ws / "S1.txt").exists()
+
+
+def test_a_sprint_waiting_for_the_user_stays_off_development_and_is_not_pushed(project, monkeypatch):
+    monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "1")
+    pushes = []
+    monkeypatch.setattr(github, "push", lambda *a, **k: pushes.append(a) or (0, "ok"))
+    monkeypatch.setattr(acceptance, "ensure_checks", lambda *a, **k: None)
+    p = store.load(project)
+    p["repo"].update(url="https://example.invalid/calc.git", auto_push=True)
+    p["plan"]["sprints"][0]["status"] = "done"
+    store.save(p)
+    pipeline.to_development(project)
+    ws = store.workspace(project)
+
+    def on_dev():
+        return "s1.txt" in git(ws, "ls-tree", "--name-only", "development").split()
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        (store.workspace(pid) / "s1.txt").write_text("s1")
+        store.git_commit(pid, role)
+        return {"ok": True, "result": "built"}
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
+    scripted_verify(monkeypatch, [["REQ-2"]])
+    assert sprints._run_sprint(project, threading.Event(), "S1") is False
+    sprint = store.load(project)["plan"]["sprints"][1]
+    assert branches.current_branch(ws) == sprint["branch"] and (ws / "s1.txt").exists()
+    assert not on_dev() and pushes == []
+    pipeline.to_development(project)  # the user continues: the open sprint is not merged early
+    assert not on_dev()
+    actions.skip_sprint(project, "S1")  # ...but a skipped sprint ends, like a carry-over
+    assert branches.current_branch(ws) == "development" and (ws / "s1.txt").exists() and len(pushes) == 1
 
 
 def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, monkeypatch):
@@ -214,7 +271,7 @@ def test_a_failing_story_reopens_its_ticket_and_the_fixer_works_on_it(project, m
     store.save(p)
     heads, refs = [], []
 
-    def fix(pid, ev, n, failing, blocked, gates, stalled, on_item=None):
+    def fix(pid, ev, n, failing, blocked, gates, stalled, on_item=None, base=None):
         for item in fixing.fix_items(store.load(pid), failing, blocked, gates, stalled):
             heads.append(on_item(item, "start"))
             refs.append(item.get("ref"))
@@ -270,8 +327,10 @@ def test_a_ticket_given_to_the_worker_is_built_on_its_own_branch(project, monkey
     pipeline.to_development(project)
     sprints.work_on(project, threading.Event(), t["id"])
     p = store.load(project)
-    assert seen == [("builder:TKT-1", ("ticket", "TKT-1"), "ticket-tkt-1", False)]  # comments: read_comments
+    branch = "loopsmith-ai/ticket-1/x"
+    assert seen == [("builder:TKT-1", ("ticket", "TKT-1"), branch, False)]  # comments: read_comments
     t = p["tickets"][0]
+    assert t["branch"] == branch
     assert t["status"] == "review" and t["comments"][-1]["text"] == "Report: built x"
     assert p["status"] == "stopped"  # the project keeps its status
     ws = store.workspace(project)

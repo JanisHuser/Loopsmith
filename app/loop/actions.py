@@ -2,7 +2,8 @@
 approval point, re-run the DevOps agent, skip or reopen a sprint, hand a ticket to a worker, discard the plan."""
 from ..core import store
 from ..project import board, clarify, lifecycle, sprint_plan, tickets
-from . import discovery, environment, pipeline, runner, sprints
+from ..workspace import branches
+from . import delivery, discovery, environment, pipeline, runner, sprints
 
 
 def draft_requirements(pid: str) -> None:
@@ -82,6 +83,8 @@ def skip_sprint(pid: str, sid: str) -> dict:
     sprint_plan.carry_over(p, sid, "skipped by the user")
     store.save(p)
     store.git_commit(pid, f"sprint {sid} skipped")
+    if branches.exists(store.workspace(pid), sprints.sprint_branch(sprint)):  # what it built goes on, like a carry-over
+        delivery.end_sprint(pid, sprints.sprint_branch(sprint), f"Sprint {sid} skipped")
     store.emit(pid, "sprint", f"Sprint {sid} skipped by you: the loop continues with the next sprint", sprint=sid)
     return store.load(pid)
 

@@ -1,22 +1,53 @@
 """Branch flow of the build loop (plain git, no LLM).
 
-The loop works on DEV_BRANCH. In sprint mode each sprint's build happens on `sprint-<n>` and is merged into
-DEV_BRANCH before it is verified. Iteration n branches `iteration-<n>` off it; every fix agent lands exactly one
-commit there (anything the agent committed itself is squashed into it). When the iteration's fixes are done the
-branch is merged into DEV_BRANCH, and that merged state is what the next verification round tests.
+DEV_BRANCH is the local integration branch; it is the only branch that reaches the remote repository, and only
+when a sprint ends (app/loop/delivery.py). Every other branch Loopsmith makes is named under PREFIX:
+
+  loopsmith-ai/sprint-<n>/<goal>        a sprint, off DEV_BRANCH; built, verified and fixed there, merged into
+                                        DEV_BRANCH when the sprint ends (done or carried over)
+  loopsmith-ai/ticket-<n>/<title>       one ticket, off its sprint branch; each worker or fixer run on the ticket
+                                        is merged back into the sprint branch
+  loopsmith-ai/iteration-<n>/fixes      fix work that belongs to no ticket (the hardening loop), off its base
+
+Each branch remembers the branch it came from (git config branch.<name>.loopsmithBase), so a run that was stopped
+part-way can be folded back where it belongs: a ticket into its sprint, an iteration into development. An unfinished
+sprint is never merged into development early; the next run picks it up again.
 """
+import re
 import subprocess
 from pathlib import Path
 
 DEV_BRANCH = "development"
+PREFIX = "loopsmith-ai"
+_BASE_KEY = "loopsmithBase"
+# Loopsmith's bookkeeping mirror: rewritten from the project state (outside the repo) on every save
+# (app/core/store.py), so a merge conflict in these is settled by writing them again.
+REGENERATED = frozenset(f".loopsmith/{n}" for n in (
+    "requirements.json", "REQUIREMENTS.md", "tickets.json", "DECISIONS.md", "CONCEPT.md", "plan.json", "CONTRACT.md",
+    "guidance.json"))
+
+
+def _slug(text: str, limit: int = 40) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    return s[:limit].rstrip("-")
+
+
+def sprint_branch(n: int, goal: str = "") -> str:
+    return f"{PREFIX}/sprint-{n}/{_slug(goal) or 'sprint'}"
+
+
+def ticket_branch(tid: str, title: str = "") -> str:
+    """loopsmith-ai/ticket-3/add-the-login-form for ticket TKT-3."""
+    key = re.sub(r"^tkt-", "", _slug(tid))
+    return f"{PREFIX}/ticket-{key}/{_slug(title) or 'work'}"
 
 
 def iteration_branch(n: int) -> str:
-    return f"iteration-{n}"
+    return f"{PREFIX}/iteration-{n}/fixes"
 
 
-def sprint_branch(n: int) -> str:
-    return f"sprint-{n}"
+def is_sprint(name: str) -> bool:
+    return name.startswith(f"{PREFIX}/sprint-")
 
 
 def _git(ws: Path, *args: str) -> subprocess.CompletedProcess:
@@ -45,48 +76,91 @@ def exists(ws: Path, branch: str) -> bool:
     return _git(ws, "rev-parse", "-q", "--verify", f"refs/heads/{branch}").returncode == 0
 
 
+def merged(ws: Path, branch: str, into: str) -> bool:
+    """Everything on `branch` is already on `into`."""
+    return _git(ws, "merge-base", "--is-ancestor", branch, into).returncode == 0
+
+
+def published(ws: Path) -> str:
+    """What goes to the remote repository: DEV_BRANCH (the finished sprints), HEAD before there is one."""
+    return DEV_BRANCH if exists(ws, DEV_BRANCH) else "HEAD"
+
+
+def base_of(ws: Path, branch: str) -> str:
+    """The branch `branch` was started from ("" when Loopsmith did not start it)."""
+    return _git(ws, "config", "--get", f"branch.{branch}.{_BASE_KEY}").stdout.strip()
+
+
 def _merge(ws: Path, source: str, message: str) -> None:
+    """Merge `source` into the checked-out branch. Conflicts only in REGENERATED files are settled with either side
+    (the caller writes the mirror again from the project state); any other conflict aborts the merge."""
     r = _git(ws, "merge", "--no-ff", "-m", message, source)
-    if r.returncode != 0:
-        _git(ws, "merge", "--abort")
-        raise RuntimeError(f"merging {source} into {current_branch(ws)} failed: {(r.stdout + r.stderr)[-400:]}")
+    if r.returncode == 0:
+        return
+    conflicted = _git(ws, "diff", "--name-only", "--diff-filter=U").stdout.split()
+    if conflicted and all(f in REGENERATED for f in conflicted):
+        _ok(ws, "checkout", "--theirs", "--", *conflicted)
+        _ok(ws, "add", "--", *conflicted)
+        _ok(ws, "commit", "-q", "--no-edit", "-m", message)
+        return
+    _git(ws, "merge", "--abort")
+    raise RuntimeError(f"merging {source} into {current_branch(ws)} failed: {(r.stdout + r.stderr)[-400:]}")
 
 
 def ensure_dev(ws: Path) -> None:
-    """Check out DEV_BRANCH. Created at HEAD if missing; work committed elsewhere since (the plan, the first build,
-    an iteration interrupted by a stop) is merged into it. Commit pending changes before calling this."""
+    """Check out DEV_BRANCH. Created at HEAD if missing. Work committed elsewhere since (the plan, the first build,
+    an iteration interrupted by a stop) is merged into it; a stopped ticket is folded into its sprint, and an
+    unfinished sprint is left alone until it ends. Commit pending changes before calling this."""
     cur = current_branch(ws)
     if cur == DEV_BRANCH or not head(ws):
         return
+    base = base_of(ws, cur) if cur else ""
+    if base and base != DEV_BRANCH and exists(ws, base):  # a ticket or fix branch inside a sprint
+        finish(ws, cur, base)
+        cur = base
     if not exists(ws, DEV_BRANCH):
         _ok(ws, "checkout", "-q", "-b", DEV_BRANCH)
         return
     _ok(ws, "checkout", "-q", DEV_BRANCH)
+    if is_sprint(cur):
+        return  # the sprint reaches development when it ends
     source = cur or _ok(ws, "rev-parse", "HEAD@{1}")
-    if _git(ws, "merge-base", "--is-ancestor", source, DEV_BRANCH).returncode != 0:
+    if not merged(ws, source, DEV_BRANCH):
         _merge(ws, source, f"Merge {cur or source[:10]} into {DEV_BRANCH}")
 
 
-def start(ws: Path, name: str) -> str:
-    """Branch `name` off DEV_BRANCH and check it out (reset if it is left over from an earlier run)."""
-    ensure_dev(ws)
-    _ok(ws, "checkout", "-q", "-B", name)
+def start(ws: Path, name: str, base: str = DEV_BRANCH) -> str:
+    """Check out branch `name` off `base`. A leftover `name` whose work is already on `base` is reset to it; one
+    with unmerged work (a sprint stopped part-way) is kept and brought up to date with `base`."""
+    if base == DEV_BRANCH:
+        ensure_dev(ws)
+    else:
+        _ok(ws, "checkout", "-q", base)
+    if exists(ws, name) and not merged(ws, name, base):
+        _ok(ws, "checkout", "-q", name)
+        if not merged(ws, base, name):
+            _merge(ws, base, f"Merge {base} into {name}")
+    else:
+        _ok(ws, "checkout", "-q", "-B", name)
+    _ok(ws, "config", f"branch.{name}.{_BASE_KEY}", base)
     return name
 
 
-def finish(ws: Path, name: str) -> None:
-    """Merge `name` into DEV_BRANCH and leave DEV_BRANCH checked out."""
-    _ok(ws, "checkout", "-q", DEV_BRANCH)
-    if _git(ws, "merge-base", "--is-ancestor", name, DEV_BRANCH).returncode != 0:
-        _merge(ws, name, f"Merge {name} into {DEV_BRANCH}")
+def finish(ws: Path, name: str, base: str = "") -> bool:
+    """Merge `name` into `base` (default: the branch it was started from, else DEV_BRANCH) and leave `base` checked
+    out. Nothing is merged when `base` already has all of it. True when something was merged."""
+    base = base or base_of(ws, name) or DEV_BRANCH
+    _ok(ws, "checkout", "-q", base)
+    if merged(ws, name, base):
+        return False
+    _merge(ws, name, f"Merge {name} into {base}")
+    return True
 
 
-def start_iteration(ws: Path, n: int) -> str:
-    return start(ws, iteration_branch(n))
-
-
-def finish_iteration(ws: Path, n: int) -> None:
-    finish(ws, iteration_branch(n))
+def drop(ws: Path, name: str) -> None:
+    """Delete branch `name` when it is not checked out and everything on it is merged into the current branch."""
+    if exists(ws, name) and name != current_branch(ws) and merged(ws, name, "HEAD"):
+        _ok(ws, "branch", "-q", "-D", name)
 
 
 def changed_files(ws: Path, base: str) -> list[str]:

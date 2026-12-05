@@ -20,7 +20,8 @@ async function loadGitBrowser() {
 
 function refBadge(r) {
   const name = r.replace(/^tag: /, "");
-  const cls = name === "development" ? "dev" : /^iteration-\d+$/.test(name) ? "it" : /^sprint-\d+$/.test(name) ? "sp" : "";
+  const kind = (name.match(/^(?:origin\/)?(?:loopsmith-ai\/)?(sprint|ticket|iteration)-\d+(?:\/|$)/) || [])[1];
+  const cls = name === "development" ? "dev" : { sprint: "sp", ticket: "tk", iteration: "it" }[kind] || "";
   return `<span class="gref ${cls}">${esc(name)}</span>`;
 }
 

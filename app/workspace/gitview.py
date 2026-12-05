@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .branches import DEV_BRANCH
+from .branches import DEV_BRANCH, PREFIX
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MAX_FILE_PATCH = 200_000  # characters per file before the diff is cut
@@ -28,12 +28,16 @@ def resolve(ws: Path, ref: str) -> str:
     return _git(ws, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}").strip()
 
 
+_KINDS = {"sprint": 1, "ticket": 2, "iteration": 3}
+
+
 def _branch_order(name: str) -> tuple:
-    """development, then sprint-<n> and iteration-<n> newest first, then everything else by name."""
+    """development, then sprints, tickets and iterations (loopsmith-ai/<kind>-<n>/…, or the older <kind>-<n>),
+    each newest first, then everything else by name."""
     if name == DEV_BRANCH:
         return (0, 0, "")
-    m = re.fullmatch(r"(sprint|iteration)-(\d+)", name)
-    return (1 if m.group(1) == "sprint" else 2, -int(m.group(2)), "") if m else (3, 0, name)
+    m = re.fullmatch(rf"(?:{PREFIX}/)?(sprint|ticket|iteration)-(\d+)(?:/.*)?", name)
+    return (_KINDS[m.group(1)], -int(m.group(2)), "") if m else (4, 0, name)
 
 
 def branches(ws: Path) -> list[dict]:

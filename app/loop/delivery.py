@@ -1,0 +1,40 @@
+"""What reaches the remote repository: a sprint, once it ends.
+
+All work happens on local branches (app/workspace/branches.py). When a sprint ends it is merged into the development
+branch, and that is pushed to the project's remote branch. Nothing else is pushed by the loop: no ticket, iteration
+or sprint branch, and no commit in between. The hardening loop after the last sprint is delivered the same way
+when it ends.
+"""
+from ..core import store
+from ..workspace import branches, github
+from . import build
+
+
+def end_sprint(pid: str, branch: str, label: str) -> None:
+    """Merge a finished sprint's branch into development, then deliver development."""
+    ws = store.workspace(pid)
+    store.git_commit(pid, f"{label}: ended")
+    if not branches.exists(ws, branch):
+        branches.ensure_dev(ws)
+    else:
+        branches.finish(ws, branch, branches.DEV_BRANCH)
+        build.remirror(pid, f"{label}: bookkeeping")
+        store.emit(pid, "info", f"{label}: merged {branch} into {branches.DEV_BRANCH}")
+    deliver(pid, label)
+
+
+def deliver(pid: str, label: str) -> bool:
+    """Push the development branch to the project's remote branch (when it has a remote and auto-push is on).
+    True when it was pushed."""
+    repo = store.load(pid).get("repo") or {}
+    if not (repo.get("url") and repo.get("auto_push")):
+        return False
+    ws = store.workspace(pid)
+    if not branches.exists(ws, branches.DEV_BRANCH):
+        return False
+    code, out = github.push(ws, repo["branch"], branches.DEV_BRANCH)
+    if code != 0:
+        store.emit(pid, "warn", f"{label}: git push of {branches.DEV_BRANCH} failed: {out[-400:]}")
+        return False
+    store.emit(pid, "info", f"{label}: pushed {branches.DEV_BRANCH} to {repo['branch']} on the remote")
+    return True

@@ -285,6 +285,14 @@ def add(p: dict, sprint: str, title: str, kind: str = "task", description: str =
     return t
 
 
+def set_branch(p: dict, tid: str, branch: str) -> dict:
+    """Link the ticket to the git branch its work is done on (kept once set, so renaming the ticket does not move
+    its work to another branch)."""
+    t = _need(p, tid)
+    t["branch"] = t.get("branch") or branch
+    return t
+
+
 def set_status(p: dict, tid: str, status: str, by: str, note: str = "") -> dict:
     t = _need(p, tid)
     if status not in STATES:

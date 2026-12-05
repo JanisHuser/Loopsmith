@@ -36,6 +36,30 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
     return res
 
 
+def enter(pid: str, name: str, base: str = branches.DEV_BRANCH) -> str:
+    """Commit what is pending, then work on branch `name` off `base` (app/workspace/branches.py)."""
+    store.git_commit(pid, f"save before {name}")
+    branches.start(store.workspace(pid), name, base)
+    remirror(pid, f"bookkeeping on {name}")
+    return name
+
+
+def leave(pid: str, name: str, base: str = branches.DEV_BRANCH) -> bool:
+    """Commit the bookkeeping on `name` and merge it back into `base`; True when that merged anything. Not called
+    when a stop interrupts the work: the next run folds the branch in (branches.ensure_dev)."""
+    store.git_commit(pid, f"{name}: bookkeeping")
+    done = branches.finish(store.workspace(pid), name, base)
+    remirror(pid, f"bookkeeping after merging {name}")
+    return done
+
+
+def remirror(pid: str, message: str) -> None:
+    """Write the project's bookkeeping into the checked-out branch again (a merge may have taken another branch's
+    copy, branches.REGENERATED) and commit it."""
+    store.save(store.load(pid))
+    store.git_commit(pid, message)
+
+
 def initial_build(pid: str, stop_ev) -> None:
     """Build the plan's tasks in order (the non-sprint build mode)."""
     p = store.load(pid)
