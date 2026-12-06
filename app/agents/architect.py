@@ -5,7 +5,7 @@ asks again with the findings, and saves it.
 """
 from ..core import guidance, llm, store
 from ..project import mockups, notes
-from .briefs import all_reqs, all_stories, file_tree, user_notes
+from .briefs import all_reqs, all_stories, existing_code, existing_note, file_tree, user_notes
 
 SYSTEM = """You are a pragmatic software architect. Produce an implementation plan for the requirements.
 
@@ -81,6 +81,11 @@ def brief(pid: str) -> str:
             f"\n\nRequirements:\n{all_reqs(p)}{user_notes(p)}"
             f"{notes.context(pid)}{mockups.context(pid)}{guidance.prompt(p, 'planner')}")
     user += f"\n\nExisting files in the repository (build on them if present):\n{file_tree(pid, 3)}"
+    if existing_code(p):
+        user += (f"{existing_note(p)}\nThe contract describes the existing system as it is plus what the requirements "
+                 f"add. Read the code (setup, tests, entry points) before you plan; reuse its stack, test and run "
+                 f"commands. Sprint S0 only adds the skeleton of the NEW parts and wires them into the existing code; "
+                 f"no task recreates something that already exists.")
     if p.get("plan_feedback"):
         user += f"\n\nTHE USER REJECTED THE PREVIOUS ARCHITECTURE. Their feedback (follow it):\n{p['plan_feedback']}"
     return user

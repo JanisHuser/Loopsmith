@@ -143,12 +143,21 @@ def number(sprint: dict) -> int:
     return int(sprint["id"][1:])
 
 
-def task_instruction(plan: dict, sprint: dict, work: str) -> str:
-    """Builder instruction for one ticket (`work` is its brief) within its sprint."""
+def task_instruction(plan: dict, sprint: dict, work: str, existing: bool = False) -> str:
+    """Builder instruction for one ticket (`work` is its brief) within its sprint. `existing`: the project was
+    imported from a repository, so S0 extends the existing code instead of laying out the whole system."""
     n_features = len(plan["sprints"]) - 1
     head = work
     if sprint["id"] == ARCH_ID:
         later = "\n".join(f"- {s['id']}: {s['goal']} ({', '.join(s['requirements'])})" for s in plan["sprints"][1:])
+        if existing:
+            return (f"ARCHITECTURE SPRINT (S0 of {n_features} feature sprints) ON AN EXISTING CODEBASE. {head}\n\n"
+                    f"The system already exists: read the relevant code first and keep it. Add only the skeleton of "
+                    f"the NEW parts the contract describes (new modules, functions, commands or endpoints with their "
+                    f"real signatures) and wire them into the existing code with small edits. Never rewrite, stub "
+                    f"out, rename, move or delete existing modules or tests; the existing test suite must keep "
+                    f"passing. Where new feature logic is missing, raise a clear 'not implemented yet (S<n>)' error. "
+                    f"Later sprints:\n{later}")
         return (f"ARCHITECTURE SPRINT (S0 of {n_features} feature sprints). {head}\n\n"
                 f"Build the walking skeleton of the WHOLE system exactly as the contract says: full file layout, "
                 f"entry points, every public module/class/function/command/endpoint with its real signature, the "

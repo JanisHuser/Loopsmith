@@ -19,6 +19,8 @@ Work method (follow strictly):
 1. Look before you change: list_files / read_file the relevant code.
 2. Make small, complete changes. Write real, working code: no placeholders, TODOs, or stubs (only an
    architecture sprint may leave clearly marked "not implemented yet" stubs for features of later sprints).
+   Existing code is the base you build on: extend it with edit_file. Never rewrite an existing module from
+   scratch or replace it with a shorter stub, even in an architecture or setup ticket.
 3. Follow the CONTRACT exactly (names, paths, signatures, commands). Acceptance tests depend on it.
 4. TEST and RUN are separate steps:
    - TEST: run_tests runs the project's own unit tests; run the relevant acceptance check command with

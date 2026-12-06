@@ -2,7 +2,7 @@
 from ..core import store
 from ..project import stories, tickets
 from ..project.stories import lines
-from .briefs import file_tree, req_brief
+from .briefs import existing_code, existing_note, file_tree, req_brief
 from .runtime import run_agent
 from .tools import ToolBox
 
@@ -22,6 +22,14 @@ planning you turn ONE sprint into a sprint backlog: tickets that builder agents 
 - When the backlog is complete, call finish with the sprint goal in one or two sentences."""
 
 
+def _arch_label(p: dict, sprint: dict) -> str:
+    if sprint["id"] != "S0":
+        return ""
+    if existing_code(p):
+        return " (architecture sprint: only the skeleton of the new parts, added to the existing code)"
+    return " (architecture sprint: the skeleton of the whole system)"
+
+
 def _context(p: dict, sprint: dict) -> str:
     reqs = {r["id"]: r for r in p["requirements"]}
     planned = [t for t in p["plan"]["tasks"] if t.get("sprint") == sprint["id"]]
@@ -30,7 +38,7 @@ def _context(p: dict, sprint: dict) -> str:
     return "\n".join([
         f"Project: {p['name']}\nStack: {p['plan']['stack']}\n\nCONTRACT:\n{p['plan']['contract']}", "",
         f"SPRINT TO PLAN: {sprint['id']}: {sprint['goal']}"
-        + (" (architecture sprint: the skeleton of the whole system)" if sprint["id"] == "S0" else ""), "",
+        + _arch_label(p, sprint) + existing_note(p), "",
         "USER STORIES OF THIS SPRINT:", *([stories.brief(st) for st in p.get("stories") or []
                                            if st["id"] in (sprint.get("stories") or [])] or ["(none)"]), "",
         "REQUIREMENTS OF THIS SPRINT (each is verified by its own acceptance test):",

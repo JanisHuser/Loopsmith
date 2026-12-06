@@ -69,3 +69,13 @@ def test_task_instructions_differ_for_architecture_and_features():
     assert "ARCHITECTURE SPRINT" in arch and "not implemented yet" in arch and "S1: Parsing" in arch
     assert "TICKET TKT-1" in arch
     assert feat.startswith("SPRINT S1 of 1: Parsing") and "earlier sprints" in feat and "TICKET TKT-2" in feat
+
+
+def test_architecture_sprint_on_an_existing_codebase_extends_it():
+    p = plan(sprints=[{"id": "S1", "goal": "Parsing", "requirements": REQS}])
+    sprint_plan.normalize(p, REQS)
+    arch = sprint_plan.task_instruction(p, p["sprints"][0], "TICKET TKT-1 (task): skeleton", existing=True)
+    assert "EXISTING CODEBASE" in arch and "Never rewrite" in arch and "TICKET TKT-1" in arch
+    assert "skeleton of the WHOLE system" not in arch and "S1: Parsing" in arch
+    feat = sprint_plan.task_instruction(p, p["sprints"][1], "TICKET TKT-2 (story): parse", existing=True)
+    assert feat == sprint_plan.task_instruction(p, p["sprints"][1], "TICKET TKT-2 (story): parse")

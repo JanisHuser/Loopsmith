@@ -68,3 +68,16 @@ def test_scrum_master_builds_a_ticket_tree(project, monkeypatch):
     scrum_master.plan_sprint(project, threading.Event(), store.load(project)["plan"]["sprints"][1], {})
     t = store.load(project)["tickets"]
     assert [(x["id"], x["parent"]) for x in t] == [("TKT-1", ""), ("TKT-2", "TKT-1"), ("TKT-3", "TKT-2")]
+
+
+def test_an_imported_repository_is_planned_as_existing_code(project, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(scrum_master, "run_agent", lambda pid, role, system, task, tb, **kw: seen.update(task=task)
+                        or {"result": "x"})
+    p = store.load(project)
+    scrum_master.plan_sprint(project, threading.Event(), p["plan"]["sprints"][0], {})
+    assert "EXISTING CODEBASE" not in seen["task"] and "skeleton of the whole system" in seen["task"]
+    p["repo"]["mode"] = "clone"
+    store.save(p)
+    scrum_master.plan_sprint(project, threading.Event(), p["plan"]["sprints"][0], {})
+    assert "EXISTING CODEBASE" in seen["task"] and "skeleton of the new parts" in seen["task"]

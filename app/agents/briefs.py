@@ -34,5 +34,21 @@ def commands(plan: dict) -> str:
             f"smoke `{r.get('smoke') or '-'}`")
 
 
+def existing_code(p: dict) -> bool:
+    """The project was imported from a repository: its code is the base, not a draft to replace."""
+    return (p.get("repo") or {}).get("mode") == "clone"
+
+
+EXISTING_CODE = """THIS IS AN EXISTING CODEBASE (imported from a repository). Its code is the base everything builds on:
+- Keep every existing file, module, name and the existing layout. Plan and build ADDITIONS and focused changes.
+- Never recreate, rewrite from scratch, stub out, rename, move or delete existing modules or their tests. Never
+  replace working code with a "skeleton" or "not implemented yet" placeholder.
+- The existing test suite must keep passing."""
+
+
+def existing_note(p: dict) -> str:
+    return f"\n\n{EXISTING_CODE}" if existing_code(p) else ""
+
+
 def file_tree(pid: str, depth: int = 2) -> str:
     return ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", depth)

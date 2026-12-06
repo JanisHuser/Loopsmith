@@ -21,6 +21,7 @@ The rules of the sprint plan (normalize, assign_new, scope, ...) are in app/proj
 drives the sprints.
 """
 from ..agents import scrum_master
+from ..agents.briefs import existing_code
 from ..core import config, guidance, store
 from ..project import tickets
 from ..project.sprint_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, scope, summary,
@@ -130,7 +131,7 @@ def _worker(pid: str, stop_ev, sprint: dict, t: dict, label: str) -> None:
     runner.phase(pid, "building", f"{label} · {t['id']}: {t['title']}")
     p = store.load(pid)
     work = tickets.pointer(tickets.get(p, t["id"]) or t)
-    res = build.run_builder(pid, stop_ev, role, task_instruction(p["plan"], sprint, work),
+    res = build.run_builder(pid, stop_ev, role, task_instruction(p["plan"], sprint, work, existing_code(p)),
                           focus=t["requirements"] or sprint["requirements"] or None, squash=True,
                           ref=("ticket", t["id"]))
     if (tickets.get(store.load(pid), t["id"]) or {}).get("waiting_on"):

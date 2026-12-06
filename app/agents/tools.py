@@ -32,7 +32,8 @@ DEFS = {
     "read_file": _fn("read_file", "Read a text file with line numbers.",
                      {"path": {"type": "string"},
                       "start_line": {"type": "integer"}, "end_line": {"type": "integer"}}, ["path"]),
-    "write_file": _fn("write_file", "Create or overwrite a file with the full content.",
+    "write_file": _fn("write_file", "Create a file, or overwrite one with the full content. Change existing code "
+                      "with edit_file: a rewrite that drops most of an existing file is refused.",
                       {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
     "edit_file": _fn("edit_file", "Replace an exact, unique snippet in a file. Read the file first.",
                      {"path": {"type": "string"}, "old": {"type": "string", "description": "Exact text to replace"},
@@ -214,6 +215,22 @@ def _str_list(v) -> list[str]:
     return lines(v)
 
 
+# A builder that rewrites an existing module as a much shorter one is almost always replacing real code with a
+# stub (it happened when agents treated a cloned repo as a new project). Files this small are exempt.
+SHRINK_MIN_LINES = 40
+SHRINK_KEEP = 0.5  # the new version must keep at least this share of the old line count
+
+
+def _shrink_error(rel: str, old: str, new: str) -> str:
+    """An error when `new` guts the existing file `old`, else ""."""
+    before, after = len(old.splitlines()), len(new.splitlines())
+    if before < SHRINK_MIN_LINES or after >= before * SHRINK_KEEP:
+        return ""
+    return (f"error: refused, this would shrink {rel} from {before} to {after} lines. It is existing code: extend "
+            f"it, never rewrite it from scratch or replace it with a stub. Read it and change it with edit_file. If "
+            f"code really must go, remove it in small edit_file steps and say why in your report.")
+
+
 def _truncate(s: str, limit: int | None = None) -> str:
     limit = limit or config.TOOL_OUTPUT_LIMIT
     if len(s) <= limit:
@@ -303,6 +320,10 @@ class ToolBox:
         self._check_write(full)
         full.parent.mkdir(parents=True, exist_ok=True)
         new = not full.exists()
+        if not new and self.mode == "builder":
+            err = _shrink_error(self._rel(full), full.read_text(errors="replace"), content)
+            if err:
+                return err
         full.write_text(content)
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""
         return f"wrote {self._rel(full)} ({len(content.splitlines())} lines){warn}"
@@ -316,7 +337,11 @@ class ToolBox:
             return "error: `old` text not found. Re-read the file and copy the snippet exactly."
         if n > 1:
             return f"error: `old` text occurs {n} times; include more surrounding lines to make it unique."
-        full.write_text(text.replace(old, new, 1))
+        result = text.replace(old, new, 1)
+        err = _shrink_error(self._rel(full), text, result) if self.mode == "builder" else ""
+        if err:
+            return err
+        full.write_text(result)
         return f"edited {self._rel(full)}"
 
     def t_search(self, pattern: str, path: str = "."):
