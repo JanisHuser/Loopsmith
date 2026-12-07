@@ -2,6 +2,322 @@
   "name": "loopsmith",
   "description": "",
   "notes": [],
-  "stories": [],
-  "requirements": []
+  "stories": [
+    {
+      "id": "US-1",
+      "story": {
+        "as_a": "Worker",
+        "i_want": "to have my task reviewed by QA after I complete it",
+        "so_that": "I can get immediate feedback on quality before proceeding"
+      },
+      "title": "QA Integration After Worker Completion",
+      "edge_cases": [
+        "QA process fails and requires ticket to be moved back to backlog",
+        "QA process succeeds and allows ticket to be merged into feature"
+      ],
+      "requirements": [
+        "REQ-1"
+      ],
+      "description": "",
+      "dod": [],
+      "depends_on": [],
+      "priority": "must",
+      "complexity": null,
+      "scores": {},
+      "score": null,
+      "missing": [
+        "complexity",
+        "clarity score"
+      ],
+      "ready": false
+    },
+    {
+      "id": "US-2",
+      "story": {
+        "as_a": "Worker",
+        "i_want": "to only start tasks whose dependencies are met",
+        "so_that": "I don't waste time on tasks that can't be completed yet"
+      },
+      "title": "Dependency Checking Before Task Assignment",
+      "edge_cases": [
+        "Task has unmet dependencies",
+        "Task has multiple dependencies",
+        "Dependencies are not properly linked"
+      ],
+      "requirements": [
+        "REQ-2"
+      ],
+      "description": "",
+      "dod": [],
+      "depends_on": [],
+      "priority": "must",
+      "complexity": null,
+      "scores": {},
+      "score": null,
+      "missing": [
+        "complexity",
+        "clarity score"
+      ],
+      "ready": false
+    },
+    {
+      "id": "US-3",
+      "story": {
+        "as_a": "Worker",
+        "i_want": "to receive automated status updates to my ticket every N minutes",
+        "so_that": "I can track progress and keep stakeholders informed"
+      },
+      "title": "Automated Status Updates to Tickets",
+      "edge_cases": [
+        "N minutes is configurable in settings",
+        "Status update fails due to system issues",
+        "Worker is working on multiple tickets simultaneously"
+      ],
+      "requirements": [
+        "REQ-3"
+      ],
+      "description": "",
+      "dod": [],
+      "depends_on": [],
+      "priority": "must",
+      "complexity": null,
+      "scores": {},
+      "score": null,
+      "missing": [
+        "complexity",
+        "clarity score"
+      ],
+      "ready": false
+    },
+    {
+      "id": "US-4",
+      "story": {
+        "as_a": "Project Manager",
+        "i_want": "to organize work by features rather than sprints",
+        "so_that": "I can better plan and track implementation of related functionality"
+      },
+      "title": "Feature-Based Workflow Instead of Sprint-Based",
+      "edge_cases": [
+        "Features may have multiple dependent tickets",
+        "Feature completion is determined by all related tickets being done",
+        "Multiple features can be worked on simultaneously"
+      ],
+      "requirements": [
+        "REQ-4"
+      ],
+      "description": "",
+      "dod": [],
+      "depends_on": [],
+      "priority": "must",
+      "complexity": null,
+      "scores": {},
+      "score": null,
+      "missing": [
+        "complexity",
+        "clarity score"
+      ],
+      "ready": false
+    },
+    {
+      "id": "US-5",
+      "story": {
+        "as_a": "System Administrator",
+        "i_want": "to link dependent tickets together properly",
+        "so_that": "Workers can understand task prerequisites and avoid conflicts"
+      },
+      "title": "Dependency Linking Between Tickets",
+      "edge_cases": [
+        "Only direct dependencies are linked",
+        "Dependency links are automatically created when tasks are planned",
+        "Dependencies can be removed or updated as work progresses"
+      ],
+      "requirements": [
+        "REQ-5"
+      ],
+      "description": "",
+      "dod": [],
+      "depends_on": [],
+      "priority": "must",
+      "complexity": null,
+      "scores": {},
+      "score": null,
+      "missing": [
+        "complexity",
+        "clarity score"
+      ],
+      "ready": false
+    }
+  ],
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "QA Integration After Worker Completion",
+      "description": "",
+      "acceptance_criteria": [
+        "Worker completes task and moves it to Done status",
+        "QA agent automatically reviews the completed task",
+        "If QA fails, comment is added to ticket and ticket is moved back to backlog with priority A",
+        "If QA succeeds, ticket is merged into feature branch"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": null,
+      "result": null,
+      "passed_review": false,
+      "fail_streak": 0,
+      "stories": [
+        "US-1"
+      ],
+      "story_context": "US-1 QA Integration After Worker Completion: As a Worker, I want to have my task reviewed by QA after I complete it, so that I can get immediate feedback on quality before proceeding."
+    },
+    {
+      "id": "REQ-2",
+      "title": "Dependency Checking Before Task Assignment",
+      "description": "",
+      "acceptance_criteria": [
+        "Worker attempts to start a task",
+        "System checks all direct dependencies of the task",
+        "If any dependency is not completed, task assignment is blocked",
+        "If all dependencies are met, task can be assigned to worker"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": null,
+      "result": null,
+      "passed_review": false,
+      "fail_streak": 0,
+      "stories": [
+        "US-2"
+      ],
+      "story_context": "US-2 Dependency Checking Before Task Assignment: As a Worker, I want to only start tasks whose dependencies are met, so that I don't waste time on tasks that can't be completed yet."
+    },
+    {
+      "id": "REQ-3",
+      "title": "Automated Status Updates to Tickets",
+      "description": "",
+      "acceptance_criteria": [
+        "Worker starts working on a ticket",
+        "System automatically posts status update every N minutes",
+        "N minutes value can be configured via settings",
+        "Status updates include progress information and current task status"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": null,
+      "result": null,
+      "passed_review": false,
+      "fail_streak": 0,
+      "stories": [
+        "US-3"
+      ],
+      "story_context": "US-3 Automated Status Updates to Tickets: As a Worker, I want to receive automated status updates to my ticket every N minutes, so that I can track progress and keep stakeholders informed."
+    },
+    {
+      "id": "REQ-4",
+      "title": "Feature-Based Workflow Instead of Sprint-Based",
+      "description": "",
+      "acceptance_criteria": [
+        "Work is organized around feature groups instead of sprint cycles",
+        "Features can contain multiple tickets that are linked together",
+        "Progress tracking is done at the feature level",
+        "Sprint names are removed from the workflow"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": null,
+      "result": null,
+      "passed_review": false,
+      "fail_streak": 0,
+      "stories": [
+        "US-4"
+      ],
+      "story_context": "US-4 Feature-Based Workflow Instead of Sprint-Based: As a Project Manager, I want to organize work by features rather than sprints, so that I can better plan and track implementation of related functionality."
+    },
+    {
+      "id": "REQ-5",
+      "title": "Dependency Linking Between Tickets",
+      "description": "",
+      "acceptance_criteria": [
+        "Tickets can be marked as dependent on other specific tickets",
+        "Only direct dependencies between tickets are linked",
+        "System prevents workers from starting tasks with unmet dependencies",
+        "Dependency links are visible in the ticket interface"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": null,
+      "result": null,
+      "passed_review": false,
+      "fail_streak": 0,
+      "stories": [
+        "US-5"
+      ],
+      "story_context": "US-5 Dependency Linking Between Tickets: As a System Administrator, I want to link dependent tickets together properly, so that Workers can understand task prerequisites and avoid conflicts."
+    },
+    {
+      "id": "REQ-6",
+      "title": "QA Process Configuration",
+      "description": "The QA process must be configurable and not hardcoded",
+      "acceptance_criteria": [
+        "QA process can be configured via settings file or UI",
+        "Different QA tools/processes can be selected",
+        "QA configuration is stored separately from code",
+        "Changes to QA configuration don't require code changes"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "non_functional",
+      "check": null,
+      "result": null,
+      "passed_review": false,
+      "fail_streak": 0,
+      "stories": [],
+      "story_context": ""
+    },
+    {
+      "id": "REQ-7",
+      "title": "Status Update Frequency Configuration",
+      "description": "The status update frequency must be configurable in settings",
+      "acceptance_criteria": [
+        "N minutes value can be set via configuration file",
+        "Settings are applied at system startup",
+        "Value is validated to be a positive integer",
+        "Default value is provided if not configured"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "non_functional",
+      "check": null,
+      "result": null,
+      "passed_review": false,
+      "fail_streak": 0,
+      "stories": [],
+      "story_context": ""
+    },
+    {
+      "id": "REQ-8",
+      "title": "Dependency Management System",
+      "description": "The system must manage ticket dependencies properly, linking only direct dependencies",
+      "acceptance_criteria": [
+        "Dependencies are only linked between directly related tickets",
+        "System prevents starting tasks with unmet dependencies",
+        "Dependency links are visible in the user interface",
+        "Dependencies can be added, removed, or updated as needed"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": null,
+      "result": null,
+      "passed_review": false,
+      "fail_streak": 0,
+      "stories": [],
+      "story_context": ""
+    }
+  ]
 }
