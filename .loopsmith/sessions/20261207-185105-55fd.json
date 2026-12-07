@@ -376,8 +376,8 @@
   }
  ],
  "created": 1796669465.7623057,
- "updated": 1796669779.1236873,
+ "updated": 1796669785.879209,
  "busy": false,
- "closed": false,
+ "closed": true,
  "needs_input": true
 }
