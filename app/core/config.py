@@ -90,6 +90,8 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "GPU_WATTS": ("Cost", "Power draw while generating (W)", "float", 0.0, "whole PC, e.g. 300"),
     "KWH_PRICE": ("Cost", "Electricity price per kWh", "float", 0.0, ""),
     "COST_CURRENCY": ("Cost", "Currency", "str", "CHF", ""),
+    "STATUS_UPDATE_FREQUENCY_MINUTES": ("Loop", "Status update frequency (minutes)", "int", 5,
+                                        "how often workers get status updates to tickets"),
 }
 # "Development guidance": Structure · Test · Quality · Run. Global defaults; projects may override them.
 from .guidance_defaults import GUIDANCE_FIELDS  # noqa: E402

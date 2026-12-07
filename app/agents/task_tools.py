@@ -8,7 +8,7 @@ from collections.abc import Callable
 from ..core import store
 from ..project import tickets
 
-NAMES = ["read_task", "read_comments", "write_comment"]
+NAMES = ["read_task", "read_comments", "write_comment", "update_status"]
 
 
 def hooks(pid: str, role: str, tid: str) -> dict[str, Callable[..., str]]:
@@ -35,4 +35,16 @@ def hooks(pid: str, role: str, tid: str) -> dict[str, Callable[..., str]]:
         store.emit(pid, "comment", f"{tid} · {role}: {c['text'][:300]}")
         return f"comment {c['id']} added to {tid}"
 
-    return {"read_task": read_task, "read_comments": read_comments, "write_comment": write_comment}
+    def update_status(status: str, comment: str = "") -> str:
+        """Update the status of the current ticket."""
+        try:
+            result = tickets.update_status(tid, status, comment)
+            if result:
+                return f"status updated to {status}"
+            else:
+                return "error: failed to update status"
+        except Exception as e:
+            return f"error: {e}"
+
+    return {"read_task": read_task, "read_comments": read_comments, "write_comment": write_comment,
+            "update_status": update_status}

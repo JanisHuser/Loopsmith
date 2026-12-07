@@ -2,11 +2,10 @@
 managing the workflow between workers and features."""
 
 import json
-from typing import Dict, List
 
 from ..core import guidance, store
 from ..project import notes, tickets
-from .briefs import req_brief, user_notes
+from .briefs import user_notes
 from .builder import phase_tool_hooks
 from .runtime import run_agent
 from .tools import ToolBox
@@ -26,7 +25,7 @@ TOOLS = ["list_files", "read_file", "search", "run_command", "run_tests", "run_a
 
 
 def review_task(pid: str, ticket_id: str, check_out: str, round_info: str = "", should_stop=lambda: False,
-                meter: dict | None = None) -> dict:
+                meter=None) -> dict:
     """The QA agent's verdict on a completed task: {passed, outcome, evidence, fix_instructions, check_is_wrong, missing,
     repro_steps}. A run that ends without submit_verdict is a FAIL."""
     p = store.load(pid)
@@ -36,14 +35,6 @@ def review_task(pid: str, ticket_id: str, check_out: str, round_info: str = "", 
     if not ticket:
         return {"passed": False, "evidence": f"Ticket {ticket_id} not found",
                 "fix_instructions": "", "check_is_wrong": False, "outcome": "FAIL", "missing": "", "repro_steps": []}
-    
-    # Get the requirement details for this ticket
-    req = None
-    if ticket.get("requirements"):
-        # Find the first requirement for this ticket (simplified approach)
-        req_id = ticket["requirements"][0]
-        requirements = p.get("requirements", [])
-        req = next((r for r in requirements if r["id"] == req_id), None)
     
     hooks = phase_tool_hooks(pid)
     tb = ToolBox(store.workspace(pid), "qa", TOOLS, {k: hooks[k] for k in ("run_tests", "run_app")})
@@ -96,7 +87,7 @@ def check_dependencies(ticket_id: str) -> bool:
     return not tickets.has_unmet_dependencies(ticket_id)
 
 
-def get_feature_status(pid: str, feature_id: str) -> Dict[str, int]:
+def get_feature_status(pid: str, feature_id: str) -> dict[str, int]:
     """Get the status of all tickets in a feature."""
     feature_tickets = tickets.get_feature_tickets(feature_id)
     
@@ -124,7 +115,7 @@ def is_feature_complete(pid: str, feature_id: str) -> bool:
     return all(ticket.get("done", False) for ticket in feature_tickets)
 
 
-def get_next_unassigned_ticket(pid: str, feature_id: str) -> Dict[str, any] | None:
+def get_next_unassigned_ticket(pid: str, feature_id: str) -> dict[str, any] | None:
     """Get the next unassigned ticket in a feature that can be assigned."""
     feature_tickets = tickets.get_feature_tickets(feature_id)
     
