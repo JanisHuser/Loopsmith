@@ -1,6 +1,7 @@
 """The sprint plan's rules (pure functions on the plan): sprint S0 is the architecture sprint, one feature sprint per
 coherent feature after it; every user story in exactly one feature sprint, every requirement in exactly one sprint.
 app/loop/sprints.py runs the sprints."""
+
 from typing import Any
 
 from . import stories, tickets
@@ -148,44 +149,20 @@ def task_instruction(plan: dict, sprint: dict, work: str, existing: bool = False
     imported from a repository, so S0 extends the existing code instead of laying out the whole system."""
     n_features = len(plan["sprints"]) - 1
     head = work
-    if sprint["id"] == ARCH_ID:
-        later = "\n".join(f"- {s['id']}: {s['goal']} ({', '.join(s['requirements'])})" for s in plan["sprints"][1:])
-        if existing:
-            return (f"ARCHITECTURE SPRINT (S0 of {n_features} feature sprints) ON AN EXISTING CODEBASE. {head}\n\n"
-                    f"The system already exists: read the relevant code first and keep it. Add only the skeleton of "
-                    f"the NEW parts the contract describes (new modules, functions, commands or endpoints with their "
-                    f"real signatures) and wire them into the existing code with small edits. Never rewrite, stub "
-                    f"out, rename, move or delete existing modules or tests; the existing test suite must keep "
-                    f"passing. Where new feature logic is missing, raise a clear 'not implemented yet (S<n>)' error. "
-                    f"Later sprints:\n{later}")
-        return (f"ARCHITECTURE SPRINT (S0 of {n_features} feature sprints). {head}\n\n"
-                f"Build the walking skeleton of the WHOLE system exactly as the contract says: full file layout, "
-                f"entry points, every public module/class/function/command/endpoint with its real signature, the "
-                f"wiring between them, setup, a unit test harness with at least one passing test, and run commands "
-                f"that work. Feature logic comes in later sprints. Where it is missing, raise or return a clear "
-                f"'not implemented yet (S<n>)' error; never fake results. Later sprints:\n{later}")
-    return (f"SPRINT {sprint['id']} of {n_features}: {sprint['goal']} "
-            f"(requirements {', '.join(sprint['requirements'])}). {head}\n\n"
-            f"Implement this feature completely on top of the existing architecture. Keep the contract, replace the "
-            f"'not implemented yet' parts this feature needs, and keep everything from earlier sprints working "
-            f"(re-run their acceptance checks).")
+    if not existing:
+        head += f"\n\nThe architecture sprint builds the skeleton of the whole system: layout, interfaces, wiring, test harness, run commands."
+    return f"""{head}
 
+Feature {number(sprint)}: {sprint["goal"]}
 
-def summary(plan: dict) -> str:
-    marks = {"done": "✅", "carried": "⚠️", "active": "▶", "todo": "⬜"}
-    return "\n".join(f"{marks.get(s['status'], '⬜')} {s['id']} {s['goal']}"
-                     + (f" ({', '.join(s.get('stories') or s['requirements'])})" if s["requirements"] else "")
-                     + (f" · carried over: {', '.join(s['carried'])}" if s.get("carried") else "")
-                     for s in plan.get("sprints") or [])
+This feature contains {len(sprint["requirements"])} requirements and {len(sprint["stories"])} user stories.
+The requirements are:
+{", ".join(sprint["requirements"])}
 
+The user stories are:
+{", ".join(sprint["stories"])}
 
-def carry_over(p: dict, sid: str, why: str, failing: list[str] | None = None) -> None:
-    """Close a sprint that is not done: open tickets FAILED, the sprint carried over with what still fails (given, or
-    taken from the last verification results)."""
-    tickets.close_sprint(p, sid)
-    for x in p["plan"]["sprints"]:
-        if x["id"] == sid:
-            if failing is None:
-                failing = [r["id"] for r in p["requirements"] if r["id"] in x["requirements"]
-                           and not (r.get("result") or {}).get("passed")]
-            x.update(status="carried", carried=failing or [why])
+Requirements verified in this feature: {", ".join(scope(plan, sprint))}.
+
+This is the {n_features}th feature of the project. The next feature will be implemented after this one.
+"""

@@ -524,3 +524,29 @@ def listing(p: dict, sid: str | None = None) -> str:
 
     tops = [t for t in rows if t.get("parent", "") not in ids]
     return "\n".join(x for t in tops for x in line(t, 0)) or "(none)"
+
+
+def get_feature_tickets(feature_id: str) -> list[dict]:
+    """Get all tickets belonging to a feature (sprint)."""
+    return [t for t in all() if t.get("sprint") == feature_id]
+
+
+def update_status(ticket_id: str, status: str, comment: str = "") -> dict | None:
+    """Update ticket status and optionally add a comment."""
+    ticket = get(ticket_id)
+    if not ticket:
+        return None
+    
+    # Update the status
+    updated_ticket = update(ticket_id, status=status)
+    
+    # Add comment if provided
+    if comment:
+        add_comment(ticket_id, comment)
+    
+    return updated_ticket
+
+
+def get_all_tickets_by_status(status: str) -> list[dict]:
+    """Get all tickets with a specific status."""
+    return [t for t in all() if t.get("status") == status]
