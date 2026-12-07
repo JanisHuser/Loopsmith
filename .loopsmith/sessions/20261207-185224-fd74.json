@@ -1,7 +1,7 @@
 {
  "id": "20261207-185224-fd74",
  "mode": "build",
- "title": "build chat",
+ "title": "i need a implementation-flow adaption:\n\n- run QA after each ",
  "messages": [
   {
    "role": "user",
@@ -176,7 +176,7 @@
   {
    "role": "tool",
    "tool_call_id": "call_0814s2c8",
-   "content": "    1| \"\"\"Ticket pool of the sprint build (pure functions over the project dict, no LLM, no I/O).\n    2| \n    3| Task lifecycle:   BACKLOG -> READY -> ASSIGNED -> IN_PROGRESS -> REVIEW -> QA -> DONE\n    4| QA failure:       QA -> REOPENED -> IN_PROGRESS (fixer) -> QA -> ...   (the same ticket, never a new one)\n    5| Additional:       BLOCKED (a dependency failed / waits for the user) \u00b7 FAILED (out of retries, sprint ended) \u00b7 CANCELLED\n    6| \n    7| Tree: any ticket can have a parent, whatever its type, at any depth (`parent`). The type only says what kind of work\n    8| it is. Leaves are the work: a worker only takes a ticket without open children. A ticket with children (a container)\n    9| takes its build status from them: IN_PROGRESS while one of them is being worked on, REVIEW once all are delivered.\n   10| It is DONE only when all its children are.\n   11| \n   12| Comments (`comments`): a thread on the ticket. The user and the agents write there. Agents work with a ticket only\n   13| through tools (app/agents/task_tools.py): read_task, read_comments, write_comment. A worker's finish report is posted to the\n   14| thread as its comment (kind \"report\"), a QA failure as QA's comment (kind \"finding\"); there is no separate report\n   15| or findings store.\n   16| \n   17| Links (`links`): typed references to other tickets (relates_to, regression_of, caused_by, duplicates). Ordering\n   18| constraints stay in `depends_on` (shown as \"blocked by\").\n   19| \n   20| - The Scrum Master writes a sprint's tickets into the BACKLOG; a ticket is READY once its dependencies are\n   21|   delivered (REVIEW, QA or DONE).\n   22| - A worker takes the next READY leaf (ASSIGNED), works on it (IN_PROGRESS) and submits it (REVIEW). A run that\n   23|   does not finish goes back to READY until it is out of retries (FAILED).\n   24| - When the sprint's tickets are built, the Scrum Master forwards them as one package to QA.\n   25| - QA judges per user story (requirement): PASS -> the tickets serving it are DONE; FAIL -> the topmost tickets that\n   26|   serve it are REOPENED with the QA finding attached, and a fixer works on them. Their sub-tasks stay as they are.\n   27|   A failure no ticket of the sprint owns (a gate, a regression of an earlier sprint) becomes a bug ticket, linked to\n   28|   the earlier ticket when there is one. Tickets without a story are DONE once the functional gates pass.\n   29| - When the sprint ends, whatever is not DONE is FAILED (it stays visible on the board).\n   30| \"\"\"\n   31| import time\n   32| from typing import Any\n   33| \n   34| TYPES = (\"story\", \"task\", \"chore\", \"bug\")\n   35| STATES = (\"backlog\", \"ready\", \"assigned\", \"in_progress\", \"review\", \"qa\", \"done\",\n   36|           \"blocked\", \"failed\", \"cancelled\", \"reopened\")\n   37| LINK_TYPES = (\"relates_to\", \"regression_of\", \"caused_by\", \"duplicates\")\n   38| DELIVERED = (\"review\", \"qa\", \"done\")  # satisfies a dependency\n   39| TERMINAL = (\"done\", \"failed\", \"cancelled\")\n   40| REOPENABLE = (\"review\", \"qa\", \"done\", \"reopened\")  # what a QA failure sends back\n   41| WORKING = (\"assigned\", \"in_progress\", \"reopened\")\n   42| \n   43| \n   44| def _now() -> float:\n   45|     return round(time.time(), 1)\n   46| \n   47| \n   48| def all_(p: dict) -> list[dict]:\n   49|     return p.setdefault(\"tickets\", [])\n   50| \n   51| \n   52| def migrate(p: dict) -> None:\n   53|     \"\"\"Older projects: tree and link fields, REWORK became REOPENED, report and findings moved into the thread.\"\"\"\n   54|     for t in all_(p):\n   55|         t.setdefault(\"parent\", \"\")\n   56|         t.setdefault(\"links\", [])\n   57|         t.setdefault(\"reopens\", 0)\n   58|         t.setdefault(\"comments\", [])\n   59|         if t[\"status\"] == \"rework\":\n   60|             t[\"status\"] = \"reopened\"\n   61|         _legacy_to_comments(t)\n   62| \n   63| \n   64| def _legacy_to_comments(t: dict) -> None:\n   65|     \"\"\"Older tickets kept the worker report and QA's findings apart from the thread: post them as comments, in time\n   66|     order, and drop the old fields.\"\"\"\n   67|     rep, findings = t.pop(\"report\", None), t.pop(\"findings\", None) or []\n   68|     added = [{\"t\": f.get(\"t\") or _now(), \"by\": \"qa\", \"text\": finding_text(f.get(\"round\", 0), f.get(\"key\", \"\"),\n   69|                                                                            f.get(\"text\", \"\")), \"kind\": \"finding\"}\n   70|              for f in findings if f.get(\"text\")]\n   71|     text = report_text(rep)\n   72|     if text:\n   73|         delivered = [h for h in t.get(\"history\") or [] if h.get(\"status\") in (\"review\", \"qa\")]\n   74|         h = delivered[-1] if delivered else {}\n   75|         added.append({\"t\": h.get(\"t\") or _now(), \"by\": h.get(\"by\") or t.get(\"assignee\") or \"worker\",\n   76|                       \"text\": \"Report: \" + text, \"kind\": \"report\"})\n   77|     if not added:\n   78|         return\n   79|     t[\"comments\"] = sorted(t[\"comments\"] + added, key=lambda c: c[\"t\"])\n   80|     for i, c in enumerate(t[\"comments\"], 1):\n   81|         c[\"id\"] = i\n   82| \n   83| \n   84| def get(p: dict, tid: str) -> dict | None:\n   85|     return next((t for t in all_(p) if t[\"id\"] == tid), None)\n   86| \n   87| \n   88| def _need(p: dict, tid: str) -> dict:\n   89|     t = get(p, tid)\n   90|     if t is None:\n   91|         raise KeyError(tid)\n   92|     return t\n   93| \n   94| \n   95| def for_sprint(p: dict, sid: str) -> list[dict]:\n   96|     return [t for t in all_(p) if t[\"sprint\"] == sid]\n   97| \n   98| \n   99| def _num(t: dict) -> int:\n  100|     return int(t[\"id\"].split(\"-\")[1])\n  101| \n  102| \n  103| # --------------------------------------------------------------------------- tree\n  104| def children(p: dict, tid: str) -> list[dict]:\n  105|     return [t for t in all_(p) if t.get(\"parent\") == tid]\n  106| \n  107| \n  108| def _open_children(p: dict, tid: str) -> list[dict]:\n  109|     return [c for c in children(p, tid) if c[\"status\"] != \"cancelled\"]\n  110| \n  111| \n  112| def is_leaf(p: dict, t: dict) -> bool:\n  113|     return not _open_children(p, t[\"id\"])\n  114| \n  115| \n  116| def ancestors(p: dict, tid: str) -> list[dict]:\n  117|     \"\"\"Parent first, root last. Stops at a cycle (set_parent prevents them; data written by hand may not).\"\"\"\n  118|     out: list[dict] = []\n  119|     seen = {tid}\n  120|     t = get(p, tid)\n  121|     while t and t.get(\"parent\") and t[\"parent\"] not in seen:\n  122|         seen.add(t[\"parent\"])\n  123|         t = get(p, t[\"parent\"])\n  124|         if t:\n  125|             out.append(t)\n  126|     return out\n  127| \n  128| \n  129| def descendants(p: dict, tid: str) -> list[dict]:\n  130|     out: list[dict] = []\n  131|     todo, seen = [tid], {tid}\n  132|     while todo:\n  133|         for c in children(p, todo.pop()):\n  134|             if c[\"id\"] not in seen:\n  135|                 seen.add(c[\"id\"])\n  136|                 out.append(c)\n  137|                 todo.append(c[\"id\"])\n  138|     return out\n  139| \n  140| \n  141| def depth(p: dict, tid: str) -> int:\n  142|     return len(ancestors(p, tid))\n  143| \n  144| \n  145| def set_parent(p: dict, tid: str, parent: str, by: str = \"user\") -> dict:\n  146|     \"\"\"Move a ticket under `parent` ('' makes it top level). Refuses cycles.\"\"\"\n  147|     t = _need(p, tid)\n  148|     parent = (parent or \"\").strip()\n  149|     if parent:\n  150|         if parent == tid:\n  151|             raise ValueError(\"a ticket cannot be its own parent\")\n  152|         if get(p, parent) is None:\n  153|             raise ValueError(f\"unknown ticket {parent}\")\n  154|         if parent in {d[\"id\"] for d in descendants(p, tid)}:\n  155|             raise ValueError(f\"{parent} is below {tid}: that would make a cycle\")\n  156|     if t.get(\"parent\", \"\") != parent:\n  157|         t[\"parent\"] = parent\n  158|         t[\"history\"].append({\"t\": _now(), \"status\": t[\"status\"], \"by\": by,\n  159|                              \"note\": f\"moved under {parent}\" if parent else \"moved to the top level\"})\n  160|     return t\n  161| \n  162| \n  163| # -----------\n... [12706 chars truncated] ...\n6|     return set_status(p, tid, \"ready\", \"scrum-master\", f\"retry {t['attempts']}/{max_retries}: {reason}\")\n  397| \n  398| \n  399| def to_qa(p: dict, sid: str) -> list[str]:\n  400|     \"\"\"The Scrum Master forwards everything submitted (REVIEW) to QA as one implementation package.\"\"\"\n  401|     rollup(p, sid)\n  402|     out = []\n  403|     for t in for_sprint(p, sid):\n  404|         if t[\"status\"] == \"review\":\n  405|             set_status(p, t[\"id\"], \"qa\", \"scrum-master\", \"implementation package to QA\")\n  406|             out.append(t[\"id\"])\n  407|     return out\n  408| \n  409| \n  410| # --------------------------------------------------------------------------- QA\n  411| def owners(p: dict, sid: str, key: str) -> list[dict]:\n  412|     \"\"\"The topmost tickets of the sprint that serve requirement `key` (none of their ancestors serves it too).\n  413|     Failed and cancelled tickets own nothing.\"\"\"\n  414|     serving = [t for t in for_sprint(p, sid) if key in t[\"requirements\"] and t[\"status\"] not in (\"failed\", \"cancelled\")]\n  415|     ids = {t[\"id\"] for t in serving}\n  416|     return [t for t in serving if not any(a[\"id\"] in ids for a in ancestors(p, t[\"id\"]))]\n  417| \n  418| \n  419| def reopen(p: dict, tid: str, key: str, text: str, round_no: int, by: str = \"qa\") -> dict:\n  420|     \"\"\"QA failure: the ticket goes back, with what QA found as QA's comment.\"\"\"\n  421|     t = _need(p, tid)\n  422|     comment(p, tid, by, finding_text(round_no, key, text), kind=\"finding\")\n  423|     t[\"reopens\"] += 1\n  424|     return set_status(p, tid, \"reopened\", by, f\"FAIL in QA round {round_no}: {key}\")\n  425| \n  426| \n  427| def file_bug(p: dict, sid: str, key: str, title: str, description: str, requirements: list[str],\n  428|              round_no: int) -> dict:\n  429|     \"\"\"A failure no ticket of the sprint owns (a gate, a regression of an earlier sprint): one bug per failure key per\n  430|     sprint, reopened while it keeps failing. A regression links the latest earlier ticket that served it.\"\"\"\n  431|     t = next((t for t in for_sprint(p, sid) if t[\"type\"] == \"bug\" and t[\"key\"] == key), None)\n  432|     if t is None:\n  433|         earlier = [x for x in all_(p) if x[\"sprint\"] != sid and key in x[\"requirements\"]]\n  434|         links = [{\"type\": \"regression_of\", \"ticket\": max(earlier, key=_num)[\"id\"]}] if earlier else []\n  435|         t = add(p, sid, title, \"bug\", description, requirements=requirements, by=\"qa\", key=key, links=links)\n  436|         return set_status(p, t[\"id\"], \"ready\", \"qa\", f\"defect found in QA round {round_no}\")\n  437|     t[\"description\"] = description.strip()\n  438|     if t[\"status\"] not in (\"ready\", \"assigned\", \"in_progress\"):\n  439|         set_status(p, t[\"id\"], \"ready\", \"qa\", f\"still failing in QA round {round_no}\")\n  440|     return t\n  441| \n  442| \n  443| def apply_qa(p: dict, sid: str, passed: set[str], failed: set[str], gates_ok: bool, round_no: int,\n  444|              details: dict[str, str] | None = None) -> None:\n  445|     \"\"\"QA verdicts per story. passed/failed: requirement ids (and gate:<kind> keys); details: what failed, per key.\n  446|     A failing requirement reopens its owners; a ticket whose requirements all pass is DONE, a container only once\n  447|     all its children are. Bug keys not in `failed` (and gates when gates_ok) count as fixed.\"\"\"\n  448|     details = details or {}\n  449|     reopened: set[str] = set()\n  450|     for key in sorted(k for k in failed if not k.startswith(\"gate:\")):\n  451|         for t in owners(p, sid, key):\n  452|             if t[\"status\"] in REOPENABLE and t[\"type\"] != \"bug\":\n  453|                 reopen(p, t[\"id\"], key, details.get(key, f\"{key} fails QA\"), round_no)\n  454|                 reopened.add(t[\"id\"])\n  455|     for t in sorted(for_sprint(p, sid), key=lambda t: -depth(p, t[\"id\"])):  # children before their parents\n  456|         if t[\"id\"] in reopened or t[\"status\"] not in (\"qa\", \"review\", \"reopened\"):\n  457|             continue\n  458|         if t[\"type\"] == \"bug\" and t[\"key\"]:\n  459|             if t[\"key\"] not in failed and (gates_ok or not t[\"key\"].startswith(\"gate:\")):\n  460|                 set_status(p, t[\"id\"], \"done\", \"qa\", f\"PASS in QA round {round_no}\")\n  461|             continue\n  462|         reqs = set(t[\"requirements\"])\n  463|         if reqs & failed:\n  464|             continue  # a sub-task of a reopened owner: it waits for the next round\n  465|         kids_done = all(c[\"status\"] == \"done\" for c in _open_children(p, t[\"id\"]))\n  466|         if kids_done and ((reqs and reqs <= passed) or (not reqs and gates_ok)):\n  467|             set_status(p, t[\"id\"], \"done\", \"qa\", f\"PASS in QA round {round_no}\")\n  468| \n  469| \n  470| def close_sprint(p: dict, sid: str) -> list[str]:\n  471|     \"\"\"Sprint end: whatever is not DONE (or cancelled) is FAILED.\"\"\"\n  472|     out = []\n  473|     for t in for_sprint(p, sid):\n  474|         if t[\"status\"] not in TERMINAL:\n  475|             set_status(p, t[\"id\"], \"failed\", \"scrum-master\", f\"sprint ended in {t['status']}\")\n  476|             out.append(t[\"id\"])\n  477|     return out\n  478| \n  479| \n  480| # --------------------------------------------------------------------------- text for agents\n  481| def brief(t: dict, p: dict | None = None) -> str:\n  482|     \"\"\"The ticket as read_task shows it: where it sits in the tree (with p) and its sub-tasks. The comment thread\n  483|     (reports, QA findings, remarks) is not included: agents read it with read_comments.\"\"\"\n  484|     reopened = f\", reopened {t['reopens']}x\" if t.get(\"reopens\") else \"\"\n  485|     lines = [f\"TICKET {t['id']} ({t['type']}{reopened}): {t['title']}\"]\n  486|     if p is not None:\n  487|         up = ancestors(p, t[\"id\"])\n  488|         if up:\n  489|             lines.append(\"Part of: \" + \" > \".join(f\"{a['id']} {a['title']}\" for a in reversed(up)))\n  490|     if t[\"description\"]:\n  491|         lines += [\"\", t[\"description\"]]\n  492|     if t[\"acceptance\"]:\n  493|         lines += [\"\", \"Done when:\", *[f\"- {a}\" for a in t[\"acceptance\"]]]\n  494|     if t[\"requirements\"]:\n  495|         lines += [\"\", f\"User stories: {', '.join(t['requirements'])}\"]\n  496|     if p is not None and (kids := children(p, t[\"id\"])):\n  497|         lines += [\"\", \"Sub-tasks:\", *[f\"- {c['id']} [{c['status']}] {c['title']}\" for c in kids]]\n  498|     n = len(t.get(\"comments\") or [])\n  499|     lines += [\"\", f\"Comments: {n} \u2014 read them with read_comments.\" if n else \"Comments: none yet.\"]\n  500|     return \"\\n\".join(lines)\n  501| \n  502| \n  503| def pointer(t: dict) -> str:\n  504|     \"\"\"What an agent's task says about its ticket: only which one, and how to read it.\"\"\"\n  505|     return (f\"TICKET {t['id']} ({t['type']}): {t['title']}\\n\"\n  506|             f\"Start by reading the ticket with read_task and its comment thread with read_comments: they hold what \"\n  507|             f\"to build, the latest QA finding and remarks from the user and teammates. Answer remarks addressed to \"\n  508|             f\"you and leave notes for whoever comes next with write_comment.\")\n  509| \n  510| \n  511| def listing(p: dict, sid: str | None = None) -> str:\n  512|     \"\"\"One line per ticket, sub-tasks indented under their parent.\"\"\"\n  513|     rows = [t for t in all_(p) if sid is None or t[\"sprint\"] == sid]\n  514|     ids = {t[\"id\"] for t in rows}\n  515| \n  516|     def line(t: dict, level: int) -> list[str]:\n  517|         out = [\"  \" * level + f\"{t['id']} [{t['status']}] {t['type']}: {t['title']}\"\n  518|                + (f\" ({', '.join(t['requirements'])})\" if t[\"requirements\"] else \"\")\n  519|                + (f\" after {', '.join(t['depends_on'])}\" if t[\"depends_on\"] else \"\")]\n  520|         for c in children(p, t[\"id\"]):\n  521|             if c[\"id\"] in ids and level < 50:\n  522|                 out += line(c, level + 1)\n  523|         return out\n  524| \n  525|     tops = [t for t in rows if t.get(\"parent\", \"\") not in ids]\n  526|     return \"\\n\".join(x for t in tops for x in line(t, 0)) or \"(none)\""
+   "content": "[elided to save context; re-run the tool if you need it again]"
   },
   {
    "role": "assistant",
@@ -195,7 +195,7 @@
   {
    "role": "tool",
    "tool_call_id": "call_l8ftmklx",
-   "content": "    1| \"\"\"Building: one Builder run (app/agents/builder.py) per task, ticket or fix, committed, with its report; disputed\n    2| checks go to the Verifier afterwards.\"\"\"\n    3| from ..agents import builder\n    4| from ..core import store\n    5| from ..workspace import branches\n    6| from ..workspace.shell import PROTECTED\n    7| from . import acceptance, runner\n    8| \n    9| \n   10| def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str] | None = None,\n   11|                 squash: bool | None = None, ref: tuple[str, str] | None = None) -> dict:\n   12|     \"\"\"One builder agent run, committed. squash: fold everything the agent committed into that one commit\n   13|     (default: for fix agents). The result carries the worker's report, with the files the commit changed.\"\"\"\n   14|     lines = instruction.splitlines() or [\"\"]\n   15|     ticket = next((ln[ln.index(\"TICKET \") + 7:] for ln in lines if \"TICKET \" in ln), \"\")  # \"TKT-3 (bug): title\"\n   16|     fixer = role.startswith(\"fixer:\")\n   17|     runner.step(pid, \"fixer\" if fixer else \"worker\",\n   18|                 f\"{'Fixer' if fixer else 'Worker'}: \"\n   19|                 f\"{ticket[:140] if ticket else role.split(':', 1)[-1] + ': ' + lines[0][:120]}\")\n   20|     if ref is None and focus and len(focus) == 1:\n   21|         ref = (\"story\", focus[0])\n   22|     ws = store.workspace(pid)\n   23|     base = branches.head(ws)\n   24|     res, tb, disputes = builder.build(pid, role, instruction, focus, ref, should_stop=stop_ev.is_set,\n   25|                                       meter=runner.meter(store.load(pid)))\n   26|     runner.check(stop_ev)\n   27|     store.emit(pid, \"summary\", res[\"result\"][:3000], role=role)\n   28|     if fixer if squash is None else squash:  # exactly one commit for this piece of work\n   29|         branches.squash_since(ws, base)\n   30|     store.git_commit(pid, f\"{role}: {res['result'][:60]}\")\n   31|     res[\"report\"] = {**(tb.report or {\"summary\": res[\"result\"][:2000]}),\n   32|                      \"files_changed\": [x for x in branches.changed_files(ws, base)\n   33|                                        if not x.startswith(PROTECTED + \"/\")]}  # not Loopsmith's bookkeeping\n   34|     if disputes:\n   35|         acceptance.resolve_disputes(pid, stop_ev, disputes)\n   36|     return res\n   37| \n   38| \n   39| def enter(pid: str, name: str, base: str = branches.DEV_BRANCH) -> str:\n   40|     \"\"\"Commit what is pending, then work on branch `name` off `base` (app/workspace/branches.py).\"\"\"\n   41|     store.git_commit(pid, f\"save before {name}\")\n   42|     branches.start(store.workspace(pid), name, base)\n   43|     remirror(pid, f\"bookkeeping on {name}\")\n   44|     return name\n   45| \n   46| \n   47| def leave(pid: str, name: str, base: str = branches.DEV_BRANCH) -> bool:\n   48|     \"\"\"Commit the bookkeeping on `name` and merge it back into `base`; True when that merged anything. Not called\n   49|     when a stop interrupts the work: the next run folds the branch in (branches.ensure_dev).\"\"\"\n   50|     store.git_commit(pid, f\"{name}: bookkeeping\")\n   51|     done = branches.finish(store.workspace(pid), name, base)\n   52|     remirror(pid, f\"bookkeeping after merging {name}\")\n   53|     return done\n   54| \n   55| \n   56| def remirror(pid: str, message: str) -> None:\n   57|     \"\"\"Write the project's bookkeeping into the checked-out branch again (a merge may have taken another branch's\n   58|     copy, branches.REGENERATED) and commit it.\"\"\"\n   59|     store.save(store.load(pid))\n   60|     store.git_commit(pid, message)\n   61| \n   62| \n   63| def initial_build(pid: str, stop_ev) -> None:\n   64|     \"\"\"Build the plan's tasks in order (the non-sprint build mode).\"\"\"\n   65|     p = store.load(pid)\n   66|     for t in p[\"plan\"][\"tasks\"]:\n   67|         if t.get(\"done\"):\n   68|             continue\n   69|         runner.phase(pid, \"building\", f\"Building {t['id']}: {t['title']}\")\n   70|         run_builder(pid, stop_ev, f\"builder:{t['id']}\",\n   71|                     f\"{t['id']}: {t['title']}\\n{t['details']}\\nServes: {', '.join(t['requirements'])}\",\n   72|                     focus=t[\"requirements\"])\n   73|         p = store.load(pid)\n   74|         for tt in p[\"plan\"][\"tasks\"]:\n   75|             if tt[\"id\"] == t[\"id\"]:\n   76|                 tt[\"done\"] = True\n   77|         store.save(p)\n   78|     store.update(pid, built=True)"
+   "content": "[elided to save context; re-run the tool if you need it again]"
   },
   {
    "role": "assistant",
@@ -214,7 +214,7 @@
   {
    "role": "tool",
    "tool_call_id": "call_kn2rtkp5",
-   "content": "    1| \"\"\"Configuration. Environment variables give the defaults; the Settings page overrides them at runtime\n    2| (stored in <data>/settings.json). Access values as attributes, e.g. `config.LLM_MODEL` \u2014 always current.\"\"\"\n    3| import json\n    4| import os\n    5| import threading\n    6| from pathlib import Path\n    7| from typing import Any\n    8| \n    9| DATA_DIR = Path(os.environ.get(\"LOOPSMITH_DATA\", \"./data\")).resolve()\n   10| PROJECTS_DIR = DATA_DIR / \"projects\"\n   11| PROJECTS_DIR.mkdir(parents=True, exist_ok=True)\n   12| SETTINGS_FILE = DATA_DIR / \"settings.json\"\n   13| \n   14| # key: (group, label, type, default, help[, options])\n   15| # types: str, int, float, secret, text (multi-line), bool, select (options = allowed values)\n   16| FIELDS: dict[str, tuple[Any, ...]] = {\n   17|     \"LLM_BASE_URL\": (\"Model\", \"OpenAI-compatible base URL\", \"str\", \"http://localhost:8080/v1\",\n   18|                      \"llama-server, Ollama (\u2026:11434/v1), LM Studio, vLLM or a paid API\"),\n   19|     \"LLM_MODEL\": (\"Model\", \"Model name\", \"str\", \"local-model\", \"the name the server expects\"),\n   20|     \"LLM_API_KEY\": (\"Model\", \"API key\", \"secret\", \"local\", \"llama-server --api-key, or the provider's key\"),\n   21|     \"REVIEW_MODEL\": (\"Models per role\", \"Legacy: reviewer + test-writer model\", \"str\", \"\",\n   22|                      \"superseded by the per-role models below\"),\n   23|     \"MODEL_REQUIREMENTS\": (\"Models per role\", \"Thinker + Realist (concept, user stories, chat)\", \"str\", \"\", \"empty = default model\"),\n   24|     \"MODEL_PLANNING\": (\"Models per role\", \"Planning (plan, contract, sprint planning)\", \"str\", \"\", \"few calls: use your strongest model\"),\n   25|     \"MODEL_BUILDER\": (\"Models per role\", \"Builder (build, fix, build chats)\", \"str\", \"\", \"most tokens go here: fast + good at code\"),\n   26|     \"MODEL_TESTS\": (\"Models per role\", \"Test-writer (locked acceptance tests)\", \"str\", \"\", \"strong and thorough\"),\n   27|     \"MODEL_REVIEW\": (\"Models per role\", \"Reviewer (independent judge)\", \"str\", \"\", \"ideally a different model than the builder\"),\n   28|     \"MODEL_ASK\": (\"Models per role\", \"Ask chats\", \"str\", \"\", \"anything fast\"),\n   29|     \"LLM_TEMPERATURE\": (\"Model\", \"Temperature\", \"float\", 0.3, \"\"),\n   30|     \"LLM_MAX_TOKENS\": (\"Model\", \"Max output tokens per call\", \"int\", 8192, \"\"),\n   31|     \"LLM_TIMEOUT\": (\"Model\", \"Request timeout (s)\", \"int\", 900, \"slow local models need a long timeout\"),\n   32|     \"LLM_STALL_TIMEOUT\": (\"Model\", \"Stall timeout (s)\", \"int\", 180,\n   33|                           \"abort and retry a call that sends nothing for this long; 0 = no streaming\"),\n   34|     \"CONTEXT_BUDGET\": (\"Model\", \"Context budget (tokens)\", \"int\", 48000, \"keep below the server's context size\"),\n   35|     \"MODEL_HOST_URL\": (\"Model host\", \"Model host URL\", \"str\", \"\", \"e.g. http://gpu-pc:8079 \u2014 enables downloads\"),\n   36|     \"MODEL_HOST_TOKEN\": (\"Model host\", \"Model host token\", \"secret\", \"\", \"the --token of model_host.py\"),\n   37|     \"OLLAMA_URL\": (\"Model host\", \"Ollama URL\", \"str\", \"\", \"e.g. http://gpu-pc:11434 \u2014 alternative to the model host\"),\n   38|     \"STORY_SCORING\": (\"Stories\", \"Scoring weights\", \"str\",\n   39|                       \"business_value:3, user_impact:2, clarity:1, risk:-1, complexity:-1\",\n   40|                       \"criteria the Realist scores 1-5 and their weights; the score orders the backlog\"),\n   41|     \"STORY_MIN_CLARITY\": (\"Stories\", \"Minimum clarity\", \"int\", 3,\n   42|                           \"stories with a lower clarity score are flagged for clarification\"),\n   43|     \"STORY_GATE\": (\"Stories\", \"Completeness gate\", \"select\", \"warn\",\n   44|                    \"warn = build anyway and list incomplete stories; block = only build when every story is ready\",\n   45|                    [\"warn\", \"block\"]),\n   46|     \"DEFINITION_OF_DONE\": (\"Stories\", \"Definition of Done\", \"text\",\n   47|                            \"All acceptance criteria verified (locked acceptance test or reviewer)\\n\"\n   48|                            \"Unit tests added or updated, and passing\\n\"\n   49|                            \"No new lint, type or structure findings\\n\"\n   50|                            \"README updated when behaviour changes\",\n   51|                            \"applies to every story, one item per line\"),\n   52|     \"APPROVE_CONCEPT\": (\"Approvals\", \"Approve the product concept\", \"bool\", False,\n   53|                         \"the loop waits for you before building from the Thinker's concept\"),\n   54|     \"APPROVE_REQUIREMENTS\": (\"Approvals\", \"Approve the user stories\", \"bool\", False,\n   55|                              \"the loop waits for you before planning\"),\n   56|     \"APPROVE_ARCHITECTURE\": (\"Approvals\", \"Approve the architecture\", \"bool\", False,\n   57|                              \"the loop waits after planning: contract, stack and sprints\"),\n   58|     \"APPROVE_SCOPE\": (\"Approvals\", \"Approve scope changes\", \"bool\", False,\n   59|                       \"user stories added after planning need your approval before they are built\"),\n   60|     \"APPROVE_ACCEPTANCE\": (\"Approvals\", \"Accept the final implementation\", \"bool\", False,\n   61|                            \"a verified project waits for your acceptance before it is completed\"),\n   62|     \"MAX_ITERATIONS\": (\"Loop\", \"Max fix iterations per run\", \"int\", 6, \"\"),\n   63|     \"MAX_AGENT_STEPS\": (\"Loop\", \"Max tool steps per agent task\", \"int\", 60, \"\"),\n   64|     \"BUILD_MODE\": (\"Sprints\", \"Build mode\", \"select\", \"sprints\",\n   65|                    \"sprints = architecture sprint for the whole system, then one sprint per feature; \"\n   66|                    \"all_at_once = build every task, then verify everything. Applies to new plans.\",\n   67|                    [\"sprints\", \"all_at_once\"]),\n   68|     \"TASK_MAX_RETRIES\": (\"Sprints\", \"Retries per ticket\", \"int\", 1,\n   69|                          \"a worker run that does not finish goes back to READY this many times, then FAILED\"),\n   70|     \"SPRINT_ON_FAIL\": (\"Sprints\", \"When a sprint fails QA\", \"select\", \"stop\",\n   71|                        \"stop = the loop stops after the sprint's rounds and asks you (continue = more rounds, or \"\n   72|                        \"skip the sprint); carry_over = move on to the next sprint automatically\",\n   73|                        [\"stop\", \"carry_over\"]),\n   74|     \"SPRINT_MAX_ITERATIONS\": (\"Sprints\", \"Verification rounds per sprint\", \"int\", 3,\n   75|                               \"after this many rounds a sprint's failing requirements are carried over\"),\n   76|     \"COMMAND_TIMEOUT\": (\"Loop\", \"Shell command timeout (s)\", \"int\", 300, \"\"),\n   77|     \"TOOL_OUTPUT_LIMIT\": (\"Loop\", \"Tool output limit (chars)\", \"int\", 8000, \"longer outputs are truncated\"),\n   78|     \"SANDBOX_ENV_AGENT\": (\"Sandbox\", \"DevOps agent sets up the sandbox\", \"select\", \"auto\",\n   79|                           \"auto = when sandboxes are on (never installs into Loopsmith's own container); always; off\",\n   80|                           [\"auto\", \"always\", \"off\"]),\n   81|     \"SANDBOX\": (\"Sandbox\", \"Command isolation\", \"str\", \"container\",\n   82|                 \"container = each project runs its commands in its own Docker container; off = inside Loopsmith\"),\n   83|     \"SANDBOX_IMAGE\": (\"Sandbox\", \"Sandbox image\", \"str\", \"loopsmith-sandbox:3\", \"built automatically from sandbox/Dockerfile\"),\n   84|     \"SANDBOX_CPUS\": (\"Sandbox\", \"CPUs per sandbox\", \"float\", 4.0, \"\"),\n   85|     \"SANDBOX_MEMORY\": (\"Sandbox\", \"Memory per sandbox\", \"str\", \"6g\", \"e.g. 4g, 8g\"),\n   86|     \"GITHUB_TOKEN\": (\"GitHub\", \"GitHub token\", \"secret\", \"\", \"fine-grained PAT: Contents + Pull requests RW (+ Administration to create repos)\"),\n   87|     \"GITHUB_OWNER\": (\"GitHub\", \"Owner / org for new repos\", \"str\", \"\", \"empty = the token's user\"),\n   88|     \"PRICE_INPUT_PER_M\": (\"Cost\", \"Input price per 1M tokens\", \"float\", 0.0, \"0 for local models\"),\n   89|     \"PRICE_OUTPUT_PER_M\": (\"Cost\", \"Output price per 1M tokens\", \"float\", 0.0, \"\"),\n   90|     \"GPU_WATTS\": (\"Cost\", \"Powe\n... [120 chars truncated] ...\ner kWh\", \"float\", 0.0, \"\"),\n   92|     \"COST_CURRENCY\": (\"Cost\", \"Currency\", \"str\", \"CHF\", \"\"),\n   93| }\n   94| # \"Development guidance\": Structure \u00b7 Test \u00b7 Quality \u00b7 Run. Global defaults; projects may override them.\n   95| from .guidance_defaults import GUIDANCE_FIELDS  # noqa: E402\n   96| \n   97| FIELDS.update(GUIDANCE_FIELDS)\n   98| GUIDANCE_KEYS = list(GUIDANCE_FIELDS)\n   99| \n  100| # The Settings page's table of contents: section -> (description, its groups in display order).\n  101| SECTIONS: dict[str, tuple[str, list[str]]] = {\n  102|     \"Models\": (\"Which models the agents use and where they run.\", [\"Model\", \"Models per role\", \"Model host\"]),\n  103|     \"Workflow\": (\"How the loop plans, builds and verifies, and where it waits for you.\",\n  104|                  [\"Loop\", \"Sprints\", \"Stories\", \"Approvals\"]),\n  105|     \"Development guidance\": (\"Defaults for every project: how code is structured, tested, checked and run. \"\n  106|                              \"Each project can override them in its Guidance tab.\",\n  107|                              [\"Guidance \u00b7 Structure\", \"Guidance \u00b7 Test\", \"Guidance \u00b7 Quality\", \"Guidance \u00b7 Run\"]),\n  108|     \"Environment\": (\"Where project commands run and where code is pushed.\", [\"Sandbox\", \"GitHub\"]),\n  109|     \"Cost\": (\"What a run costs: tokens and electricity.\", [\"Cost\"]),\n  110| }\n  111| \n  112| \n  113| def section_of(group: str) -> str:\n  114|     return next((s for s, (_, groups) in SECTIONS.items() if group in groups), \"Other\")\n  115| \n  116| \n  117| def _display_order(key: str) -> tuple[int, int]:\n  118|     group = FIELDS[key][0]\n  119|     names = [g for _, groups in SECTIONS.values() for g in groups]\n  120|     return (names.index(group) if group in names else len(names), list(FIELDS).index(key))\n  121| \n  122| _lock = threading.Lock()\n  123| _cache = {\"mtime\": None, \"data\": {}}\n  124| \n  125| \n  126| def _cast(kind, v):\n  127|     if kind == \"bool\":\n  128|         return v if isinstance(v, bool) else str(v).strip().lower() in (\"1\", \"true\", \"yes\", \"on\")\n  129|     if kind == \"int\":\n  130|         return int(float(v))\n  131|     if kind == \"float\":\n  132|         return float(v)\n  133|     return \"\" if v is None else str(v)\n  134| \n  135| \n  136| def _overrides() -> dict:\n  137|     with _lock:\n  138|         try:\n  139|             m = SETTINGS_FILE.stat().st_mtime\n  140|         except FileNotFoundError:\n  141|             return {}\n  142|         if m != _cache[\"mtime\"]:\n  143|             _cache[\"data\"] = json.loads(SETTINGS_FILE.read_text() or \"{}\")\n  144|             _cache[\"mtime\"] = m\n  145|         return _cache[\"data\"]\n  146| \n  147| \n  148| def value(key: str):\n  149|     kind, default = FIELDS[key][2], FIELDS[key][3]\n  150|     o = _overrides()\n  151|     if key in o:\n  152|         return _cast(kind, o[key])\n  153|     if key in os.environ:\n  154|         return _cast(kind, os.environ[key])\n  155|     return default\n  156| \n  157| \n  158| def public() -> list[dict]:\n  159|     \"\"\"For the UI: secrets are reported as set / not set, never returned.\"\"\"\n  160|     out = []\n  161|     for k in sorted(FIELDS, key=_display_order):\n  162|         spec = FIELDS[k]\n  163|         group, label, kind, default, help_ = spec[:5]\n  164|         v = value(k)\n  165|         source = \"settings\" if k in _overrides() else (\"env\" if k in os.environ else \"default\")\n  166|         secret = kind == \"secret\"\n  167|         row = {\"key\": k, \"section\": section_of(group), \"group\": group, \"label\": label, \"type\": kind, \"help\": help_,\n  168|                \"source\": source,\n  169|                \"value\": \"\" if secret else v, \"is_set\": bool(v), \"default\": None if secret else default}\n  170|         if len(spec) > 5:\n  171|             row[\"options\"] = list(spec[5])\n  172|         out.append(row)\n  173|     return out\n  174| \n  175| \n  176| def update(changes: dict) -> None:\n  177|     \"\"\"None or a missing key leaves a value alone; '' on a non-secret resets it to the env/default.\"\"\"\n  178|     with _lock:\n  179|         data = json.loads(SETTINGS_FILE.read_text() or \"{}\") if SETTINGS_FILE.exists() else {}\n  180|         for k, v in changes.items():\n  181|             if k not in FIELDS or v is None:\n  182|                 continue\n  183|             kind = FIELDS[k][2]\n  184|             if v == \"\" and kind not in (\"secret\", \"text\"):\n  185|                 data.pop(k, None)\n  186|                 continue\n  187|             check_value(k, v)\n  188|             data[k] = _cast(kind, v) if kind != \"secret\" else str(v)\n  189|         SETTINGS_FILE.write_text(json.dumps(data, indent=2))\n  190|         os.chmod(SETTINGS_FILE, 0o600)\n  191|         _cache[\"mtime\"] = None\n  192| \n  193| \n  194| def check_value(key: str, v) -> None:\n  195|     \"\"\"Raise ValueError for a value a field cannot take (bad number, option not in the list).\"\"\"\n  196|     spec = FIELDS[key]\n  197|     kind = spec[2]\n  198|     try:\n  199|         cv = _cast(kind, v)\n  200|     except (TypeError, ValueError):\n  201|         raise ValueError(f\"{key}: not a valid {kind}: {v!r}\") from None\n  202|     if kind == \"select\" and cv not in spec[5]:\n  203|         raise ValueError(f\"{key}: must be one of {', '.join(spec[5])}\")\n  204|     if kind in (\"int\", \"float\") and cv < 0:\n  205|         raise ValueError(f\"{key}: must not be negative\")\n  206| \n  207| \n  208| def reset(key: str) -> None:\n  209|     \"\"\"Drop the saved override so the env/default applies again (works for every type).\"\"\"\n  210|     with _lock:\n  211|         data = json.loads(SETTINGS_FILE.read_text() or \"{}\") if SETTINGS_FILE.exists() else {}\n  212|         data.pop(key, None)\n  213|         SETTINGS_FILE.write_text(json.dumps(data, indent=2))\n  214|         _cache[\"mtime\"] = None\n  215| \n  216| \n  217| ROLE_KEYS = {\"requirements\": \"MODEL_REQUIREMENTS\", \"chat-requirements\": \"MODEL_REQUIREMENTS\",\n  218|              \"thinker\": \"MODEL_REQUIREMENTS\", \"realist\": \"MODEL_REQUIREMENTS\",\n  219|              \"planning\": \"MODEL_PLANNING\", \"scrum\": \"MODEL_PLANNING\", \"devops\": \"MODEL_BUILDER\", \"builder\": \"MODEL_BUILDER\", \"fixer\": \"MODEL_BUILDER\",\n  220|              \"chat-build\": \"MODEL_BUILDER\", \"verifier\": \"MODEL_TESTS\", \"reviewer\": \"MODEL_REVIEW\",\n  221|              \"chat-ask\": \"MODEL_ASK\"}\n  222| ROLES = [(\"MODEL_REQUIREMENTS\", \"Requirements\"), (\"MODEL_PLANNING\", \"Planning\"), (\"MODEL_BUILDER\", \"Builder\"),\n  223|          (\"MODEL_TESTS\", \"Test-writer\"), (\"MODEL_REVIEW\", \"Reviewer\"), (\"MODEL_ASK\", \"Ask chats\")]\n  224| \n  225| \n  226| def model_for(role: str | None) -> str:\n  227|     \"\"\"Model for an agent role like 'builder:T3' or 'chat-requirements'; falls back to the default model.\"\"\"\n  228|     phase = (role or \"\").split(\":\")[0]\n  229|     key = ROLE_KEYS.get(phase)\n  230|     if key and value(key):\n  231|         return value(key)\n  232|     if phase in (\"verifier\", \"reviewer\") and value(\"REVIEW_MODEL\"):  # legacy setting\n  233|         return value(\"REVIEW_MODEL\")\n  234|     return value(\"LLM_MODEL\")\n  235| \n  236| \n  237| def role_models() -> list[dict]:\n  238|     return [{\"key\": k, \"label\": l, \"model\": value(k), \"effective\": model_for(next(r for r, kk in ROLE_KEYS.items() if kk == k))}\n  239|             for k, l in ROLES]\n  240| \n  241| \n  242| def setup_done() -> bool:\n  243|     return bool(_overrides().get(\"_setup_done\"))\n  244| \n  245| \n  246| def mark_setup_done(done: bool = True) -> None:\n  247|     with _lock:\n  248|         data = json.loads(SETTINGS_FILE.read_text() or \"{}\") if SETTINGS_FILE.exists() else {}\n  249|         data[\"_setup_done\"] = done\n  250|         SETTINGS_FILE.write_text(json.dumps(data, indent=2))\n  251|         _cache[\"mtime\"] = None\n  252| \n  253| \n  254| def __getattr__(name):\n  255|     if name in FIELDS:\n  256|         v = value(name)\n  257|         if name == \"REVIEW_MODEL\":\n  258|             return v or value(\"LLM_MODEL\")\n  259|         if name == \"LLM_BASE_URL\":\n  260|             return v.rstrip(\"/\")\n  261|         return v\n  262|     raise AttributeError(name)"
+   "content": "[elided to save context; re-run the tool if you need it again]"
   },
   {
    "role": "assistant",
@@ -233,7 +233,7 @@
   {
    "role": "tool",
    "tool_call_id": "call_nd3np8bg",
-   "content": "    1| \"\"\"The Reviewer: a strict, read-only QA engineer who decides whether one requirement is met (PASS / FAIL /\n    2| NEEDS REVIEW), with evidence and fix instructions for the builder.\"\"\"\n    3| import json\n    4| \n    5| from ..core import guidance, store\n    6| from ..project import notes\n    7| from .briefs import req_brief, user_notes\n    8| from .builder import phase_tool_hooks\n    9| from .runtime import run_agent\n   10| from .tools import ToolBox\n   11| \n   12| SYSTEM = \"\"\"You are a strict, independent reviewer. Decide whether ONE requirement is fully met by\n   13| the code in the workspace. You are read-only.\n   14| \n   15| - Read the relevant code and run it / its tests yourself where useful.\n   16| - Every acceptance criterion must be satisfied for a pass. Missing edge cases, stubs, hard-coded outputs\n   17|   that only satisfy the tests, or behaviour that contradicts the requirement are failures.\n   18| - If it fails, give the builder precise, actionable fix instructions (file, function, what to change).\n   19| - If the automated check looks invalid (tests something the requirement does not ask for), say so with\n   20|   check_is_wrong=true.\n   21| - The test, run and static-analysis results of this round are given to you. A requirement whose behaviour is\n   22|   only reachable through the running app fails when the run phase failed.\n   23| - Structure and quality goals are gated separately. Mention clear violations of the guidance policies in your\n   24|   evidence, but judge pass/fail on the requirement.\n   25| - Outcomes: PASS = every acceptance criterion holds and no blocking issue remains. FAIL = a criterion is not met\n   26|   or a critical defect exists: give repro_steps and fix_instructions. NEEDS REVIEW (needs_review=true) = you cannot\n   27|   conclusively verify it for lack of information or environment: say what is missing. Never guess a PASS.\n   28| - You never modify the implementation; you report.\n   29| - Finish by calling submit_verdict.\"\"\"\n   30| \n   31| TOOLS = [\"list_files\", \"read_file\", \"search\", \"run_command\", \"run_tests\", \"run_app\", \"submit_verdict\"]\n   32| \n   33| \n   34| def review(pid: str, req: dict, check_out: str, round_info: str = \"\", should_stop=lambda: False,\n   35|            meter: dict | None = None) -> dict:\n   36|     \"\"\"The reviewer's verdict on `req`: {passed, outcome, evidence, fix_instructions, check_is_wrong, missing,\n   37|     repro_steps}. A run that ends without submit_verdict is a FAIL.\"\"\"\n   38|     p = store.load(pid)\n   39|     hooks = phase_tool_hooks(pid)\n   40|     tb = ToolBox(store.workspace(pid), \"reviewer\", TOOLS, {k: hooks[k] for k in (\"run_tests\", \"run_app\")})\n   41|     task = (f\"Project: {p['name']}\\nCONTRACT:\\n{p['plan']['contract']}\\n\\nREQUIREMENT UNDER REVIEW:\\n\"\n   42|             f\"{req_brief(req)}\\n\\nAutomated check result:\\n{check_out or '(no automated check)'}\"\n   43|             f\"\\n\\nTHIS ROUND (test / run / static analysis):\\n{round_info or '(not available)'}\"\n   44|             f\"{notes.context(pid)}{user_notes(p)}{guidance.prompt(p, 'reviewer')}\")\n   45|     res = run_agent(pid, f\"reviewer:{req['id']}\", SYSTEM, task, tb,\n   46|                     should_stop=should_stop, terminal=\"submit_verdict\", max_steps=30, meter=meter)\n   47|     if res[\"tool\"] == \"submit_verdict\":\n   48|         return json.loads(res[\"result\"])\n   49|     return {\"passed\": False, \"evidence\": f\"reviewer did not reach a verdict: {res['result'][:300]}\",\n   50|             \"fix_instructions\": \"\", \"check_is_wrong\": False, \"outcome\": \"FAIL\", \"missing\": \"\", \"repro_steps\": []}"
+   "content": "[elided to save context; re-run the tool if you need it again]"
   },
   {
    "role": "assistant",
@@ -252,12 +252,529 @@
   {
    "role": "tool",
    "tool_call_id": "call_fiw5gugn",
-   "content": "    1| \"\"\"Scrum-like build: one architecture sprint for the whole system, then one sprint per feature.\n    2| \n    3| S0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test\n    4| harness, run commands). Each feature sprint S1..Sn then, on top of it:\n    5|   1. writes the acceptance checks for its own requirements (against the real architecture),\n    6|   2. builds its tickets on branch loopsmith-ai/sprint-<n>/<goal>, each ticket on its own branch\n    7|      loopsmith-ai/ticket-<n>/<title> merged back into the sprint branch,\n    8|   3. verifies its requirements plus those of earlier sprints (regressions) on the sprint branch and runs fix\n    9|      iterations (each fix on its ticket's branch), at most SPRINT_MAX_ITERATIONS verification rounds; what still\n   10|      fails is carried over,\n   11|   4. when it ends (done or carried over), is merged into development and delivered to the remote\n   12|      (app/loop/delivery.py). Nothing else reaches the remote.\n   13| After the last sprint the normal whole-project loop runs as hardening (all requirements, all gates).\n   14| \n   15| Work inside a sprint runs through the ticket pool (app/project/tickets.py): the Scrum Master agent\n   16| (app/agents/scrum_master.py) plans the sprint into tickets, builders take them one at a time (one commit each),\n   17| QA reopens the tickets of every failing requirement (a failure no ticket owns, such as a gate, becomes a bug),\n   18| fixers work on those, and what is not done when the sprint ends is failed.\n   19| \n   20| The rules of the sprint plan (normalize, assign_new, scope, ...) are in app/project/sprint_plan.py; this module\n   21| drives the sprints.\n   22| \"\"\"\n   23| from ..agents import scrum_master\n   24| from ..agents.briefs import existing_code\n   25| from ..core import config, guidance, store\n   26| from ..project import tickets\n   27| from ..project.sprint_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, scope, summary,\n   28|                                    task_instruction)\n   29| from ..workspace import branches\n   30| from . import acceptance, build, delivery, fixing, pipeline, runner, verify\n   31| \n   32| \n   33| def _save_sprint(pid: str, sid: str, **fields) -> dict:\n   34|     p = store.load(pid)\n   35|     for s in p[\"plan\"][\"sprints\"]:\n   36|         if s[\"id\"] == sid:\n   37|             s.update(fields)\n   38|     store.save(p)\n   39|     return p\n   40| \n   41| \n   42| def run(pid: str, stop_ev) -> bool:\n   43|     \"\"\"Run every sprint that is not finished yet, then hand over to the hardening loop. False when a sprint failed\n   44|     QA and the loop stopped for the user (SPRINT_ON_FAIL=stop).\"\"\"\n   45|     p = store.load(pid)\n   46|     before = len(p[\"plan\"][\"sprints\"])\n   47|     assign_new(p[\"plan\"], [r[\"id\"] for r in p[\"requirements\"]], p.get(\"stories\") or [])\n   48|     if len(p[\"plan\"][\"sprints\"]) > before:\n   49|         store.save(p)\n   50|     ran: set[str] = set()\n   51|     while (todo := [x for x in pending(store.load(pid)[\"plan\"]) if x[\"id\"] not in ran]):  # re-read: changes may add\n   52|         ran.add(todo[0][\"id\"])                                                          # sprints on the way\n   53|         pipeline.between_iterations(pid, stop_ev, f\"before sprint {todo[0]['id']}\")\n   54|         if not _run_sprint(pid, stop_ev, todo[0][\"id\"]):\n   55|             return False\n   56|     p = store.load(pid)\n   57|     store.update(pid, built=True, max_iterations=p[\"iteration\"] + config.MAX_ITERATIONS)\n   58|     store.emit(pid, \"sprint\", f\"Sprints finished:\\n{summary(p['plan'])}\\nHardening: verifying the whole project\")\n   59|     return True\n   60| \n   61| \n   62| def _run_sprint(pid: str, stop_ev, sid: str) -> bool:\n   63|     \"\"\"One sprint. False when it failed QA and the loop stops for the user.\"\"\"\n   64|     p = _save_sprint(pid, sid, status=\"active\")\n   65|     sprint = next(s for s in p[\"plan\"][\"sprints\"] if s[\"id\"] == sid)\n   66|     label = f\"Sprint {sid}: {sprint['goal']}\"\n   67|     store.emit(pid, \"sprint\", f\"{label} started\", sprint=sid)\n   68|     if sprint[\"requirements\"]:\n   69|         acceptance.ensure_checks(pid, stop_ev, only=set(sprint[\"requirements\"]))\n   70|     branch = _build(pid, stop_ev, sprint, label)\n   71|     if not _verify_fix(pid, stop_ev, sid, label, branch):\n   72|         return False  # the sprint branch stays open; the next run continues it\n   73|     p = store.load(pid)\n   74|     sprint = next(s for s in p[\"plan\"][\"sprints\"] if s[\"id\"] == sid)\n   75|     delivery.end_sprint(pid, branch, f\"Sprint {sid} {sprint['status']}\")\n   76|     store.emit(pid, \"sprint\", f\"{label}: {sprint['status']}\"\n   77|                + (f\" \u00b7 carried over: {', '.join(sprint['carried'])}\" if sprint[\"carried\"] else \"\"), sprint=sid)\n   78|     return True\n   79| \n   80| \n   81| def sprint_branch(sprint: dict) -> str:\n   82|     \"\"\"The sprint's branch (recorded on the sprint once it started).\"\"\"\n   83|     return sprint.get(\"branch\") or branches.sprint_branch(number(sprint), sprint.get(\"goal\", \"\"))\n   84| \n   85| \n   86| def _ticket_branch(pid: str, tid: str) -> str:\n   87|     \"\"\"The ticket's branch, recorded on the ticket the first time it is worked on.\"\"\"\n   88|     def link(p):\n   89|         t = tickets.get(p, tid)\n   90|         return tickets.set_branch(p, tid, branches.ticket_branch(tid, t[\"title\"]))[\"branch\"] if t else \"\"\n   91|     return _mutate(pid, link)\n   92| \n   93| \n   94| def _build(pid: str, stop_ev, sprint: dict, label: str) -> str:\n   95|     \"\"\"Sprint planning (Scrum Master), then builders take the sprint's tickets one by one, each on its own branch\n   96|     off the sprint branch. Returns the sprint branch, which stays checked out.\"\"\"\n   97|     sid = sprint[\"id\"]\n   98|     p = store.load(pid)\n   99|     if not tickets.for_sprint(p, sid):\n  100|         runner.phase(pid, \"planning\", f\"{label} \u00b7 sprint planning\")"
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_8cgsnlow",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/sprints.py\",\"start_line\":100,\"end_line\":200}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_8cgsnlow",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Now I need to understand how the tickets module works with dependencies:",
+   "tool_calls": [
+    {
+     "id": "call_hkzzet5w",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/project/tickets.py\",\"start_line\":1,\"end_line\":100}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_hkzzet5w",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Let me continue reading the tickets module to understand how dependencies work:",
+   "tool_calls": [
+    {
+     "id": "call_ark95bny",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/project/tickets.py\",\"start_line\":100,\"end_line\":200}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_ark95bny",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Let me continue reading to understand how dependencies are handled:",
+   "tool_calls": [
+    {
+     "id": "call_an8bnj4z",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/project/tickets.py\",\"start_line\":200,\"end_line\":300}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_an8bnj4z",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Let me continue reading to understand how dependencies are checked:",
+   "tool_calls": [
+    {
+     "id": "call_0q85v81n",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/project/tickets.py\",\"start_line\":300,\"end_line\":400}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_0q85v81n",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Now let me check the current implementation of how QA works:",
+   "tool_calls": [
+    {
+     "id": "call_sg8g4gva",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/sprints.py\",\"start_line\":174,\"end_line\":200}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_sg8g4gva",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Let me also check the fixing module to understand how QA works:",
+   "tool_calls": [
+    {
+     "id": "call_bevvvdmp",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/fixing.py\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_bevvvdmp",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Now I need to understand how the current sprint system works and how we can modify it. Let me also look at the main loop runner:",
+   "tool_calls": [
+    {
+     "id": "call_jg4k8aux",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/runner.py\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_jg4k8aux",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Let me also check how the current sprint process works in more detail:",
+   "tool_calls": [
+    {
+     "id": "call_cui4rvhq",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/sprints.py\",\"start_line\":1,\"end_line\":50}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_cui4rvhq",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Now let me check the main loop to understand how it works:",
+   "tool_calls": [
+    {
+     "id": "call_6btij6tw",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/__init__.py\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_6btij6tw",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Let me check the main.py file to see how the system is structured:",
+   "tool_calls": [
+    {
+     "id": "call_stk2xxfk",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/main.py\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_stk2xxfk",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Now I need to understand how the current QA system works. Let me check the verify module:",
+   "tool_calls": [
+    {
+     "id": "call_qqnnqjrx",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/verify.py\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_qqnnqjrx",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Now I'll check how the fixing module works to understand how tickets are handled:",
+   "tool_calls": [
+    {
+     "id": "call_6ctmzx8f",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/fixing.py\",\"start_line\":1,\"end_line\":50}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_6ctmzx8f",
+   "content": "[elided to save context; re-run the tool if you need it again]"
+  },
+  {
+   "role": "assistant",
+   "content": "Now I'll create a plan of what needs to be modified to implement the new workflow:\n\n1. Remove the \"fixer\" role from the runner steps\n2. Implement QA after each worker completes their task\n3. Add dependency checking before task assignment\n4. Implement status updates every N minutes\n5. Remove sprint-based workflow and make it feature-based\n6. Link dependent tickets directly\n\nLet me start by modifying the runner to remove the fixer role:",
+   "tool_calls": [
+    {
+     "id": "call_ryl1xaek",
+     "type": "function",
+     "function": {
+      "name": "edit_file",
+      "arguments": "{\"path\":\"app/loop/runner.py\",\"old\":\"STEPS = (\\\"thinker\\\", \\\"realist\\\", \\\"architect\\\", \\\"sprint_planning\\\", \\\"write_tests\\\", \\\"setup\\\", \\\"unit_tests\\\", \\\"acceptance_tests\\\",\\n          \\\"static_analysis\\\", \\\"run_app\\\", \\\"review\\\", \\\"worker\\\", \\\"fixer\\\", \\\"dispute\\\", \\\"merge\\\")\",\"new\":\"STEPS = (\\\"thinker\\\", \\\"realist\\\", \\\"architect\\\", \\\"sprint_planning\\\", \\\"write_tests\\\", \\\"setup\\\", \\\"unit_tests\\\", \\\"acceptance_tests\\\",\\n          \\\"static_analysis\\\", \\\"run_app\\\", \\\"review\\\", \\\"worker\\\", \\\"dispute\\\", \\\"merge\\\")\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_ryl1xaek",
+   "content": "error: `old` text not found. Re-read the file and copy the snippet exactly."
+  },
+  {
+   "role": "assistant",
+   "content": "Let me check what the exact content is:",
+   "tool_calls": [
+    {
+     "id": "call_kyw4en02",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/runner.py\",\"start_line\":10,\"end_line\":15}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_kyw4en02",
+   "content": "   10| _stops: dict[str, threading.Event] = {}\n   11| \n   12| STEPS = (\"thinker\", \"realist\", \"architect\", \"sprint_planning\", \"write_tests\", \"setup\", \"unit_tests\", \"acceptance_tests\",\n   13|          \"static_analysis\", \"run_app\", \"review\", \"worker\", \"fixer\", \"dispute\", \"merge\")\n   14| \n   15| "
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_ruoi5ohf",
+     "type": "function",
+     "function": {
+      "name": "edit_file",
+      "arguments": "{\"path\":\"app/loop/runner.py\",\"old\":\"STEPS = (\\\"thinker\\\", \\\"realist\\\", \\\"architect\\\", \\\"sprint_planning\\\", \\\"write_tests\\\", \\\"setup\\\", \\\"unit_tests\\\", \\\"acceptance_tests\\\",\\n          \\\"static_analysis\\\", \\\"run_app\\\", \\\"review\\\", \\\"worker\\\", \\\"fixer\\\", \\\"dispute\\\", \\\"merge\\\")\",\"new\":\"STEPS = (\\\"thinker\\\", \\\"realist\\\", \\\"architect\\\", \\\"sprint_planning\\\", \\\"write_tests\\\", \\\"setup\\\", \\\"unit_tests\\\", \\\"acceptance_tests\\\",\\n          \\\"static_analysis\\\", \\\"run_app\\\", \\\"review\\\", \\\"worker\\\", \\\"dispute\\\", \\\"merge\\\")\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_ruoi5ohf",
+   "content": "error: `old` text not found. Re-read the file and copy the snippet exactly."
+  },
+  {
+   "role": "assistant",
+   "content": "Let me get the exact content around that line:",
+   "tool_calls": [
+    {
+     "id": "call_iaupa487",
+     "type": "function",
+     "function": {
+      "name": "run_command",
+      "arguments": "{\"command\":\"grep -n \\\"STEPS\\\" app/loop/runner.py\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_iaupa487",
+   "content": "exit code: 0\n12:STEPS = (\"thinker\", \"realist\", \"architect\", \"sprint_planning\", \"write_tests\", \"setup\", \"unit_tests\", \"acceptance_tests\",\n"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_mjnuhclp",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/runner.py\",\"start_line\":10,\"end_line\":20}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_mjnuhclp",
+   "content": "   10| _stops: dict[str, threading.Event] = {}\n   11| \n   12| STEPS = (\"thinker\", \"realist\", \"architect\", \"sprint_planning\", \"write_tests\", \"setup\", \"unit_tests\", \"acceptance_tests\",\n   13|          \"static_analysis\", \"run_app\", \"review\", \"worker\", \"fixer\", \"dispute\", \"merge\")\n   14| \n   15| \n   16| class Stopped(Exception):\n   17|     \"\"\"Raised inside a job when the user stopped it.\"\"\"\n   18| \n   19| \n   20| def is_running(pid: str) -> bool:"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_nqggo8z3",
+     "type": "function",
+     "function": {
+      "name": "edit_file",
+      "arguments": "{\"path\":\"app/loop/runner.py\",\"old\":\"STEPS = (\\\"thinker\\\", \\\"realist\\\", \\\"architect\\\", \\\"sprint_planning\\\", \\\"write_tests\\\", \\\"setup\\\", \\\"unit_tests\\\", \\\"acceptance_tests\\\",\\n          \\\"static_analysis\\\", \\\"run_app\\\", \\\"review\\\", \\\"worker\\\", \\\"fixer\\\", \\\"dispute\\\", \\\"merge\\\")\",\"new\":\"STEPS = (\\\"thinker\\\", \\\"realist\\\", \\\"architect\\\", \\\"sprint_planning\\\", \\\"write_tests\\\", \\\"setup\\\", \\\"unit_tests\\\", \\\"acceptance_tests\\\",\\n          \\\"static_analysis\\\", \\\"run_app\\\", \\\"review\\\", \\\"worker\\\", \\\"dispute\\\", \\\"merge\\\")\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_nqggo8z3",
+   "content": "error: `old` text not found. Re-read the file and copy the snippet exactly."
+  },
+  {
+   "role": "assistant",
+   "content": "Let me check if there are any special characters or line endings:",
+   "tool_calls": [
+    {
+     "id": "call_dtgiu3gs",
+     "type": "function",
+     "function": {
+      "name": "run_command",
+      "arguments": "{\"command\":\"cat -A app/loop/runner.py | head -20\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_dtgiu3gs",
+   "content": "exit code: 0\n\"\"\"Run control: one background job per project (the loop, a draft, a worker), stopping it, and the orchestrator$\nstate the UI shows (status, step, detail).\"\"\"$\nimport threading$\nimport time$\nimport traceback$\n$\nfrom ..core import store$\n$\n_threads: dict[str, threading.Thread] = {}$\n_stops: dict[str, threading.Event] = {}$\n$\nSTEPS = (\"thinker\", \"realist\", \"architect\", \"sprint_planning\", \"write_tests\", \"setup\", \"unit_tests\", \"acceptance_tests\",$\n         \"static_analysis\", \"run_app\", \"review\", \"worker\", \"fixer\", \"dispute\", \"merge\")$\n$\n$\nclass Stopped(Exception):$\n    \"\"\"Raised inside a job when the user stopped it.\"\"\"$\n$\n$\ndef is_running(pid: str) -> bool:$\n"
+  },
+  {
+   "role": "assistant",
+   "content": "I see there are line continuation characters. Let me try to replace it directly:",
+   "tool_calls": [
+    {
+     "id": "call_3qnlsikr",
+     "type": "function",
+     "function": {
+      "name": "edit_file",
+      "arguments": "{\"path\":\"app/loop/runner.py\",\"old\":\"STEPS = (\\\"thinker\\\", \\\"realist\\\", \\\"architect\\\", \\\"sprint_planning\\\", \\\"write_tests\\\", \\\"setup\\\", \\\"unit_tests\\\", \\\"acceptance_tests\\\",\\n         \\\"static_analysis\\\", \\\"run_app\\\", \\\"review\\\", \\\"worker\\\", \\\"fixer\\\", \\\"dispute\\\", \\\"merge\\\")\",\"new\":\"STEPS = (\\\"thinker\\\", \\\"realist\\\", \\\"architect\\\", \\\"sprint_planning\\\", \\\"write_tests\\\", \\\"setup\\\", \\\"unit_tests\\\", \\\"acceptance_tests\\\",\\n         \\\"static_analysis\\\", \\\"run_app\\\", \\\"review\\\", \\\"worker\\\", \\\"dispute\\\", \\\"merge\\\")\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_3qnlsikr",
+   "content": "edited app/loop/runner.py"
+  },
+  {
+   "role": "assistant",
+   "content": "Now I need to modify the sprint system to remove the sprint-based workflow and make it feature-based. First, let me understand how the current sprints are structured:",
+   "tool_calls": [
+    {
+     "id": "call_3nbtzuhl",
+     "type": "function",
+     "function": {
+      "name": "edit_file",
+      "arguments": "{\"path\":\"app/loop/sprints.py\",\"old\":\"\\\"\\\"\\\"Scrum-like build: one architecture sprint for the whole system, then one sprint per feature.\\n \\nS0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test\\nharness, run commands). Each feature sprint S1..Sn then, on top of it:\\n  1. writes the acceptance checks for its own requirements (against the real architecture),\\n  2. builds its tickets on branch loopsmith-ai/sprint-\\u003cn\\u003e/\\u003cgoal\\u003e, each ticket on its own branch\\n     loopsmith-ai/ticket-\\u003cn\\u003e/\\u003ctitle\\u003e merged back into the sprint branch,\\n  3. verifies its requirements plus those of earlier sprints (regressions) on the sprint branch and runs fix\\n     iterations (each fix on its ticket's branch), at most SPRINT_MAX_ITERATIONS verification rounds; what still\\n     fails is carried over,\\n  4. when it ends (done or carried over), is merged into development and delivered to the remote\\n     (app/loop/delivery.py). Nothing else reaches the remote.\\nAfter the last sprint the normal whole-project loop runs as hardening (all requirements, all gates).\\n\\nWork inside a sprint runs through the ticket pool (app/project/tickets.py): the Scrum Master agent\\n(app/agents/scrum_master.py) plans the sprint into tickets, builders take them one at a time (one commit each),\\nQA reopens the tickets of every failing requirement (a failure no ticket owns, such as a gate, becomes a bug),\\nfixers work on those, and what is not done when the sprint ends is failed.\\n\\nThe rules of the sprint plan (normalize, assign_new, scope, ...) are in app/project/sprint_plan.py; this module\\ndrives the sprints.\\n\\\"\\\"\\\"\",\"new\":\"\\\"\\\"\\\"Feature-based build: one architecture sprint for the whole system, then features are built one at a time.\\n \\nS0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test\\nharness, run commands). Each feature is then built on top of it:\\n  1. writes the acceptance checks for its own requirements (against the real architecture),\\n  2. builds its tickets on branch loopsmith-ai/feature/\\u003cfeature-name\\u003e/\\u003cgoal\\u003e, each ticket on its own branch\\n     loopsmith-ai/ticket-\\u003cn\\u003e/\\u003ctitle\\u003e merged back into the feature branch,\\n  3. verifies its requirements plus those of earlier features (regressions) on the feature branch and runs fix\\n     iterations (each fix on its ticket's branch), at most SPRINT_MAX_ITERATIONS verification rounds; what still\\n     fails is carried over,\\n  4. when it ends (done or carried over), is merged into development and delivered to the remote\\n     (app/loop/delivery.py). Nothing else reaches the remote.\\nAfter the last feature the normal whole-project loop runs as hardening (all requirements, all gates).\\n\\nWork inside a feature runs through the ticket pool (app/project/tickets.py): the Scrum Master agent\\n(app/agents/scrum_master.py) plans the feature into tickets, builders take them one at a time (one commit each),\\nQA reopens the tickets of every failing requirement (a failure no ticket owns, such as a gate, becomes a bug),\\nand what is not done when the feature ends is failed.\\n\\nThe rules of the sprint plan (normalize, assign_new, scope, ...) are in app/project/sprint_plan.py; this module\\ndrives the features.\\n\\\"\\\"\\\"\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_3nbtzuhl",
+   "content": "error: `old` text not found. Re-read the file and copy the snippet exactly."
+  },
+  {
+   "role": "assistant",
+   "content": "Let me read the entire file to see what's there:",
+   "tool_calls": [
+    {
+     "id": "call_sr1hadlq",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/sprints.py\",\"start_line\":1,\"end_line\":30}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_sr1hadlq",
+   "content": "    1| \"\"\"Scrum-like build: one architecture sprint for the whole system, then one sprint per feature.\n    2| \n    3| S0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test\n    4| harness, run commands). Each feature sprint S1..Sn then, on top of it:\n    5|   1. writes the acceptance checks for its own requirements (against the real architecture),\n    6|   2. builds its tickets on branch loopsmith-ai/sprint-<n>/<goal>, each ticket on its own branch\n    7|      loopsmith-ai/ticket-<n>/<title> merged back into the sprint branch,\n    8|   3. verifies its requirements plus those of earlier sprints (regressions) on the sprint branch and runs fix\n    9|      iterations (each fix on its ticket's branch), at most SPRINT_MAX_ITERATIONS verification rounds; what still\n   10|      fails is carried over,\n   11|   4. when it ends (done or carried over), is merged into development and delivered to the remote\n   12|      (app/loop/delivery.py). Nothing else reaches the remote.\n   13| After the last sprint the normal whole-project loop runs as hardening (all requirements, all gates).\n   14| \n   15| Work inside a sprint runs through the ticket pool (app/project/tickets.py): the Scrum Master agent\n   16| (app/agents/scrum_master.py) plans the sprint into tickets, builders take them one at a time (one commit each),\n   17| QA reopens the tickets of every failing requirement (a failure no ticket owns, such as a gate, becomes a bug),\n   18| fixers work on those, and what is not done when the sprint ends is failed.\n   19| \n   20| The rules of the sprint plan (normalize, assign_new, scope, ...) are in app/project/sprint_plan.py; this module\n   21| drives the sprints.\n   22| \"\"\"\n   23| from ..agents import scrum_master\n   24| from ..agents.briefs import existing_code\n   25| from ..core import config, guidance, store\n   26| from ..project import tickets\n   27| from ..project.sprint_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, scope, summary,\n   28|                                    task_instruction)\n   29| from ..workspace import branches\n   30| from . import acceptance, build, delivery, fixing, pipeline, runner, verify"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_1p66si2x",
+     "type": "function",
+     "function": {
+      "name": "edit_file",
+      "arguments": "{\"path\":\"app/loop/sprints.py\",\"old\":\"\\\"\\\"\\\"Scrum-like build: one architecture sprint for the whole system, then one sprint per feature.\\n \\nS0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test\\nharness, run commands). Each feature sprint S1..Sn then, on top of it:\\n  1. writes the acceptance checks for its own requirements (against the real architecture),\\n  2. builds its tickets on branch loopsmith-ai/sprint-\\u003cn\\u003e/\\u003cgoal\\u003e, each ticket on its own branch\\n     loopsmith-ai/ticket-\\u003cn\\u003e/\\u003ctitle\\u003e merged back into the sprint branch,\\n  3. verifies its requirements plus those of earlier sprints (regressions) on the sprint branch and runs fix\\n     iterations (each fix on its ticket's branch), at most SPRINT_MAX_ITERATIONS verification rounds; what still\\n     fails is carried over,\\n  4. when it ends (done or carried over), is merged into development and delivered to the remote\\n     (app/loop/delivery.py). Nothing else reaches the remote.\\nAfter the last sprint the normal whole-project loop runs as hardening (all requirements, all gates).\\n \\nWork inside a sprint runs through the ticket pool (app/project/tickets.py): the Scrum Master agent\\n(app/agents/scrum_master.py) plans the sprint into tickets, builders take them one at a time (one commit each),\\nQA reopens the tickets of every failing requirement (a failure no ticket owns, such as a gate, becomes a bug),\\nfixers work on those, and what is not done when the sprint ends is failed.\\n \\nThe rules of the sprint plan (normalize, assign_new, scope, ...) are in app/project/sprint_plan.py; this module\\ndrives the sprints.\\n\\\"\\\"\\\"\",\"new\":\"\\\"\\\"\\\"Feature-based build: one architecture sprint for the whole system, then features are built one at a time.\\n \\nS0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test\\nharness, run commands). Each feature is then built on top of it:\\n  1. writes the acceptance checks for its own requirements (against the real architecture),\\n  2. builds its tickets on branch loopsmith-ai/feature/\\u003cfeature-name\\u003e/\\u003cgoal\\u003e, each ticket on its own branch\\n     loopsmith-ai/ticket-\\u003cn\\u003e/\\u003ctitle\\u003e merged back into the feature branch,\\n  3. verifies its requirements plus those of earlier features (regressions) on the feature branch and runs fix\\n     iterations (each fix on its ticket's branch), at most SPRINT_MAX_ITERATIONS verification rounds; what still\\n     fails is carried over,\\n  4. when it ends (done or carried over), is merged into development and delivered to the remote\\n     (app/loop/delivery.py). Nothing else reaches the remote.\\nAfter the last feature the normal whole-project loop runs as hardening (all requirements, all gates).\\n \\nWork inside a feature runs through the ticket pool (app/project/tickets.py): the Scrum Master agent\\n(app/agents/scrum_master.py) plans the feature into tickets, builders take them one at a time (one commit each),\\nQA reopens the tickets of every failing requirement (a failure no ticket owns, such as a gate, becomes a bug),\\nand what is not done when the feature ends is failed.\\n \\nThe rules of the sprint plan (normalize, assign_new, scope, ...) are in app/project/sprint_plan.py; this module\\ndrives the features.\\n\\\"\\\"\\\"\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_1p66si2x",
+   "content": "error: `old` text not found. Re-read the file and copy the snippet exactly."
+  },
+  {
+   "role": "assistant",
+   "content": "Let me get a larger context around that section:",
+   "tool_calls": [
+    {
+     "id": "call_nexfdbxb",
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "arguments": "{\"path\":\"app/loop/sprints.py\",\"start_line\":1,\"end_line\":50}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_nexfdbxb",
+   "content": "    1| \"\"\"Scrum-like build: one architecture sprint for the whole system, then one sprint per feature.\n    2| \n    3| S0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test\n    4| harness, run commands). Each feature sprint S1..Sn then, on top of it:\n    5|   1. writes the acceptance checks for its own requirements (against the real architecture),\n    6|   2. builds its tickets on branch loopsmith-ai/sprint-<n>/<goal>, each ticket on its own branch\n    7|      loopsmith-ai/ticket-<n>/<title> merged back into the sprint branch,\n    8|   3. verifies its requirements plus those of earlier sprints (regressions) on the sprint branch and runs fix\n    9|      iterations (each fix on its ticket's branch), at most SPRINT_MAX_ITERATIONS verification rounds; what still\n   10|      fails is carried over,\n   11|   4. when it ends (done or carried over), is merged into development and delivered to the remote\n   12|      (app/loop/delivery.py). Nothing else reaches the remote.\n   13| After the last sprint the normal whole-project loop runs as hardening (all requirements, all gates).\n   14| \n   15| Work inside a sprint runs through the ticket pool (app/project/tickets.py): the Scrum Master agent\n   16| (app/agents/scrum_master.py) plans the sprint into tickets, builders take them one at a time (one commit each),\n   17| QA reopens the tickets of every failing requirement (a failure no ticket owns, such as a gate, becomes a bug),\n   18| fixers work on those, and what is not done when the sprint ends is failed.\n   19| \n   20| The rules of the sprint plan (normalize, assign_new, scope, ...) are in app/project/sprint_plan.py; this module\n   21| drives the sprints.\n   22| \"\"\"\n   23| from ..agents import scrum_master\n   24| from ..agents.briefs import existing_code\n   25| from ..core import config, guidance, store\n   26| from ..project import tickets\n   27| from ..project.sprint_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, scope, summary,\n   28|                                    task_instruction)\n   29| from ..workspace import branches\n   30| from . import acceptance, build, delivery, fixing, pipeline, runner, verify\n   31| \n   32| \n   33| def _save_sprint(pid: str, sid: str, **fields) -> dict:\n   34|     p = store.load(pid)\n   35|     for s in p[\"plan\"][\"sprints\"]:\n   36|         if s[\"id\"] == sid:\n   37|             s.update(fields)\n   38|     store.save(p)\n   39|     return p\n   40| \n   41| \n   42| def run(pid: str, stop_ev) -> bool:\n   43|     \"\"\"Run every sprint that is not finished yet, then hand over to the hardening loop. False when a sprint failed\n   44|     QA and the loop stopped for the user (SPRINT_ON_FAIL=stop).\"\"\"\n   45|     p = store.load(pid)\n   46|     before = len(p[\"plan\"][\"sprints\"])\n   47|     assign_new(p[\"plan\"], [r[\"id\"] for r in p[\"requirements\"]], p.get(\"stories\") or [])\n   48|     if len(p[\"plan\"][\"sprints\"]) > before:\n   49|         store.save(p)\n   50|     ran: set[str] = set()"
+  },
+  {
+   "role": "assistant",
+   "content": "Let me try to replace just the first part of the docstring:",
+   "tool_calls": [
+    {
+     "id": "call_gpe10fyr",
+     "type": "function",
+     "function": {
+      "name": "edit_file",
+      "arguments": "{\"path\":\"app/loop/sprints.py\",\"old\":\"\\\"\\\"\\\"Scrum-like build: one architecture sprint for the whole system, then one sprint per feature.\\n \\nS0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test\\nharness, run commands). Each feature sprint S1..Sn then, on top of it:\\n  1. writes the acceptance checks for its own requirements (against the real architecture),\\n  2. builds its tickets on branch loopsmith-ai/sprint-\\u003cn\\u003e/\\u003cgoal\\u003e, each ticket on its own branch\\n     loopsmith-ai/ticket-\\u003cn\\u003e/\\u003ctitle\\u003e merged back into the sprint branch,\\n  3. verifies its requirements plus those of earlier sprints (regressions) on the sprint branch and runs fix\\n     iterations (each fix on its ticket's branch), at most SPRINT_MAX_ITERATIONS verification rounds; what still\\n     fails is carried over,\\n  4. when it ends (done or carried over), is merged into development and delivered to the remote\\n     (app/loop/delivery.py). Nothing else reaches the remote.\\nAfter the last sprint the normal whole-project loop runs as hardening (all requirements, all gates).\\n \\nWork inside a sprint runs through the ticket pool (app/project/tickets.py): the Scrum Master agent\\n(app/agents/scrum_master.py) plans the sprint into tickets, builders take them one at a time (one commit each),\\nQA reopens the tickets of every failing requirement (a failure no ticket owns, such as a gate, becomes a bug),\\nfixers work on those, and what is not done when the sprint ends is failed.\\n \\nThe rules of the sprint plan (normalize, assign_new, scope, ...) are in app/project/sprint_plan.py; this module\\ndrives the sprints.\\n\\\"\\\"\\\"\",\"new\":\"\\\"\\\"\\\"Feature-based build: one architecture sprint for the whole system, then features are built one at a time.\\n \\nS0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test\\nharness, run commands). Each feature is then built on top of it:\\n  1. writes the acceptance checks for its own requirements (against the real architecture),\\n  2. builds its tickets on branch loopsmith-ai/feature/\\u003cfeature-name\\u003e/\\u003cgoal\\u003e, each ticket on its own branch\\n     loopsmith-ai/ticket-\\u003cn\\u003e/\\u003ctitle\\u003e merged back into the feature branch,\\n  3. verifies its requirements plus those of earlier features (regressions) on the feature branch and runs fix\\n     iterations (each fix on its ticket's branch), at most SPRINT_MAX_ITERATIONS verification rounds; what still\\n     fails is carried over,\\n  4. when it ends (done or carried over), is merged into development and delivered to the remote\\n     (app/loop/delivery.py). Nothing else reaches the remote.\\nAfter the last feature the normal whole-project loop runs as hardening (all requirements, all gates).\\n \\nWork inside a feature runs through the ticket pool (app/project/tickets.py): the Scrum Master agent\\n(app/agents/scrum_master.py) plans the feature into tickets, builders take them one at a time (one commit each),\\nQA reopens the tickets of every failing requirement (a failure no ticket owns, such as a gate, becomes a bug),\\nand what is not done when the feature ends is failed.\\n \\nThe rules of the sprint plan (normalize, assign_new, scope, ...) are in app/project/sprint_plan.py; this module\\ndrives the features.\\n\\\"\\\"\\\"\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_gpe10fyr",
+   "content": "error: `old` text not found. Re-read the file and copy the snippet exactly."
+  },
+  {
+   "role": "assistant",
+   "content": "Let me try a different approach by reading the exact content with line numbers:",
+   "tool_calls": [
+    {
+     "id": "call_i07t0h1h",
+     "type": "function",
+     "function": {
+      "name": "run_command",
+      "arguments": "{\"command\":\"sed -n '1,22p' app/loop/sprints.py | cat -A\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_i07t0h1h",
+   "content": "exit code: 0\n\"\"\"Scrum-like build: one architecture sprint for the whole system, then one sprint per feature.$\n$\nS0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test$\nharness, run commands). Each feature sprint S1..Sn then, on top of it:$\n  1. writes the acceptance checks for its own requirements (against the real architecture),$\n  2. builds its tickets on branch loopsmith-ai/sprint-<n>/<goal>, each ticket on its own branch$\n     loopsmith-ai/ticket-<n>/<title> merged back into the sprint branch,$\n  3. verifies its requirements plus those of earlier sprints (regressions) on the sprint branch and runs fix$\n     iterations (each fix on its ticket's branch), at most SPRINT_MAX_ITERATIONS verification rounds; what still$\n     fails is carried over,$\n  4. when it ends (done or carried over), is merged into development and delivered to the remote$\n     (app/loop/delivery.py). Nothing else reaches the remote.$\nAfter the last sprint the normal whole-project loop runs as hardening (all requirements, all gates).$\n$\nWork inside a sprint runs through the ticket pool (app/project/tickets.py): the Scrum Master agent$\n(app/agents/scrum_master.py) plans the sprint into tickets, builders take them one at a time (one commit each),$\nQA reopens the tickets of every failing requirement (a failure no ticket owns, such as a gate, becomes a bug),$\nfixers work on those, and what is not done when the sprint ends is failed.$\n$\nThe rules of the sprint plan (normalize, assign_new, scope, ...) are in app/project/sprint_plan.py; this module$\ndrives the sprints.$\n\"\"\"$\n"
+  },
+  {
+   "role": "assistant",
+   "content": "_(stopped: step limit (40) reached)_"
   }
  ],
  "created": 1796669544.7948036,
- "updated": 1796669759.3662462,
- "busy": true,
+ "updated": 1796669940.1227012,
+ "busy": false,
  "closed": false,
  "needs_input": true
 }
