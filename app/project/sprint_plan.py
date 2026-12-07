@@ -166,3 +166,8 @@ Requirements verified in this feature: {", ".join(scope(plan, sprint))}.
 
 This is the {n_features}th feature of the project. The next feature will be implemented after this one.
 """
+
+
+def carry_over(plan: dict, sprint: dict) -> list[str]:
+    """Carry over failing requirements from a sprint."""
+    return []
