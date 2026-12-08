@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from ..conversations import chat, implementation
 from ..core import store, usage
-from ..loop import actions, changes, pipeline, runner
+from ..loop import actions, analysis, changes, pipeline, runner
 from ..project import board, concept, requirements
 from ..workspace import screenshots
 from .deps import guard, project
@@ -36,7 +36,16 @@ def projects():
 
 @router.post("/api/projects")
 def create(body: ProjectIn):
-    return guard(store.create_project, body.name, body.description, body.repo.model_dump())
+    p = guard(store.create_project, body.name, body.description, body.repo.model_dump())
+    if analysis.needed(p):  # existing code is analysed before any other work
+        runner.launch(p["id"], analysis.job)
+    return p
+
+
+@router.post("/api/projects/{pid}/analysis")
+def analyse(pid: str):
+    guard(actions.analyse_codebase, pid)
+    return {"ok": True}
 
 
 @router.get("/api/projects/{pid}")

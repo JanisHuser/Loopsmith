@@ -28,7 +28,7 @@ function pipelineState(p, sessions) {
   let active = progress, mode = "halted";
   if (chatBusy) { active = "chat"; mode = "active"; }
   else if (chatWaiting && !p.running && !p.plan) { active = "chat"; mode = "wait"; }
-  else if (st === "requirements") { active = "spec"; mode = "active"; }
+  else if (st === "requirements" || st === "analysis") { active = "spec"; mode = "active"; }
   else if (st === "planning") { active = "plan"; mode = "active"; }
   else if (st === "testing") { active = "checks"; mode = "active"; }
   else if (st === "building") { active = p.built ? "fix" : "build"; mode = "active"; }

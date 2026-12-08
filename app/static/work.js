@@ -3,7 +3,7 @@
 
 // Orchestrator step (set by the backend at every step) -> [label, agent card it hands work to]
 const ORCH_STEPS = {
-  thinker: ["Thinker", "thinker"], realist: ["Realist", "realist"], architect: ["Architect", "architect"],
+  analysis: ["Codebase analysis", "architect"], thinker: ["Thinker", "thinker"], realist: ["Realist", "realist"], architect: ["Architect", "architect"],
   environment: ["Environment setup", "devops"], sprint_planning: ["Feature planning", "scrum"], write_tests: ["Writing acceptance tests", "qa"], setup: ["Setup", null],
   acceptance_tests: ["Acceptance tests", "qa"], unit_tests: ["Unit tests", "qa"], static_analysis: ["Static analysis", "qa"],
   run_app: ["Run phase", "qa"], review: ["QA review", "qa"], worker: ["Worker", "workers"], fixer: ["Fixer (no features)", "workers"],

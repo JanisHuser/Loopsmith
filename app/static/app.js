@@ -230,11 +230,11 @@ async function refreshProject(full = false) {
 }
 
 // Status of a project: the sidebar dot and the Work tab's status line.
-const STATUS_LABEL = { building: "Building", planning: "Planning", testing: "Testing", verifying: "Verifying",
+const STATUS_LABEL = { analysis: "Analysing code", building: "Building", planning: "Planning", testing: "Testing", verifying: "Verifying",
   requirements: "Requirements", awaiting_approval: "Waiting for you", needs_attention: "Needs attention", done: "Done",
   error: "Error", stopped: "Stopped", draft: "Draft", idle: "Idle" };
 const statusTone = (s) => ["done"].includes(s) ? "ok" : ["needs_attention", "error"].includes(s) ? "bad"
-  : s === "awaiting_approval" ? "wait" : ["building", "planning", "testing", "verifying", "requirements"].includes(s) ? "run" : "idle";
+  : s === "awaiting_approval" ? "wait" : ["analysis", "building", "planning", "testing", "verifying", "requirements"].includes(s) ? "run" : "idle";
 function renderWork(p) {
   $("#btn-build").disabled = p.running || !p.requirements.length;
   $("#btn-build").textContent = p.status === "done" || p.iteration ? "▶ Continue loop" : "▶ Run loop";

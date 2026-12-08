@@ -9,8 +9,8 @@ from ..core import store
 _threads: dict[str, threading.Thread] = {}
 _stops: dict[str, threading.Event] = {}
 
-STEPS = ("thinker", "realist", "architect", "sprint_planning", "write_tests", "setup", "unit_tests", "acceptance_tests",
-         "static_analysis", "run_app", "review", "worker", "dispute", "merge")
+STEPS = ("analysis", "thinker", "realist", "architect", "sprint_planning", "write_tests", "setup", "unit_tests",
+         "acceptance_tests", "static_analysis", "run_app", "review", "worker", "dispute", "merge")
 
 
 class Stopped(Exception):

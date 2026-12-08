@@ -11,6 +11,8 @@ from ..core import store
 
 NOTES_DIR = "docs/notes"
 _OLD_DIR = "knowledge"  # under .loopsmith/
+ANALYSIS = "codebase-analysis.md"  # the codebase analyst's note (app/loop/analysis.py): always shown first, in full
+ANALYSIS_LIMIT = 10000
 _migrated: set[str] = set()
 
 
@@ -80,14 +82,17 @@ def delete(pid: str, name: str) -> None:
 
 
 def context(pid: str, limit: int = 6000) -> str:
-    """The notes for an agent prompt: inlined up to `limit` characters, the rest by path."""
-    items = list_(pid)
+    """The notes for an agent prompt: the codebase analysis first and always inlined (up to ANALYSIS_LIMIT), the rest
+    inlined up to `limit` characters, beyond that by path."""
+    items = sorted(list_(pid), key=lambda k: k["name"] != ANALYSIS)
     if not items:
         return ""
     out, used = [], 0
     for k in items:
         body = read(pid, k["name"])
-        if used + len(body) <= limit:
+        if k["name"] == ANALYSIS:
+            out.append(f"### {k['path']}\n{body[:ANALYSIS_LIMIT]}")
+        elif used + len(body) <= limit:
             out.append(f"### {k['path']}\n{body}")
             used += len(body)
         else:

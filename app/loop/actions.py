@@ -1,14 +1,22 @@
 """What the user decides about the loop: draft/refine stories, answer clarifications, approve or reject at an
 approval point, re-run the DevOps agent, skip or reopen a feature, hand a ticket to a worker, discard the plan."""
+from ..agents.briefs import existing_code
 from ..core import store
 from ..project import board, clarify, lifecycle, sprint_plan, tickets
 from ..workspace import branches
-from . import delivery, discovery, environment, pipeline, runner, sprints
+from . import analysis, delivery, discovery, environment, pipeline, runner, sprints
 
 
 def draft_requirements(pid: str) -> None:
     """Thinker (product concept, when missing) + Realist (user stories)."""
     runner.launch(pid, discovery.draft)
+
+
+def analyse_codebase(pid: str) -> None:
+    """Run the codebase analyst (again) on a project with existing code."""
+    if not existing_code(store.load(pid)):
+        raise RuntimeError("only projects created from an existing or forked repository are analysed")
+    runner.launch(pid, analysis.job)
 
 
 def refine_requirements(pid: str) -> None:

@@ -16,8 +16,8 @@ from ..core import config, guidance, store
 from ..project import lifecycle, sprint_plan
 from ..project.concept import concept_text
 from ..workspace import branches
-from . import (acceptance, build, changes, delivery, discovery, environment, fixing, planning, report, runner, sprints,
-               verify)
+from . import (acceptance, analysis, build, changes, delivery, discovery, environment, fixing, planning, report, runner,
+               sprints, verify)
 
 
 def start_build(pid: str, allow_session: str | None = None) -> None:
@@ -105,6 +105,7 @@ def _approved_until_build(pid: str, stop_ev) -> bool:
 
 
 def run(pid: str, stop_ev) -> None:
+    analysis.ensure(pid, stop_ev)  # existing code is read once, before anything is planned or built
     between_iterations(pid, stop_ev, "at the start of the run")
     if not _approved_until_build(pid, stop_ev):
         return

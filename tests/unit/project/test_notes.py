@@ -65,3 +65,12 @@ def test_context_inlines_until_the_limit(ws):
     ctx = notes.context("p", limit=60)
     assert "### docs/notes/a.md\n" + "A" * 50 in ctx
     assert "docs/notes/b.md (not inlined; read_file docs/notes/b.md)" in ctx
+
+
+def test_the_codebase_analysis_comes_first_and_always_in_full(ws):
+    notes.write("p", "aaa", "x" * 50)
+    notes.write("p", notes.ANALYSIS, "# Codebase analysis\n" + "y" * 300)
+    ctx = notes.context("p", limit=100)
+    assert ctx.index("docs/notes/codebase-analysis.md") < ctx.index("docs/notes/aaa.md")
+    assert "y" * 300 in ctx  # inlined although it is over the limit
+    assert "x" * 50 in ctx  # the other notes still get the whole limit

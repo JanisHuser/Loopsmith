@@ -8,7 +8,7 @@ from ..core import config, store
 from ..project import lifecycle, stories
 from ..project.concept import is_empty, normalize_concept
 from ..project.requirements import fresh_req, set_requirements, set_stories
-from . import runner
+from . import analysis, runner
 
 
 def think(pid: str) -> dict:
@@ -40,7 +40,8 @@ def realize(pid: str) -> list[dict]:
 
 
 def draft(pid: str, stop_ev) -> None:
-    """'Draft': Thinker (when there is no concept yet), then Realist."""
+    """'Draft': the codebase analysis (existing code, once), Thinker (when there is no concept yet), then Realist."""
+    analysis.ensure(pid, stop_ev)
     if is_empty(store.load(pid).get("concept")):
         runner.phase(pid, "requirements", "Thinker: writing the product concept")
         runner.step(pid, "thinker", "Thinker: writing the product concept")
