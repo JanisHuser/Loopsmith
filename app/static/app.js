@@ -757,7 +757,6 @@ function queuedToast(r) {
 window.queuedToast = queuedToast;
 const ST_LABEL = { draft: "Draft", queued: "Queued", working: "Working", blocked: "Questions for you", waiting: "Waiting for you", idle: "Nothing open", done: "Done" };
 const WAITS = ["waiting", "blocked"];  // statuses that wait for the user
-const stChip = (st) => `<span class="st ${st}">${ST_LABEL[st] || esc(st)}</span>`;
 function updateChatBadge() {
   const n = (state.sessions || []).filter((s) => WAITS.includes(s.status)).length;
   $("#chat-waiting").hidden = !n; $("#chat-waiting").textContent = n;
@@ -766,13 +765,19 @@ async function loadSessions() {
   const list = await api(`/api/projects/${state.pid}/sessions`);
   state.sessions = list;
   updateChatBadge();
-  const order = { blocked: 0, working: 1, queued: 2, waiting: 3, idle: 4, draft: 5, done: 6 };
-  const item = (s) => `<li data-id="${esc(s.id)}" class="chat-thread ${s.id === state.sid ? "active" : ""} st-${s.status}">
-      <span class="ttl">${esc(s.title)}</span><small>${s.queued ? `<span class="st" title="Messages waiting to be sent">${s.queued} queued</span> ` : ""}${s.mode === "implementation" && s.status === "draft" ? `<span class="st draft">Progress</span>` : stChip(s.status)} @${esc(agentName(s.mode))} · ${s.count} msg · ${ago(s.updated)}</small></li>`;
-  const items = [...list].sort((a, b) => order[a.status] - order[b.status] || b.updated - a.updated);
-  const open = items.filter((s) => s.status !== "done"), done = items.filter((s) => s.status === "done");
-  $("#session-list").innerHTML = `<ul class="threads">${open.map(item).join("") || (done.length ? "" : `<li class="chat-thread hint" data-new-chat>Start a chat and @mention an agent: ${CHAT_AGENTS.map((a) => `@${esc(a.name)}`).join(", ")}.</li>`)}</ul>
-    ${done.length ? `<details class="done-group"><summary class="subtle">Done (${done.length})</summary><ul class="threads">${done.map(item).join("")}</ul></details>` : ""}`;
+  // Chats are listed in sections by what they need: input from you, a worker, nothing yet, or nothing more.
+  const SECTIONS = [["input", "Input required", WAITS], ["working", "Working", ["working", "queued"]],
+    ["open", "Open", ["idle", "draft"]], ["done", "Done", ["done"]]];
+  const what = (s) => `${s.mode === "implementation" && s.status === "draft" ? "Progress" : ST_LABEL[s.status] || s.status}${s.queued ? ` · ${s.queued} queued` : ""} · @${agentName(s.mode)} · ${s.count} msg · ${ago(s.updated)}`;
+  const item = (s) => `<li data-id="${esc(s.id)}" class="chat-thread ${s.id === state.sid ? "active" : ""} st-${s.status}" title="${esc(what(s))}">
+      <span class="ttl">${esc(s.title)}</span></li>`;
+  const items = [...list].sort((a, b) => b.updated - a.updated);
+  const sections = SECTIONS.map(([key, label, sts]) => {
+    const rows = items.filter((s) => sts.includes(s.status));
+    return rows.length ? `<details class="csec" id="csec-${key}" open><summary><span class="csec-dot ${key}"></span>${label}<span class="n">${rows.length}</span></summary>
+      <ul class="threads">${rows.map(item).join("")}</ul></details>` : "";
+  }).join("");
+  setHtml($("#session-list"), sections || `<ul class="threads"><li class="chat-thread hint" data-new-chat>Start a chat and @mention an agent: ${CHAT_AGENTS.map((a) => `@${esc(a.name)}`).join(", ")}.</li></ul>`);
   $$("#session-list li[data-id]").forEach((li) => li.onclick = () => loadSession(li.dataset.id));
   $$("#session-list [data-new-chat]").forEach((b) => b.onclick = guard(() => newSession()));
   if (!state.sid) { $("#chat-view").hidden = true; $("#chat-empty").hidden = false; }
@@ -782,35 +787,19 @@ async function loadSession(sid) {
   const changed = state.sid !== sid;
   state.sid = sid; state.session = s;
   $("#chat-empty").hidden = true; $("#chat-view").hidden = false;
-  $("#chat-title").textContent = s.title; $("#chat-mode").textContent = `@${agentName(s.mode)}`;
-  $("#chat-status").className = `state ${s.status === "done" ? "pass" : ["working", "queued"].includes(s.status) ? "active" : WAITS.includes(s.status) ? "wait" : ""}`;
-  $("#chat-status").textContent = ST_LABEL[s.status] || s.status;
-  $("#btn-done-session").textContent = s.status === "done" ? "↺ Reopen" : "✓ Mark done";
+  $("#chat-title").textContent = s.title; $("#chat-title").title = s.title;
+  $("#chat-mode").textContent = `@${agentName(s.mode)} · ${ST_LABEL[s.status] || s.status}`;
+  $("#btn-done-session").textContent = s.status === "done" ? "Reopen" : "Mark as done";
   $("#btn-start-impl").hidden = s.mode !== "requirements";
   $("#btn-start-impl").disabled = !!state.project?.running;
   const listed = (state.sessions || []).find((x) => x.id === s.id);
   if (listed && listed.status !== s.status) { listed.status = s.status; loadSessions(); }
   const box = $("#messages");
   const atBottom = changed || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  const results = {};
-  s.messages.forEach((m) => { if (m.role === "tool") results[m.tool_call_id] = m.content; });
   if (changed) { box._html = null; clearAttachments(); }  // another chat: render fresh, nothing carried over
   const busyLine = s.status === "queued" ? `<div class="typing">queued: ${esc(s.queue_note || "waiting for a worker")}</div>`
     : s.busy ? `<div class="typing">working… (local models can be slow)</div>` : "";
-  setHtml(box, s.messages.map((m) => {
-    if (m.role === "user") return m.answers ? answeredCard(m.answers)
-      : `<article class="message user"><div class="message-author">You</div>${m.content ? `<div class="message-body">${mentionHtml(m.content, m.files)}</div>` : ""}${fileLinks(m.files)}</article>`;
-    if (m.role === "assistant") {
-      let h = m.content ? `<article class="message assistant"><div class="message-author">@${esc(m.agent || agentName(s.mode))}</div>${md(m.content)}</article>` : "";
-      (m.tool_calls || []).forEach((c) => {
-        if (c.function.name === "ask_user") return;  // shown as the question card
-        h += `<details class="tool-event"><summary>↳ ${esc(c.function.name)} · ${esc(String(c.function.arguments).slice(0, 120))}</summary>
-          <pre>${esc(c.function.arguments)}</pre><pre>${esc(results[c.id] ?? "…")}</pre></details>`;
-      });
-      return h;
-    }
-    return "";
-  }).join("") + (s.question && !s.busy ? questionCard(s.question) : "") + busyLine
+  setHtml(box, chatHtml(s) + (s.question && !s.busy ? questionCard(s.question, agentName(s.mode)) : "") + busyLine
     + (s.queue || []).map((q) => `<article class="message user queued"><div class="message-author">You · queued, sent ${esc(QUEUE_WAIT[q.reason] || "later")}
       <button class="btn small ghost" data-unqueue="${esc(q.id)}" title="Take this message back">✕ Cancel</button></div><div class="message-body">${mentionHtml(q.text, q.files)}</div>${fileLinks(q.files)}</article>`).join(""));
   $$("#messages [data-unqueue]").forEach((b) => b.onclick = guard(async () => {
@@ -832,48 +821,115 @@ async function loadSession(sid) {
   if (changed) { loadSessions(); syncHash(); } else $$("#session-list li").forEach((li) => li.classList.toggle("active", li.dataset.id === sid));
   if (!s.busy && s.mode === "requirements") refreshProject();
 }
+// The conversation: user messages stand alone; consecutive assistant messages from one agent form a turn (avatar,
+// name, then its text). Tool calls in a row fold into one activity line ("Used 5 tools") that opens to the calls;
+// a short line the agent wrote just before calling a tool goes inside it as a step note, longer text stays visible.
+function chatHtml(s) {
+  const results = {};
+  s.messages.forEach((m) => { if (m.role === "tool") results[m.tool_call_id] = m.content; });
+  const out = [];
+  let turn = null;
+  const flush = () => { if (turn) out.push(turnHtml(turn, results, s.busy)); turn = null; };
+  s.messages.forEach((m) => {
+    if (m.role === "user") {
+      flush();
+      out.push(m.answers ? answeredCard(m.answers)
+        : `<article class="message user"><div class="message-author">You</div>${m.content ? `<div class="message-body">${mentionHtml(m.content, m.files)}</div>` : ""}${fileLinks(m.files)}</article>`);
+    } else if (m.role === "assistant") {
+      const agent = m.agent || agentName(s.mode);
+      if (!turn || turn.agent !== agent) { flush(); turn = { agent, parts: [] }; }
+      const calls = (m.tool_calls || []).filter((c) => c.function.name !== "ask_user");  // ask_user is the question card
+      const text = (m.content || "").trim();
+      if (text) turn.parts.push(calls.length && !text.includes("\n") && text.length <= 300 ? { note: text } : { text });
+      calls.forEach((call) => turn.parts.push({ call }));
+    }
+  });
+  flush();
+  return out.join("");
+}
+function turnHtml(turn, results, busy) {
+  const body = [];
+  let group = [];
+  const close = (last) => { if (group.length) body.push(activityHtml(group, results, busy && last)); group = []; };
+  turn.parts.forEach((p) => {
+    if (p.text) { close(false); body.push(`<article class="message assistant"><div class="message-author">@${esc(turn.agent)}</div>${md(p.text)}</article>`); }
+    else group.push(p);
+  });
+  close(true);
+  return `<div class="turn"><div class="turn-av" aria-hidden="true">${esc(turn.agent.charAt(0).toUpperCase())}</div>
+    <div class="turn-main"><div class="turn-name">${esc(turn.agent)}</div>${body.join("")}</div></div>`;
+}
+const ACT_LABEL = {
+  update_concept: "Updated the concept", upsert_story: "Saved a story", upsert_requirement: "Saved a requirement",
+  read_file: "Read a file", list_files: "Listed files", search: "Searched the code", write_file: "Wrote a file",
+  edit_file: "Edited a file", run_command: "Ran a command",
+};
+// The one-line hint after a call's name: the path, pattern or title it worked on, else the fields it set.
+function callArg(raw) {
+  let a;
+  try { a = JSON.parse(raw); } catch { return String(raw); }
+  if (!a || typeof a !== "object") return String(raw);
+  const key = ["path", "pattern", "query", "command", "title", "name", "id"].find((k) => typeof a[k] === "string");
+  if (key) return a[key];
+  const keys = Object.keys(a);
+  return keys.length === 1 && typeof a[keys[0]] === "string" ? a[keys[0]] : keys.join(", ");
+}
+function activityHtml(parts, results, live) {
+  const calls = parts.filter((p) => p.call).map((p) => p.call);
+  const running = live && calls.some((c) => !(c.id in results));
+  const name = calls.length ? calls[calls.length - 1].function.name : "";
+  const label = running ? `Running ${name}…` : calls.length === 1 ? ACT_LABEL[name] || `Used ${name}` : `Used ${calls.length} tools`;
+  const steps = parts.map((p) => p.note ? `<div class="step-note">${esc(p.note)}</div>`
+    : `<details class="call"><summary><span class="call-name">${esc(p.call.function.name)}</span><span class="call-arg">${esc(callArg(p.call.function.arguments))}</span></summary>
+      <pre>${esc(p.call.function.arguments)}</pre><pre class="res">${esc(results[p.call.id] ?? "…")}</pre></details>`).join("");
+  // the class stays "act" while running so setHtml keeps an opened group open when it finishes
+  return `<details class="act"><summary>${running ? `<span class="act-spin" aria-hidden="true"></span>` : ""}<span class="act-label">${esc(label)}</span><span class="act-chev">›</span></summary>
+    <div class="ls-steps">${steps}</div></details>`;
+}
 // Question cards: the assistant asked with ask_user; the chat is blocked until the card is answered or skipped.
 // Kinds: one → radio buttons, many → checkboxes, text → a text field. Choice questions take an "Other" answer too.
-function questionCard(card) {
+function questionCard(card, agent) {
   const items = card.items || [];
   const field = (q) => {
-    if (q.kind === "text") return `<textarea class="q-text" name="${esc(q.id)}" id="${esc(q.id)}-text" rows="2" placeholder="Your answer"></textarea>`;
+    if (q.kind === "text") return `<textarea class="qa-text" name="${esc(q.id)}" id="${esc(q.id)}-text" rows="2" placeholder="Your answer"></textarea>`;
     const type = q.kind === "many" ? "checkbox" : "radio";
-    return `<div class="q-options">${q.options.map((o, i) => `<label class="q-option"><input type="${type}" name="${esc(q.id)}" value="${esc(o)}" id="${esc(q.id)}-${i}"><span>${esc(o)}</span></label>`).join("")}
-      <input class="q-other" id="${esc(q.id)}-other" placeholder="Other…" aria-label="Other answer"></div>`;
+    return `<div class="qa-opts">${q.options.map((o, i) => `<label class="qa-opt"><input type="${type}" name="${esc(q.id)}" value="${esc(o)}" id="${esc(q.id)}-${i}"><span>${esc(o)}</span></label>`).join("")}
+      <input class="qa-other" id="${esc(q.id)}-other" placeholder="Other…" aria-label="Other answer"></div>`;
   };
-  return `<article class="q-card" aria-label="Questions from the assistant">
-    <div class="q-head"><strong>Questions</strong> chat waits for your answers <span class="q-progress">0 / ${items.length}</span></div>
-    ${items[0]?.intro ? `<p class="q-intro">${esc(items[0].intro)}</p>` : ""}
-    <form>${items.map((q, n) => `<fieldset class="q-item" data-q="${esc(q.id)}"><legend><span class="n">${n + 1}</span>${esc(q.text)}${q.kind === "many" ? ` <span class="q-kind">pick any</span>` : ""}</legend>${field(q)}</fieldset>`).join("")}
-      <div class="q-actions"><span class="hint">Unanswered ones are skipped</span>
-        <button type="button" class="btn small" data-q-skip>Skip</button>
-        <button class="btn small primary" type="submit">Send answers ↗</button></div></form></article>`;
+  return `<section class="qa pending" aria-label="Questions from the assistant">
+    <div class="qa-head"><span class="qa-pulse"></span><b>Questions</b> · ${esc(agent)} is waiting for you<span class="qa-need">Needs input</span></div>
+    ${items[0]?.intro ? `<p class="qa-intro">${esc(items[0].intro)}</p>` : ""}
+    <form>${items.map((q) => `<div class="qa-item" role="group" aria-label="${esc(q.text)}" data-q="${esc(q.id)}"><div class="qa-q">${esc(q.text)}${q.kind === "many" ? ` <span class="qa-kind">pick any</span>` : ""}</div>${field(q)}</div>`).join("")}
+      <div class="qa-foot"><small><span class="qa-n">0</span> of ${items.length} answered · unanswered ones are skipped</small>
+        <button type="button" data-q-skip>Skip</button>
+        <button class="go" type="submit">Send answers</button></div></form></section>`;
 }
 function answeredCard(a) {
-  const rows = (a.items || []).map((q) => `<li>${esc(q.text)} <b>${esc((a.given || {})[q.id] || "—")}</b></li>`).join("");
-  return `<article class="q-card done" aria-label="Your answers to the questions">
-    <div class="q-head"><strong>Questions</strong> ${a.skipped ? "skipped" : "answered"}</div>
-    <ol class="q-summary">${a.skipped ? "<li>Questions skipped</li>" : rows}</ol></article>`;
+  const given = a.given || {};
+  const answer = (v) => (Array.isArray(v) ? v.join(", ") : v) || "—";
+  const rows = (a.items || []).map((q) => `<div class="qa-item"><div class="qa-q">${esc(q.text)}</div><div class="qa-a">${esc(answer(given[q.id]))}</div></div>`).join("");
+  const n = (a.items || []).filter((q) => (Array.isArray(given[q.id]) ? given[q.id].length : given[q.id])).length;
+  return `<section class="qa${a.skipped ? " skipped" : ""}" aria-label="Your answers to the questions">
+    <div class="qa-head"><span class="qa-ok">${a.skipped ? "–" : "✓"}</span><b>Questions</b> · ${a.skipped ? "skipped" : `${n} answered`}</div>
+    ${a.skipped ? "" : rows}</section>`;
 }
 function readQuestionCard(form) {
   const out = {};
-  form.querySelectorAll(".q-item").forEach((fs) => {
+  form.querySelectorAll(".qa-item").forEach((fs) => {
     const picked = [...fs.querySelectorAll("input:checked")].map((x) => x.value);
-    const other = fs.querySelector(".q-other")?.value.trim() || "";
-    const text = fs.querySelector(".q-text");
+    const other = fs.querySelector(".qa-other")?.value.trim() || "";
+    const text = fs.querySelector(".qa-text");
     if (text) out[fs.dataset.q] = text.value.trim();
     else if (fs.querySelector("input[type=checkbox]")) out[fs.dataset.q] = other ? [...picked, other] : picked;
     else out[fs.dataset.q] = other || picked[0] || "";
   });
   return out;
 }
-// The card's head counts the questions answered so far.
+// The card's foot counts the questions answered so far.
 function updateQuestionProgress(card) {
   const answers = Object.values(readQuestionCard(card.querySelector("form")));
-  const n = answers.filter((v) => (Array.isArray(v) ? v.length : v)).length;
-  const el = card.querySelector(".q-progress");
-  if (el) el.textContent = `${n} / ${answers.length}`;
+  const el = card.querySelector(".qa-n");
+  if (el) el.textContent = answers.filter((v) => (Array.isArray(v) ? v.length : v)).length;
 }
 async function answerCard(body) {
   const sid = state.sid;
@@ -881,7 +937,7 @@ async function answerCard(body) {
   if (state.sid === sid) loadSession(sid);
 }
 document.addEventListener("submit", (e) => {
-  const form = e.target.closest(".q-card form");
+  const form = e.target.closest(".qa.pending form");
   if (!form) return;
   e.preventDefault();
   guard(() => answerCard({ answers: readQuestionCard(form) }))();
@@ -891,15 +947,15 @@ document.addEventListener("click", (e) => {
 });
 // An "Other" answer to a one-choice question replaces the picked option, and picking an option clears it.
 document.addEventListener("input", (e) => {
-  const fs = e.target.closest(".q-card .q-item");
+  const fs = e.target.closest(".qa.pending .qa-item");
   if (!fs) return;
-  const other = fs.querySelector(".q-other");
+  const other = fs.querySelector(".qa-other");
   if (e.target === other) other.classList.toggle("filled", !!other.value.trim());
   if (!fs.querySelector("input[type=checkbox]")) {
     if (e.target === other && other.value) fs.querySelectorAll("input[type=radio]").forEach((x) => { x.checked = false; });
     if (e.target.matches("input[type=radio]") && other) { other.value = ""; other.classList.remove("filled"); }
   }
-  updateQuestionProgress(fs.closest(".q-card"));
+  updateQuestionProgress(fs.closest(".qa"));
 });
 async function newSession(mode = "requirements") {
   if (state.tab !== "chat") switchTab("chat");
@@ -1063,6 +1119,11 @@ $("#btn-del-session").onclick = guard(async () => {
   const r = await api(`/api/projects/${state.pid}/sessions/${state.sid}`, { method: "DELETE" });
   toast(r.history === "kept" ? `Chat deleted, but it stays in the git history: ${r.note}` : "Chat deleted", r.history === "kept");
   state.sid = null; loadSessions(); syncHash();
+});
+// The ⋯ menu in the chat head closes on a pick or a click elsewhere.
+document.addEventListener("click", (e) => {
+  const more = $("#chat-more");
+  if (more.open && (!more.contains(e.target) || e.target.closest(".ch-menu button"))) more.open = false;
 });
 
 
