@@ -1,4 +1,5 @@
-// Work tab helpers: the orchestrator's status line, questions from agents (clarifications) and change requests.
+// Loop controls on the Features tab: the orchestrator's status line, questions from agents (clarifications) and change
+// requests.
 // Uses helpers from app.js ($, $$, esc, api, guard, toast, state, dur, setHtml).
 
 // Orchestrator step (set by the backend at every step) -> [label, agent card it hands work to]
@@ -26,9 +27,9 @@ function orchState(p) {
 }
 
 // One line next to the loop buttons: what the orchestrator does right now, or why it is not running.
-function renderWorkStatus(p) {
-  const o = orchState(p), el = $("#work-status");
-  el.className = `subtle work-status ${o.cls}`;
+function renderLoopStatus(p) {
+  const o = orchState(p), el = $("#loop-status");
+  el.className = `subtle loop-status ${o.cls}`;
   el.textContent = `${o.cls === "run" ? "● " : ""}${o.label}${o.detail ? ` · ${o.detail}` : ""}${o.since ? ` · ${o.since}` : ""}`;
   el.title = o.detail || "";
 }
@@ -63,7 +64,7 @@ function renderClarifications(p) {
   return true;
 }
 
-Object.assign(window, { renderWorkStatus, renderClarifications, clarificationsHtml, bindClarifications });
+Object.assign(window, { renderLoopStatus, renderClarifications, clarificationsHtml, bindClarifications });
 
 // ---- change requests: queued while the loop runs, applied by the orchestrator at the next iteration boundary
 const CHANGE_ST = { pending: ["building", "queued"], applied: ["pass", "applied"], failed: ["fail", "failed"],

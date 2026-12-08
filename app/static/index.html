@@ -33,7 +33,7 @@
 
   <section id="project" hidden>
     <nav class="tabs" id="tabs" aria-label="Project sections">
-      <button data-tab="work" class="active">Work <span id="board-count" class="tab-count" hidden></span></button>
+      <button data-tab="features" class="active">Features <span id="board-count" class="tab-count" hidden></span></button>
       <button data-tab="requirements">Requirements <span id="req-count" class="tab-count" hidden></span></button>
       <button data-tab="conversations">Conversations <span id="chat-waiting" class="tab-count wait" hidden></span></button>
       <button data-tab="mockups">Mockups <span id="mockup-open" class="tab-count" hidden></span></button>
@@ -44,20 +44,21 @@
       <button data-tab="usage">Usage</button>
     </nav>
 
-    <!-- WORK: what needs you, the loop controls, the ticket board and the activity log -->
-    <div class="tab" id="tab-work">
-      <div class="panel-title"><div><h2>Work items</h2></div>
-        <div class="title-actions"><span class="subtle" id="work-status"></span>
+    <!-- FEATURES: what needs you, the loop controls, the features with their stories and tickets (also as a board and
+         as a task history) and the activity log. Replaces the Work tab (#/p/<id>/work still lands here). -->
+    <div class="tab" id="tab-features">
+      <div class="panel-title"><div><h2>Features</h2></div>
+        <div class="title-actions"><span class="subtle" id="loop-status"></span>
           <button id="btn-stop" class="btn danger">■ Stop</button><button id="btn-build" class="btn primary">▶ Run loop</button></div></div>
       <div id="next-step"></div>
       <div id="board-questions"></div>
-      <nav class="wk-views" id="board-views" role="tablist" aria-label="Work views">
-        <button data-view="board" role="tab">Board</button><button data-view="backlog" role="tab">Backlog</button><button data-view="history" role="tab">Task history</button></nav>
+      <nav class="wk-views" id="board-views" role="tablist" aria-label="Feature views">
+        <button data-view="features" role="tab">Features</button><button data-view="board" role="tab">Board</button><button data-view="history" role="tab">Task history</button></nav>
       <div id="board-summary"></div>
       <div class="wk-toolbar">
         <div class="wk-filters"><input id="board-search" class="wk-search" type="search" placeholder="⌕  Search tickets" aria-label="Search tickets">
           <span id="board-bar"></span>
-          <div class="wk-seg" id="board-filter" role="group" aria-label="Filter work items">
+          <div class="wk-seg" id="board-filter" role="group" aria-label="Filter tickets">
             <button data-filter="all" class="active">All</button><button data-filter="open">Open</button><button data-filter="done">Done</button></div></div>
         <button class="btn" id="board-new" title="A new top-level ticket in the chosen feature (else the active one)">＋ New ticket</button>
       </div>
@@ -498,7 +499,7 @@
 <script src="/static/board.js"></script>
 <script src="/static/stories.js"></script>
 <script src="/static/lifecycle.js"></script>
-<script src="/static/work.js"></script>
+<script src="/static/controls.js"></script>
 <script src="/static/mockups.js"></script>
 <script src="/static/demo.js"></script>
 <script src="/static/debug.js"></script>

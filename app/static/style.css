@@ -665,8 +665,8 @@ tr.gate-row:hover td { background: var(--panel2); }
 .split-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 14px; align-items: start; }
 
 /* work: status line, banners, clarifications, board */
-.work-status { max-width: 480px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.work-status.run { color: var(--accent); } .work-status.wait { color: var(--warn); } .work-status.bad { color: var(--bad); } .work-status.ok { color: var(--ok); }
+.loop-status { max-width: 480px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loop-status.run { color: var(--accent); } .loop-status.wait { color: var(--warn); } .loop-status.bad { color: var(--bad); } .loop-status.ok { color: var(--ok); }
 .banner, .clarification { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; margin-bottom: 12px;
   border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--panel); }
 .banner.attention, .clarification { border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); border-left-color: var(--warn);
@@ -1140,3 +1140,10 @@ tr.gate-row:hover td { background: var(--panel2); }
 .markup-check span { flex: 1; }
 .wk-prio { font: 650 11px/1 var(--mono, monospace); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--line, currentColor); margin-left: auto; margin-right: 6px; }
 .wk-prio.p-A { color: var(--bad); border-color: var(--bad); } .wk-prio.p-C { color: var(--muted, inherit); }
+/* ticket: its user story, and what it waits for (dependencies not done, a cycle) */
+.wk-story { font: 600 11px/1 var(--mono, monospace); padding: 2px 5px; border-radius: 4px; margin-right: 6px;
+  background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
+.wk-wait { display: inline-block; font-size: 11.5px; color: var(--warn); margin: 2px 6px 2px 0; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.wk-wait.bad { color: var(--bad); }
+.wk-task > .wk-wait { display: block; }

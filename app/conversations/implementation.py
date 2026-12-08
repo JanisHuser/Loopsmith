@@ -113,7 +113,7 @@ def describe(ev: dict) -> str | None:
     if kind == "phase" and (ev.get("status") in _DONE or text == "Stopped by user"):
         return f"**{_DONE.get(ev.get('status') or 'stopped')}:** {_first(text, 600)}"
     if kind == "approval" and ev.get("gate"):
-        return f"**Waiting for you:** {_first(text)}. Approve or reject it on the Work tab."
+        return f"**Waiting for you:** {_first(text)}. Approve or reject it on the Features tab."
     if kind == "clarification" and " answered: " not in text:
         return f"**Question from the team:** {_first(text, 600)}"
     if kind == "error":

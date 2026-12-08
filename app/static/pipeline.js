@@ -144,7 +144,7 @@ function renderNextStep(p, ps, sessions) {
     else if (a === "add") { switchTab("requirements"); $("#btn-add-story").click(); }
     else if (a === "replan") $("#btn-replan").click();
     else if (a.startsWith("req:")) window.openReq?.(a.slice(4));
-    else if (a === "board") switchTab("work");
+    else if (a === "board") switchTab("features");
     else if (a === "questions") window.discussOpenQuestions?.();
     else if (a.startsWith("skip:")) {
       const sid = a.slice(5);

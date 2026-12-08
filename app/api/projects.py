@@ -112,7 +112,7 @@ def put_stories(pid: str, body: StoriesIn):
 
 
 @router.post("/api/projects/{pid}/features/{sid}/skip")
-@router.post("/api/projects/{pid}/sprints/{sid}/skip", include_in_schema=False)  # before features were features
+@router.post("/api/projects/{pid}/sprints/{sid}/skip", include_in_schema=False)  # older clients
 def skip_feature(pid: str, sid: str):
     return guard(actions.skip_feature, pid, sid)
 

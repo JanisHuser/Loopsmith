@@ -1,20 +1,23 @@
-// Work tab, three views (tabs above the summary):
+// Features tab (it replaced the Work tab), three views (tabs above the summary):
+//   Features      the default: the active feature, the upcoming features, the unplanned backlog and the completed
+//                 features as sections; user stories as rows with their ticket trees underneath (every ticket
+//                 belongs to a story; tickets of a feature without stories, like F0, are listed on their own).
 //   Board         the tickets (all, or one feature's) in four columns: Ready (backlog, ready, blocked) · In progress
 //                 (assigned, in progress) · Review (review, QA) · Done (done, failed, cancelled).
 //                 Only top-level tickets are cards; their sub-tasks (any depth) fold out inside the card. While
 //                 searching, every matching ticket is a card.
-//   Backlog       the active feature, the upcoming features, the unplanned backlog and the completed features as
-//                 sections; user stories as rows with their ticket trees underneath.
 //   Task history  every status change of the tickets in view, newest first.
 // A summary bar (counts, progress, verdict) and a toolbar (search, feature, All/Open/Done, new ticket) sit on top.
+// A ticket whose dependencies are not done says "waiting for TKT-n": a worker never starts it before they are.
 // A ticket opens a detail panel with two tabs: Overview (description, criteria, requirements, sub-tasks, links and
 // the comment thread, which also holds the workers' finish reports and QA's findings) and Task history; Edit and More
 // (move, link) in the head.
-// Uses helpers from app.js ($, $$, esc, state, setHtml, api, guard, toast) and overview.js (clarifications).
+// Uses helpers from app.js ($, $$, esc, state, setHtml, api, guard, toast) and controls.js (clarifications).
 
 const stored = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
 const board = { feature: "", picked: false, pid: "", open: "", filter: "all", q: "", kids: new Set(), shut: new Set(),
-  view: stored("board-view", "board"), dtab: "overview", editing: "" };
+  view: { backlog: "features" }[stored("board-view", "features")] || stored("board-view", "features"),  // older name
+  dtab: "overview", editing: "" };
 const COLUMNS = [[["backlog", "ready", "blocked"], "Ready", "ready"], [["assigned", "in_progress", "reopened"], "In progress", "in progress"],
   [["review", "qa"], "Review", "in review"], [["done", "failed", "cancelled"], "Done", "done"]];
 const TERMINAL = ["done", "failed", "cancelled"];
@@ -54,7 +57,7 @@ function matching(list) {
   return list.filter((t) => `${t.id} ${t.title} ${t.description} ${t.requirements.join(" ")}`.toLowerCase().includes(q));
 }
 
-function showFeature(id) { board.feature = id; board.picked = true; setView("board"); window.switchTab?.("work"); renderBoard(); }
+function showFeature(id) { board.feature = id; board.picked = true; setView("board"); window.switchTab?.("features"); renderBoard(); }
 function setView(v) {
   board.view = v;
   try { localStorage.setItem("board-view", v); } catch (e) { /* storage blocked: keep it for this page */ }
@@ -80,7 +83,7 @@ function renderBoard(countOnly = false) {
   renderToolbar(features);
   if (!features.length && !tickets.length) {
     setHtml($("#board"), `<p class="muted small">No tickets yet. The Scrum Master plans them when the loop runs.</p>`);
-  } else if (board.view === "backlog") renderBacklog(p, features, tickets);
+  } else if (board.view === "features") renderFeatures(p, features, tickets);
   else if (board.view === "history") renderTicketHistory(p, matching(scoped));
   else renderColumns(p, scoped, sp);
   renderDrawer(p);
@@ -110,10 +113,10 @@ function renderSummary(p, mine, sp) {
 
 function renderToolbar(features) {
   const label = (x) => `${x.id} · ${x.goal.slice(0, 50)}${x.status === "active" ? " (active)" : x.status === "done" ? " ✓" : ""}`;
-  const backlog = board.view === "backlog";
-  setHtml($("#board-bar"), backlog || !features.length ? "" : `<select id="board-feature-pick" class="wk-select" aria-label="Which feature">
+  const overview = board.view === "features";
+  setHtml($("#board-bar"), overview || !features.length ? "" : `<select id="board-feature-pick" class="wk-select" aria-label="Which feature">
       <option value="">All features</option>${features.map((x) => `<option value="${esc(x.id)}" ${x.id === board.feature ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>`);
-  $("#board-search").hidden = backlog;
+  $("#board-search").hidden = overview;
   $("#board-filter").hidden = board.view !== "board";
   $$("#board-filter [data-filter]").forEach((b) => b.classList.toggle("active", b.dataset.filter === board.filter));
   const pick = $("#board-feature-pick");
@@ -139,8 +142,19 @@ function renderColumns(p, mine, sp) {
 
 // Priority A (what QA sent back) is taken first; B is the default and not shown on cards.
 const prioTag = (t) => t.priority && t.priority !== "B" ? `<span class="wk-prio p-${esc(t.priority)}" title="Priority ${esc(t.priority)}">${esc(t.priority)}</span>` : "";
-// Dependencies that are not done yet: a worker does not start the ticket before they are.
-const unmetOf = (all, t) => (t.depends_on || []).filter((d) => (all.find((x) => x.id === d) || { status: "done" }).status !== "done");
+// Dependencies that are not done yet (its own and its parents': a sub-task waits for what its parent waits for); a
+// worker does not start the ticket before they are. A blocked ticket says why (a dependency failed, a cycle).
+const unmetOf = (all, t) => [...new Set([t, ...upOf(all, t)].flatMap((x) => x.depends_on || []))]
+  .filter((d) => (all.find((x) => x.id === d) || { status: "done" }).status !== "done");
+const blockedWhy = (t) => t.status === "blocked" ? [...(t.history || [])].reverse().find((h) => h.status === "blocked")?.note || "" : "";
+function waitTag(all, t) {
+  if (TERMINAL.includes(t.status)) return "";
+  const why = blockedWhy(t), waits = unmetOf(all, t);
+  if (/cycle/.test(why)) return `<span class="wk-wait bad" title="${esc(why)}">⚠ ${esc(why)}</span>`;
+  return waits.length ? `<span class="wk-wait" title="A worker starts it once these are done">waiting for ${esc(waits.join(", "))}</span>` : "";
+}
+const storyOf = (p, t) => (p.stories || []).find((s) => s.id === t.story);
+const storyTag = (p, t) => t.story ? `<span class="wk-story" title="${esc(storyOf(p, t)?.title || "user story")}">${esc(t.story)}</span>` : "";
 
 function cardFoot(t) {
   if (t.status === "done") return t.reopens ? `<span class="wk-reopen" title="Failed QA ${t.reopens} time(s) before it passed">↻ ${t.reopens}</span>` : `<span class="wk-done">✓ Done</span>`;
@@ -150,14 +164,14 @@ function cardFoot(t) {
 function card(p, t) {
   const all = p.tickets || [];
   const desc = descOf(all, t.id), open = board.kids.has(t.id);
-  const where = [t.requirements.slice(0, 2).join(", ") || roleOf(t.assignee || t.created_by), t.feature].filter(Boolean).join(" · ");
+  const where = [t.story ? "" : t.requirements.slice(0, 2).join(", ") || roleOf(t.assignee || t.created_by), t.feature].filter(Boolean).join(" · ");
   const notes = (t.comments || []).length;
   const kids = desc.length ? `<button class="wk-kids" data-kids="${esc(t.id)}" aria-expanded="${open}">${open ? "▾" : "▸"}
       ${desc.filter((c) => c.status === "done").length}/${desc.length} sub-tasks</button>${open ? `<div class="tk-subtree">${subRows(all, t)}</div>` : ""}` : "";
   return `<article class="wk-task s-${esc(t.status)} ${t.id === board.open ? "sel" : ""}" data-tid="${esc(t.id)}" tabindex="0" role="button" aria-label="${esc(`${t.id}: ${t.title}`)}">
     <div class="wk-taskhead"><span>${esc(t.id)}${t.parent ? ` <span class="muted" title="sub-task of ${esc(t.parent)}">↳ ${esc(t.parent)}</span>` : ""}</span>${prioTag(t)}${typeTag(t.type)}</div>
-    <h3>${esc(t.title)}</h3>
-    <div class="wk-taskfoot"><span class="wk-where">${esc(where)}${t.waiting_on ? ` · waits for ${esc(t.waiting_on)}` : ""}${unmetOf(all, t).length ? ` · after ${esc(unmetOf(all, t).join(", "))}` : ""}${notes ? ` · 💬 ${notes}` : ""}</span>${cardFoot(t)}</div>${kids}</article>`;
+    <h3>${esc(t.title)}</h3>${waitTag(all, t)}
+    <div class="wk-taskfoot"><span class="wk-where">${storyTag(p, t)}${esc(where)}${t.waiting_on ? ` · waits for ${esc(t.waiting_on)}` : ""}${notes ? ` · 💬 ${notes}` : ""}</span>${cardFoot(t)}</div>${kids}</article>`;
 }
 
 function bindTickets(root) {
@@ -191,7 +205,7 @@ function renderTicketHistory(p, mine) {
   $$("#board [data-tid]").forEach((a) => a.onclick = (e) => { e.preventDefault(); board.open = a.dataset.tid; renderDrawer(state.project); });
 }
 
-// ---- backlog view
+// ---- features view: features -> user stories -> tickets
 const FEATURE_STATE = { active: ["building", "active"], todo: ["", "upcoming"], done: ["pass", "done"], carried: ["fail", "finished with open stories"] };
 
 function storyState(p, st) {
@@ -206,7 +220,7 @@ function ticketRow(t) {
   const all = state.project?.tickets || [];
   return `<div class="bl-ticket ${t.id === board.open ? "sel" : ""}" data-tid="${esc(t.id)}" tabindex="0" role="button">
     ${typeTag(t.type)}<span class="mono small">${esc(t.id)}</span>
-    <span class="grow">${esc(t.title)}</span>${t.reopens ? `<span class="wk-reopen small">↻ ${t.reopens}</span>` : ""}${pill(t)}</div>${subRows(all, t)}`;
+    <span class="grow">${esc(t.title)}</span>${waitTag(all, t)}${t.reopens ? `<span class="wk-reopen small">↻ ${t.reopens}</span>` : ""}${pill(t)}</div>${subRows(all, t)}`;
 }
 
 function storyRow(p, st, tickets) {
@@ -245,7 +259,7 @@ function featureSection(p, x, tickets) {
     ${shut ? "" : `<div class="bl-body">${body}</div>`}</section>`;
 }
 
-function renderBacklog(p, features, tickets) {
+function renderFeatures(p, features, tickets) {
   const planned = new Set(features.flatMap((x) => x.stories || []));
   const inFeature = new Set(features.flatMap((x) => x.requirements));
   const backlogStories = (p.stories || []).filter((st) => !planned.has(st.id));
@@ -336,6 +350,13 @@ function reqCard(p, rid) {
     <div class="grow"><b>${esc(r.title)}</b>${st ? `<small>${esc(st.id)} · ${esc(st.title)}</small>` : ""}</div><span class="wk-pill ${tone}">${label}</span></div>`;
 }
 
+// The ticket's feature's stories first, then the others (a bug may serve an earlier feature's story).
+function storyChoices(p, t) {
+  const own = (p.plan?.features || []).find((x) => x.id === t.feature)?.stories || [];
+  const sts = [...(p.stories || [])].sort((a, b) => !own.includes(a.id) - !own.includes(b.id));
+  return sts.map((s) => `<option value="${esc(s.id)}" ${s.id === t.story ? "selected" : ""}>${esc(s.id)} · ${esc(s.title.slice(0, 60))}</option>`).join("");
+}
+
 function detailOverview(p, t) {
   const all = p.tickets || [];
   const desc = descOf(all, t.id);
@@ -349,6 +370,7 @@ function detailOverview(p, t) {
   const edit = board.editing === t.id ? `<form class="wk-edit" id="tk-edit">
       <label>Title<input name="title" value="${esc(t.title)}" required></label>
       <label>Type<select name="type">${TICKET_TYPES.map((x) => `<option ${x === t.type ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+      ${(p.stories || []).length ? `<label>User story<select name="story">${t.story ? "" : `<option value="">(none)</option>`}${storyChoices(p, t)}</select></label>` : ""}
       <label>Description<textarea name="description" rows="5">${esc(t.description)}</textarea></label>
       <label>Acceptance criteria <span class="muted">(one per line)</span><textarea name="acceptance" rows="3">${esc(t.acceptance.join("\n"))}</textarea></label>
       <div class="row gap"><button type="submit" class="btn primary">Save</button><button type="button" class="btn" data-edit-cancel>Cancel</button></div></form>` : "";
@@ -388,9 +410,11 @@ function renderDrawer(p) {
   if (other) { dr._html = null; board.dtab = "overview"; if (board.editing !== t.id) board.editing = ""; }
   const up = upOf(all, t);
   const tabs = [["overview", "Overview"], ["history", "Task history"]];
-  const meta = [`Feature ${esc(t.feature)}`, `Priority ${esc(t.priority || "B")}`, `Created by ${esc(t.created_by)}`, t.assignee ? `Assigned to ${esc(t.assignee)}` : "",
+  const st = storyOf(p, t);
+  const meta = [`Feature ${esc(t.feature)}`, t.story ? `Story <a href="#" class="mono" data-story-open="${esc(t.story)}" title="${esc(st?.title || "")}">${esc(t.story)}</a>${st ? ` ${esc(st.title)}` : ""}` : "", `Priority ${esc(t.priority || "B")}`, `Created by ${esc(t.created_by)}`, t.assignee ? `Assigned to ${esc(t.assignee)}` : "",
     t.reopens ? `<span class="wk-reopen">Failed QA ${t.reopens} time${t.reopens > 1 ? "s" : ""}</span>` : "",
-    unmetOf(all, t).length ? `waits for ${esc(unmetOf(all, t).join(", "))}` : "",
+    TERMINAL.includes(t.status) ? "" : blockedWhy(t) ? `<span class="wk-wait bad">${esc(blockedWhy(t))}</span>`
+      : unmetOf(all, t).length ? `<span class="wk-wait">waiting for ${esc(unmetOf(all, t).join(", "))}</span>` : "",
     t.attempts ? `${t.attempts} attempt(s)` : "", t.waiting_on ? `waits for ${esc(t.waiting_on)}` : "",
     t.branch ? `Branch <code class="mono" title="The git branch this ticket's work is done on">${esc(t.branch)}</code>` : ""].filter(Boolean).join(" &nbsp;·&nbsp; ");
   setHtml(dr, `<div class="wk-dhead">
@@ -443,13 +467,14 @@ function bindDrawer(dr, t) {
   $$(".tk-sub[data-tid]", dr).forEach((el) => el.onclick = () => { board.open = el.dataset.tid; renderBoard(); });
   $$("[data-dtab]", dr).forEach((b) => b.onclick = (e) => { e.preventDefault(); board.dtab = b.dataset.dtab; dr._html = null; renderDrawer(state.project); $(".wk-dbody", dr).scrollTop = 0; });
   $$(".wk-req[data-req]", dr).forEach((el) => el.onclick = () => window.openReq?.(el.dataset.req));
+  $$("[data-story-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); window.openReq?.(a.dataset.storyOpen); });
   on("[data-edit]", () => { board.editing = board.editing === t.id ? "" : t.id; board.dtab = "overview"; renderDrawer(state.project); $("#tk-edit [name=title]", dr)?.focus(); });
   on("[data-edit-cancel]", () => { board.editing = ""; renderDrawer(state.project); });
   const form = $("#tk-edit", dr);
   if (form) form.onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(form);
-    send(base, { title: f.get("title"), type: f.get("type"), description: f.get("description"),
+    send(base, { title: f.get("title"), type: f.get("type"), description: f.get("description"), story: f.get("story") || null,
       acceptance: String(f.get("acceptance")).split("\n").map((s) => s.trim()).filter(Boolean) }, "PATCH", () => { board.editing = ""; });
   };
   on("#tk-sub-add", () => {

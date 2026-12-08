@@ -3,7 +3,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const state = { pid: null, project: null, tab: "work", openReqs: new Set(), offset: 0, events: [], sid: null, session: null,
+const state = { pid: null, project: null, tab: "features", openReqs: new Set(), offset: 0, events: [], sid: null, session: null,
   reqsDirty: false, kName: null, poll: null };
 
 async function api(path, opts = {}) {
@@ -117,7 +117,7 @@ async function applyRoute(hash) {
   state.routing = true;
   try {
     if (parts[0] === "p" && parts[1]) {
-      let [, pid, tab = "work", sid] = parts;
+      let [, pid, tab = "features", sid] = parts;
       tab = TAB_ALIAS[tab] || tab;  // old URLs
       if (pid !== state.pid || state.page !== "project") {
         state.tab = tab;
@@ -216,37 +216,37 @@ async function refreshProject(full = false) {
   const p = await api(`/api/projects/${state.pid}`);
   const statusChanged = state.project && (state.project.status !== p.status || state.project.iteration !== p.iteration);
   state.project = p;
-  renderWork(p);
+  renderControls(p);
   if (full || !rq.editing) renderReqs();
   window.renderConcept?.();
   window.renderLifecycle?.();
   window.renderChanges?.(p);
   if (full) renderMeta();
   window.renderGuidanceRows?.(p);
-  if (full || statusChanged || ["work", "quality", "code"].includes(state.tab)) renderLoop();
+  if (full || statusChanged || ["features", "quality", "code"].includes(state.tab)) renderLoop();
   if (state.tab === "history") renderHistory();
-  window.renderBoard?.(state.tab !== "work");
+  window.renderBoard?.(state.tab !== "features");
   if (statusChanged) loadProjects();
 }
 
-// Status of a project: the sidebar dot and the Work tab's status line.
+// Status of a project: the sidebar dot and the Features tab's status line.
 const STATUS_LABEL = { analysis: "Analysing code", building: "Building", planning: "Planning", testing: "Testing", verifying: "Verifying",
   requirements: "Requirements", awaiting_approval: "Waiting for you", needs_attention: "Needs attention", done: "Done",
   error: "Error", stopped: "Stopped", draft: "Draft", idle: "Idle" };
 const statusTone = (s) => ["done"].includes(s) ? "ok" : ["needs_attention", "error"].includes(s) ? "bad"
   : s === "awaiting_approval" ? "wait" : ["analysis", "building", "planning", "testing", "verifying", "requirements"].includes(s) ? "run" : "idle";
-function renderWork(p) {
+function renderControls(p) {
   $("#btn-build").disabled = p.running || !p.requirements.length;
   $("#btn-build").textContent = p.status === "done" || p.iteration ? "▶ Continue loop" : "▶ Run loop";
   $("#btn-stop").hidden = !p.running;
-  window.renderWorkStatus?.(p);
+  window.renderLoopStatus?.(p);
   const n = (p.stories || []).length || p.requirements.length;
   $("#req-count").hidden = !n; $("#req-count").textContent = n;
 }
 
 // --------------------------------------------------------------- tabs
-// Older tab names (and URLs) land on the tab that took their content over.
-const TAB_ALIAS = { overview: "work", loop: "work", board: "work", reqs: "requirements", chat: "conversations",
+// Older tab names (and URLs) land on the tab that took their content over. The Work tab became the Features tab.
+const TAB_ALIAS = { work: "features", overview: "features", loop: "features", board: "features", sprints: "features", reqs: "requirements", chat: "conversations",
   knowledge: "code", files: "code", repo: "code", desktop: "demo", app: "demo" };
 function switchTab(tab) {
   tab = TAB_ALIAS[tab] || tab;
@@ -254,7 +254,7 @@ function switchTab(tab) {
   state.tab = tab;
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
-  ({ history: renderHistory, work: () => { window.renderBoard?.(); renderLoop(); }, requirements: renderReqs, conversations: loadSessions,
+  ({ history: renderHistory, features: () => { window.renderBoard?.(); renderLoop(); }, requirements: renderReqs, conversations: loadSessions,
      code: () => { loadFiles(); loadRepo(); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
      mockups: () => window.loadMockups?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
@@ -266,7 +266,7 @@ $$("#tabs button").forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
 $("#btn-build").onclick = guard(async () => {
   await flushReq();
   await api(`/api/projects/${state.pid}/build`, { method: "POST" });
-  toast("Loop started"); switchTab("work"); refreshProject();
+  toast("Loop started"); switchTab("features"); refreshProject();
 });
 $("#btn-stop").onclick = guard(async () => {
   await api(`/api/projects/${state.pid}/stop`, { method: "POST" }); toast("Stopping after the current step…");
@@ -672,7 +672,7 @@ async function pollEvents() {
   if (events.some((e) => e.session) || events.some((e) => e.kind === "chat_done")) {
     state.sessions = await api(`/api/projects/${state.pid}/sessions`).catch(() => state.sessions);
     updateChatBadge();
-    if (state.tab === "work") renderLoop();
+    if (state.tab === "features") renderLoop();
     if (state.tab === "conversations") loadSessions();
     if (events.some((e) => e.kind === "chat_done")) loadProjects();
   }

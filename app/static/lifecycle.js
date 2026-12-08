@@ -1,4 +1,4 @@
-// The approval banner on the Work tab (human in the loop) and the decision log (Guidance).
+// The approval banner on the Features tab (human in the loop) and the decision log (Guidance).
 // Uses helpers from app.js ($, $$, esc, api, guard, toast, state, md).
 
 function renderLifecycle() {
