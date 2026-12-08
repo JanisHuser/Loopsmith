@@ -5,6 +5,7 @@ The project-level gates (tests, run, structure, quality) are decided here; the R
 import json
 
 from ..agents import reviewer
+from ..agents.briefs import existing_code
 from ..core import config, guidance, store
 from ..project import clarify
 from ..workspace import phases, quality, screenshots
@@ -72,7 +73,7 @@ def _static(pid: str, p: dict, tests: dict) -> dict:
     """STATIC: structure rules + quality goals (deterministic)."""
     runner.step(pid, "static_analysis", f"Iteration {p['iteration']}: structure and quality analysis")
     analysis = quality.analyze(store.workspace(pid), store.lsdir(pid), p, tests=tests,
-                               make_baseline=(p.get("repo") or {}).get("mode") == "clone")
+                               make_baseline=existing_code(p))
     (store.project_dir(pid) / "quality.json").write_text(json.dumps(analysis))
     for key in ("structure", "quality"):
         if analysis[key]["passed"] is not None:

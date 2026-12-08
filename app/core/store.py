@@ -59,12 +59,17 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
     repo_state = {"mode": repo.get("mode", "none"), "url": "", "branch": "main", "base": "main",
                   "auto_push": bool(repo.get("auto_push", True))}
     try:
-        if repo_state["mode"] == "clone":
+        if repo_state["mode"] in ("clone", "fork"):
             url = repo["url"].strip()
+            upstream = ""
+            if repo_state["mode"] == "fork":  # work on our own fork; the original stays the `upstream` remote
+                url, upstream = github.fork_repo(url)
             base = github.default_branch(url) if "github.com" in url and github.TOKEN else "main"
             branch = repo.get("branch") or f"loopsmith/{_slug(name)}"
             github.clone(url, ws, branch)
-            repo_state.update(url=url, branch=branch, base=base)
+            if upstream:
+                github.set_upstream(ws, upstream)
+            repo_state.update(url=url, branch=branch, base=base, **({"upstream": upstream} if upstream else {}))
             imported = _import_from_repo(ws)
         else:
             ws.mkdir(parents=True)

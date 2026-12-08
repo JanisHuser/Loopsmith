@@ -15,7 +15,7 @@ router = APIRouter()
 
 
 class RepoIn(BaseModel):
-    mode: str = "none"  # none | new | clone
+    mode: str = "none"  # none | new | clone | fork
     name: str = ""
     url: str = ""
     branch: str = ""

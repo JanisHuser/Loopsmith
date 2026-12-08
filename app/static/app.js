@@ -177,7 +177,7 @@ async function loadHealth() {
 function openNew() { $("#form-new").reset(); syncRepoMode(); $("#dlg-new").showModal(); }
 function syncRepoMode() {
   const m = $("#form-new").mode.value;
-  $$("#form-new [data-mode]").forEach((d) => d.hidden = d.dataset.mode !== m);
+  $$("#form-new [data-mode]").forEach((d) => d.hidden = !d.dataset.mode.split(" ").includes(m));
 }
 $("#btn-new").onclick = openNew;
 $$("#form-new [name=mode]").forEach((r) => r.onchange = syncRepoMode);

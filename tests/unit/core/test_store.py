@@ -1,0 +1,57 @@
+import pytest
+
+from app.core import store
+from app.workspace import github
+from tests.unit import gitrepo
+
+
+@pytest.fixture
+def projects(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path / "projects", raising=False)
+    return tmp_path
+
+
+@pytest.fixture
+def original(tmp_path):
+    """A local repository standing in for the GitHub repo that is cloned or forked."""
+    (tmp_path / "original").mkdir()
+    src = gitrepo.init(tmp_path / "original")
+    gitrepo.commit(src, {"calc.py": "print(1)\n", "tests/test_calc.py": "def test_x():\n    pass\n"}, "init")
+    return src
+
+
+def test_create_project_forks_then_clones_the_fork(projects, original, monkeypatch):
+    forked = []
+
+    def fork_repo(url):
+        forked.append(url)
+        return str(original), "https://github.com/octo/calc.git"
+
+    monkeypatch.setattr(github, "fork_repo", fork_repo)
+    p = store.create_project("calc", "", {"mode": "fork", "url": " https://github.com/octo/calc "})
+    ws = store.workspace(p["id"])
+    assert forked == ["https://github.com/octo/calc"]
+    assert (ws / "calc.py").exists()
+    assert {k: p["repo"][k] for k in ("mode", "url", "upstream", "branch")} == {
+        "mode": "fork", "url": str(original), "upstream": "https://github.com/octo/calc.git",
+        "branch": "loopsmith/calc"}
+    assert gitrepo.git(ws, "remote", "get-url", "origin") == str(original)  # pushes go to the fork
+    assert gitrepo.git(ws, "remote", "get-url", "upstream") == "https://github.com/octo/calc.git"
+    assert gitrepo.git(ws, "rev-parse", "--abbrev-ref", "HEAD") == "loopsmith/calc"
+
+
+def test_create_project_clones_without_an_upstream(projects, original, monkeypatch):
+    monkeypatch.setattr(github, "fork_repo", lambda url: pytest.fail("clone must not fork"))
+    p = store.create_project("calc", "", {"mode": "clone", "url": str(original), "branch": "work"})
+    assert p["repo"]["mode"] == "clone" and "upstream" not in p["repo"]
+    assert (store.workspace(p["id"]) / "calc.py").exists()
+
+
+def test_create_project_cleans_up_when_the_fork_fails(projects, monkeypatch):
+    def fail(url):
+        raise RuntimeError("GitHub fork failed: 403")
+
+    monkeypatch.setattr(github, "fork_repo", fail)
+    with pytest.raises(RuntimeError, match="403"):
+        store.create_project("calc", "", {"mode": "fork", "url": "https://github.com/octo/calc"})
+    assert not any((projects / "projects").glob("calc-*"))

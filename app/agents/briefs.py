@@ -34,9 +34,12 @@ def commands(plan: dict) -> str:
             f"smoke `{r.get('smoke') or '-'}`")
 
 
+IMPORTED = ("clone", "fork")  # repo modes whose code exists before Loopsmith starts
+
+
 def existing_code(p: dict) -> bool:
     """The project was imported from a repository: its code is the base, not a draft to replace."""
-    return (p.get("repo") or {}).get("mode") == "clone"
+    return (p.get("repo") or {}).get("mode") in IMPORTED
 
 
 EXISTING_CODE = """THIS IS AN EXISTING CODEBASE (imported from a repository). Its code is the base everything builds on:

@@ -473,10 +473,12 @@
       <legend>Repository</legend>
       <label class="inline"><input type="radio" name="mode" value="new" checked> New GitHub repo</label>
       <label class="inline"><input type="radio" name="mode" value="clone"> Existing repo</label>
+      <label class="inline" title="Fork a GitHub repository into your account (or GITHUB_OWNER), then work on the fork"><input type="radio" name="mode" value="fork"> Fork repo</label>
       <label class="inline"><input type="radio" name="mode" value="none"> Local only</label>
       <div data-mode="new"><label>Repo name <span class="muted">(created as loopsmith-&lt;name&gt;)</span><input name="repo_name" placeholder="defaults to project name"></label>
         <label class="inline"><input type="checkbox" name="private" checked> private</label></div>
-      <div data-mode="clone" hidden><label>Clone URL<input name="url" placeholder="https://github.com/you/repo.git"></label>
+      <div data-mode="clone fork" hidden><p class="muted small" data-mode="fork" hidden>Forked into your GitHub account (or GITHUB_OWNER); the original becomes the <code>upstream</code> remote.</p>
+        <label>Repository URL<input name="url" placeholder="https://github.com/owner/repo.git"></label>
         <label>Working branch<input name="branch" placeholder="loopsmith/<project>"></label></div>
     </fieldset>
     <div class="row gap end"><button value="cancel" formnovalidate>Cancel</button>

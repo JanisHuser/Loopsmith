@@ -3,6 +3,7 @@ import base64
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import httpx
@@ -96,6 +97,42 @@ def ensure_repo(name: str, private: bool = True, description: str = "") -> tuple
     owner, name = config.GITHUB_OWNER or me, repo_name(name)
     url = _find_repo(owner, name)
     return (url, False) if url else (_create(owner, name, private, description, me), True)
+
+
+def fork_repo(url: str, wait: float = 60.0) -> tuple[str, str]:
+    """Fork the GitHub repo at `url` into GITHUB_OWNER (or the token's user). GitHub reuses an existing fork.
+    Returns (clone URL of the fork, clone URL of the original). Waits until the fork is ready to clone: GitHub
+    creates it in the background."""
+    if not config.GITHUB_TOKEN:
+        raise RuntimeError("no GitHub token: set GITHUB_TOKEN in Settings to fork a repository")
+    owner, repo = _owner_repo(url)
+    me = _login()
+    target = config.GITHUB_OWNER or me
+    if target.lower() == owner.lower():
+        raise RuntimeError(f"{owner}/{repo} already belongs to {target}: use 'Existing repo' instead of forking it")
+    body = {"organization": target} if target != me else {}
+    r = httpx.post(f"{API}/repos/{owner}/{repo}/forks", headers=_headers(), timeout=60, json=body)
+    if r.status_code not in (200, 201, 202):
+        raise RuntimeError(f"GitHub fork failed: {r.status_code} {r.text[:300]}")
+    data = r.json()
+    fork_owner, fork_name = (data.get("owner") or {}).get("login") or target, data.get("name") or repo
+    upstream = ((data.get("parent") or data.get("source") or {}).get("clone_url")
+                or f"https://github.com/{owner}/{repo}.git")
+    deadline = time.monotonic() + wait
+    while True:
+        ready = _find_repo(fork_owner, fork_name)
+        if ready:
+            return ready, upstream
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"GitHub fork {fork_owner}/{fork_name} is not ready yet; try again in a minute")
+        time.sleep(2)
+
+
+def set_upstream(ws: Path, url: str) -> None:
+    """The original of a fork, as the `upstream` remote (fetch only: Loopsmith never pushes there)."""
+    code, _ = git(ws, "remote", "get-url", "upstream")
+    git(ws, "remote", "set-url" if code == 0 else "add", "upstream", url)
+    git(ws, "remote", "set-url", "--push", "upstream", "no-push")
 
 
 def set_remote(ws: Path, url: str) -> None:

@@ -119,3 +119,85 @@ def test_set_remote_adds_then_replaces_origin(tmp_path):
     github.set_remote(tmp_path, "https://github.com/me/a.git")
     github.set_remote(tmp_path, "https://github.com/me/b.git")
     assert github.git(tmp_path, "remote", "get-url", "origin")[1].strip() == "https://github.com/me/b.git"
+
+
+@pytest.fixture
+def forks(monkeypatch):
+    """A fake GitHub for forking: `ready` says whether the fork exists yet, `posts` records the fork requests."""
+    state = {"ready": True, "posts": [], "login": "me", "fork_owner": "me"}
+    monkeypatch.setattr(config, "GITHUB_TOKEN", "t", raising=False)
+    monkeypatch.setattr(config, "GITHUB_OWNER", "", raising=False)
+    monkeypatch.setattr(github.time, "sleep", lambda s: None)
+
+    def get(url, **kw):
+        if url.endswith("/user"):
+            return _Resp(200, {"login": state["login"]})
+        if url.endswith(f"/repos/{state['fork_owner']}/calc") and state["ready"]:
+            return _Resp(200, {"clone_url": f"https://github.com/{state['fork_owner']}/calc.git"})
+        return _Resp(404, {})
+
+    def post(url, **kw):
+        state["posts"].append((url, kw["json"]))
+        return _Resp(202, {"name": "calc", "owner": {"login": state["fork_owner"]},
+                           "parent": {"clone_url": "https://github.com/octo/calc.git"}})
+
+    monkeypatch.setattr(github.httpx, "get", get)
+    monkeypatch.setattr(github.httpx, "post", post)
+    return state
+
+
+def test_fork_repo_forks_into_the_tokens_user(forks):
+    assert github.fork_repo("https://github.com/octo/calc.git") == \
+        ("https://github.com/me/calc.git", "https://github.com/octo/calc.git")
+    assert forks["posts"] == [("https://api.github.com/repos/octo/calc/forks", {})]
+
+
+def test_fork_repo_forks_into_the_configured_organisation(forks, monkeypatch):
+    monkeypatch.setattr(config, "GITHUB_OWNER", "acme", raising=False)
+    forks["fork_owner"] = "acme"
+    assert github.fork_repo("https://github.com/octo/calc")[0] == "https://github.com/acme/calc.git"
+    assert forks["posts"][0][1] == {"organization": "acme"}
+
+
+def test_fork_repo_waits_until_github_has_created_the_fork(forks, monkeypatch):
+    forks["ready"] = False
+    calls = {"n": 0}
+    real = github._find_repo
+
+    def find(owner, name):
+        calls["n"] += 1
+        forks["ready"] = calls["n"] >= 3  # ready on the third look
+        return real(owner, name)
+
+    monkeypatch.setattr(github, "_find_repo", find)
+    assert github.fork_repo("https://github.com/octo/calc")[0] == "https://github.com/me/calc.git"
+    assert calls["n"] == 3
+
+
+def test_fork_repo_gives_up_when_the_fork_never_appears(forks):
+    forks["ready"] = False
+    with pytest.raises(RuntimeError, match="not ready"):
+        github.fork_repo("https://github.com/octo/calc", wait=0)
+
+
+def test_fork_repo_refuses_own_repos_and_needs_a_token(forks, monkeypatch):
+    with pytest.raises(RuntimeError, match="Existing repo"):
+        github.fork_repo("https://github.com/me/calc")
+    assert forks["posts"] == []
+    monkeypatch.setattr(config, "GITHUB_TOKEN", "", raising=False)
+    with pytest.raises(RuntimeError, match="token"):
+        github.fork_repo("https://github.com/octo/calc")
+
+
+def test_fork_repo_reports_a_failed_request(forks, monkeypatch):
+    monkeypatch.setattr(github.httpx, "post", lambda url, **kw: _Resp(403, {}))
+    with pytest.raises(RuntimeError, match="fork failed: 403"):
+        github.fork_repo("https://github.com/octo/calc")
+
+
+def test_set_upstream_adds_a_fetch_only_remote(tmp_path):
+    github.git(tmp_path, "init", "-q")
+    github.set_upstream(tmp_path, "https://github.com/octo/a.git")
+    github.set_upstream(tmp_path, "https://github.com/octo/calc.git")
+    assert github.git(tmp_path, "remote", "get-url", "upstream")[1].strip() == "https://github.com/octo/calc.git"
+    assert github.git(tmp_path, "remote", "get-url", "--push", "upstream")[1].strip() == "no-push"
