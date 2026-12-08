@@ -65,8 +65,8 @@ function renderPipeline(p, sessions) {
 
 function renderNextStep(p, ps, sessions) {
   const reqs = p.requirements, failing = reqs.filter((r) => r.result && !r.result.passed);
-  const chatBusy = (sessions || []).some((s) => s.status === "working");
-  const waitingChat = (sessions || []).find((s) => s.status === "waiting");
+  const chatBusy = (sessions || []).some((s) => s.status === "working" || s.status === "queued");
+  const waitingChat = (sessions || []).find((s) => s.status === "blocked") || (sessions || []).find((s) => s.status === "waiting");
   const btn = (label, act, cls = "primary") => `<button class="btn ${cls === "ghost" ? "" : cls}" data-next="${act}">${label}</button>`;
   let title, text, actions = "";
   if (window.renderApproval?.(p) || window.renderClarifications?.(p)) return;
@@ -75,21 +75,23 @@ function renderNextStep(p, ps, sessions) {
   if (openQs && !["needs_attention", "error"].includes(p.status)) {
     tone = "attention";
     title = `${openQs} discovery question${openQs === 1 ? "" : "s"} remain${openQs === 1 ? "s" : ""} open`;
-    text = p.running ? "Answer them in a Requirements conversation. The loop keeps running." : "Answer them in a Requirements conversation before you run the loop.";
+    text = p.running ? "Answer them in a Requirements chat. The loop keeps running." : "Answer them in a Requirements chat before you run the loop.";
     actions = btn("Answer in chat", "questions");
   } else if (p.running) {
     tone = "ok"; title = "Nothing needs you right now";
-    text = "The loop is running.";
+    text = p.queued ? `The loop is queued: it ${esc(p.queued)}.` : "The loop is running.";
   } else if (chatBusy) {
-    title = "The assistant is answering"; text = "It is working on your last message in Conversations.";
-    actions = btn("Open conversation", "chat");
+    title = "The assistant is answering"; text = "It is working on your last message in Chat.";
+    actions = btn("Open chat", "chat");
   } else if (waitingChat && !(p.status === "needs_attention")) {
     title = "Waiting for your answer";
-    text = `The ${waitingChat.mode} conversation “${esc(waitingChat.title.slice(0, 60))}” is waiting for your reply.`;
-    actions = btn("Open conversation", `chat:${waitingChat.id}`);
+    text = waitingChat.status === "blocked"
+      ? `The ${waitingChat.mode} chat “${esc(waitingChat.title.slice(0, 60))}” asked you questions and waits for the answers.`
+      : `The ${waitingChat.mode} chat “${esc(waitingChat.title.slice(0, 60))}” is waiting for your reply.`;
+    actions = btn("Open chat", `chat:${waitingChat.id}`);
   } else if (!reqs.length) {
     title = "Describe what to build";
-    text = "A Requirements conversation interviews you and writes user stories; ✨ Draft writes them from the description.";
+    text = "A Requirements chat interviews you and writes user stories; ✨ Draft writes them from the description.";
     actions = btn("+ Requirements chat", "newchat") + btn("✨ Draft from description", "draft", "ghost");
   } else if (p.status === "done" && reqs.every((r) => r.result?.passed)) {
     title = "All requirements verified ✓";
@@ -124,7 +126,7 @@ function renderNextStep(p, ps, sessions) {
   } else {
     title = "Review the requirements, then build";
     text = `${reqs.length} requirements. Make every acceptance criterion concrete and checkable, then run the loop.`;
-    actions = btn("▶ Run loop", "build") + btn("Refine in a conversation", "chat", "ghost");
+    actions = btn("▶ Run loop", "build") + btn("Refine in a chat", "chat", "ghost");
   }
   if (waitingChat || ["needs_attention", "error"].includes(p.status)) tone = "attention";
   if (tone === "ok") { setHtml($("#next-step"), ""); return; }  // running and nothing waits for you: no banner
@@ -135,8 +137,8 @@ function renderNextStep(p, ps, sessions) {
     const a = b.dataset.next;
     if (a === "build") $("#btn-build").click();
     else if (a === "stop") $("#btn-stop").click();
-    else if (a === "chat") switchTab("conversations");
-    else if (a.startsWith("chat:")) { switchTab("conversations"); window.loadSession?.(a.slice(5)); }
+    else if (a === "chat") switchTab("chat");
+    else if (a.startsWith("chat:")) { switchTab("chat"); window.loadSession?.(a.slice(5)); }
     else if (a === "newchat") window.newSession?.("requirements");
     else if (a === "draft") { switchTab("requirements"); $("#btn-draft").click(); }
     else if (a === "files") switchTab("code");

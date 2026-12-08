@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from ..conversations import chat, implementation
+from ..chat import implementation, sessions
 from ..core import store, usage
 from ..loop import actions, changes, pipeline, runner
 from ..project import board, concept, requirements
@@ -31,7 +31,7 @@ class ProjectIn(BaseModel):
 
 @router.get("/api/projects")
 def projects():
-    return store.list_projects(set(chat._running))
+    return store.list_projects(sessions.busy_map())
 
 
 @router.post("/api/projects")
@@ -248,14 +248,10 @@ def build(pid: str):
     return {"ok": True}
 
 
-class ImplementationIn(BaseModel):
-    session: str | None = None  # the requirements chat the user started it from
-
-
 @router.post("/api/projects/{pid}/implementation")
-def start_implementation(pid: str, body: ImplementationIn):
-    """Start the build loop and open the Implementation conversation that reports on it."""
-    return guard(implementation.start, pid, body.session)
+def start_implementation(pid: str):
+    """Queue the build loop and open the Implementation chat that reports on it."""
+    return guard(implementation.start, pid)
 
 
 @router.get("/api/projects/{pid}/screenshots/{name}")

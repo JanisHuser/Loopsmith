@@ -35,7 +35,7 @@
     <nav class="tabs" id="tabs" aria-label="Project sections">
       <button data-tab="work" class="active">Work <span id="board-count" class="tab-count" hidden></span></button>
       <button data-tab="requirements">Requirements <span id="req-count" class="tab-count" hidden></span></button>
-      <button data-tab="conversations">Conversations <span id="chat-waiting" class="tab-count wait" hidden></span></button>
+      <button data-tab="chat">Chat <span id="chat-waiting" class="tab-count wait" hidden></span></button>
       <button data-tab="mockups">Mockups <span id="mockup-open" class="tab-count" hidden></span></button>
       <button data-tab="guidance">Guidance</button>
       <button data-tab="quality">Quality</button>
@@ -106,17 +106,17 @@
       </div>
     </div>
 
-    <!-- CONVERSATIONS -->
-    <div class="tab" id="tab-conversations" hidden>
-      <div class="panel-title"><div><h2>Conversations</h2></div></div>
+    <!-- CHAT: every turn is a chat item in the work queue; questions from the assistant arrive as cards -->
+    <div class="tab" id="tab-chat" hidden>
+      <div class="panel-title"><div><h2>Chat</h2></div></div>
       <div class="chat-layout">
-        <aside class="surface chat-sidebar"><h3>Project conversations</h3><div id="session-list"></div></aside>
+        <aside class="surface chat-sidebar"><h3>Project chats</h3><div id="session-list"></div></aside>
         <section class="surface conversation">
-          <div id="chat-empty" class="muted pad-box">Pick a conversation or start one with ＋.</div>
+          <div id="chat-empty" class="muted pad-box">Pick a chat or start one with ＋.</div>
           <div id="chat-view" hidden>
             <div class="conversation-head"><div class="grow"><strong id="chat-title"></strong></div>
               <span id="chat-mode" class="state"></span><span id="chat-status" class="state"></span>
-              <button id="btn-start-impl" class="btn small primary" hidden title="Start the build loop; progress goes to a new Implementation conversation">▶ Start implementation</button>
+              <button id="btn-start-impl" class="btn small primary" hidden title="Queue the build loop; progress goes to a new Implementation chat">▶ Start implementation</button>
               <button id="btn-done-session" class="btn small">✓ Mark done</button>
               <button id="btn-del-session" class="btn small">Delete</button></div>
             <div id="messages" class="messages"></div>

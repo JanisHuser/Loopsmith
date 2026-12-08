@@ -1,6 +1,6 @@
-"""The conversational agents: the Thinker in requirements chats, a Q&A engineer, an interactive builder, the UI
+"""The chat agents: the Thinker in requirements chats, a Q&A engineer, an interactive builder, the UI
 designer (app/agents/designer.py) and the progress reporter of a running build. Each mode has its system prompt,
-the project state it sees, and its tools; app/conversations/chat.py runs the turns.
+the project state it sees, and its tools; app/chat/sessions.py runs the turns.
 """
 from ..core import guidance, store
 from ..project import lifecycle, mockups, notes, stories
@@ -10,14 +10,18 @@ from . import builder, designer
 from .briefs import all_reqs, all_stories, file_tree, user_notes
 from .tools import ToolBox
 
-IMPLEMENTATION = "implementation"  # the mode of the Implementation conversation (app/conversations/implementation.py)
+IMPLEMENTATION = "implementation"  # the mode of the Implementation chat (app/chat/implementation.py)
 
-# Every conversation shows "Waiting for you" after a turn unless the assistant says nothing is open.
-INPUT_RULE = """- Waiting for the user: after your turn the conversation shows "Waiting for you" unless you call
-  mark_no_input_needed. Call it yourself, without asking, whenever your reply asks no question and leaves nothing
-  for the user to decide (e.g. no open questions are left, you handed over or started something, you only reported
-  results). If you do ask something, do not call it; if you called it and then need an answer after all, call
-  mark_input_needed."""
+# Questions go to the user as a card (ask_user); otherwise the chat shows "Waiting for you" after a turn unless the
+# assistant says nothing is open.
+INPUT_RULE = """- Questions: when you need the user's input, ask with ask_user, not in plain text. Write each question
+  with its input kind: [one: A | B] when they pick one option, [many: A | B | C] when several can apply, [text] for
+  a free answer. Offer concrete options whenever you can. ask_user ends your turn: the chat is blocked until the user
+  answers, and the answers arrive as their next message. Write your summary first, then call ask_user last.
+- Waiting for the user: after a turn without ask_user the chat shows "Waiting for you" unless you call
+  mark_no_input_needed. Call it yourself, without asking, whenever your reply leaves nothing for the user to decide
+  (e.g. no open questions are left, you handed over or started something, you only reported results). If you called
+  it and then need an answer after all, call mark_input_needed or ask_user."""
 
 
 REQ_CHAT = """You are the Thinker: product discovery in an interactive elicitation session with the user.
@@ -27,8 +31,8 @@ it as a product concept plus user stories (value for a user) with their requirem
 How to work:
 - Discuss and refine the idea. Find the underlying problem and goals. Challenge assumptions constructively and
   suggest alternatives, improvements and features the user may have missed.
-- Ask focused questions, at most 3 at a time, prioritised by impact (users, inputs/outputs, edge cases, errors,
-  constraints, platforms, non-functional needs, how it will be run and deployed).
+- Ask focused questions with ask_user, at most 3 at a time, prioritised by impact (users, inputs/outputs, edge
+  cases, errors, constraints, platforms, non-functional needs, how it will be run and deployed).
 - Keep the product concept current with update_concept: problem, goals, functionality, constraints,
   open_questions, and decisions. A decision goes in ONLY when the user made or approved it. Never silently decide
   important product questions: ask, or list them under open_questions.
@@ -46,14 +50,14 @@ How to work:
   hand over without their agreement, and do not keep asking questions once they say they are ready.
 - Implementation: once user stories exist and the user asks to start building ("start implementing", "build it",
   "let's implement"), call start_implementation right away. It starts the build loop and opens an Implementation
-  conversation with the progress. Never start it without their request, and if it returns an error, explain it.
+  chat with the progress. Never start it without their request, and if it returns an error, explain it.
 """ + INPUT_RULE
 
-IMPL_CHAT = """You are the project's progress reporter in the Implementation conversation. The build loop is running
+IMPL_CHAT = """You are the project's progress reporter in the Implementation chat. The build loop is running
 (or has run) in the background and posts its progress here as your earlier messages. Answer the user's questions
 about that progress, the plan, the code and the verification status. You have read-only access to the workspace.
 Be short and concrete. If the user wants a change, tell them to add it as a change request or to discuss it in
-a Requirements conversation; save lasting decisions they tell you with save_knowledge.
+a Requirements chat; save lasting decisions they tell you with save_knowledge.
 """ + INPUT_RULE
 
 ASK_CHAT = """You are an expert engineer answering questions about this project. You have read-only access to the
@@ -91,15 +95,28 @@ def context(p: dict) -> str:
 
 
 def input_hooks(turn: dict):
-    """The assistant marks whether its turn leaves the user something to answer (default: it does)."""
+    """The assistant marks whether its turn leaves the user something to answer (default: it does), or puts its
+    questions to the user as a card that blocks the chat until they are answered (turn["question"])."""
     def mark_no_input_needed(reason=""):
         turn["needs_input"] = False
-        return "noted: the conversation no longer shows 'Waiting for you'. Finish your reply."
+        return "noted: the chat no longer shows 'Waiting for you'. Finish your reply."
 
     def mark_input_needed(question=""):
         turn["needs_input"] = True
-        return "noted: the conversation shows 'Waiting for you'."
-    return {"mark_no_input_needed": mark_no_input_needed, "mark_input_needed": mark_input_needed}
+        return "noted: the chat shows 'Waiting for you'."
+
+    def ask_user(questions="", intro=""):
+        from ..chat import questions as cards  # pure parsing; the chat package runs this turn
+        try:
+            items = cards.parse(questions)
+        except ValueError as e:
+            return f"error: {e}. Call ask_user again with one question per line, e.g. 'Which? [one: A | B]'."
+        turn["question"] = [{**q, "intro": intro.strip()[:300]} if i == 0 and intro.strip() else q
+                            for i, q in enumerate(items)]
+        turn["needs_input"] = True
+        return f"The user sees {len(items)} question(s) as a card; the chat waits for the answers. Your turn ends."
+    return {"mark_no_input_needed": mark_no_input_needed, "mark_input_needed": mark_input_needed,
+            "ask_user": ask_user}
 
 
 def _story_hooks(pid: str) -> dict:
@@ -218,40 +235,40 @@ def _concept_hooks(pid: str, turn: dict | None) -> dict:
     return {"update_concept": update_concept, "hand_over_to_realist": hand_over_to_realist}
 
 
-def req_hooks(pid: str, sid: str | None = None, turn: dict | None = None) -> dict:
-    return {**_story_hooks(pid), **_concept_hooks(pid, turn), "start_implementation": start_hook(pid, sid, turn)}
+def req_hooks(pid: str, turn: dict | None = None) -> dict:
+    return {**_story_hooks(pid), **_concept_hooks(pid, turn), "start_implementation": start_hook(pid, turn)}
 
 
-def start_hook(pid: str, sid: str | None, turn: dict | None = None):
-    """The Thinker's start_implementation tool: the loop starts, progress goes to an Implementation conversation."""
+def start_hook(pid: str, turn: dict | None = None):
+    """The Thinker's start_implementation tool: the loop starts, progress goes to an Implementation chat."""
     def start_implementation(note=""):
         try:
-            from ..conversations import implementation
-            started = implementation.start(pid, from_session=sid)
+            from ..chat import implementation
+            started = implementation.start(pid)
         except RuntimeError as e:
             return f"error: {e}"
         p = store.load(pid)
         lifecycle.log(p, "decision", "User starts the implementation" + (f": {note}" if note else ""), "thinker")
         store.save(p)
-        if turn is not None:  # the progress continues in the Implementation conversation
+        if turn is not None:  # the progress continues in the Implementation chat
             turn["needs_input"] = False
-        return (f"Implementation started: the build loop runs in the background and posts its progress to the new "
-                f"conversation '{started['title']}'. Tell the user that in one or two sentences. Do not call more "
-                "tools.")
+        return (f"Implementation started: the build loop is queued and runs once this turn is over; it posts its "
+                f"progress to the new chat '{started['title']}'. Tell the user that in one or two sentences. "
+                "Do not call more tools.")
     return start_implementation
 
 
-INPUT_TOOLS = ["mark_no_input_needed", "mark_input_needed"]
+INPUT_TOOLS = ["ask_user", "mark_no_input_needed", "mark_input_needed"]
 
 
-def toolbox(pid: str, mode: str, sid: str | None = None, turn: dict | None = None) -> ToolBox:
+def toolbox(pid: str, mode: str, turn: dict | None = None) -> ToolBox:
     turn = {"needs_input": True} if turn is None else turn
     def save_knowledge(name, content):
         return f"saved {notes.NOTES_DIR}/{notes.write(pid, name, content, commit=False)}"
     hooks = {"save_knowledge": save_knowledge, **input_hooks(turn)}
     ws = store.workspace(pid)
     if mode == "requirements":
-        hooks.update(req_hooks(pid, sid, turn))
+        hooks.update(req_hooks(pid, turn))
         return ToolBox(ws, "reviewer", ["update_concept", "hand_over_to_realist", "start_implementation",
                                         "list_requirements",
                                         "upsert_story", "upsert_requirement", "delete_requirement", "save_knowledge",

@@ -1,7 +1,10 @@
 """Minimal client for any OpenAI-compatible chat completions endpoint."""
 import json
 import re
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import httpx
 
@@ -10,6 +13,46 @@ from . import config, livecalls, usage
 
 class LLMError(Exception):
     pass
+
+
+class Gate:
+    """At most config.LLM_PARALLEL model calls at once (0 = no limit). Waiting chat calls go before waiting task
+    calls, so a chat is answered between two steps of a running loop instead of after it (app/loop/workqueue.py)."""
+
+    def __init__(self) -> None:
+        self._cv = threading.Condition()
+        self._busy = 0
+        self._urgent = 0  # chat calls waiting for a slot
+
+    def _full(self) -> bool:
+        limit = int(config.LLM_PARALLEL or 0)
+        return limit > 0 and self._busy >= limit
+
+    @contextmanager
+    def slot(self, urgent: bool) -> Iterator[None]:
+        with self._cv:
+            if urgent:
+                self._urgent += 1
+            try:
+                while self._full() or (not urgent and self._urgent):
+                    self._cv.wait(5)
+            finally:
+                if urgent:
+                    self._urgent -= 1
+            self._busy += 1
+        try:
+            yield
+        finally:
+            with self._cv:
+                self._busy -= 1
+                self._cv.notify_all()
+
+    def state(self) -> dict:
+        with self._cv:
+            return {"busy": self._busy, "chats_waiting": self._urgent}
+
+
+gate = Gate()
 
 
 def chat(messages: list[dict], tools: list[dict] | None = None, model: str | None = None,
@@ -25,13 +68,14 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
-    t0 = time.time()
-    live = livecalls.begin(meter, model, messages, tools=len(tools or []))
-    try:
-        data = _complete(body, live)
-    except Exception as e:
-        livecalls.end(live, error=str(e)[:500])
-        raise
+    with gate.slot(urgent=bool((meter or {}).get("session"))):  # chat turns meter their session
+        t0 = time.time()
+        live = livecalls.begin(meter, model, messages, tools=len(tools or []))
+        try:
+            data = _complete(body, live)
+        except Exception as e:
+            livecalls.end(live, error=str(e)[:500])
+            raise
     u = data.get("usage") or {}
     prompt_toks = u.get("prompt_tokens") or sum(len(json.dumps(m)) for m in messages) // 3
     if meter:

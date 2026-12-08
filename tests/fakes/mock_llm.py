@@ -258,6 +258,8 @@ async def chat(req: Request):
             last = msgs[-1].get("content") or ""
             return reply("Handed over: the Realist is writing the user stories now." if last.startswith("Handed over")
                          else f"I could not hand over yet: {last}", prompt=prompt)
+        if task.startswith(("My answers:", "I'd rather not answer")):  # the question card came back
+            return reply("Thanks, noted. Say *ready* to hand the concept over to the Realist.", prompt=prompt)
         if steps == 0:
             return reply("", [tc("update_concept", problem=CONCEPT["problem"], goals="\n".join(CONCEPT["goals"]),
                                  functionality="\n".join(CONCEPT["functionality"]),
@@ -267,8 +269,13 @@ async def chat(req: Request):
                                  so_that="I know the commands",
                                  acceptance_criteria="`python3 calc.py` without args prints usage and exits 2")],
                          prompt)
-        return reply("I wrote the concept and added **Show help**. Questions:\n1. Floats or integers only?\n"
-                     "2. Any other operations? Say *ready* to hand over to the Realist.", prompt=prompt)
+        if steps == 2:  # questions go to the user as a card (ask_user), which ends the turn
+            return reply("I wrote the concept and added **Show help**.", [tc(
+                "ask_user", intro="Two things before the Realist takes over:",
+                questions="Floats or integers only? [one: Integers only | Floats too]\n"
+                          "Which other operations? [many: Multiply | Divide | Power]\n"
+                          "Anything else the calculator must do? [text]")], prompt)
+        return reply("Say *ready* to hand over to the Realist.", prompt=prompt)
     if "senior software engineer" in system:
         buggy = "fixer:" not in json.dumps(msgs[-1:]) and "FAILS verification" not in task
         if "Write README" in task:

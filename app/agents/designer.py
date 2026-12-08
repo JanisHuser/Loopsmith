@@ -1,5 +1,5 @@
 """The UI designer: creates mockups of the product's screens (docs/mockups/*.html) and revises them from the
-markups the user draws on the rendered screen. It works in mockup conversations (app/agents/chat.py)."""
+markups the user draws on the rendered screen. It works in mockup chats (app/agents/chat.py)."""
 from collections.abc import Callable
 
 from ..core import store

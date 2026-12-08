@@ -5,7 +5,7 @@ project's git repo under .loopsmith/ so it travels with the code on GitHub:
 
   .loopsmith/requirements.json   REQUIREMENTS.md   plan.json   CONTRACT.md   REPORT.md
   .loopsmith/acceptance/         locked acceptance tests (verifier only)
-  .loopsmith/sessions/*.json     chat sessions
+  .loopsmith/sessions/*.json     chats (app/chat/sessions.py)
   (notes are part of the code: docs/notes/*.md, see notes.py)
   .loopsmith/guidance.json       project overrides of the development guidance (structure, test, quality, run)
   .loopsmith/quality/            locked analyzer configs generated from the quality goals, baseline.json
@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 
 from . import config
@@ -212,7 +213,11 @@ def update(pid: str, **fields) -> dict:
         return p
 
 
-def list_projects(running_sessions: set | frozenset = frozenset()) -> list[dict]:
+WAITING = ("waiting", "blocked")  # chat statuses that wait for the user
+
+
+def list_projects(busy: Mapping[str, str] | None = None) -> list[dict]:
+    """`busy`: chats with a turn in the work queue, session id -> 'queued' | 'running'."""
     out = []
     for d in sorted(PROJECTS_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
         f = d / "project.json"
@@ -222,10 +227,10 @@ def list_projects(running_sessions: set | frozenset = frozenset()) -> list[dict]
             reqs = p.get("requirements") or []
             row.update(total=len(reqs), passed=sum(1 for r in reqs if (r.get("result") or {}).get("passed")))
             try:
-                sessions = list_sessions(p["id"], running_sessions)
+                sessions = list_sessions(p["id"], busy)
             except Exception:  # noqa: BLE001
                 sessions = []
-            row["waiting"] = sum(1 for s in sessions if s["status"] == "waiting") + \
+            row["waiting"] = sum(1 for s in sessions if s["status"] in WAITING) + \
                 (1 if p.get("status") == "needs_attention" else 0)
             out.append(row)
     return out
@@ -333,27 +338,32 @@ def load_session(pid: str, sid: str) -> dict:
     return json.loads(_sfile(pid, sid).read_text())
 
 
-def session_status(s: dict, running: bool) -> str:
-    """draft (nothing sent yet) · working (assistant busy) · waiting (your turn) · idle (the assistant left nothing
-    to answer) · done (closed by you)."""
+def session_status(s: dict, busy: str | None = None) -> str:
+    """draft (nothing sent yet) · queued (its turn waits in the work queue) · working (assistant busy) · blocked (a
+    question card waits for your answers) · waiting (your turn) · idle (the assistant left nothing to answer) ·
+    done (closed by you). `busy`: 'queued' | 'running' | None."""
     if s.get("closed"):
         return "done"
-    if running:
-        return "working"
+    if busy:
+        return "working" if busy == "running" else "queued"
+    if s.get("question"):
+        return "blocked"
     if not any(m["role"] == "user" for m in s.get("messages", [])):
         return "draft"
     return "waiting" if s.get("needs_input", True) else "idle"
 
 
-def list_sessions(pid: str, running: set | frozenset = frozenset()) -> list[dict]:
+def list_sessions(pid: str, busy: Mapping[str, str] | None = None) -> list[dict]:
+    """`busy`: chats with a turn in the work queue, session id -> 'queued' | 'running'."""
+    busy = busy or {}
     d = lsdir(pid) / "sessions"
     d.mkdir(parents=True, exist_ok=True)
     out = []
     for f in sorted(d.glob("*.json"), reverse=True):
         s = json.loads(f.read_text())
-        is_running = s["id"] in running
+        state = busy.get(s["id"])
         out.append({k: s.get(k) for k in ("id", "mode", "title", "updated", "mockup")} |
-                   {"busy": is_running, "status": session_status(s, is_running),
+                   {"busy": bool(state), "status": session_status(s, state),
                     "count": sum(1 for m in s["messages"] if m["role"] == "user")})
     return out
 

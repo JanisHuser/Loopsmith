@@ -2,12 +2,12 @@ import threading
 
 import pytest
 
-from app.conversations import chat
+from app.chat import sessions as chat
 from app.core import store
 from app.loop import actions
 from app.agents import chat as chat_agent
 from app.project.concept import normalize_concept
-from app.loop import runner
+from app.loop import runner, workqueue
 
 
 @pytest.fixture
@@ -81,12 +81,17 @@ def test_answered_questions_leave_the_concept(project):
 _REAL_TURN = chat._turn
 
 
+def _send(project, monkeypatch, sid, text):
+    """Send a message whose queued turn does nothing."""
+    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: None)
+    chat.send(project, sid, text)
+    assert workqueue.wait_idle(pid=project)
+
+
 def _run_turn(project, monkeypatch, mode, calls, ok=True):
     """Run one chat turn whose 'model' only calls the given tools."""
     s = store.create_session(project, mode)
-    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: None)
-    chat.send(project, s["id"], "hello")
-    chat._running.pop(s["id"], None)
+    _send(project, monkeypatch, s["id"], "hello")
     assert store.load_session(project, s["id"])["needs_input"] is True
 
     def fake_loop(pid, role, messages, toolbox, **kw):
@@ -140,14 +145,91 @@ def test_handover_clears_waiting_on_its_own(project, monkeypatch):
 
 def test_a_new_message_waits_again(project, monkeypatch):
     s = _run_turn(project, monkeypatch, "ask", [("mark_no_input_needed", {})])
-    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: None)
-    chat.send(project, s["id"], "one more thing")
-    chat._running.pop(s["id"], None)
+    _send(project, monkeypatch, s["id"], "one more thing")
     assert store.load_session(project, s["id"])["needs_input"] is True
 
 
 def test_old_sessions_without_the_flag_still_wait():
     s = {"messages": [{"role": "user", "content": "hi"}]}
-    assert store.session_status(s, running=False) == "waiting"
-    assert store.session_status({**s, "needs_input": False}, running=False) == "idle"
-    assert store.session_status({**s, "needs_input": False, "closed": True}, running=False) == "done"
+    assert store.session_status(s) == "waiting"
+    assert store.session_status({**s, "needs_input": False}) == "idle"
+    assert store.session_status({**s, "needs_input": False, "closed": True}) == "done"
+
+
+def test_queued_and_running_turns_and_open_cards_have_their_own_status():
+    s = {"messages": [{"role": "user", "content": "hi"}], "needs_input": True}
+    assert store.session_status(s, "queued") == "queued" and store.session_status(s, "running") == "working"
+    assert store.session_status({**s, "question": {"items": []}}) == "blocked"
+
+
+# --------------------------------------------------------------------------- question cards
+def _ask(project, monkeypatch, mode="requirements"):
+    calls = [("ask_user", {"questions": "Floats? [one: Yes | No]\nWhich ops? [many: mul | div | pow]\nName? [text]",
+                           "intro": "Two things first"})]
+    return _run_turn(project, monkeypatch, mode, calls)
+
+
+def test_ask_user_blocks_the_chat_with_a_card(project, monkeypatch):
+    s = _ask(project, monkeypatch)
+    items = s["question"]["items"]
+    assert [q["kind"] for q in items] == ["one", "many", "text"] and items[1]["options"] == ["mul", "div", "pow"]
+    assert items[0]["intro"] == "Two things first"
+    assert _status(project, s["id"]) == "blocked" and store.list_projects()[0]["waiting"] == 1
+    with pytest.raises(RuntimeError, match="answer or skip the card"):
+        chat.send(project, s["id"], "hello again")
+    other = store.create_session(project, "ask")  # only this chat is blocked
+    _send(project, monkeypatch, other["id"], "hi")
+
+
+def test_answering_the_card_unblocks_the_chat_and_reaches_the_model(project, monkeypatch):
+    s = _ask(project, monkeypatch)
+    seen = []
+    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: seen.append(store.load_session(pid, sid)))
+    with pytest.raises(ValueError, match="at least one"):
+        chat.answer(project, s["id"], {})
+    chat.answer(project, s["id"], {"q1": "Yes", "q2": ["mul", "pow"], "q3": ""})
+    assert workqueue.wait_idle(pid=project)
+    last = seen[0]["messages"][-1]
+    assert seen[0]["question"] is None and last["role"] == "user"
+    assert "Floats?\n   → Yes" in last["content"] and "→ mul, pow" in last["content"]
+    assert "→ (no answer)" in last["content"]
+    assert last["answers"]["given"]["q2"] == "mul, pow"
+    with pytest.raises(RuntimeError, match="no open questions"):
+        chat.answer(project, s["id"], {"q1": "No"})
+
+
+def test_a_skipped_card_tells_the_model(project, monkeypatch):
+    s = _ask(project, monkeypatch)
+    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: None)
+    chat.answer(project, s["id"], None)
+    assert workqueue.wait_idle(pid=project)
+    last = store.load_session(project, s["id"])["messages"][-1]
+    assert last["answers"]["skipped"] and "rather not answer" in last["content"]
+
+
+def test_a_bad_card_goes_back_to_the_model(project):
+    turn: dict = {}
+    tb = chat_agent.toolbox(project, "ask", turn)
+    out, done = tb.execute("ask_user", {"questions": "Pick one [one: only]"})
+    assert out.startswith("error: question 1") and not done and "question" not in turn
+    out, done = tb.execute("ask_user", {"questions": "Pick one [one: a | b]"})
+    assert done and turn["question"][0]["options"] == ["a", "b"]
+
+
+def test_card_answers_stay_out_of_the_model_messages(project, monkeypatch):
+    s = _ask(project, monkeypatch)
+    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: None)
+    chat.answer(project, s["id"], {"q1": "No"})
+    assert workqueue.wait_idle(pid=project)
+    sent = []
+
+    def fake_loop(pid, role, messages, toolbox, **kw):
+        sent.extend(messages)
+        messages.append({"role": "assistant", "content": "thanks"})
+        return {"ok": True, "result": "thanks"}
+    monkeypatch.setattr(chat, "loop", fake_loop)
+    monkeypatch.setattr(store, "git_commit", lambda *a, **k: None)
+    _REAL_TURN(project, s["id"], threading.Event())
+    assert not any("answers" in m for m in sent)
+    stored = store.load_session(project, s["id"])["messages"]
+    assert stored[-2]["answers"]["given"]["q1"] == "No" and stored[-1]["content"] == "thanks"

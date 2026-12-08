@@ -168,6 +168,21 @@ This is the {n_features}th feature of the project. The next feature will be impl
 """
 
 
-def carry_over(plan: dict, sprint: dict) -> list[str]:
-    """Carry over failing requirements from a sprint."""
-    return []
+def summary(plan: dict) -> str:
+    marks = {"done": "✅", "carried": "⚠️", "active": "▶", "todo": "⬜"}
+    return "\n".join(f"{marks.get(s['status'], '⬜')} {s['id']} {s['goal']}"
+                     + (f" ({', '.join(s.get('stories') or s['requirements'])})" if s["requirements"] else "")
+                     + (f" · carried over: {', '.join(s['carried'])}" if s.get("carried") else "")
+                     for s in plan.get("sprints") or [])
+
+
+def carry_over(p: dict, sid: str, why: str, failing: list[str] | None = None) -> None:
+    """Close a sprint that is not done: open tickets FAILED, the sprint carried over with what still fails (given, or
+    taken from the last verification results)."""
+    tickets.close_sprint(p, sid)
+    for x in p["plan"]["sprints"]:
+        if x["id"] == sid:
+            if failing is None:
+                failing = [r["id"] for r in p["requirements"] if r["id"] in x["requirements"]
+                           and not (r.get("result") or {}).get("passed")]
+            x.update(status="carried", carried=failing or [why])

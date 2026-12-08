@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..conversations import chat
+from ..chat import sessions
 from ..core import store
 from ..loop import changes
 from ..project import mockups
@@ -22,7 +22,7 @@ class MockupMessageIn(BaseModel):
 
 def _mockup(pid: str, name: str) -> dict:
     mk = guard(mockups.get, pid, name)
-    s = chat.find_mockup_session(pid, mk["name"])
+    s = sessions.find_mockup_session(pid, mk["name"])
     return {**mk, "session": s["id"] if s else None}
 
 
@@ -54,11 +54,11 @@ def put_markups(pid: str, name: str, body: MarkupsIn):
 
 @router.post("/api/projects/{pid}/mockups/new")
 def new_mockup(pid: str, body: MockupMessageIn):
-    """Start a mockup conversation with the user's description of the screen."""
+    """Start a mockup chat with the user's description of the screen."""
     if not body.text.strip():
         raise HTTPException(400, "describe the screen you want")
     s = store.create_session(pid, "mockup", "New mockup: " + body.text.strip()[:50])
-    guard(chat.send, pid, s["id"], body.text.strip())
+    guard(sessions.send, pid, s["id"], body.text.strip())
     return {"session": s["id"]}
 
 
@@ -66,8 +66,8 @@ def new_mockup(pid: str, body: MockupMessageIn):
 def revise_mockup(pid: str, name: str, body: MockupMessageIn):
     """Send the open markups (and an optional message) to the mockup agent."""
     text = guard(mockups.revision_request, pid, name, body.text)
-    s = chat.mockup_session(pid, mockups.name_of(name))
-    guard(chat.send, pid, s["id"], text)
+    s = sessions.mockup_session(pid, mockups.name_of(name))
+    guard(sessions.send, pid, s["id"], text)
     return {"session": s["id"]}
 
 

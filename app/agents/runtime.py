@@ -2,7 +2,8 @@
 
 Two modes:
   task  – autonomous; runs until a terminal tool (finish / submit_verdict) is called.
-  chat  – conversational; runs tools until the model answers in plain text, then hands back to the user.
+  chat  – conversational; runs tools until the model answers in plain text or puts questions to the user (ask_user),
+          then hands back to the user.
 """
 import json
 import uuid
@@ -149,7 +150,7 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": out})
             if on_step:
                 on_step()
-            if done and mode == "task":
+            if done:  # task: finish / submit_verdict; chat: ask_user ends the turn
                 return {"ok": True, "tool": name, "result": out}
     return {"ok": False, "tool": None, "result": f"step limit ({max_steps or config.MAX_AGENT_STEPS}) reached"}
 

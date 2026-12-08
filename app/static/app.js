@@ -39,7 +39,7 @@ async function copyText(text, label = "Copied") {
 }
 
 // Tiny markdown: code fences, inline code, bold, headings, lists, paragraphs, and the project's own screenshots
-// (![alt](screenshots/<name>.png), posted by the Implementation conversation).
+// (![alt](screenshots/<name>.png), posted by the Implementation chat).
 function md(src) {
   const parts = String(src || "").split(/```[\w-]*\n?/);
   return parts.map((p, i) => {
@@ -92,7 +92,7 @@ async function loadProjects() {
 //   #/p/<project>/<tab>[/<session or mockup>]   #/models/<host|ollama>   #/settings   #/setup   #/
 function currentHash() {
   if (state.page === "project" && state.pid) {
-    const sub = state.tab === "conversations" ? state.sid : state.tab === "mockups" ? window.mockupName?.() : null;
+    const sub = state.tab === "chat" ? state.sid : state.tab === "mockups" ? window.mockupName?.() : null;
     return `#/p/${encodeURIComponent(state.pid)}/${state.tab}` + (sub ? `/${encodeURIComponent(sub)}` : "");
   }
   if (state.page === "models") return `#/models/${typeof ms !== "undefined" ? ms.tab : "host"}`;
@@ -123,7 +123,7 @@ async function applyRoute(hash) {
         state.tab = tab;
         try { await openProject(pid); } catch (e) { toast(`Project not found: ${pid}`, true); showPage("empty"); return; }
       } else if (tab !== state.tab) switchTab(tab);
-      if (tab === "conversations") {
+      if (tab === "chat") {
         if (sid && sid !== state.sid) await loadSession(sid).catch(() => toast("Chat session not found", true));
         if (!sid && state.sid) { state.sid = null; state.session = null; loadSessions(); }
       }
@@ -192,7 +192,7 @@ $("#form-new").onsubmit = guard(async (e) => {
       repo: { mode: f.mode.value, name: f.repo_name.value, url: f.url.value, branch: f.branch.value, private: f.private.checked } } });
     $("#dlg-new").close();
     await openProject(p.id);
-    if (!p.requirements.length) switchTab("conversations");
+    if (!p.requirements.length) switchTab("chat");
   } finally { $("#btn-create").disabled = false; $("#btn-create").textContent = "Create"; }
 });
 
@@ -246,7 +246,7 @@ function renderWork(p) {
 
 // --------------------------------------------------------------- tabs
 // Older tab names (and URLs) land on the tab that took their content over.
-const TAB_ALIAS = { overview: "work", loop: "work", board: "work", reqs: "requirements", chat: "conversations",
+const TAB_ALIAS = { overview: "work", loop: "work", board: "work", reqs: "requirements", conversations: "chat",
   knowledge: "code", files: "code", repo: "code", desktop: "demo", app: "demo" };
 function switchTab(tab) {
   tab = TAB_ALIAS[tab] || tab;
@@ -254,7 +254,7 @@ function switchTab(tab) {
   state.tab = tab;
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
-  ({ history: renderHistory, work: () => { window.renderBoard?.(); renderLoop(); }, requirements: renderReqs, conversations: loadSessions,
+  ({ history: renderHistory, work: () => { window.renderBoard?.(); renderLoop(); }, requirements: renderReqs, chat: loadSessions,
      code: () => { loadFiles(); loadRepo(); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
      mockups: () => window.loadMockups?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
@@ -673,7 +673,7 @@ async function pollEvents() {
     state.sessions = await api(`/api/projects/${state.pid}/sessions`).catch(() => state.sessions);
     updateChatBadge();
     if (state.tab === "work") renderLoop();
-    if (state.tab === "conversations") loadSessions();
+    if (state.tab === "chat") loadSessions();
     if (events.some((e) => e.kind === "chat_done")) loadProjects();
   }
   const log = $("#log");
@@ -697,29 +697,30 @@ const CHAT_SECTIONS = [
   { mode: "requirements", title: "Requirements", hint: "Interview that writes user stories" },
   { mode: "ask", title: "Ask", hint: "Read-only questions about code, plan or status" },
   { mode: "build", title: "Build", hint: "Edit code interactively in the sandbox" },
-  { mode: "implementation", title: "Implementation", hint: "Progress of the build loop; start it from a Requirements conversation", noNew: true },
+  { mode: "implementation", title: "Implementation", hint: "Progress of the build loop; start it from a Requirements chat", noNew: true },
   { mode: "mockup", title: "Mockups", hint: "The designer draws UI screens and revises them from your markups" },
 ];
-const ST_LABEL = { draft: "Draft", working: "Working", waiting: "Waiting for you", idle: "Nothing open", done: "Done" };
+const ST_LABEL = { draft: "Draft", queued: "Queued", working: "Working", blocked: "Questions for you", waiting: "Waiting for you", idle: "Nothing open", done: "Done" };
+const WAITS = ["waiting", "blocked"];  // statuses that wait for the user
 const stChip = (st) => `<span class="st ${st}">${ST_LABEL[st] || esc(st)}</span>`;
 function updateChatBadge() {
-  const n = (state.sessions || []).filter((s) => s.status === "waiting").length;
+  const n = (state.sessions || []).filter((s) => WAITS.includes(s.status)).length;
   $("#chat-waiting").hidden = !n; $("#chat-waiting").textContent = n;
 }
 async function loadSessions() {
   const list = await api(`/api/projects/${state.pid}/sessions`);
   state.sessions = list;
   updateChatBadge();
-  const order = { working: 0, waiting: 1, idle: 2, draft: 3, done: 4 };
+  const order = { blocked: 0, working: 1, queued: 2, waiting: 3, idle: 4, draft: 5, done: 6 };
   const item = (s) => `<li data-id="${esc(s.id)}" class="chat-thread ${s.id === state.sid ? "active" : ""} st-${s.status}">
       <span class="ttl">${esc(s.title)}</span><small>${s.mode === "implementation" && s.status === "draft" ? `<span class="st draft">Progress</span>` : stChip(s.status)} ${s.count} msg · ${ago(s.updated)}</small></li>`;
   $("#session-list").innerHTML = CHAT_SECTIONS.map((sec) => {
     const items = list.filter((s) => s.mode === sec.mode).sort((a, b) => order[a.status] - order[b.status] || b.updated - a.updated);
     const open = items.filter((s) => s.status !== "done"), done = items.filter((s) => s.status === "done");
-    const waiting = open.filter((s) => s.status === "waiting").length;
+    const waiting = open.filter((s) => WAITS.includes(s.status)).length;
     return `<section class="chat-group">
       <div class="chat-group-title" title="${esc(sec.hint)}">${sec.title}${waiting ? `<span class="tab-count wait">${waiting}</span>` : ""}
-        <span class="spacer"></span>${sec.noNew ? "" : `<button class="btn small add" data-new-mode="${sec.mode}" title="New ${sec.title.toLowerCase()} conversation">＋</button>`}</div>
+        <span class="spacer"></span>${sec.noNew ? "" : `<button class="btn small add" data-new-mode="${sec.mode}" title="New ${sec.title.toLowerCase()} chat">＋</button>`}</div>
       <ul class="threads">${open.map(item).join("") || (done.length ? "" : `<li class="chat-thread hint" ${sec.noNew ? "" : `data-new-mode="${sec.mode}"`}>${esc(sec.hint)}</li>`)}</ul>
       ${done.length ? `<details class="done-group"><summary class="subtle">Done (${done.length})</summary><ul class="threads">${done.map(item).join("")}</ul></details>` : ""}
     </section>`;
@@ -734,11 +735,11 @@ async function loadSession(sid) {
   state.sid = sid; state.session = s;
   $("#chat-empty").hidden = true; $("#chat-view").hidden = false;
   $("#chat-title").textContent = s.title; $("#chat-mode").textContent = cap(s.mode);
-  $("#chat-status").className = `state ${s.status === "done" ? "pass" : s.status === "working" ? "active" : s.status === "waiting" ? "wait" : ""}`;
+  $("#chat-status").className = `state ${s.status === "done" ? "pass" : ["working", "queued"].includes(s.status) ? "active" : WAITS.includes(s.status) ? "wait" : ""}`;
   $("#chat-status").textContent = ST_LABEL[s.status] || s.status;
   $("#btn-done-session").textContent = s.status === "done" ? "↺ Reopen" : "✓ Mark done";
   $("#btn-start-impl").hidden = s.mode !== "requirements";
-  $("#btn-start-impl").disabled = s.busy || !!state.project?.running;
+  $("#btn-start-impl").disabled = !!state.project?.running;
   const listed = (state.sessions || []).find((x) => x.id === s.id);
   if (listed && listed.status !== s.status) { listed.status = s.status; loadSessions(); }
   const box = $("#messages");
@@ -746,18 +747,22 @@ async function loadSession(sid) {
   const results = {};
   s.messages.forEach((m) => { if (m.role === "tool") results[m.tool_call_id] = m.content; });
   if (changed) box._html = null;  // another chat: render fresh
+  const busyLine = s.status === "queued" ? `<div class="typing">queued: ${esc(s.queue_note || "waiting for a worker")}</div>`
+    : s.busy ? `<div class="typing">working… (local models can be slow)</div>` : "";
   setHtml(box, s.messages.map((m) => {
-    if (m.role === "user") return `<article class="message user"><div class="message-author">You</div><div class="message-body">${esc(m.content)}</div></article>`;
+    if (m.role === "user") return m.answers ? answeredCard(m.answers)
+      : `<article class="message user"><div class="message-author">You</div><div class="message-body">${esc(m.content)}</div></article>`;
     if (m.role === "assistant") {
       let h = m.content ? `<article class="message assistant"><div class="message-author">Assistant · ${esc(cap(s.mode))}</div>${md(m.content)}</article>` : "";
       (m.tool_calls || []).forEach((c) => {
+        if (c.function.name === "ask_user") return;  // shown as the question card
         h += `<details class="tool-event"><summary>↳ ${esc(c.function.name)} · ${esc(String(c.function.arguments).slice(0, 120))}</summary>
           <pre>${esc(c.function.arguments)}</pre><pre>${esc(results[c.id] ?? "…")}</pre></details>`;
       });
       return h;
     }
     return "";
-  }).join("") + (s.busy ? `<div class="typing">working… (local models can be slow)</div>` : ""));
+  }).join("") + (s.question && !s.busy ? questionCard(s.question) : "") + busyLine);
   if (!s.messages.length) setHtml(box, `<div class="muted">${{
     requirements: "Describe what you want to build. I'll ask questions and write user stories.",
     ask: "Ask about the code, plan or verification status. Nothing is changed.",
@@ -765,20 +770,79 @@ async function loadSession(sid) {
     implementation: "Progress of the build loop appears here.",
     mockup: "Describe a screen and I'll draw it as a mockup. Mark changes on it in the Mockups tab." }[s.mode]}</div>`);
   if (atBottom) box.scrollTop = box.scrollHeight;
-  $("#btn-send").disabled = s.busy; $("#btn-chat-stop").hidden = !s.busy;
+  const blocked = !!s.question;  // a question card blocks this chat until it is answered or skipped
+  $("#btn-send").disabled = s.busy || blocked; $("#chat-input").disabled = blocked; $("#btn-chat-stop").hidden = !s.busy;
+  $("#btn-chat-stop").textContent = s.status === "queued" ? "Remove from queue" : "Stop";
+  $("#chat-input").placeholder = blocked ? "Answer the questions above (or skip them) to continue this chat." : "Message the project…";
   if (changed) { loadSessions(); syncHash(); } else $$("#session-list li").forEach((li) => li.classList.toggle("active", li.dataset.id === sid));
   if (!s.busy && s.mode === "requirements") refreshProject();
 }
+// Question cards: the assistant asked with ask_user; the chat is blocked until the card is answered or skipped.
+// Kinds: one → radio buttons, many → checkboxes, text → a text field. Choice questions take an "Other" answer too.
+function questionCard(card) {
+  const items = card.items || [];
+  const field = (q) => {
+    if (q.kind === "text") return `<textarea class="q-text" name="${esc(q.id)}" id="${esc(q.id)}-text" rows="2" placeholder="Your answer"></textarea>`;
+    const type = q.kind === "many" ? "checkbox" : "radio";
+    return `<div class="q-options">${q.options.map((o, i) => `<label class="q-option"><input type="${type}" name="${esc(q.id)}" value="${esc(o)}" id="${esc(q.id)}-${i}"> <span>${esc(o)}</span></label>`).join("")}
+      <input class="q-other" id="${esc(q.id)}-other" placeholder="Other…"></div>`;
+  };
+  return `<article class="q-card" aria-label="Questions from the assistant">
+    <div class="message-author">Questions for you · this chat waits for your answers</div>
+    ${items[0]?.intro ? `<p class="q-intro">${esc(items[0].intro)}</p>` : ""}
+    <form>${items.map((q, n) => `<fieldset class="q-item" data-q="${esc(q.id)}"><legend>${n + 1}. ${esc(q.text)}
+        <span class="subtle small">${q.kind === "many" ? "pick any" : q.kind === "one" ? "pick one" : ""}</span></legend>${field(q)}</fieldset>`).join("")}
+      <div class="q-actions"><button type="button" class="btn" data-q-skip>Skip questions</button>
+        <button class="btn primary" type="submit">Send answers ↗</button></div></form></article>`;
+}
+function answeredCard(a) {
+  const rows = (a.items || []).map((q, n) => `<li><span class="muted">${esc(q.text)}</span><br><b>${esc((a.given || {})[q.id] || "—")}</b></li>`).join("");
+  return `<article class="message user q-answered"><div class="message-author">You · answers to the questions</div>
+    ${a.skipped ? `<div class="message-body muted">Skipped the questions.</div>` : `<ol class="q-answers">${rows}</ol>`}</article>`;
+}
+function readQuestionCard(form) {
+  const out = {};
+  form.querySelectorAll(".q-item").forEach((fs) => {
+    const picked = [...fs.querySelectorAll("input:checked")].map((x) => x.value);
+    const other = fs.querySelector(".q-other")?.value.trim() || "";
+    const text = fs.querySelector(".q-text");
+    if (text) out[fs.dataset.q] = text.value.trim();
+    else if (fs.querySelector("input[type=checkbox]")) out[fs.dataset.q] = other ? [...picked, other] : picked;
+    else out[fs.dataset.q] = other || picked[0] || "";
+  });
+  return out;
+}
+async function answerCard(body) {
+  const sid = state.sid;
+  await api(`/api/projects/${state.pid}/sessions/${sid}/answer`, { method: "POST", body });
+  if (state.sid === sid) loadSession(sid);
+}
+document.addEventListener("submit", (e) => {
+  const form = e.target.closest(".q-card form");
+  if (!form) return;
+  e.preventDefault();
+  guard(() => answerCard({ answers: readQuestionCard(form) }))();
+});
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-q-skip]")) guard(() => answerCard({ skip: true }))();
+});
+// An "Other" answer to a one-choice question replaces the picked option, and picking an option clears it.
+document.addEventListener("input", (e) => {
+  const fs = e.target.closest(".q-card .q-item");
+  if (!fs || fs.querySelector("input[type=checkbox]")) return;
+  if (e.target.matches(".q-other") && e.target.value) fs.querySelectorAll("input[type=radio]").forEach((x) => { x.checked = false; });
+  if (e.target.matches("input[type=radio]") && fs.querySelector(".q-other")) fs.querySelector(".q-other").value = "";
+});
 async function newSession(mode) {
-  if (state.tab !== "conversations") switchTab("conversations");
+  if (state.tab !== "chat") switchTab("chat");
   const s = await api(`/api/projects/${state.pid}/sessions`, { method: "POST", body: { mode } });
   state.sid = null; await loadSessions(); await loadSession(s.id); $("#chat-input").focus();
 }
 window.newSession = newSession;
-// Open questions are answered in a Requirements conversation: the latest open one, or a new one. The Thinker sees
+// Open questions are answered in a Requirements chat: the latest open one, or a new one. The Thinker sees
 // the concept's open questions in its context; the composer gets a starter line the user can send or change.
 async function discussOpenQuestions() {
-  if (state.tab !== "conversations") switchTab("conversations");
+  if (state.tab !== "chat") switchTab("chat");
   const sessions = await api(`/api/projects/${state.pid}/sessions`);
   const open = sessions.filter((s) => s.mode === "requirements" && s.status !== "done").sort((a, b) => b.updated - a.updated)[0];
   if (open) { state.sid = null; await loadSessions(); await loadSession(open.id); } else await newSession("requirements");
@@ -798,10 +862,10 @@ $("#chat-form").onsubmit = guard(async (e) => {
 // Enter sends, Shift+Enter adds a line (not while an input method is composing).
 $("#chat-input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#chat-form").requestSubmit(); } };
 $("#btn-chat-stop").onclick = guard(() => api(`/api/projects/${state.pid}/sessions/${state.sid}/stop`, { method: "POST" }));
-// Start implementation from a requirements chat: the loop starts and its progress goes to a new conversation.
+// Start implementation from a requirements chat: the loop is queued and its progress goes to a new chat.
 $("#btn-start-impl").onclick = guard(async () => {
-  if (!confirm("Start implementing the current user stories?\n\nThe build loop starts and reports in a new Implementation conversation.")) return;
-  const s = await api(`/api/projects/${state.pid}/implementation`, { method: "POST", body: { session: state.sid } });
+  if (!confirm("Start implementing the current user stories?\n\nThe build loop is queued and reports in a new Implementation chat.")) return;
+  const s = await api(`/api/projects/${state.pid}/implementation`, { method: "POST" });
   toast("Implementation started");
   state.sid = null; await loadSessions(); await loadSession(s.id); refreshProject();
 });
@@ -812,7 +876,7 @@ $("#btn-done-session").onclick = guard(async () => {
   await loadSession(state.sid); await loadSessions(); renderLoop(); loadProjects();
 });
 $("#btn-del-session").onclick = guard(async () => {
-  if (!confirm("Delete this session? (It stays in git history.)")) return;
+  if (!confirm("Delete this chat? (It stays in git history.)")) return;
   await api(`/api/projects/${state.pid}/sessions/${state.sid}`, { method: "DELETE" });
   state.sid = null; loadSessions(); syncHash();
 });
@@ -846,7 +910,7 @@ window.openFile = guard(async (path) => {
 // --------------------------------------------------------------- usage
 // Usage: totals as metric cards, one breakdown table at a time (by agent, requirement, …), steps below.
 const USAGE_VIEWS = [["by_phase", "By agent", "Agent"], ["by_requirement", "By requirement", "Requirement"], ["by_model", "By model", "Model"],
-  ["by_iteration", "By iteration", "Iteration"], ["by_session", "By conversation", "Conversation"]];
+  ["by_iteration", "By iteration", "Iteration"], ["by_session", "By chat", "Chat"]];
 const usageView = { cur: "by_phase" };
 const cap = (k) => k.charAt(0).toUpperCase() + k.slice(1);
 async function loadUsage() {

@@ -1,13 +1,11 @@
-"""Run control: one background job per project (the loop, a draft, a worker), stopping it, and the orchestrator
-state the UI shows (status, step, detail)."""
-import threading
+"""Run control: the background jobs of a project (the loop, a draft, a worker), stopping them, and the orchestrator
+state the UI shows (status, step, detail). Jobs are tasks in the work queue (workqueue.py): one per project at a
+time, picked up by a worker after any waiting chats."""
 import time
 import traceback
 
 from ..core import store
-
-_threads: dict[str, threading.Thread] = {}
-_stops: dict[str, threading.Event] = {}
+from . import workqueue
 
 STEPS = ("thinker", "realist", "architect", "sprint_planning", "write_tests", "setup", "unit_tests", "acceptance_tests",
          "static_analysis", "run_app", "review", "worker", "dispute", "merge")
@@ -17,24 +15,49 @@ class Stopped(Exception):
     """Raised inside a job when the user stopped it."""
 
 
+def _job(pid: str) -> workqueue.Item | None:
+    return workqueue.find(pid, kind=workqueue.TASK)
+
+
 def is_running(pid: str) -> bool:
-    t = _threads.get(pid)
-    return bool(t and t.is_alive())
+    """A job of this project is queued or running."""
+    return _job(pid) is not None
+
+
+def is_queued(pid: str) -> bool:
+    """A job of this project waits in the queue (it has not started yet)."""
+    job = _job(pid)
+    return bool(job and job.state == "queued")
+
+
+def queue_note(pid: str) -> str:
+    """Why the project's job waits, or '' when there is none or it runs."""
+    job = _job(pid)
+    return workqueue.note(job) if job and job.state == "queued" else ""
 
 
 def stop(pid: str) -> None:
-    if pid in _stops:
-        _stops[pid].set()
+    job = _job(pid)
+    if job:
+        workqueue.cancel(job)
+
+
+def wait(pid: str, timeout: float = 5.0) -> bool:
+    """Block until the project's job finished (tests)."""
+    end = time.time() + timeout
+    while is_running(pid):
+        if time.time() > end:
+            return False
+        time.sleep(0.02)
+    return True
 
 
 def launch(pid: str, target, *args) -> None:
-    """Run target(pid, stop_event, *args) in the background; errors and stops end up in the project status."""
+    """Queue target(pid, stop_event, *args); errors and stops end up in the project status."""
     if is_running(pid):
         raise RuntimeError("a job is already running for this project")
-    ev = threading.Event()
-    _stops[pid] = ev
 
-    def wrapper():
+    def run(ev):
         try:
             target(pid, ev, *args)
         except Stopped:
@@ -44,15 +67,20 @@ def launch(pid: str, target, *args) -> None:
         except Exception as e:
             store.update(pid, status="error", phase_detail=str(e), orch=None)
             store.emit(pid, "error", f"{e}\n{traceback.format_exc()[-2000:]}")
-
-    def run():
-        wrapper()
         if store.load(pid).get("orch"):
             store.update(pid, orch=None)  # not running: the UI shows the status instead
 
-    t = threading.Thread(target=run, daemon=True)
-    _threads[pid] = t
-    t.start()
+    def cancelled():
+        store.emit(pid, "phase", "Stopped by user: the job left the queue before it started")
+
+    workqueue.submit(pid, workqueue.TASK, _label(target), run, on_cancel=cancelled)
+
+
+def _label(target) -> str:
+    name = getattr(target, "__name__", "job")
+    mod = (getattr(target, "__module__", "") or "").rsplit(".", 1)[-1]
+    return {"run": "the build loop", "draft": "drafting requirements", "refine": "the Realist",
+            "work_on": "a worker on one ticket"}.get(name, f"{mod}.{name}" if name != "<lambda>" else f"{mod} job")
 
 
 def check(stop_ev) -> None:

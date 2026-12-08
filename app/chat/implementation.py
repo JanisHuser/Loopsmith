@@ -1,7 +1,7 @@
-"""Starting the implementation from the requirements chat, and reporting on it in its own conversation.
+"""Starting the implementation from the requirements chat, and reporting on it in its own chat.
 
-start() launches the build loop (loop/pipeline.start_build, the same entry point as the Build button) and opens a chat
-session of mode "implementation", titled "Implementation". While the loop runs, the events the pipeline already
+start() queues the build loop (loop/pipeline.start_build, the same entry point as the Build button) and opens a chat
+of mode "implementation", titled "Implementation". While the loop runs, the events the pipeline already
 emits (plan, sprints, builds, verification, Run phase, approvals, questions, errors) are turned into short
 assistant messages in that session, so the user can follow along and reply there. Screenshots of the running app
 (app/workspace/screenshots.py) appear inline as `![Screenshot](screenshots/<name>)`.
@@ -26,9 +26,9 @@ INTRO = ("**Implementation started.** I'll post progress here as the loop moves 
 _DONE = {"done": "Finished", "needs_attention": "Needs your attention", "stopped": "Stopped", "error": "Error"}
 
 
-def start(pid: str, from_session: str | None = None) -> dict:
-    """Start the build loop and open the Implementation conversation. RuntimeError when it cannot start.
-    `from_session` is the requirements chat asking for it: its own (still running) turn does not block the start."""
+def start(pid: str) -> dict:
+    """Queue the build loop and open the Implementation chat. RuntimeError when it cannot start. Started from a
+    requirements chat, the loop waits in the queue until that chat's turn is over."""
     p = store.load(pid)
     if runner.is_running(pid):
         raise RuntimeError("a job is already running for this project; wait for it or stop it first")
@@ -40,7 +40,7 @@ def start(pid: str, from_session: str | None = None) -> dict:
     previous = p.get(KEY)
     store.update(pid, **{KEY: s["id"]})
     try:
-        pipeline.start_build(pid, allow_session=from_session)
+        pipeline.start_build(pid)
     except Exception:
         store.update(pid, **{KEY: previous})
         store.delete_session(pid, s["id"])
@@ -62,15 +62,15 @@ def active(pid: str) -> str | None:
 
 
 def post(pid: str, text: str, screenshot: str = "") -> bool:
-    """Add a progress message to the active Implementation conversation. False when there is none."""
+    """Add a progress message to the active Implementation chat. False when there is none."""
     sid = active(pid)
     if not sid:
         return False
     image = f"\n\n![Screenshot](screenshots/{screenshot})" if screenshot else ""
     msg = {"role": "assistant", "content": text + image}
-    from . import chat  # chat imports this module
+    from . import sessions  # sessions imports this module
     with lock:
-        if sid in chat._running:  # the chat turn saves its own copy of the messages: append after it finished
+        if sessions.busy(sid) == "running":  # the turn saves its own copy of the messages: append after it
             _pending.setdefault(sid, []).append(msg)
         else:
             s = store.load_session(pid, sid)
@@ -122,7 +122,7 @@ def describe(ev: dict) -> str | None:
 
 
 def on_event(pid: str, ev: dict) -> None:
-    """store listener: turn pipeline events into posts (only while an Implementation conversation is open)."""
+    """store listener: turn pipeline events into posts (only while an Implementation chat is open)."""
     if ev.get("kind") == "implementation" or ev.get("session"):
         return  # our own posts, and chat events
     text = describe(ev)

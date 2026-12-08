@@ -340,6 +340,8 @@ details.fold[open] > summary { margin-bottom: 8px; }
 .st.waiting { background: var(--warn-bg); color: var(--warn); border-color: transparent; font-weight: 600; }
 .st.working { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); border-color: transparent; animation: dotpulse 1.4s ease-in-out infinite; }
 .st.done { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.st.queued { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); border-style: dashed; }
+.st.blocked { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); font-weight: 600; }
 .count { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--warn); color: #fff; font-size: 11px; font-weight: 700; text-align: center; line-height: 18px; }
 .tabs .count { margin-left: 4px; }
 .needs-you { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--warn); color: #fff; font-size: 11px; font-weight: 700; text-align: center; line-height: 18px; }
@@ -755,6 +757,21 @@ tr.gate-row:hover td { background: var(--panel2); }
 .tool-event { color: var(--muted); font: 10.5px var(--mono); padding: 1px 3px; }
 .tool-event > summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-event pre { white-space: pre-wrap; max-height: 240px; overflow: auto; background: var(--code); padding: 6px; border-radius: 6px; }
+/* question cards (ask_user): the chat waits until they are answered or skipped */
+.q-card { max-width: 720px; padding: 14px 16px; border-radius: 9px; border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn-bg) 55%, var(--panel2)); font-size: 12.5px; }
+.q-card .q-intro { margin: 0 0 10px; }
+.q-item { border: 0; margin: 0 0 12px; padding: 0; min-width: 0; }
+.q-item legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+.q-options { display: flex; flex-direction: column; gap: 4px; }
+.q-option { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.q-option:hover { background: var(--panel); }
+.q-option input { width: auto; margin: 0; }
+.q-other, .q-text { margin-top: 4px; font-size: 12px; }
+.q-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.q-answered .q-answers { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.dbg-queue-head { margin-top: 8px; }
+.dbg-queue { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 3px; }
+#chat-input:disabled { opacity: .6; cursor: not-allowed; }
 #chat-form.composer { margin-top: auto; padding: 13px; border-top: 1px solid var(--border); display: block; }
 .composer textarea { min-height: 67px; font-size: 12.5px; background: var(--code); }
 .composer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 7px; }

@@ -133,6 +133,6 @@ def test_orchestrator_step_is_recorded_and_cleared_when_the_run_ends(project):
 
     for target in (job, failing):
         runner.launch(project, target)
-        runner._threads[project].join(5)
+        assert runner.wait(project)
         assert store.load(project)["orch"] is None
     assert store.load(project)["status"] == "error"
