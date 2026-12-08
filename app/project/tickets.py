@@ -406,14 +406,18 @@ def rollup(p: dict, sid: str) -> None:
 
 
 def refresh(p: dict, sid: str) -> None:
-    """BACKLOG -> READY once every dependency is DONE; BLOCKED while one of them failed or was cancelled (and back
-    to BACKLOG when that changes)."""
+    """BACKLOG -> READY once every dependency is DONE; BLOCKED while one of them failed or was cancelled, or while it
+    sits on a dependency cycle or waits for one (and back to BACKLOG when that changes)."""
     every = all_(p)
+    cyclic = ticket_deps.on_cycle(every)
     for t in for_feature(p, sid):
         if t["status"] not in ("backlog", "ready", "blocked") or t.get("waiting_on"):  # waiting for the user's answer
             continue
         deps = {"depends_on": inherited_deps(p, t)}
-        if ticket_deps.broken(every, deps):
+        if cycle := _cycle_note(p, t, deps["depends_on"], cyclic):
+            if t["status"] != "blocked":
+                set_status(p, t["id"], "blocked", "scrum-master", cycle)
+        elif ticket_deps.broken(every, deps):
             if t["status"] != "blocked":
                 set_status(p, t["id"], "blocked", "scrum-master", "a dependency failed")
         elif waits := ticket_deps.unmet(every, deps):
@@ -422,6 +426,16 @@ def refresh(p: dict, sid: str) -> None:
         elif t["status"] != "ready":
             set_status(p, t["id"], "ready", "scrum-master", "dependencies done" if t["depends_on"] else "")
     rollup(p, sid)
+
+
+def _cycle_note(p: dict, t: dict, deps: list[str], cyclic: set[str]) -> str:
+    """Why the ticket can never start because of a dependency cycle ('' when it is not caught in one)."""
+    if not cyclic:
+        return ""
+    if t["id"] in cyclic:
+        return "dependency cycle: " + " → ".join(ticket_deps.cycle_path(all_(p), t["id"]))
+    stuck = sorted(cyclic & ({*deps} | ticket_deps.reachable(all_(p), deps)), key=lambda i: int(i.split("-")[1]))
+    return f"waits for a dependency cycle ({', '.join(stuck)})" if stuck else ""
 
 
 def inherited_deps(p: dict, t: dict) -> list[str]:
@@ -481,6 +495,8 @@ def hand_over(p: dict, tid: str, worker: str) -> dict:
     t = _need(p, tid)
     if not is_leaf(p, t):
         raise ValueError(f"{tid} has sub-tasks: give those to the worker")
+    if cycle := _cycle_note(p, t, inherited_deps(p, t), ticket_deps.on_cycle(all_(p))):
+        raise ValueError(f"{tid} can never start: {cycle}. Change its dependencies first")
     if waits := ticket_deps.unmet(all_(p), {"depends_on": inherited_deps(p, t)}):
         raise ValueError(f"{tid} depends on {', '.join(waits)}, which {'is' if len(waits) == 1 else 'are'} not done")
     if busy := [x["id"] for x in awaiting_qa(p, t["feature"]) if x["id"] != tid]:

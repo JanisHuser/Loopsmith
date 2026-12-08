@@ -153,7 +153,7 @@ def test_a_ticket_is_never_started_before_its_dependencies_are_done(p):
     tickets.qa_start(p, a["id"])
     tickets.qa_fail(p, a["id"], ["broken"], "QA of TKT-1")
     a["depends_on"] = [b["id"]]  # a cycle the planner should not produce: nothing is taken
-    assert tickets.take(p, "S1", "w") is None and states(p) == {"TKT-1": "backlog", "TKT-2": "backlog"}
+    assert tickets.take(p, "S1", "w") is None and states(p) == {"TKT-1": "blocked", "TKT-2": "blocked"}
     assert [t["id"] for t in tickets.waiting(p, "S1")] == ["TKT-1", "TKT-2"]
 
 
@@ -379,3 +379,43 @@ def test_brief_and_listing_name_the_story(sp):
     t = tickets.add(sp, "F1", "Add", requirements=["REQ-1"])
     assert "User story: US-1 story 1\nRequirements: REQ-1" in tickets.brief(t, sp)
     assert tickets.listing(sp) == "TKT-1 [backlog] task: Add [US-1] (REQ-1)"
+
+
+def test_only_tickets_whose_dependencies_are_all_done_start(p):
+    a, b = tickets.add(p, "F1", "a"), tickets.add(p, "F1", "b")
+    c = tickets.add(p, "F1", "c", depends_on=[a["id"], b["id"]])
+    assert [x["id"] for x in tickets.ready(p, "F1")] == ["TKT-1", "TKT-2"] and c["status"] == "backlog"
+    assert [x["id"] for x in tickets.waiting(p, "F1")] == ["TKT-3"]
+    for x in (a, b):
+        assert tickets.take(p, "F1", "w")["id"] == x["id"]
+        tickets.submit(p, x["id"], "w")
+        if x is a:
+            assert tickets.take(p, "F1", "w") is None  # a's QA verdict comes first
+        tickets.qa_pass(p, x["id"], "qa")
+        if x is a:
+            assert c["status"] == "backlog" and [r["id"] for r in tickets.ready(p, "F1")] == ["TKT-2"]
+    assert tickets.take(p, "F1", "w")["id"] == c["id"]
+
+
+def test_a_dependency_cycle_blocks_its_tickets_until_it_is_broken(p):
+    a, b = tickets.add(p, "F1", "a"), tickets.add(p, "F1", "b")
+    c = tickets.add(p, "F1", "c", depends_on=[b["id"]])
+    a["depends_on"], b["depends_on"] = [b["id"]], [a["id"]]  # data written by hand: set_depends refuses this
+    assert tickets.take(p, "F1", "w") is None
+    assert states(p) == {"TKT-1": "blocked", "TKT-2": "blocked", "TKT-3": "blocked"}
+    assert a["history"][-1]["note"] == "dependency cycle: TKT-1 → TKT-2 → TKT-1"
+    assert c["history"][-1]["note"] == "waits for a dependency cycle (TKT-1, TKT-2)"
+    with pytest.raises(ValueError, match="can never start: dependency cycle"):
+        tickets.hand_over(p, a["id"], "w")
+    tickets.set_depends(p, a["id"], [], "user")
+    tickets.refresh(p, "F1")
+    assert states(p) == {"TKT-1": "ready", "TKT-2": "backlog", "TKT-3": "backlog"}
+
+
+def test_set_depends_refuses_missing_tickets_and_cycles(p):
+    a, b = tickets.add(p, "F1", "a"), tickets.add(p, "F1", "b")
+    tickets.set_depends(p, b["id"], [a["id"]])
+    with pytest.raises(ValueError, match="unknown ticket TKT-9"):
+        tickets.set_depends(p, a["id"], ["TKT-9"])
+    with pytest.raises(ValueError, match="cycle"):
+        tickets.set_depends(p, a["id"], [b["id"]])

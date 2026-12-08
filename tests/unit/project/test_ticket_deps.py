@@ -26,3 +26,11 @@ def test_a_dependency_is_met_only_when_done():
     assert ticket_deps.unmet(ALL, t("x", deps=["TKT-404"])) == []  # a deleted ticket holds nothing up
     assert ticket_deps.broken(ALL, t("x", deps=["TKT-11", "TKT-8"])) == ["TKT-11"]
     assert ticket_deps.dependents(ALL, "TKT-9") == ["TKT-10"]
+
+
+def test_cycles_in_existing_data_are_found_with_their_path():
+    loop = [t("TKT-1", deps=["TKT-3"]), t("TKT-2", deps=["TKT-1"]), t("TKT-3", deps=["TKT-2"]),
+            t("TKT-4", deps=["TKT-3"]), t("TKT-5")]
+    assert ticket_deps.on_cycle(loop) == {"TKT-1", "TKT-2", "TKT-3"} and ticket_deps.on_cycle(ALL) == set()
+    assert ticket_deps.cycle_path(loop, "TKT-1") == ["TKT-1", "TKT-3", "TKT-2", "TKT-1"]
+    assert ticket_deps.cycle_path(loop, "TKT-4") == []

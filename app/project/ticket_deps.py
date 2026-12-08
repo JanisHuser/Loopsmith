@@ -3,6 +3,8 @@
 A ticket lists only its DIRECT prerequisites: when TKT-10 needs TKT-9 and TKT-9 needs TKT-8, TKT-10 depends on
 TKT-9 only. Indirect ones are dropped (`direct`), cycles are refused (`would_cycle`). A dependency is met once the
 ticket it names is DONE (it passed QA and is merged into its feature); a worker never starts a ticket before that.
+A dependency on a ticket that does not exist (any more) is dropped when the project loads (app/project/tickets.py).
+Cycles in data written before these rules or by hand are found by `on_cycle`: those tickets can never start.
 """
 
 MET = ("done",)
@@ -36,6 +38,26 @@ def direct(tickets: list[dict], deps: list[str]) -> list[str]:
 def would_cycle(tickets: list[dict], tid: str, deps: list[str]) -> bool:
     """Whether `tid` depending on `deps` closes a cycle."""
     return tid in deps or tid in reachable(tickets, deps)
+
+
+def on_cycle(tickets: list[dict]) -> set[str]:
+    """Tickets that depend on themselves, directly or not."""
+    return {t["id"] for t in tickets if t["id"] in reachable(tickets, [t["id"]])}
+
+
+def cycle_path(tickets: list[dict], tid: str) -> list[str]:
+    """One dependency cycle through `tid`, starting and ending with it ([] when there is none)."""
+    graph = _deps(tickets)
+    todo = [[tid, d] for d in graph.get(tid, [])]
+    seen: set[str] = set()
+    while todo:
+        path = todo.pop(0)
+        if path[-1] == tid:
+            return path
+        if path[-1] not in seen:
+            seen.add(path[-1])
+            todo += [[*path, d] for d in graph.get(path[-1], [])]
+    return []
 
 
 def unmet(tickets: list[dict], t: dict) -> list[str]:
