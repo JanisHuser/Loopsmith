@@ -15,6 +15,10 @@ through tools (app/agents/task_tools.py): read_task, read_comments, write_commen
 to the thread as its comment (kind "report"), its periodic status updates as plain comments, a QA failure as QA's
 comment (kind "finding"); there is no separate report or findings store.
 
+User story (`story`): every ticket belongs to the user story it serves. A sub-task belongs to its parent's story; a
+ticket without one gets the story that holds its requirements, else the first story of its feature (`story_for`).
+Only tickets of a feature without stories (F0, the architecture; plans made without stories) have none.
+
 Dependencies (`depends_on`, shown as "blocked by"): only the DIRECT prerequisites (app/project/ticket_deps.py). A
 dependency is met once its ticket is DONE. Links (`links`) are other typed references (relates_to, regression_of,
 caused_by, duplicates).
@@ -58,7 +62,17 @@ def all_(p: dict) -> list[dict]:
 
 def migrate(p: dict) -> None:
     """Older projects: tree, link and priority fields, REWORK/REOPENED became BACKLOG with priority A, report and
-    findings moved into the thread."""
+    findings moved into the thread, every ticket on its user story, dependencies on tickets that no longer exist
+    dropped."""
+    known = {t["id"] for t in all_(p)}
+    for t in sorted(all_(p), key=lambda t: len(ancestors(p, t["id"]))):  # parents first: sub-tasks take their story
+        t.setdefault("story", "")
+        if not t["story"]:
+            t["story"] = story_for(p, t.get("feature", ""), t.get("requirements") or [], t.get("parent", ""))
+        if gone := [d for d in t.get("depends_on") or [] if d not in known]:
+            t["depends_on"] = [d for d in t["depends_on"] if d in known]
+            t.setdefault("history", []).append({"t": _now(), "status": t["status"], "by": "scrum-master",
+                                                "note": f"dropped dependencies on missing tickets {', '.join(gone)}"})
     for t in all_(p):
         t.setdefault("parent", "")
         t.setdefault("links", [])
@@ -99,6 +113,26 @@ def _need(p: dict, tid: str) -> dict:
     if t is None:
         raise KeyError(tid)
     return t
+
+
+def feature_stories(p: dict, fid: str) -> list[str]:
+    """The user stories the plan puts in feature `fid` (only stories that exist)."""
+    known = {s["id"] for s in p.get("stories") or []}
+    feature: dict = next((x for x in (p.get("plan") or {}).get("features") or [] if x["id"] == fid), {})
+    return [s for s in feature.get("stories") or [] if s in known]
+
+
+def story_for(p: dict, fid: str, requirements: list[str], parent: str = "") -> str:
+    """The user story a ticket belongs to when none is given: its parent's; else the story holding one of its
+    requirements (a story of its feature first); else the first story of its feature; '' when the feature has no
+    stories (the architecture, plans without stories)."""
+    up = get(p, parent) if parent else None
+    if up and up.get("story"):
+        return up["story"]
+    mine = feature_stories(p, fid)
+    sts = sorted(p.get("stories") or [], key=lambda s: s["id"] not in mine)
+    holder = next((s["id"] for r in requirements for s in sts if r in (s.get("requirements") or [])), "")
+    return holder or (mine[0] if mine else "")
 
 
 def for_feature(p: dict, sid: str) -> list[dict]:
@@ -194,7 +228,7 @@ def incoming(p: dict, tid: str) -> list[dict]:
 
 # --------------------------------------------------------------------------- edits
 def edit(p: dict, tid: str, by: str, title: str | None = None, description: str | None = None,
-         acceptance: list[str] | None = None, kind: str | None = None) -> dict:
+         acceptance: list[str] | None = None, kind: str | None = None, story: str | None = None) -> dict:
     """Change what a ticket says (None leaves a field as it is). The history notes which fields changed."""
     t = _need(p, tid)
     new: dict[str, Any] = {}
@@ -210,6 +244,11 @@ def edit(p: dict, tid: str, by: str, title: str | None = None, description: str 
         if kind not in TYPES:
             raise ValueError(f"unknown ticket type {kind!r}")
         new["type"] = kind
+    if story is not None:
+        story = story.strip().upper()
+        if story not in {s["id"] for s in p.get("stories") or []}:
+            raise ValueError(f"unknown user story {story!r}: every ticket belongs to a user story")
+        new["story"] = story
     changed = [k for k, v in new.items() if t.get(k) != v]
     if changed:
         t.update({k: new[k] for k in changed})
@@ -274,7 +313,8 @@ def add(p: dict, feature: str, title: str, kind: str = "task", description: str 
         acceptance: list[str] | None = None, requirements: list[str] | None = None,
         depends_on: list[str] | None = None, by: str = "scrum-master", key: str = "", story: str = "",
         parent: str = "", links: list[dict] | None = None, priority: str = DEFAULT_PRIORITY) -> dict:
-    """A new ticket in the BACKLOG. depends_on keeps only known tickets and only the direct ones."""
+    """A new ticket in the BACKLOG. depends_on keeps only known tickets and only the direct ones. A story that is not
+    given (or unknown) is repaired: the parent's, the one holding its requirements, else its feature's first."""
     tickets = all_(p)
     n = max((_num(t) for t in tickets), default=0) + 1
     known = {t["id"] for t in tickets}
@@ -283,7 +323,7 @@ def add(p: dict, feature: str, title: str, kind: str = "task", description: str 
         "id": f"TKT-{n}", "feature": feature, "type": kind if kind in TYPES else "task", "title": title.strip()[:200],
         "description": description.strip(), "acceptance": [str(a) for a in acceptance or [] if str(a).strip()],
         "requirements": [r for r in requirements or [] if r in req_ids],
-        "story": story if story in {s["id"] for s in p.get("stories") or []} else "",
+        "story": story if story in {s["id"] for s in p.get("stories") or []} else "",  # repaired below
         "depends_on": ticket_deps.direct(tickets, [d for d in depends_on or [] if d in known]),
         "status": "backlog", "key": key, "priority": priority if priority in PRIORITIES else DEFAULT_PRIORITY,
         "parent": parent if parent in known else "",
@@ -292,6 +332,8 @@ def add(p: dict, feature: str, title: str, kind: str = "task", description: str 
         "reopens": 0, "comments": [],
         "created_by": by, "assignee": "", "attempts": 0, "waiting_on": "",
         "history": [{"t": _now(), "status": "backlog", "by": by, "note": "created"}]}
+    if not t["story"]:
+        t["story"] = story_for(p, feature, t["requirements"], t["parent"])
     tickets.append(t)
     return t
 
@@ -568,8 +610,14 @@ def brief(t: dict, p: dict | None = None) -> str:
         lines += ["", t["description"]]
     if t["acceptance"]:
         lines += ["", "Done when:", *[f"- {a}" for a in t["acceptance"]]]
+    serves = []
+    if t.get("story"):
+        st = next((s for s in (p or {}).get("stories") or [] if s["id"] == t["story"]), None)
+        serves.append(f"User story: {t['story']}" + (f" {st['title']}" if st else ""))
     if t["requirements"]:
-        lines += ["", f"User stories: {', '.join(t['requirements'])}"]
+        serves.append(f"Requirements: {', '.join(t['requirements'])}")
+    if serves:
+        lines += ["", *serves]
     if t.get("depends_on"):
         status = {x["id"]: x["status"] for x in all_(p)} if p is not None else {}
         lines += ["", "Depends on: " + ", ".join(f"{d} [{status.get(d, '?')}]" for d in t["depends_on"])]
@@ -596,6 +644,7 @@ def listing(p: dict, sid: str | None = None) -> str:
     def line(t: dict, level: int) -> list[str]:
         prio = f" prio {t['priority']}" if t.get("priority", DEFAULT_PRIORITY) != DEFAULT_PRIORITY else ""
         out = ["  " * level + f"{t['id']} [{t['status']}{prio}] {t['type']}: {t['title']}"
+               + (f" [{t['story']}]" if t.get("story") else "")
                + (f" ({', '.join(t['requirements'])})" if t["requirements"] else "")
                + (f" after {', '.join(t['depends_on'])}" if t["depends_on"] else "")]
         for c in children(p, t["id"]):

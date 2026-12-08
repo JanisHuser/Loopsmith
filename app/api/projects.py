@@ -174,6 +174,7 @@ class TicketEditIn(BaseModel):
     type: str | None = None
     description: str | None = None
     acceptance: list[str] | None = None
+    story: str | None = None
 
 
 class ParentIn(BaseModel):
@@ -197,7 +198,7 @@ def add_ticket(pid: str, body: TicketIn):
 
 @router.patch("/api/projects/{pid}/tickets/{tid}")
 def edit_ticket(pid: str, tid: str, body: TicketEditIn):
-    guard(board.edit_ticket, pid, tid, body.title, body.description, body.acceptance, body.type)
+    guard(board.edit_ticket, pid, tid, body.title, body.description, body.acceptance, body.type, body.story)
     return project(pid)
 
 

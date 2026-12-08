@@ -100,7 +100,9 @@ DEFS = {
                           "description": {"type": "string",
                                           "description": "What to build and where: files, functions, contract parts"},
                           "acceptance": _lines("Done when ... (observable outcomes)"),
-                          "story": {"type": "string", "description": "The user story id it belongs to (US-n)"},
+                          "story": {"type": "string",
+                                    "description": "REQUIRED: the id of the user story of this feature it belongs to "
+                                                   "(US-n); a sub-task may leave it empty to take its parent's"},
                           "requirements": _ids("Requirement ids this ticket serves"),
                           "depends_on": _ids("REQUIRED when this ticket needs another ticket's work: the ids of its "
                                              "DIRECT prerequisites only (they must be done before it starts)"),

@@ -256,7 +256,7 @@ def test_migrate_old_tickets(p):
     p["tickets"] = [{"id": "TKT-1", "status": "rework"}]
     tickets.migrate(p)
     assert p["tickets"][0] == {"id": "TKT-1", "status": "backlog", "parent": "", "links": [],
-                               "reopens": 0, "comments": [], "priority": "A"}
+                               "reopens": 0, "comments": [], "priority": "A", "story": ""}
 
 
 def test_close_feature_fails_what_is_not_done(p):
@@ -270,7 +270,7 @@ def test_brief_and_listing(p):
     a = tickets.add(p, "S1", "Parse", "story", "Write parse()", ["parses 1+2"], ["REQ-1"])
     b = tickets.add(p, "S1", "CLI", depends_on=[a["id"]], priority="A")
     assert tickets.brief(a) == ("TICKET TKT-1 (story, priority B): Parse\n\nWrite parse()\n\nDone when:\n"
-                                "- parses 1+2\n\nUser stories: REQ-1\n\nComments: none yet.")
+                                "- parses 1+2\n\nRequirements: REQ-1\n\nComments: none yet.")
     assert "Depends on: TKT-1 [backlog]" in tickets.brief(b, p)
     assert tickets.listing(p, "S1").splitlines() == ["TKT-1 [backlog] story: Parse (REQ-1)",
                                                      "TKT-2 [backlog prio A] task: CLI after TKT-1"]
@@ -332,3 +332,50 @@ def test_priority(p):
     assert a["priority"] == "C" and a["history"][-1]["note"] == "priority C"
     with pytest.raises(ValueError):
         tickets.set_priority(p, a["id"], "D")
+
+
+@pytest.fixture
+def sp():
+    """A project with two features: F1 holds US-1 (REQ-1) and US-2 (REQ-2), F2 holds US-3 (REQ-3)."""
+    return {"requirements": [{"id": f"REQ-{i}"} for i in (1, 2, 3)], "tickets": [],
+            "stories": [{"id": f"US-{i}", "title": f"story {i}", "requirements": [f"REQ-{i}"]} for i in (1, 2, 3)],
+            "plan": {"features": [{"id": "F0", "stories": []}, {"id": "F1", "stories": ["US-1", "US-2"]},
+                                  {"id": "F2", "stories": ["US-3"]}]}}
+
+
+def test_every_ticket_gets_its_user_story(sp):
+    given = tickets.add(sp, "F1", "given", story="US-2")
+    by_req = tickets.add(sp, "F1", "serves REQ-2", requirements=["REQ-2"])
+    sub = tickets.add(sp, "F1", "sub", parent=given["id"])
+    technical = tickets.add(sp, "F1", "wiring")
+    regression = tickets.add(sp, "F2", "bug", "bug", requirements=["REQ-1"])  # an earlier feature's story
+    unknown = tickets.add(sp, "F2", "unknown story", story="US-9")
+    arch = tickets.add(sp, "F0", "skeleton")
+    assert [t["story"] for t in (given, by_req, sub, technical, regression, unknown, arch)] == \
+        ["US-2", "US-2", "US-2", "US-1", "US-1", "US-3", ""]
+    assert tickets.feature_stories(sp, "F1") == ["US-1", "US-2"] and tickets.feature_stories(sp, "F9") == []
+
+
+def test_migrate_repairs_stories_and_missing_dependencies(sp):
+    sp["tickets"] = [{"id": "TKT-1", "feature": "F2", "status": "backlog", "requirements": [], "depends_on": []},
+                     {"id": "TKT-2", "feature": "F1", "status": "backlog", "requirements": ["REQ-2"],
+                      "depends_on": ["TKT-1", "TKT-7"], "parent": "", "history": []},
+                     {"id": "TKT-3", "feature": "F1", "status": "backlog", "requirements": [], "parent": "TKT-2",
+                      "depends_on": []}]
+    tickets.migrate(sp)
+    assert [t["story"] for t in sp["tickets"]] == ["US-3", "US-2", "US-2"]
+    assert sp["tickets"][1]["depends_on"] == ["TKT-1"] and "TKT-7" in sp["tickets"][1]["history"][-1]["note"]
+
+
+def test_edit_changes_the_story_but_never_to_an_unknown_one(sp):
+    t = tickets.add(sp, "F1", "a")
+    tickets.edit(sp, t["id"], "user", story="us-2")
+    assert t["story"] == "US-2" and t["history"][-1]["note"] == "edited: story"
+    with pytest.raises(ValueError, match="unknown user story"):
+        tickets.edit(sp, t["id"], "user", story="US-9")
+
+
+def test_brief_and_listing_name_the_story(sp):
+    t = tickets.add(sp, "F1", "Add", requirements=["REQ-1"])
+    assert "User story: US-1 story 1\nRequirements: REQ-1" in tickets.brief(t, sp)
+    assert tickets.listing(sp) == "TKT-1 [backlog] task: Add [US-1] (REQ-1)"

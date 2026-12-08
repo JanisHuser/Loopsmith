@@ -15,8 +15,11 @@ as its worker finishes it; only then is it merged into the feature.
 - Read the current code first (list_files / read_file / search) and plan against what exists. Workers only update
   and insert code: plan changes to existing files as such, never as a rewrite.
 - Each ticket fits one focused worker session: one component, one behaviour or one piece of wiring.
-  Types: story = user-visible behaviour (name its user story and requirement ids), task = technical work,
-  chore = setup/docs/config.
+  Types: story = user-visible behaviour (name its requirement ids), task = technical work, chore = setup/docs/config.
+- EVERY TICKET BELONGS TO A USER STORY: set story to the id of the story of THIS feature that the ticket serves
+  (USER STORIES OF THIS FEATURE; each PLANNED TASK names the one it serves). Technical work belongs to the story
+  that needs it. A sub-task belongs to its parent's story and may leave story empty. Only a feature without user
+  stories (the architecture) has tickets without one.
 - Write a precise description (files, functions, which part of the contract) and acceptance notes ("Done when"):
   QA checks the ticket against them.
 - Big work becomes a tree: create the parent first, then its sub-tasks with parent=<its id>, as deep as it needs.
@@ -42,6 +45,11 @@ def _arch_label(p: dict, feature: dict) -> str:
 def _context(p: dict, feature: dict) -> str:
     reqs = {r["id"]: r for r in p["requirements"]}
     planned = [t for t in p["plan"]["tasks"] if t.get("feature") == feature["id"]]
+    own = tickets.feature_stories(p, feature["id"])
+
+    def serves(t: dict) -> str:
+        story = tickets.story_for(p, feature["id"], t["requirements"]) if own else ""
+        return f" · story {story}" if story else ""
     later = [s for s in p["plan"]["features"] if int(s["id"][1:]) > int(feature["id"][1:])]
     tree = file_tree(p["id"])
     return "\n".join([
@@ -55,7 +63,7 @@ def _context(p: dict, feature: dict) -> str:
         *([req_brief(reqs[r]) for r in feature["requirements"] if r in reqs] or ["(none: technical feature)"]), "",
         "PLANNED TASKS (from the architect; refine them into tickets):",
         *[f"PLANNED TASK {t['id']}: {t['title']}: {t.get('details', '')} ({', '.join(t['requirements'])})"
-          for t in planned], "",
+          + serves(t) for t in planned], "",
         "LATER FEATURES (not now):", *([f"- {s['id']}: {s['goal']}" for s in later] or ["(none)"]), "",
         f"EXISTING TICKETS (depend on them where this feature needs their work):\n{tickets.listing(p)}", "",
         f"CURRENT FILES:\n{tree}"])
@@ -75,16 +83,25 @@ def plan_feature(pid: str, stop_ev, feature: dict, meter: dict) -> list[str]:
         if parent and parent not in created:
             return (f"error: parent {parent} is not a ticket you created in this feature "
                     f"({', '.join(created) or 'none'})")
+        story = str(story or "").strip().upper()
+        own = tickets.feature_stories(p, sid)
+        if own and not story and parent:
+            story = (tickets.get(p, parent) or {}).get("story") or ""
+        if own and story not in own:
+            what = f"{story} is not a user story of this feature" if story else "story is missing"
+            return (f"error: {what}: every ticket belongs to the user story of {sid} it serves "
+                    f"(story = one of {', '.join(own)})")
         wanted = [str(d).strip().upper() for d in stories.ids(depends_on)]
         unknown = [d for d in wanted if tickets.get(p, d) is None]
         if unknown:
             return f"error: depends_on names unknown tickets {', '.join(unknown)}: create them first"
         t = tickets.add(p, sid, str(title), kind, str(description), lines(acceptance), stories.ids(requirements),
-                        wanted, story=str(story or "").strip(), parent=parent)
+                        wanted, story=story if own else "", parent=parent)
         store.save(p)
         created.append(t["id"])
         dropped = [d for d in wanted if d not in t["depends_on"]]
         return (f"created {t['id']}" + (f" under {parent}" if parent else "")
+                + (f" for {t['story']}" if t["story"] else "")
                 + (f", depends on {', '.join(t['depends_on'])}" if t["depends_on"] else "")
                 + (f" (dropped indirect dependencies {', '.join(dropped)}: they come through the others)"
                    if dropped else ""))

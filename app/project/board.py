@@ -49,9 +49,9 @@ def add_ticket(pid: str, title: str, kind: str = "task", description: str = "", 
 
 
 def edit_ticket(pid: str, tid: str, title: str | None = None, description: str | None = None,
-                acceptance: list[str] | None = None, kind: str | None = None) -> dict:
+                acceptance: list[str] | None = None, kind: str | None = None, story: str | None = None) -> dict:
     return commit_edit(pid, f"{tid} edited",
-                 lambda p: tickets.edit(p, tid, "user", title, description, acceptance, kind))
+                       lambda p: tickets.edit(p, tid, "user", title, description, acceptance, kind, story))
 
 
 def set_parent(pid: str, tid: str, parent: str) -> dict:

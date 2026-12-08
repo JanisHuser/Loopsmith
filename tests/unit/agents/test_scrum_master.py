@@ -105,3 +105,28 @@ def test_an_imported_repository_is_planned_as_existing_code(project, monkeypatch
     store.save(p)
     scrum_master.plan_feature(project, threading.Event(), p["plan"]["features"][0], {})
     assert "ARCHITECTURE IS FIXED" in seen["task"]
+
+
+def test_every_ticket_names_a_user_story_of_its_feature(project, monkeypatch):
+    p = store.load(project)
+    p["stories"] = [{"id": "US-1", "title": "Adding", "requirements": ["REQ-1"]},
+                    {"id": "US-2", "title": "Other", "requirements": []}]
+    p["plan"]["features"][1]["stories"] = ["US-1"]
+    store.save(p)
+    outs, seen = [], {}
+
+    def agent(pid, role, system, task, tb, **kw):
+        seen.update(system=system, task=task)
+        for args in ({"title": "a"}, {"title": "b", "story": "US-2"}, {"title": "c", "story": "us-1"},
+                     {"title": "d", "parent": "TKT-1"}):
+            outs.append(tb.execute("create_ticket", {"type": "task", "description": "x", **args})[0])
+        return {"result": "planned"}
+
+    monkeypatch.setattr(scrum_master, "run_agent", agent)
+    scrum_master.plan_feature(project, threading.Event(), store.load(project)["plan"]["features"][1], {})
+    assert "EVERY TICKET BELONGS TO A USER STORY" in seen["system"]
+    assert "PLANNED TASK T2: Addition: add (REQ-1) · story US-1" in seen["task"]
+    assert outs[0].startswith("error: story is missing") and "one of US-1" in outs[0]
+    assert outs[1].startswith("error: US-2 is not a user story of this feature")
+    assert outs[2] == "created TKT-1 for US-1" and outs[3] == "created TKT-2 under TKT-1 for US-1"
+    assert [t["story"] for t in store.load(project)["tickets"]] == ["US-1", "US-1"]

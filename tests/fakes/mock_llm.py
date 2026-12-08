@@ -58,17 +58,17 @@ PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
 
 # Feature mode ("BUILD FEATURE BY FEATURE" in the planning prompt): skeleton first, then two features, F2 after F1.
 FEATURE_PLAN = {**PLAN,
-               "features": [{"id": "F0", "goal": "Architecture: calc.py CLI entry point", "stories": []},
-                            {"id": "F1", "goal": "Add and subtract", "stories": ["US-1"]},
-                            {"id": "F2", "goal": "Input validation and docs", "stories": ["US-2", "US-3"],
-                             "after": ["F1"]}],
-               "tasks": [{"title": "Create calc.py skeleton", "details": "argument parsing", "requirements": [],
-                          "feature": "F0"},
-                         {"title": "Implement calc.py add and sub", "details": "", "requirements": ["REQ-1", "REQ-2"],
-                          "feature": "F1"},
-                         {"title": "Implement calc.py validation", "details": "", "requirements": ["REQ-3"],
-                          "feature": "F2"},
-                         {"title": "Write README", "details": "usage", "requirements": ["REQ-4"], "feature": "F2"}]}
+                "features": [{"id": "F0", "goal": "Architecture: calc.py CLI entry point", "stories": []},
+                             {"id": "F1", "goal": "Add and subtract", "stories": ["US-1"]},
+                             {"id": "F2", "goal": "Input validation and docs", "stories": ["US-2", "US-3"],
+                              "after": ["F1"]}],
+                "tasks": [{"title": "Create calc.py skeleton", "details": "argument parsing", "requirements": [],
+                           "feature": "F0"},
+                          {"title": "Implement calc.py add and sub", "details": "", "requirements": ["REQ-1", "REQ-2"],
+                           "feature": "F1"},
+                          {"title": "Implement calc.py validation", "details": "", "requirements": ["REQ-3"],
+                           "feature": "F2"},
+                          {"title": "Write README", "details": "usage", "requirements": ["REQ-4"], "feature": "F2"}]}
 
 # Existing code ("GROUNDWORK" in the planning prompt): F0 prepares the existing code instead of laying out a skeleton.
 EXISTING_PLAN = {**FEATURE_PLAN,
@@ -245,17 +245,17 @@ def implementation_reply(system, task, msgs, steps, prompt):
 def _team_reply(system, task, msgs, steps, prompt):
     """The Scrum Master and the ticket QA engineer (None for every other agent)."""
     if "Scrum Master" in system:
-        # One ticket per planned task (story when it serves requirements), each depending on the one created
-        # before it in this feature (a direct dependency only), then finish.
-        planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)$", task, re.M)
+        # One ticket per planned task (story when it serves requirements) for the user story the task names, each
+        # depending on the one created before it in this feature (a direct dependency only), then finish.
+        planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)(?: · story (US-\d+))?$", task, re.M)
         if steps < len(planned):
-            title, reqs = planned[steps]
+            title, reqs, story = planned[steps]
             ids = [r.strip() for r in reqs.split(",") if r.strip()]
             made = re.findall(r"^created (TKT-\d+)", "\n".join(m.get("content") or "" for m in msgs
                                                                 if m["role"] == "tool"), re.M)
             return reply("", [tc("create_ticket", title=title, type="story" if ids else "task",
                                  description=f"Implement: {title}", acceptance=[f"{title} works"],
-                                 requirements=ids, depends_on=made[-1:])], prompt)
+                                 requirements=ids, depends_on=made[-1:], story=story)], prompt)
         return reply("", [tc("finish", summary="feature backlog ready")], prompt)
     if "ticket QA engineer" in system:
         seq = [tc("read_task"), tc("read_comments"),
