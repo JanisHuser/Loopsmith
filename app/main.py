@@ -5,7 +5,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import files, git, mockups, models, projects, sandbox, sessions, settings, system
 from .api.paths import NOVNC_DIR, STATIC
-from .conversations import chat
+from .chat import sessions as chat
 from .core import store
 
 app = FastAPI(title="Loopsmith")

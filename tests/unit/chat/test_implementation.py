@@ -1,10 +1,14 @@
+import threading
+import time
+
 import pytest
 
-from app.conversations import chat, implementation
+from app.chat import implementation
+from app.chat import sessions as chat
 from app.loop import pipeline
 from app.core import store
 from app.agents import chat as chat_agent
-from app.loop import runner
+from app.loop import runner, workqueue
 
 
 @pytest.fixture
@@ -20,7 +24,7 @@ def project(monkeypatch, tmp_path):
 @pytest.fixture
 def builds(monkeypatch):
     started = []
-    monkeypatch.setattr(pipeline, "start_build", lambda pid, allow_session=None: started.append((pid, allow_session)))
+    monkeypatch.setattr(pipeline, "start_build", lambda pid: started.append(pid))
     return started
 
 
@@ -28,9 +32,9 @@ def messages(pid):
     return store.load_session(pid, store.load(pid)[implementation.KEY])["messages"]
 
 
-def test_start_opens_the_implementation_conversation_and_starts_the_loop(project, builds):
-    s = implementation.start(project, from_session="req-chat")
-    assert builds == [(project, "req-chat")]
+def test_start_opens_the_implementation_chat_and_starts_the_loop(project, builds):
+    s = implementation.start(project)
+    assert builds == [project]
     assert (s["mode"], s["title"]) == ("implementation", "Implementation")
     assert store.load(project)[implementation.KEY] == s["id"] == implementation.active(project)
     assert messages(project)[0]["content"].startswith("**Implementation started.**")
@@ -46,8 +50,8 @@ def test_start_refuses_while_a_job_runs_or_without_requirements(project, builds,
     assert builds == [] and store.list_sessions(project) == []
 
 
-def test_a_failed_start_leaves_no_conversation(project, monkeypatch):
-    def boom(pid, allow_session=None):
+def test_a_failed_start_leaves_no_chat(project, monkeypatch):
+    def boom(pid):
         raise RuntimeError("1 user story is not ready")
     monkeypatch.setattr(pipeline, "start_build", boom)
     with pytest.raises(RuntimeError, match="not ready"):
@@ -86,7 +90,7 @@ def test_describe_skips_noise_and_reports_attention():
         .startswith("**Waiting for you:**")
 
 
-def test_no_posts_without_an_open_implementation_conversation(project, builds):
+def test_no_posts_without_an_open_implementation_chat(project, builds):
     assert implementation.post(project, "hello") is False
     s = implementation.start(project)
     store.set_session(project, s["id"], closed=True)
@@ -96,7 +100,7 @@ def test_no_posts_without_an_open_implementation_conversation(project, builds):
 
 def test_posts_during_a_chat_turn_wait_for_its_save(project, builds, monkeypatch):
     s = implementation.start(project)
-    monkeypatch.setitem(chat._running, s["id"], object())
+    monkeypatch.setattr(chat, "busy", lambda sid: "running")
     assert implementation.post(project, "built T1")
     assert len(messages(project)) == 1  # queued, not written under the running turn
     turn = store.load_session(project, s["id"])
@@ -106,10 +110,10 @@ def test_posts_during_a_chat_turn_wait_for_its_save(project, builds, monkeypatch
 
 
 def test_thinker_starts_the_implementation(project, builds):
-    names = [x["function"]["name"] for x in chat_agent.toolbox(project, "requirements", "sid-1").schemas]
+    names = [x["function"]["name"] for x in chat_agent.toolbox(project, "requirements").schemas]
     assert "start_implementation" in names and "start_implementation" in chat_agent.REQ_CHAT
-    out = chat_agent.req_hooks(project, "sid-1")["start_implementation"](note="user said go")
-    assert out.startswith("Implementation started") and builds == [(project, "sid-1")]
+    out = chat_agent.req_hooks(project)["start_implementation"](note="user said go")
+    assert out.startswith("Implementation started") and builds == [project]
     assert "user said go" in store.load(project)["decisions"][-1]["text"]
 
 
@@ -118,23 +122,32 @@ def test_thinker_gets_the_refusal_as_an_error(project, builds, monkeypatch):
     assert chat_agent.req_hooks(project)["start_implementation"]().startswith("error: a job is already running")
 
 
-def test_the_implementation_chat_answers_while_the_loop_runs(project, builds, monkeypatch):
+def test_chats_queue_beside_the_loop_and_writers_wait_for_it(project, builds, monkeypatch):
+    """The loop is a task in the work queue: the Implementation and ask chats run beside it, a requirements chat
+    waits for it (a build chat), and every chat goes before a queued task."""
     s = implementation.start(project)
-    monkeypatch.setattr(runner, "is_running", lambda pid: True)
-    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: None)
-    assert chat.send(project, s["id"], "how far is it?") == {"queued": False}
-    chat._running.pop(s["id"], None)
-    other = store.create_session(project, "ask")  # other chats wait for the loop
-    assert chat.send(project, other["id"], "hi")["reason"] == "loop"
+    loop_go, ran = threading.Event(), []
+    workqueue.submit(project, workqueue.TASK, "the build loop", lambda ev: loop_go.wait(5))
+    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: ran.append(sid))
+    chat.send(project, s["id"], "how far is it?")
+    ask = store.create_session(project, "ask")
+    chat.send(project, ask["id"], "what is in calc.py?")
+    req = store.create_session(project, "build")  # a requirements chat would make it a change request
+    chat.send(project, req["id"], "add sin and cos")
+    deadline = time.time() + 5
+    while len(ran) < 2 and time.time() < deadline:
+        time.sleep(0.01)
+    assert set(ran) == {s["id"], ask["id"]}
+    assert chat.busy(req["id"]) == "queued" and chat.queue_note(req["id"]) == "waits for the build loop"
+    assert runner.is_running(project) and not runner.is_queued(project)
+    loop_go.set()
+    assert workqueue.wait_idle(pid=project) and ran[-1] == req["id"]
     names = [x["function"]["name"] for x in chat_agent.toolbox(project, "implementation").schemas]
     assert "run_command" not in names and "write_file" not in names
 
 
-def test_start_build_lets_the_asking_chat_through(project, monkeypatch):
-    monkeypatch.setitem(chat._running, "req-chat", object())
+def test_start_build_queues_the_loop_even_while_a_chat_answers(project, monkeypatch):
     launched = []
     monkeypatch.setattr(runner, "launch", lambda pid, target: launched.append(pid))
-    with pytest.raises(RuntimeError, match="chat session is still answering"):
-        pipeline.start_build(project)
-    pipeline.start_build(project, allow_session="req-chat")
+    pipeline.start_build(project)
     assert launched == [project]

@@ -1,0 +1,115 @@
+import threading
+
+import pytest
+
+from app.core import config, store
+from app.loop import runner, workqueue
+from app.loop.workqueue import CHAT, TASK, Item
+
+
+def item(pid, kind, n, state="queued", writes=True):
+    return Item(pid, kind, f"{kind}-{n}", lambda ev: None, writes, id=f"Q-{n}", state=state, queued=float(n))
+
+
+def test_chats_go_before_tasks_then_first_come_first_served():
+    items = [item("a", TASK, 1), item("b", CHAT, 2), item("c", CHAT, 3)]
+    assert workqueue.pick(items, 3).label == "chat-2"
+
+
+def test_one_worker_stays_free_for_chats():
+    items = [item("a", TASK, 1, "running"), item("b", TASK, 2), item("c", CHAT, 3)]
+    assert workqueue.pick(items, 2).label == "chat-3"
+    assert workqueue.pick(items[:2], 2) is None  # the last free worker is not given to a task
+    assert workqueue.pick([item("a", TASK, 1)], 1).label == "task-1"  # with one worker a task may use it
+
+
+def test_a_project_runs_one_task_and_writing_chats_wait_for_it():
+    running = item("a", TASK, 1, "running")
+    assert workqueue.pick([running, item("a", TASK, 2)], 5) is None
+    assert workqueue.pick([running, item("a", CHAT, 3)], 5) is None
+    assert workqueue.pick([running, item("a", CHAT, 4, writes=False)], 5).label == "chat-4"
+    assert workqueue.pick([running, item("b", CHAT, 5)], 5).label == "chat-5"  # another project
+    # and a task waits while a writing chat of its project runs
+    assert workqueue.pick([item("a", CHAT, 6, "running"), item("a", TASK, 7)], 5) is None
+    assert workqueue.pick([item("a", CHAT, 6, "running", writes=False), item("a", TASK, 7)], 5).label == "task-7"
+
+
+def test_all_workers_busy_picks_nothing():
+    assert workqueue.pick([item("a", CHAT, 1, "running"), item("b", CHAT, 2)], 1) is None
+
+
+@pytest.fixture
+def project(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    return store.create_project("calc", "a calculator")["id"]
+
+
+def test_workers_run_items_in_priority_order(project, monkeypatch):
+    monkeypatch.setattr(config, "WORKERS", 1, raising=False)
+    gate, order = threading.Event(), []
+    workqueue.submit(project, TASK, "blocker", lambda ev: gate.wait(5))
+    workqueue.submit(project, TASK, "task", lambda ev: order.append("task"))
+    chat = workqueue.submit(project, CHAT, "chat", lambda ev: order.append("chat"), writes=False)
+    assert workqueue.note(chat) == "next in the queue"
+    rows = workqueue.snapshot(project)
+    assert [r["label"] for r in rows] == ["blocker", "chat", "task"] and rows[0]["state"] == "running"
+    gate.set()
+    assert workqueue.wait_idle(pid=project) and order == ["chat", "task"]
+
+
+def test_cancel_removes_a_queued_item_and_stops_a_running_one(project, monkeypatch):
+    monkeypatch.setattr(config, "WORKERS", 1, raising=False)
+    started, cancelled = threading.Event(), []
+    running = workqueue.submit(project, CHAT, "running", lambda ev: (started.set(), ev.wait(5)), writes=False)
+    queued = workqueue.submit(project, CHAT, "queued", lambda ev: None, on_cancel=lambda: cancelled.append(1))
+    assert started.wait(5)
+    workqueue.cancel(queued)
+    assert cancelled == [1] and workqueue.find(session=None, pid=project).label == "running"
+    workqueue.cancel(running)
+    assert workqueue.wait_idle(pid=project) and running.stop.is_set()
+
+
+def test_a_crashing_item_is_reported_and_frees_its_worker(project):
+    def boom(ev):
+        raise ValueError("boom")
+    workqueue.submit(project, CHAT, "crash", boom)
+    assert workqueue.wait_idle(pid=project)
+    events, _ = store.read_events(project, 0)
+    assert any(e["kind"] == "error" and "crash: boom" in e["text"] for e in events)
+
+
+def test_runner_jobs_are_queue_tasks(project, monkeypatch):
+    monkeypatch.setattr(config, "WORKERS", 1, raising=False)
+    gate = threading.Event()
+    workqueue.submit(project, CHAT, "a chat", lambda ev: gate.wait(5))
+    runner.launch(project, lambda pid, ev: None)
+    assert runner.is_running(project) and runner.is_queued(project)
+    assert runner.queue_note(project) == "waits for a chat"  # a chat that writes to the project
+    with pytest.raises(RuntimeError, match="already running"):
+        runner.launch(project, lambda pid, ev: None)
+    runner.stop(project)  # still queued: it leaves the queue
+    assert not runner.is_running(project)
+    events, _ = store.read_events(project, 0)
+    assert any(e["kind"] == "phase" and "left the queue" in e["text"] for e in events)
+    gate.set()
+    assert workqueue.wait_idle(pid=project)
+
+
+def test_on_done_runs_before_the_item_leaves_the_queue(project):
+    seen = []
+
+    def done():
+        seen.append(workqueue.find(pid=project) is None)  # lookups no longer see it
+        workqueue.submit(project, CHAT, "follow-up", lambda ev: seen.append("follow-up"))
+    workqueue.submit(project, CHAT, "first", lambda ev: None, on_done=done)
+    assert workqueue.wait_idle(pid=project)  # never idle between the item and the work on_done queued
+    assert seen == [True, "follow-up"]
+
+
+def test_a_cancelled_queued_item_still_runs_on_done(project):
+    gate, seen = threading.Event(), []
+    first = workqueue.submit(project, TASK, "busy", lambda ev: gate.wait(5))
+    blocked = workqueue.submit(project, TASK, "second", lambda ev: None, on_done=lambda: seen.append("done"))
+    workqueue.cancel(blocked)
+    gate.set()
+    assert workqueue.wait_idle(pid=project) and seen == ["done"] and first.state == "finishing"

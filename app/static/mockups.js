@@ -312,7 +312,7 @@ $("#btn-mockup-compare").onclick = guard(async () => {
   renderVersionBar(); renderMarks();
 });
 
-// ---------------------------------------------------------------- designer conversation
+// ---------------------------------------------------------------- designer chat
 function designerSid() { return mk.sid || mk.newSid; }
 async function loadDesigner() {
   const sid = designerSid();
@@ -358,14 +358,14 @@ function renderDesigner() {
 
 $("#mockup-open-chat").onclick = guard(async (e) => {
   e.preventDefault();
-  switchTab("conversations"); await loadSession(designerSid());
+  switchTab("chat"); await loadSession(designerSid());
 });
 $("#btn-mockup-stop").onclick = guard(() => api(`/api/projects/${state.pid}/sessions/${designerSid()}/stop`, { method: "POST" }));
 
 $("#mockup-form").onsubmit = guard(async (e) => {
   e.preventDefault();
   const text = $("#mockup-input").value.trim();
-  if (!mk.cur) {  // still drawing a new screen: talk to that conversation
+  if (!mk.cur) {  // still drawing a new screen: talk to that chat
     if (!text || !mk.newSid) return;
     queuedToast(await api(`/api/projects/${state.pid}/sessions/${mk.newSid}/message`, { method: "POST", body: { text } }));
   } else {

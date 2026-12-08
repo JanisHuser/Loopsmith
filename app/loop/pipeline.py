@@ -20,12 +20,9 @@ from . import (acceptance, analysis, build, changes, delivery, discovery, enviro
                features, verify)
 
 
-def start_build(pid: str, allow_session: str | None = None) -> None:
-    """Start the loop. `allow_session`: the chat session asking for it (app/conversations/implementation.py), whose
-    own turn is still finishing and must not block the start."""
-    from ..conversations import chat
-    if set(chat._running) - {allow_session}:
-        raise RuntimeError("a chat session is still answering; wait or stop it first")
+def start_build(pid: str) -> None:
+    """Queue the loop. A chat still answering does not block it: the work queue starts the loop once no chat that
+    writes to the project runs (app/loop/workqueue.py)."""
     p = store.load(pid)
     if not p["requirements"]:
         raise RuntimeError("no requirements yet")

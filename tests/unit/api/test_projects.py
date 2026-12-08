@@ -72,9 +72,9 @@ def test_a_running_project_is_neither_archived_nor_deleted(client, monkeypatch):
     assert c.get(f"/api/projects/{pid}").status_code == 200
 
 
-def test_a_project_with_a_busy_conversation_is_not_deleted(client, monkeypatch):
+def test_a_project_with_a_busy_chat_is_not_deleted(client, monkeypatch):
     c, _ = client
     pid = c.post("/api/projects", json={"name": "calc"}).json()["id"]
     s = store.create_session(pid, "ask")
-    monkeypatch.setitem(api.chat._running, s["id"], object())
+    monkeypatch.setattr(api.sessions, "busy_map", lambda: {s["id"]: "running"})
     assert c.delete(f"/api/projects/{pid}").status_code == 400

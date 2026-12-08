@@ -196,7 +196,7 @@ DEFS.update({
                                 []),
     "start_implementation": _fn("start_implementation",
                                 "Start building: the build loop runs in the background and posts its progress to a "
-                                "new Implementation conversation. Call it only when the user asked to start.",
+                                "new Implementation chat. Call it only when the user asked to start.",
                                 {"note": {"type": "string", "description": "what the user asked for, briefly"}},
                                 []),
     "update_concept": _fn("update_concept",
@@ -205,8 +205,19 @@ DEFS.update({
                            **{k: _lines() for k in ("goals", "functionality", "constraints", "open_questions",
                                                     "decisions")}},
                           []),
+    "ask_user": _fn("ask_user",
+                    "Ask the user questions as a card with inputs. Ends your turn: the chat waits until the user "
+                    "answers, and their answers come back as their next message. One question per line, the input "
+                    "kind in brackets: [one: A | B | C] radio buttons, [many: A | B | C] checkboxes, [text] a free "
+                    "answer. Choice questions also accept a free 'other' answer.",
+                    {"questions": {"type": "string", "description":
+                                   "e.g.\nFloats or integers only? [one: Integers only | Floats too]\n"
+                                   "Which other operations? [many: Multiply | Divide | Power]\n"
+                                   "What should the command be called? [text]"},
+                     "intro": {"type": "string", "description": "optional one-line lead-in shown above the card"}},
+                    ["questions"]),
     "mark_no_input_needed": _fn("mark_no_input_needed",
-                                "Mark that this turn leaves the user nothing to answer or decide, so the conversation "
+                                "Mark that this turn leaves the user nothing to answer or decide, so the chat "
                                 "stops showing 'Waiting for you'. Call it on your own whenever no question is open.",
                                 {"reason": {"type": "string", "description": "why nothing is open, briefly"}}, []),
     "mark_input_needed": _fn("mark_input_needed",
@@ -219,7 +230,7 @@ DEFS.update({
                            "content": {"type": "string", "description": "markdown"}}, ["name", "content"]),
 })
 
-TERMINAL = {"finish", "submit_verdict"}
+TERMINAL = {"finish", "submit_verdict", "ask_user"}
 
 
 def _str_list(v) -> list[str]:
@@ -346,7 +357,8 @@ class ToolBox:
         try:
             fn = getattr(self, f"t_{name}", None)
             if fn is None and name in self.hooks:
-                return self.hooks[name](**args), name in TERMINAL
+                out = self.hooks[name](**args)  # a hook that refuses (an "error: ..." reply) is not terminal
+                return out, name in TERMINAL and not str(out).startswith("error:")
             return fn(**args), name in TERMINAL
         except TypeError as e:
             return f"error: bad arguments for {name}: {e}", False

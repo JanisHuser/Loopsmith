@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from ..conversations import chat, implementation
+from ..chat import implementation, sessions
 from ..core import store, usage
 from ..loop import actions, analysis, changes, pipeline, runner
 from ..project import board, concept, requirements
@@ -32,7 +32,7 @@ class ProjectIn(BaseModel):
 
 @router.get("/api/projects")
 def projects():
-    return store.list_projects(set(chat._running))
+    return store.list_projects(sessions.busy_map())
 
 
 @router.post("/api/projects")
@@ -48,8 +48,8 @@ def _ensure_idle(pid: str) -> None:
     guard(store.load, pid)
     if runner.is_running(pid):
         raise HTTPException(400, "a job is running for this project; stop it first")
-    if any(s["busy"] for s in store.list_sessions(pid, set(chat._running))):
-        raise HTTPException(400, "a conversation is still answering; stop it first")
+    if any(s["busy"] for s in store.list_sessions(pid, sessions.busy_map())):
+        raise HTTPException(400, "a chat is still answering or queued; stop it first")
 
 
 class ArchiveIn(BaseModel):
@@ -315,14 +315,10 @@ def build(pid: str):
     return {"ok": True}
 
 
-class ImplementationIn(BaseModel):
-    session: str | None = None  # the requirements chat the user started it from
-
-
 @router.post("/api/projects/{pid}/implementation")
-def start_implementation(pid: str, body: ImplementationIn):
-    """Start the build loop and open the Implementation conversation that reports on it."""
-    return guard(implementation.start, pid, body.session)
+def start_implementation(pid: str):
+    """Queue the build loop and open the Implementation chat that reports on it."""
+    return guard(implementation.start, pid)
 
 
 @router.get("/api/projects/{pid}/screenshots/{name}")

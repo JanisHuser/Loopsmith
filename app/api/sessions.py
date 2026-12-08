@@ -1,9 +1,10 @@
-"""Chat sessions (app/conversations/chat.py)."""
+"""Chats (app/chat/sessions.py): list, open, send, answer a question card, stop."""
+from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..conversations import chat
+from ..chat import sessions as chat
 from ..core import store
 from .deps import guard
 
@@ -19,9 +20,14 @@ class MessageIn(BaseModel):
     text: str
 
 
+class AnswerIn(BaseModel):
+    answers: dict[str, Any] = {}  # question id -> text, or a list of options for a [many] question
+    skip: bool = False
+
+
 @router.get("/api/projects/{pid}/sessions")
 def sessions(pid: str):
-    return store.list_sessions(pid, set(chat._running))
+    return store.list_sessions(pid, chat.busy_map())
 
 
 @router.post("/api/projects/{pid}/sessions")
@@ -34,8 +40,10 @@ def new_session(pid: str, body: SessionIn):
 @router.get("/api/projects/{pid}/sessions/{sid}")
 def get_session(pid: str, sid: str):
     s = guard(store.load_session, pid, sid)
-    s["busy"] = sid in chat._running
-    s["status"] = store.session_status(s, s["busy"])
+    state = chat.busy(sid)
+    s["busy"] = bool(state)
+    s["status"] = store.session_status(s, state)
+    s["queue_note"] = chat.queue_note(sid)
     return s
 
 
@@ -50,7 +58,7 @@ def patch_session(pid: str, sid: str, body: SessionPatch):
         raise HTTPException(400, "status must be done or open")
     closed = None if body.status is None else body.status == "done"
     s = guard(store.set_session, pid, sid, closed, body.title)
-    return {"status": store.session_status(s, sid in chat._running)}
+    return {"status": store.session_status(s, chat.busy(sid))}
 
 
 @router.post("/api/projects/{pid}/sessions/{sid}/message")
@@ -64,6 +72,13 @@ def cancel_queued(pid: str, sid: str, qid: str):
     return {"ok": True}
 
 
+@router.post("/api/projects/{pid}/sessions/{sid}/answer")
+def answer(pid: str, sid: str, body: AnswerIn):
+    """Answer the chat's question card (or skip it); the chat goes on."""
+    guard(chat.answer, pid, sid, None if body.skip else body.answers)
+    return {"ok": True}
+
+
 @router.post("/api/projects/{pid}/sessions/{sid}/stop")
 def stop_session(pid: str, sid: str):
     chat.stop(sid)
@@ -72,5 +87,4 @@ def stop_session(pid: str, sid: str):
 
 @router.delete("/api/projects/{pid}/sessions/{sid}")
 def delete_session(pid: str, sid: str):
-    store.delete_session(pid, sid)
-    return {"ok": True}
+    return {"ok": True, **guard(chat.delete, pid, sid)}

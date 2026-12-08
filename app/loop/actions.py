@@ -141,11 +141,8 @@ def replan(pid: str) -> None:
 def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
     """Start a worker on one ticket now, outside the feature loop (features.work_on); QA checks it afterwards.
     `note`: the user's instructions, posted as a comment the worker reads and answers."""
-    from ..conversations import chat
     if runner.is_running(pid):
         raise RuntimeError("a job is already running for this project: stop it first")
-    if chat._running:
-        raise RuntimeError("a chat session is still answering; wait or stop it first")
 
     def go(p: dict) -> None:
         t = tickets.get(p, tid)

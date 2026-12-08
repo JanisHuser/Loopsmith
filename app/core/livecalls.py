@@ -130,3 +130,11 @@ def detail(cid: int, since: int = 0) -> dict:
 def clear() -> None:
     with _lock:
         _done.clear()
+
+
+def forget_session(sid: str) -> None:
+    """Drop the finished calls of a deleted chat (their messages hold the chat's content)."""
+    with _lock:
+        keep = [r for r in _done if r["session"] != sid]
+        _done.clear()
+        _done.extend(keep)

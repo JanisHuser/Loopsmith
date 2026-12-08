@@ -1,0 +1,206 @@
+"""The work queue: chat turns and loop tasks wait in one queue, and workers pick them up.
+
+  item kinds  chat – one turn of a chat (app/chat/sessions.py)
+              task – a loop job: the build loop, a draft, the Realist, a worker on one ticket (runner.launch)
+
+Picking order: chats before tasks, then first come, first served. An item starts only when it does not clash with
+work already running on the same project:
+  - a project runs one task at a time (the loop owns the repo while it works);
+  - a chat that writes to the project (requirements, build, mockup) does not run beside the project's task, or the
+    two would overwrite each other's work; it waits, and goes first as soon as the task ends. Chats that only read
+    (ask, implementation) run beside it.
+config.WORKERS workers run items. A task never takes the last free worker, so a chat always finds one; the model
+calls themselves are ordered the same way (chats first) in core/llm.py.
+"""
+import itertools
+import threading
+import time
+import traceback
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from ..core import config, store
+
+CHAT, TASK = "chat", "task"
+_PRIORITY = {CHAT: 0, TASK: 1}
+
+
+@dataclass
+class Item:
+    pid: str
+    kind: str
+    label: str
+    run: Callable[[threading.Event], None]  # called with the item's stop event
+    writes: bool = True  # changes the project (repo, project.json): clashes with the project's task
+    session: str | None = None  # the chat this turn belongs to
+    on_cancel: Callable[[], None] | None = None  # called when the item is stopped before it started
+    on_done: Callable[[], None] | None = None  # called after the item ran or was cancelled, once it left the queue
+    id: str = ""
+    state: str = "queued"  # queued | running | finishing (ended; its on_done runs, then it leaves the queue)
+    queued: float = field(default_factory=time.time)
+    started: float | None = None
+    stop: threading.Event = field(default_factory=threading.Event)
+
+
+_cv = threading.Condition()
+_items: list[Item] = []  # queued and running, in arrival order
+_workers: list[threading.Thread] = []
+_ids = itertools.count(1)
+
+
+def workers() -> int:
+    return max(1, int(config.WORKERS or 1))
+
+
+def submit(pid: str, kind: str, label: str, run: Callable[[threading.Event], None], *, writes: bool = True,
+           session: str | None = None, on_cancel: Callable[[], None] | None = None,
+           on_done: Callable[[], None] | None = None) -> Item:
+    """Queue an item; a worker runs it when its turn comes."""
+    if kind not in _PRIORITY:
+        raise ValueError(f"unknown kind {kind!r}")
+    item = Item(pid, kind, label, run, writes, session, on_cancel, on_done, id=f"Q-{next(_ids)}")
+    with _cv:
+        _items.append(item)
+        _start_workers()
+        _cv.notify_all()
+    store.emit(pid, "queue", f"queued: {label}", item=item.id, queue_kind=kind, **({"session": session} if session
+                                                                                     else {}))
+    return item
+
+
+def cancel(item: Item) -> None:
+    """Stop an item: a queued one leaves the queue (and its on_cancel runs), a running one gets its stop event."""
+    with _cv:
+        queued = item.state == "queued" and item in _items
+        if queued:
+            item.state = "finishing"
+        item.stop.set()
+        _cv.notify_all()
+    if queued:
+        if item.on_cancel:
+            item.on_cancel()
+        _finish(item)
+
+
+def find(pid: str | None = None, kind: str | None = None, session: str | None = None) -> Item | None:
+    """The first queued or running item matching every given field."""
+    with _cv:
+        return next((i for i in _items if i.state != "finishing" and (pid is None or i.pid == pid)
+                     and (kind is None or i.kind == kind)
+                     and (session is None or i.session == session)), None)
+
+
+def snapshot(pid: str | None = None) -> list[dict]:
+    """The queue as the UI shows it: running items first, then the queued ones in the order they will be picked."""
+    with _cv:
+        running = [i for i in _items if i.state == "running"]
+        waiting = sorted((i for i in _items if i.state == "queued"), key=_order)
+        rows = [_row(i, n, running) for n, i in enumerate(running + waiting)]
+    return [r for r in rows if pid is None or r["pid"] == pid]
+
+
+def note(item: Item) -> str:
+    """Why a queued item has not started yet, in words."""
+    with _cv:
+        running = [i for i in _items if i.state == "running"]
+        if item.state == "running":
+            return "running"
+        blocker = next((r for r in running if _clash(item, r)), None)
+        if blocker:
+            return f"waits for {blocker.label}"
+        ahead = sum(1 for i in _items if i.state == "queued" and _order(i) < _order(item))
+        return f"{ahead} ahead in the queue" if ahead else "next in the queue"
+
+
+def wait_idle(timeout: float = 5.0, pid: str | None = None) -> bool:
+    """Block until nothing (of this project) is queued or running. For tests and shutdown."""
+    end = time.time() + timeout
+    with _cv:
+        while any(pid is None or i.pid == pid for i in _items):
+            left = end - time.time()
+            if left <= 0:
+                return False
+            _cv.wait(left)
+    return True
+
+
+# --------------------------------------------------------------------------- picking
+def _order(i: Item) -> tuple:
+    return _PRIORITY[i.kind], i.queued, int(i.id[2:])
+
+
+def _row(i: Item, n: int, running: list[Item]) -> dict:
+    blocker = next((r for r in running if _clash(i, r)), None) if i.state == "queued" else None
+    return {"id": i.id, "pid": i.pid, "kind": i.kind, "label": i.label, "session": i.session, "state": i.state,
+            "queued": round(i.queued, 1), "started": i.started and round(i.started, 1), "position": n,
+            "waits_for": blocker.label if blocker else ""}
+
+
+def _clash(a: Item, b: Item) -> bool:
+    """True when a cannot run while b runs."""
+    if a.pid != b.pid or a is b:
+        return False
+    if a.kind == TASK and b.kind == TASK:
+        return True
+    return (a.kind == TASK and b.kind == CHAT and b.writes) or (a.kind == CHAT and a.writes and b.kind == TASK)
+
+
+def pick(items: list[Item], limit: int) -> Item | None:
+    """The next queued item to run, or None (pure: the rules above, over the given items)."""
+    running = [i for i in items if i.state == "running"]
+    if len(running) >= limit:
+        return None
+    tasks_allowed = limit == 1 or len(running) < limit - 1  # keep one worker free for chats
+    for i in sorted((i for i in items if i.state == "queued"), key=_order):
+        if i.kind == TASK and not tasks_allowed:
+            continue
+        if not any(_clash(i, r) for r in running):
+            return i
+    return None
+
+
+def _start_workers() -> None:
+    """Called with _cv held: start workers up to config.WORKERS."""
+    _workers[:] = [t for t in _workers if t.is_alive()]
+    for _ in range(workers() - len(_workers)):
+        t = threading.Thread(target=_work, name=f"queue-worker-{len(_workers) + 1}", daemon=True)
+        _workers.append(t)
+        t.start()
+
+
+def _work() -> None:
+    while True:
+        with _cv:
+            while True:
+                if len([t for t in _workers if t.is_alive()]) > workers():
+                    _workers.remove(threading.current_thread())  # WORKERS was lowered: this one retires
+                    return
+                item = pick(_items, workers())
+                if item:
+                    item.state, item.started = "running", time.time()
+                    break
+                _cv.wait(5)
+        try:
+            item.run(item.stop)
+        except Exception as e:  # the runners report their own errors; this is the last safety net
+            store.emit(item.pid, "error", f"{item.label}: {e}\n{traceback.format_exc()[-1500:]}")
+        finally:
+            with _cv:
+                item.state = "finishing"
+                _cv.notify_all()
+            _finish(item)
+
+
+def _finish(item: Item) -> None:
+    """Run the item's on_done, then let it leave the queue. Until then wait_idle still counts it, so work that
+    on_done queues (a chat's waiting messages) never leaves a moment in which the project looks idle."""
+    try:
+        if item.on_done:
+            item.on_done()
+    except Exception as e:  # a listener must not stop the worker
+        store.emit(item.pid, "error", f"after {item.label}: {e}")
+    finally:
+        with _cv:
+            if item in _items:
+                _items.remove(item)
+            _cv.notify_all()

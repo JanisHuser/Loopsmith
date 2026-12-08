@@ -5,7 +5,7 @@ project's git repo under .loopsmith/ so it travels with the code on GitHub:
 
   .loopsmith/requirements.json   REQUIREMENTS.md   plan.json   CONTRACT.md   REPORT.md
   .loopsmith/acceptance/         locked acceptance tests (verifier only)
-  .loopsmith/sessions/*.json     chat sessions
+  .loopsmith/sessions/*.json     chats (app/chat/sessions.py)
   (notes are part of the code: docs/notes/*.md, see notes.py)
   .loopsmith/guidance.json       project overrides of the development guidance (structure, test, quality, run)
   .loopsmith/quality/            locked analyzer configs generated from the quality goals, baseline.json
@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 
 from . import config
@@ -25,6 +26,7 @@ from ..project import feature_plan, stories, tickets
 from .config import PROJECTS_DIR
 
 _lock = threading.RLock()
+repo_lock = _lock  # held by every commit; whoever rewrites a project's history holds it too
 LS = ".loopsmith"
 GITIGNORE = "node_modules/\n.venv/\nvenv/\n__pycache__/\n*.pyc\n.pytest_cache/\ndist/\nbuild/\n.env\n.env.*\n*.log\n"
 
@@ -220,7 +222,11 @@ def update(pid: str, **fields) -> dict:
         return p
 
 
-def list_projects(running_sessions: set | frozenset = frozenset()) -> list[dict]:
+WAITING = ("waiting", "blocked")  # chat statuses that wait for the user
+
+
+def list_projects(busy: Mapping[str, str] | None = None) -> list[dict]:
+    """`busy`: chats with a turn in the work queue, session id -> 'queued' | 'running'."""
     out = []
     for d in sorted(PROJECTS_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
         f = d / "project.json"
@@ -230,18 +236,19 @@ def list_projects(running_sessions: set | frozenset = frozenset()) -> list[dict]
             row["archived"] = bool(p.get("archived"))
             reqs = p.get("requirements") or []
             row.update(total=len(reqs), passed=sum(1 for r in reqs if (r.get("result") or {}).get("passed")))
-            row["waiting"] = 0 if row["archived"] else _waiting(p, running_sessions)
+            row["waiting"] = 0 if row["archived"] else _waiting(p, busy)
             out.append(row)
     return out
 
 
-def _waiting(p: dict, running_sessions: set | frozenset) -> int:
-    """How many things wait for the user: open chats on their turn, plus a project that needs attention."""
+def _waiting(p: dict, busy: Mapping[str, str] | None) -> int:
+    """How many things wait for the user: open chats on their turn or with a question card, plus a project that
+    needs attention."""
     try:
-        sessions = list_sessions(p["id"], running_sessions)
+        sessions = list_sessions(p["id"], busy)
     except (OSError, ValueError, KeyError):  # a broken session file must not hide the project
         sessions = []
-    return sum(1 for s in sessions if s["status"] == "waiting") + (1 if p.get("status") == "needs_attention" else 0)
+    return sum(1 for s in sessions if s["status"] in WAITING) + (1 if p.get("status") == "needs_attention" else 0)
 
 
 def set_archived(pid: str, archived: bool) -> dict:
@@ -317,7 +324,8 @@ def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
     if end < 0:
         return [], offset
     chunk = data[: end + 1]
-    evs = [json.loads(l) for l in chunk.decode("utf-8", "replace").splitlines() if l.strip()]
+    evs = [e for e in (json.loads(l) for l in chunk.decode("utf-8", "replace").splitlines() if l.strip())
+           if e.get("kind") != "removed"]  # a deleted chat's events (_scrub_events)
     return evs, offset + len(chunk)
 
 
@@ -366,27 +374,32 @@ def load_session(pid: str, sid: str) -> dict:
     return json.loads(_sfile(pid, sid).read_text())
 
 
-def session_status(s: dict, running: bool) -> str:
-    """draft (nothing sent yet) · working (assistant busy) · waiting (your turn) · idle (the assistant left nothing
-    to answer) · done (closed by you)."""
+def session_status(s: dict, busy: str | None = None) -> str:
+    """draft (nothing sent yet) · queued (its turn waits in the work queue) · working (assistant busy) · blocked (a
+    question card waits for your answers) · waiting (your turn) · idle (the assistant left nothing to answer) ·
+    done (closed by you). `busy`: 'queued' | 'running' | None."""
     if s.get("closed"):
         return "done"
-    if running:
-        return "working"
+    if busy:
+        return "working" if busy == "running" else "queued"
+    if s.get("question"):
+        return "blocked"
     if not any(m["role"] == "user" for m in s.get("messages", [])):
         return "draft"
     return "waiting" if s.get("needs_input", True) else "idle"
 
 
-def list_sessions(pid: str, running: set | frozenset = frozenset()) -> list[dict]:
+def list_sessions(pid: str, busy: Mapping[str, str] | None = None) -> list[dict]:
+    """`busy`: chats with a turn in the work queue, session id -> 'queued' | 'running'."""
+    busy = busy or {}
     d = lsdir(pid) / "sessions"
     d.mkdir(parents=True, exist_ok=True)
     out = []
     for f in sorted(d.glob("*.json"), reverse=True):
         s = json.loads(f.read_text())
-        is_running = s["id"] in running
+        state = busy.get(s["id"])
         out.append({k: s.get(k) for k in ("id", "mode", "title", "updated", "mockup")} |
-                   {"busy": is_running, "status": session_status(s, is_running),
+                   {"busy": bool(state), "status": session_status(s, state),
                     "count": sum(1 for m in s["messages"] if m["role"] == "user"),
                     "queued": len(s.get("queue") or [])})
     return out
@@ -403,6 +416,52 @@ def set_session(pid: str, sid: str, closed: bool | None = None, title: str | Non
     return s
 
 
+def session_path(sid: str) -> str:
+    """The session file's path inside the workspace repo."""
+    _sfile("x", sid)  # validates the id
+    return f"{LS}/sessions/{sid}.json"
+
+
 def delete_session(pid: str, sid: str) -> None:
-    _sfile(pid, sid).unlink(missing_ok=True)
-    git_commit(pid, f"session: remove {sid}")
+    """Remove a chat from Loopsmith's own records: its file (committed as removed), the events it emitted, its link
+    in the usage log, and the project's pointer to it. Its git history is purged by the caller (app/chat/sessions.py,
+    app/workspace/history.py)."""
+    with _lock:
+        p = load(pid)
+        stale = [k for k, v in p.items() if k.endswith("_session") and v == sid]
+        if stale:
+            update(pid, **{k: None for k in stale})
+        _scrub_events(pid, sid)
+        _scrub_usage(pid, sid)
+        _sfile(pid, sid).unlink(missing_ok=True)
+        git_commit(pid, f"session: remove {sid}")  # last: the history purge needs a clean working tree
+
+
+_REMOVED = b'{"kind": "removed"}'
+
+
+def _scrub_events(pid: str, sid: str) -> None:
+    """Blank the chat's events in place: each line keeps its length, so the byte offsets the UI polls with stay
+    valid (read_events skips the blanked lines)."""
+    f = project_dir(pid) / "events.jsonl"
+    if not f.exists():
+        return
+    out = []
+    for line in f.read_bytes().split(b"\n"):
+        try:
+            mine = bool(line.strip()) and json.loads(line).get("session") == sid
+        except ValueError:
+            mine = False
+        out.append(_REMOVED.ljust(len(line)) if mine and len(line) >= len(_REMOVED) else line)
+    f.write_bytes(b"\n".join(out))
+
+
+def _scrub_usage(pid: str, sid: str) -> None:
+    """Keep the chat's model calls in the cost totals, without the link to the deleted chat."""
+    f = project_dir(pid) / "usage.jsonl"
+    if not f.exists():
+        return
+    rows = [json.loads(line) for line in f.read_text().splitlines() if line.strip()]
+    if any(r.get("session") == sid for r in rows):
+        f.write_text("".join(json.dumps({**r, "session": "" if r.get("session") == sid else r.get("session", "")})
+                             + "\n" for r in rows))

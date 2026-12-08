@@ -60,6 +60,12 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                       "user stories added after planning need your approval before they are built"),
     "APPROVE_ACCEPTANCE": ("Approvals", "Accept the final implementation", "bool", False,
                            "a verified project waits for your acceptance before it is completed"),
+    "WORKERS": ("Queue", "Workers", "int", 3,
+                "how many queue items (chat turns and loop tasks) run at once; chats are picked first and one worker "
+                "is always kept free for them"),
+    "LLM_PARALLEL": ("Queue", "Model calls at once", "int", 1,
+                     "calls beyond this wait, chats first; raise it when the model server serves several requests "
+                     "at once (llama-server --parallel N); 0 = no limit"),
     "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
     "BUILD_MODE": ("Features", "Build mode", "select", "features",
@@ -108,7 +114,7 @@ GUIDANCE_KEYS = list(GUIDANCE_FIELDS)
 SECTIONS: dict[str, tuple[str, list[str]]] = {
     "Models": ("Which models the agents use and where they run.", ["Model", "Models per role", "Model host"]),
     "Workflow": ("How the loop plans, builds and verifies, and where it waits for you.",
-                 ["Loop", "Features", "Stories", "Approvals"]),
+                 ["Loop", "Queue", "Features", "Stories", "Approvals"]),
     "Development guidance": ("Defaults for every project: how code is structured, tested, checked and run. "
                              "Each project can override them in its Guidance tab.",
                              ["Guidance · Structure", "Guidance · Test", "Guidance · Quality", "Guidance · Run"]),

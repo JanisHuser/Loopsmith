@@ -120,6 +120,16 @@ function callStats(x) {
     `${num(x.messages)} msgs`, x.prompt ? `${ktok(x.prompt)} in` : "", `${ktok(x.out_tokens)} out`, x.tok_per_s ? `${x.tok_per_s} tok/s` : ""];
   return parts.filter(Boolean).join(" · ");
 }
+// The work queue: chat turns and loop tasks; chats are picked first, one worker always stays free for them.
+function queueHtml(q) {
+  if (!q) return "";
+  const waiting = q.items.filter((x) => x.state === "queued");
+  const head = `<div class="dbg-queue-head">Queue · ${q.workers} worker${q.workers === 1 ? "" : "s"} · ${q.items.length - waiting.length} running · ${waiting.length} waiting`
+    + (q.model.chats_waiting ? ` · ${q.model.chats_waiting} chat call${q.model.chats_waiting === 1 ? "" : "s"} first in line for the model` : "") + `</div>`;
+  if (!q.items.length) return head;
+  return head + `<ol class="dbg-queue">${q.items.map((x) => `<li><span class="badge ${x.state === "running" ? "building" : ""}">${x.kind}</span>
+    ${esc(dbg.names[x.pid] || x.pid)} · ${esc(x.label)} · <span class="muted">${x.state === "running" ? "running" : x.waits_for ? `waits for ${esc(x.waits_for)}` : "queued"}</span></li>`).join("")}</ol>`;
+}
 async function loadLive() {
   const pid = $("#dbg-pid").value;
   const l = await api(`/api/debug/live${pid ? `?pid=${encodeURIComponent(pid)}` : ""}`);
@@ -131,7 +141,8 @@ async function loadLive() {
     sel.value = pid;
   }
   $("#dbg-workers").innerHTML = (l.loops.length ? l.loops.map((x) => `<span class="badge building">loop</span> ${esc(x.name)} · ${esc(x.status)}${x.iteration ? ` · iteration ${x.iteration}` : ""}`).join(" &nbsp; ")
-    : "No loop running.") + (l.chats ? ` &nbsp; <span class="badge">${l.chats} chat${l.chats > 1 ? "s" : ""} answering</span>` : "");
+    : "No loop running.") + (l.chats ? ` &nbsp; <span class="badge">${l.chats} chat${l.chats > 1 ? "s" : ""} answering</span>` : "")
+    + queueHtml(l.queue);
   // Active calls: one card each, its output streaming in.
   const box = $("#dbg-active");
   const ids = new Set(l.active.map((x) => String(x.id)));

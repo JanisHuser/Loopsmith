@@ -12,7 +12,7 @@ function renderConcept() {
   const empty = !CONCEPT_FIELDS.some(([k]) => (Array.isArray(c[k]) ? c[k].length : c[k]));
   $("#concept-sum").textContent = empty ? "not written yet" : (c.open_questions?.length ? `${c.open_questions.length} open question(s)` : "no open questions");
   if (concept.editing) return;
-  $("#concept").innerHTML = (empty ? `<p class="muted small">Start a Requirements conversation or press ✨ Draft.</p>` :
+  $("#concept").innerHTML = (empty ? `<p class="muted small">Start a Requirements chat or press ✨ Draft.</p>` :
     CONCEPT_FIELDS.map(([k, label]) => {
       const v = c[k];
       if (!v || (Array.isArray(v) && !v.length)) return "";

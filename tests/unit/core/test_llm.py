@@ -136,3 +136,34 @@ def test_a_failed_call_shows_its_error_on_the_debug_page(server):
     with pytest.raises(llm.LLMError):
         llm.chat([{"role": "user", "content": "hi"}], meter={"pid": "p-err"})
     assert "404" in livecalls.snapshot("p-err")["recent"][0]["error"]
+
+
+# --------------------------------------------------------------------------- the model-call gate
+def test_the_gate_lets_waiting_chat_calls_go_first(monkeypatch):
+    import threading
+    import time
+    monkeypatch.setattr(config, "LLM_PARALLEL", 1, raising=False)
+    gate, order = llm.Gate(), []
+
+    def call(name, urgent):
+        with gate.slot(urgent):
+            order.append(name)
+
+    with gate.slot(urgent=False):  # a task call holds the only slot
+        task = threading.Thread(target=call, args=("task", False))
+        task.start()
+        time.sleep(0.05)
+        chat = threading.Thread(target=call, args=("chat", True))
+        chat.start()
+        time.sleep(0.05)
+        assert gate.state() == {"busy": 1, "chats_waiting": 1} and order == []
+    task.join(5)
+    chat.join(5)
+    assert order == ["chat", "task"] and gate.state()["busy"] == 0
+
+
+def test_no_limit_means_no_waiting(monkeypatch):
+    monkeypatch.setattr(config, "LLM_PARALLEL", 0, raising=False)
+    gate = llm.Gate()
+    with gate.slot(False), gate.slot(False), gate.slot(True):
+        assert gate.state()["busy"] == 3

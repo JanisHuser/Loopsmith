@@ -25,12 +25,15 @@ app/                   FastAPI backend, one package per layer, one module per co
   agents/                every LLM agent: its system prompt, its tools and one run function; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
-                         designer, chat (conversational modes)
-  loop/                  orchestration only: runner (jobs, stop, status), pipeline (the loop), planning,
+                         designer, chat (the chat modes; ask_user puts questions to the user as a card)
+  loop/                  orchestration only: workqueue (one queue for chat turns and loop tasks, workers, chats
+                         first), runner (jobs as queue tasks, stop, status), pipeline (the loop), planning,
                          acceptance, build, verify (gates), fixing, report, features (runs them), discovery, environment,
                          changes (queued edits), actions (user decisions), delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)
-  conversations/         chat sessions (turns, persistence) and the Implementation progress conversation
+  chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,
+                         blocking question cards), questions (card parsing),
+                         implementation (the Implementation progress chat)
   static/                vanilla JS UI, no build step (app.js core, one file per page/area)
 sandbox/               per-project sandbox image (analyzers are installed here)
 model-host/            stdlib-only helper that runs on the GPU PC
@@ -40,16 +43,20 @@ docs/                  design specs
 ```
 
 - New backend concern → new module in the package of its layer, not more code in `loop/pipeline.py` or an
-  `api/` router. core, project and workspace never import agents, loop, conversations or api; agents never
-  import loop or conversations at module level. Where an agent tool must start loop work (the Thinker's handover,
+  `api/` router. core, project and workspace never import agents, loop, chat or api; agents never
+  import loop or chat at module level. Where an agent tool must start loop work (the Thinker's handover,
   start_implementation), import the loop module inside the tool.
 - A new agent is a module in `agents/` (SYSTEM prompt, tools, run function returning its result); the loop
   decides when it runs, what is saved, and raises `runner.Stopped`.
+- Background work goes through the work queue (`loop/workqueue.py`): loop jobs via `runner.launch`, chat turns via
+  `chat/sessions.py`. Never start a thread for LLM work yourself. Chats are picked before tasks; a chat that writes
+  to the project waits while the project's task runs, read-only chats run beside it.
 - Settings are declared once in `config.FIELDS` (guidance ones in `guidance_defaults.GUIDANCE_FIELDS`); the
   Settings page renders them automatically. Types: str, int, float, secret, text, bool, select.
 - Everything an agent writes into a project goes through `ToolBox`; `.loopsmith/` stays locked for the builder.
 - Keep the mock LLM (`tests/fakes/mock_llm.py`) in step with prompt changes: it matches on phrases in the
-  system prompts ("implementation plan", "senior software engineer", "FAILS verification", "UI designer", …).
+  system prompts ("implementation plan", "senior software engineer", "FAILS verification", "UI designer", …); the
+  requirements chat's mock asks its questions with ask_user, so the question card shows up in a manual run.
 
 ## Test
 
@@ -88,7 +95,7 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081
 - Open http://localhost:8090, create a local project, draft requirements, run the loop. The mock builds a
   calculator with a deliberate bug and a deliberately broken check, so the fix and dispute paths both run.
 - After UI changes, check the page in the browser (Settings → Development guidance; project tabs Work, Requirements,
-  Conversations, Mockups (draw a box, send markups), Guidance, Quality incl. the requirement matrix, Code, Demo, Usage; Workspace → Debug) and the browser console for errors.
+  Chat (answer a question card), Mockups (draw a box, send markups), Guidance, Quality incl. the requirement matrix, Code, Demo, Usage; Workspace → Debug) and the browser console for errors.
 - Project notes are markdown files in the project's `docs/notes/` (`app/project/notes.py`); there is no separate knowledge store.
 - Stop the servers afterwards.
 

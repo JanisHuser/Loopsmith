@@ -13,6 +13,7 @@ const ORCH_STEPS = {
 
 // What the orchestrator is doing: its current step while running, otherwise why it is not running.
 function orchState(p) {
+  if (p.queued) return { label: "Queued", cls: "wait", detail: `the loop ${p.queued}; chats go first` };
   const s = p.running && p.orch && ORCH_STEPS[p.orch.step];
   if (s) {
     const secs = Math.max(0, Date.now() / 1000 - (p.orch.since || Date.now() / 1000));

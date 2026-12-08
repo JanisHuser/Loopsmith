@@ -4,9 +4,9 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
-from ..conversations import chat
+from ..chat import sessions
 from ..core import config, livecalls, llm, resources, store, usage
-from ..loop import runner
+from ..loop import runner, workqueue
 from ..workspace import github, sandbox
 from .deps import guard
 from .paths import MODEL_HOST_DIR
@@ -100,12 +100,20 @@ def debug_cost():
 
 @router.get("/api/debug/live")
 def debug_live(pid: str = ""):
-    """Model calls in flight and the latest finished ones, plus which loops and chats are running."""
-    rows = store.list_projects(set(chat._running))
+    """Model calls in flight and the latest finished ones, plus which loops and chats are running and the queue."""
+    busy = sessions.busy_map()
+    rows = store.list_projects(busy)
     loops = [{"pid": p["id"], "name": p["name"], "status": p["status"], "iteration": p["iteration"]}
              for p in rows if runner.is_running(p["id"])]
-    return {**livecalls.snapshot(pid or None), "loops": loops, "chats": len(chat._running),
+    return {**livecalls.snapshot(pid or None), "loops": loops,
+            "chats": sum(1 for v in busy.values() if v == "running"), "queue": queue_state(),
             "names": {p["id"]: p["name"] for p in rows}}
+
+
+@router.get("/api/queue")
+def queue_state(pid: str = ""):
+    """The work queue: chat turns and loop tasks, running first, then in the order the workers pick them."""
+    return {"items": workqueue.snapshot(pid or None), "workers": workqueue.workers(), "model": llm.gate.state()}
 
 
 @router.get("/api/debug/calls/{cid}")
