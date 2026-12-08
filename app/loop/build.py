@@ -2,7 +2,8 @@
 checks go to the Verifier afterwards."""
 from ..agents import builder
 from ..core import store
-from ..workspace import branches
+from ..project import tickets
+from ..workspace import branches, commits
 from ..workspace.shell import PROTECTED
 from . import acceptance, runner
 
@@ -27,13 +28,26 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
     store.emit(pid, "summary", res["result"][:3000], role=role)
     if fixer if squash is None else squash:  # exactly one commit for this piece of work
         branches.squash_since(ws, base)
-    store.git_commit(pid, f"{role}: {res['result'][:60]}")
-    res["report"] = {**(tb.report or {"summary": res["result"][:2000]}),
+    report = tb.report or {"summary": res["result"][:2000]}
+    store.git_commit(pid, commits.message(work_title(pid, role, instruction, ref), report.get("summary", ""),
+                                          report.get("test_results", ""), role))
+    res["report"] = {**report,
                      "files_changed": [x for x in branches.changed_files(ws, base)
                                        if not x.startswith(PROTECTED + "/")]}  # not Loopsmith's bookkeeping
     if disputes:
         acceptance.resolve_disputes(pid, stop_ev, disputes)
     return res
+
+
+def work_title(pid: str, role: str, instruction: str, ref: tuple[str, str] | None) -> str:
+    """The commit subject of a builder run: "TKT-3: Add the login form" for a ticket, "T2: <title>" for a plan task
+    (its instruction starts with that), "Fix REQ-4" for a fix."""
+    t = tickets.get(store.load(pid), ref[1]) if ref and ref[0] == "ticket" else None
+    if t:
+        return f"{t['id']}: {t['title']}"
+    if role.startswith("fixer:"):
+        return f"Fix {role.split(':', 1)[1]}"
+    return next((ln for ln in instruction.splitlines() if ln.strip()), role)
 
 
 def enter(pid: str, name: str, base: str = branches.DEV_BRANCH) -> str:

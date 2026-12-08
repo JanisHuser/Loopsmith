@@ -295,11 +295,14 @@ def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
 # --------------------------------------------------------------------------- git
 def git_commit(pid: str, message: str) -> None:
     """Commit everything in the workspace on the checked-out branch (local only: the remote gets finished sprints,
-    app/loop/delivery.py)."""
+    app/loop/delivery.py). The first line of `message` is the subject, the rest the body
+    (app/workspace/commits.py)."""
     ws = workspace(pid)
+    first, _, rest = message.strip().partition("\n")
+    args = ["-m", first[:200]] + (["-m", rest.strip()[:4000]] if rest.strip() else [])
     with _lock:
         subprocess.run(["git", "add", "-A"], cwd=ws, capture_output=True)
-        subprocess.run(["git", "commit", "-q", "-m", message[:200]], cwd=ws, capture_output=True, text=True)
+        subprocess.run(["git", "commit", "-q", *args], cwd=ws, capture_output=True, text=True)
 
 
 def git_log(pid: str, n: int = 30) -> list[dict]:

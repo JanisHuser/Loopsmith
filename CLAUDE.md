@@ -18,9 +18,10 @@ app/                   FastAPI backend, one package per layer, one module per co
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          lifecycle, notes (docs/notes/*.md), mockups (docs/mockups/*.html + .json markups), board,
                          sprint_plan (the sprint plan's rules)
-  workspace/             the project's repo and sandbox, no LLM: shell (run_shell), sandbox, branches, gitview,
-                         github, structure (rules), phases (Test: run_tests + coverage; Run: start → ready → smoke
-                         → stop), quality (analysis, goals, locked configs, baseline), screenshots, longrun
+  workspace/             the project's repo and sandbox, no LLM: shell (run_shell), sandbox, branches (one per
+                         feature), commits (messages), gitview, github, structure (rules), phases (Test: run_tests +
+                         coverage; Run: start → ready → smoke → stop), quality (analysis, goals, locked configs,
+                         baseline), screenshots, longrun
   agents/                every LLM agent: its system prompt, its tools and one run function; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
