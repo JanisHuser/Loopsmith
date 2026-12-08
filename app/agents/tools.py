@@ -1,4 +1,5 @@
 """Sandboxed file/shell tools the agents use. Everything is confined to the project workspace."""
+import difflib
 import json
 import re
 from collections.abc import Callable
@@ -37,8 +38,9 @@ DEFS = {
                       "edit_file only: writing an existing file again as a whole is refused.",
                       {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
     "edit_file": _fn("edit_file", "Update or insert code: replace an exact, unique snippet in a file (to insert, "
-                     "repeat an anchor line in `new` with the added code). Read the file first. Keep each edit small: "
-                     "one that replaces most of a file is refused.",
+                     "repeat an anchor line in `new` with the added code). Read the file first. Keep each edit small "
+                     "and focused: an edit that changes more than a few dozen existing lines, or most of a file, is "
+                     "refused.",
                      {"path": {"type": "string"}, "old": {"type": "string", "description": "Exact text to replace"},
                       "new": {"type": "string"}}, ["path", "old", "new"]),
     "search": _fn("search", "Regex search across workspace files. Returns file:line: text.",
@@ -235,10 +237,19 @@ def _shrink_error(rel: str, old: str, new: str) -> str:
             f"code really must go, remove it in small edit_file steps and say why in your report.")
 
 
-# Workers only update and insert code: an existing file of this size is never written again as a whole, and one
-# edit may not replace most of it (a rewrite in disguise). New files and small ones are free.
-REWRITE_MIN_LINES = 20
-REWRITE_SHARE = 0.5  # the most of an existing file one edit_file may replace
+# Workers only update and insert code: an existing file of this size is never written again as a whole, one edit
+# may not replace most of it (a rewrite in disguise), and one run may not change most of it in many small steps
+# either. New files and tiny ones are free. Insertions are free too: only existing lines that change or go count.
+REWRITE_MIN_LINES = 10
+REWRITE_SHARE = 0.5  # the most of an existing file one edit_file (or one run's edits together) may change
+EDIT_MAX_CHANGED = 40  # the most existing lines one edit_file may change or remove
+
+
+def changed_lines(old: str, new: str) -> int:
+    """How many lines of `old` are changed or removed in `new` (lines only added do not count)."""
+    a, b = old.splitlines(), new.splitlines()
+    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+    return sum(i2 - i1 for tag, i1, i2, _, _ in ops if tag in ("replace", "delete"))
 
 
 def _overwrite_error(rel: str, old: str) -> str:
@@ -257,6 +268,24 @@ def _rewrite_error(rel: str, text: str, old: str) -> str:
         return ""
     return (f"error: refused, this edit replaces {len(old.splitlines())} of the {lines} lines of {rel}: that is a "
             f"rewrite. Change only what your ticket needs, in small edit_file steps on the exact lines involved.")
+
+
+def _big_edit_error(rel: str, changed: int) -> str:
+    """An error when one edit changes more existing lines than EDIT_MAX_CHANGED, else ""."""
+    if changed <= EDIT_MAX_CHANGED:
+        return ""
+    return (f"error: refused, this edit changes {changed} existing lines of {rel} (at most {EDIT_MAX_CHANGED} per "
+            f"edit). Make small, focused changes: edit only the lines your ticket needs, one place at a time, and "
+            f"leave working code as it is.")
+
+
+def _budget_error(rel: str, original: int, changed: int) -> str:
+    """An error when one run's edits together change most of a file that had `original` lines, else ""."""
+    if original < REWRITE_MIN_LINES or changed <= original * REWRITE_SHARE:
+        return ""
+    return (f"error: refused, your edits would change {changed} of the {original} lines {rel} had when you started: "
+            f"that is a rewrite in small steps. Existing code is the base you build on: keep it, and add or update "
+            f"only what your ticket needs. If the file truly has to be restructured, say so in your report instead.")
 
 
 def _truncate(s: str, limit: int | None = None) -> str:
@@ -278,6 +307,7 @@ class ToolBox:
         self.path_check = path_check  # (rel_path) -> warning text or "", e.g. structure rules
         self.report: dict = {}  # structured finish report of the last run
         self.remind: Callable[[], str | None] | None = None  # runtime.loop's remind (a worker's status clock)
+        self.edits: dict[str, list[int]] = {}  # builder: rel path -> [lines when first edited, lines changed so far]
 
     @property
     def schemas(self):
@@ -368,12 +398,22 @@ class ToolBox:
         if n > 1:
             return f"error: `old` text occurs {n} times; include more surrounding lines to make it unique."
         result = text.replace(old, new, 1)
-        err = (_rewrite_error(self._rel(full), text, old) or _shrink_error(self._rel(full), text, result)
-               if self.mode == "builder" else "")
-        if err:
-            return err
+        if self.mode == "builder":
+            err = self._builder_edit_error(self._rel(full), text, old, new, result)
+            if err:
+                return err
         full.write_text(result)
         return f"edited {self._rel(full)}"
+
+    def _builder_edit_error(self, rel: str, text: str, old: str, new: str, result: str) -> str:
+        """The builder's limits on one edit (see REWRITE_SHARE); records the edit when it is allowed."""
+        changed = changed_lines(old, new)
+        original, before = self.edits.get(rel, [len(text.splitlines()), 0])
+        err = (_rewrite_error(rel, text, old) or _big_edit_error(rel, changed)
+               or _budget_error(rel, original, before + changed) or _shrink_error(rel, text, result))
+        if not err:
+            self.edits[rel] = [original, before + changed]
+        return err
 
     def t_search(self, pattern: str, path: str = "."):
         rx = re.compile(pattern)

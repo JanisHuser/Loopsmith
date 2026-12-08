@@ -11,7 +11,7 @@ from ..workspace.shell import PROTECTED
 from . import task_tools
 from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
 from .runtime import run_agent
-from .tools import ToolBox
+from .tools import EDIT_MAX_CHANGED, ToolBox
 
 SYSTEM = f"""You are a senior software engineer working autonomously in a project workspace.
 
@@ -24,6 +24,10 @@ Work method (follow strictly):
    as a whole, never rewrite or restructure a module, the project layout or the solution, and never replace code
    with a shorter stub, not even in an architecture or setup ticket. Do not delete or move files with
    run_command. Code outside your ticket stays as it is.
+   Keep the change small: the smallest diff that does the ticket. One edit_file per place you change, a few
+   lines each (an edit that changes more than {EDIT_MAX_CHANGED} existing lines, or most of a file, is refused,
+   and so are edits that add up to most of a file in one run). No refactoring, renaming, reformatting or
+   reordering of code your ticket does not need.
 3. Follow the CONTRACT exactly (names, paths, signatures, commands). Acceptance tests depend on it.
 4. TEST and RUN are separate steps:
    - TEST: run_tests runs the project's own unit tests; run the relevant acceptance check command with
@@ -44,7 +48,8 @@ Work method (follow strictly):
    write a short one to the ticket with write_comment right away. QA checks the ticket as soon as you finish;
    when it fails, the ticket comes back to you with QA's findings as comments.
 8. When done, call finish with your report: summary, tests_run, test_results, known_limitations, open_issues.
-   Compiling is not done: done means the relevant tests and checks pass."""
+   The summary becomes the body of your commit message: start with one short line saying what you changed, then
+   a few lines on how. Compiling is not done: done means the relevant tests and checks pass."""
 
 TOOLS = ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
          "run_quality", "dispute_check", "ask_clarification", "finish"]

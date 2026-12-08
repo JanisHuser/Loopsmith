@@ -301,7 +301,9 @@ async def chat(req: Request):
                       test_results="prints 5", known_limitations=["integers only"], open_issues=["no floats yet"])]
         else:
             sub = "a + b" if buggy else "a - b"  # deliberate bug on the first build
-            seq = [tc("write_file", path="calc.py", content=CALC.replace("{SUB}", sub)),
+            write = (tc("write_file", path="calc.py", content=CALC.replace("{SUB}", sub)) if buggy else
+                     tc("edit_file", path="calc.py", old='else a + b)', new='else a - b)'))  # a fix: no rewrite
+            seq = [write,
                    tc("run_command", command="python3 calc.py add 2 3"),
                    tc("finish", summary="calc.py " + ("implemented" if buggy else "subtraction fixed"),
                       tests_run=["python3 calc.py add 2 3"], test_results="prints 5",

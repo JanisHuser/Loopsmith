@@ -1,4 +1,5 @@
-from app.agents.tools import REWRITE_MIN_LINES, SHRINK_MIN_LINES, ToolBox
+from app.agents.tools import (EDIT_MAX_CHANGED, REWRITE_MIN_LINES, REWRITE_SHARE, SHRINK_MIN_LINES, ToolBox,
+                             changed_lines)
 
 BIG = "".join(f"def f{i}():\n    return {i}\n\n" for i in range(SHRINK_MIN_LINES))
 
@@ -58,3 +59,45 @@ def test_the_verifier_is_not_limited(tmp_path):
     out, _ = box(tmp_path, "verifier").execute("write_file", {"path": ".loopsmith/acceptance/test_req.py",
                                                               "content": "def test(): pass\n"})
     assert out.startswith("wrote")
+
+
+def test_changed_lines_counts_only_existing_lines_that_change_or_go():
+    old = "a\nb\nc\n"
+    assert changed_lines(old, "a\nnew\nb\nc\n") == 0  # an insertion next to an anchor
+    assert changed_lines(old, "a\nB\nc\n") == 1
+    assert changed_lines(old, "a\n") == 2
+
+
+def test_one_edit_may_not_change_more_than_a_few_dozen_lines(tmp_path):
+    body = "".join(f"x{i} = {i}\n" for i in range(EDIT_MAX_CHANGED * 4))
+    (tmp_path / "mod.py").write_text(body)
+    chunk = "".join(f"x{i} = {i}\n" for i in range(EDIT_MAX_CHANGED + 1))
+    out = box(tmp_path).execute("edit_file", {"path": "mod.py", "old": chunk, "new": chunk.replace(" = ", " = -")})[0]
+    assert out.startswith(f"error: refused, this edit changes {EDIT_MAX_CHANGED + 1} existing lines")
+    assert (tmp_path / "mod.py").read_text() == body
+
+
+def test_a_large_insertion_is_not_a_large_change(tmp_path):
+    (tmp_path / "mod.py").write_text(BIG)
+    added = "".join(f"def g{i}():\n    return {i}\n\n" for i in range(EDIT_MAX_CHANGED))
+    out = box(tmp_path).execute("edit_file", {"path": "mod.py", "old": "def f0():\n", "new": added + "def f0():\n"})[0]
+    assert out == "edited mod.py"
+
+
+def test_a_run_may_not_rewrite_a_file_in_many_small_edits(tmp_path):
+    n = 40
+    (tmp_path / "mod.py").write_text("".join(f"x{i} = {i}\n" for i in range(n)))
+    tb = box(tmp_path)
+    outs = [tb.execute("edit_file", {"path": "mod.py", "old": f"x{i} = {i}\n", "new": f"x{i} = -{i}\n"})[0]
+            for i in range(n)]
+    allowed = int(n * REWRITE_SHARE)
+    assert outs[:allowed] == ["edited mod.py"] * allowed
+    assert outs[allowed].startswith("error: refused, your edits would change") and "small steps" in outs[allowed]
+    fresh = box(tmp_path).execute("edit_file", {"path": "mod.py", "old": f"x{n - 1} = {n - 1}\n", "new": "y = 0\n"})
+    assert fresh[0] == "edited mod.py"  # the budget is per run
+
+
+def test_small_existing_files_may_still_be_written_whole_but_not_ten_lines(tmp_path):
+    (tmp_path / "cfg.py").write_text("x = 1\n" * REWRITE_MIN_LINES)
+    out = box(tmp_path).execute("write_file", {"path": "cfg.py", "content": "x = 2\n"})[0]
+    assert out.startswith("error: refused, cfg.py already exists")
