@@ -76,10 +76,25 @@ def test_architecture_sprint_on_an_existing_codebase_extends_it():
     p = plan(sprints=[{"id": "F1", "goal": "Parsing", "requirements": REQS}])
     sprint_plan.normalize(p, REQS)
     arch = sprint_plan.task_instruction(p, p["sprints"][0], "TICKET TKT-1 (task): skeleton", existing=True)
-    assert "EXISTING CODEBASE" in arch and "Never rewrite" in arch and "TICKET TKT-1" in arch
+    assert arch.startswith("GROUNDWORK (F0") and "EXISTING CODEBASE" in arch and "TICKET TKT-1" in arch
+    assert "never restructure, move or rewrite existing code" in arch and "codebase-analysis.md" in arch
     assert "skeleton of the WHOLE system" not in arch and "F1: Parsing" in arch
     feat = sprint_plan.task_instruction(p, p["sprints"][1], "TICKET TKT-2 (story): parse", existing=True)
-    assert feat == sprint_plan.task_instruction(p, p["sprints"][1], "TICKET TKT-2 (story): parse")
+    new = sprint_plan.task_instruction(p, p["sprints"][1], "TICKET TKT-2 (story): parse")
+    assert feat == f"{new} {sprint_plan.KEEP_ARCHITECTURE}" and "architecture is fixed" not in new
+
+
+def test_on_an_existing_codebase_f0_is_groundwork():
+    p = plan(sprints=[{"id": "F1", "goal": "Parsing", "requirements": REQS}],
+             tasks=[{"title": "parse", "feature": "F1", "requirements": REQS}])
+    sprint_plan.normalize(p, REQS, existing=True)
+    assert p["sprints"][0]["goal"] == sprint_plan.EXISTING_GOAL
+    assert p["tasks"][0] == {**p["tasks"][0], "title": sprint_plan.EXISTING_TASK, "sprint": "F0"}
+    q = plan(sprints=[{"id": "F1", "goal": "Parsing", "requirements": REQS}],
+             tasks=[{"title": "parse", "feature": "F1", "requirements": REQS}])
+    sprint_plan.normalize(q, REQS)
+    assert q["sprints"][0]["goal"].startswith("Architecture") and q["tasks"][0]["title"] == \
+        "Build the architecture skeleton"
 
 
 def test_features_are_ordered_after_the_features_they_need():

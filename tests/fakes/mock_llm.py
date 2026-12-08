@@ -70,6 +70,33 @@ SPRINT_PLAN = {**PLAN,
                           "feature": "F2"},
                          {"title": "Write README", "details": "usage", "requirements": ["REQ-4"], "feature": "F2"}]}
 
+# Existing code ("GROUNDWORK" in the planning prompt): F0 prepares the existing code instead of laying out a skeleton.
+EXISTING_PLAN = {**SPRINT_PLAN,
+                 "features": [{**SPRINT_PLAN["features"][0], "goal": "Groundwork: calc.py CLI entry point"},
+                              *SPRINT_PLAN["features"][1:]],
+                 "tasks": [{**SPRINT_PLAN["tasks"][0], "title": "Wire the calc.py entry point"},
+                           *SPRINT_PLAN["tasks"][1:]]}
+
+# The codebase analyst's note on an imported repository.
+ANALYSIS = """## Purpose
+A small command line tool (see README.md).
+## Stack
+Python 3 standard library.
+## Layout
+Files at the repository root; README.md documents usage.
+## Entry points
+The Python scripts at the root, run with python3.
+## Architecture
+Single-module CLI: argument parsing and computation live in the same module; no persistence, no services.
+## Tests
+No test suite yet.
+## Run
+python3 <script>.py <args>
+## Conventions
+Standard library only, errors on stderr with a non-zero exit code.
+## Where new code goes
+Extend the existing modules at the root; keep the CLI style."""
+
 CALC = '''import sys
 
 
@@ -252,6 +279,10 @@ async def chat(req: Request):
     rid = (re.search(r"(REQ-\d+)", task.split("=== YOUR TASK ===")[-1].split("REQUIREMENT UNDER REVIEW:")[-1]
                      .split("Write the acceptance check for this requirement:")[-1]) or [None, "REQ-1"])[1]
 
+    if "You are the codebase analyst" in system:
+        seq = [tc("list_files", path=".", depth=3), tc("read_file", path="README.md"),
+               tc("save_analysis", content=ANALYSIS), tc("finish", summary="codebase analysed")]
+        return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
     if "You are the Thinker" in system and "interactive elicitation" not in system:
         return reply(json.dumps(CONCEPT), prompt=prompt)
     if "requested changes while the software is being built" in system:
@@ -271,7 +302,9 @@ async def chat(req: Request):
     if "You are the Realist" in system:
         return reply("```json\n" + json.dumps(STORIES) + "\n```", prompt=prompt)
     if "implementation plan" in system:
-        return reply(json.dumps(SPRINT_PLAN if "BUILD FEATURE BY FEATURE" in system else PLAN), prompt=prompt)
+        features = EXISTING_PLAN if "GROUNDWORK" in system else SPRINT_PLAN
+        plan = features if "BUILD FEATURE BY FEATURE" in system else PLAN
+        return reply(json.dumps(plan), prompt=prompt)
     if "You are the DevOps engineer" in system:
         seq = [tc("run_command", command="python3 --version"),
                tc("write_env_script", content="#!/bin/bash\nset -e\npython3 --version\n"),

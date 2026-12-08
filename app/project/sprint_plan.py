@@ -11,6 +11,11 @@ from typing import Any
 from . import stories, tickets
 
 ARCH_ID = "F0"
+EXISTING_GOAL = "Groundwork in the existing architecture (no restructuring)"
+EXISTING_TASK = "Check that the existing setup, tests and run commands work"
+KEEP_ARCHITECTURE = ("The existing architecture is fixed (docs/notes/codebase-analysis.md): extend the existing "
+                     "modules in their style, add no new framework or layout, and never restructure, move or rewrite "
+                     "existing code.")
 FUNCTIONAL_GATES = ("tests", "run")
 
 
@@ -52,11 +57,12 @@ def _order(raw: list[dict]) -> list[dict]:
     return out
 
 
-def normalize(plan: dict, req_ids: list[str], story_list: list[dict] | None = None) -> None:
+def normalize(plan: dict, req_ids: list[str], story_list: list[dict] | None = None, existing: bool = False) -> None:
     """Make the planner's features consistent, in place: F0 first, then in build order (`after`), ids F0..Fn,
     every user story in exactly one feature, every requirement in exactly one feature (with its first story), every
     task in an existing feature, every feature with at least one task. Without stories, features list requirements
-    directly. The planner writes `features` (older planners: `sprints`); the result is kept in plan["sprints"]."""
+    directly. The planner writes `features` (older planners: `sprints`); the result is kept in plan["sprints"].
+    `existing`: an existing codebase, where F0 is groundwork within its architecture, not a new skeleton."""
     story_reqs = {st["id"]: [r for r in st.get("requirements") or [] if r in req_ids] for st in story_list or []}
     raw = [x for x in plan.pop("features", None) or plan.get("sprints") or [] if isinstance(x, dict)]
     for t in plan.get("tasks") or []:
@@ -64,7 +70,8 @@ def normalize(plan: dict, req_ids: list[str], story_list: list[dict] | None = No
     arch = next((x for x in raw if str(x.get("id")) in (ARCH_ID, "S0")), None)
     seen_s: set[str] = set()
     seen_r: set[str] = set()
-    arch_goal = str((arch or {}).get("goal") or "Architecture: skeleton of the whole system")
+    default_goal = EXISTING_GOAL if existing else "Architecture: skeleton of the whole system"
+    arch_goal = str((arch or {}).get("goal") or default_goal)
     sprints: list[dict[str, Any]] = [{"id": ARCH_ID, "goal": arch_goal, "stories": [], "requirements": [],
                                       "_old": "", "_after": []}]
 
@@ -96,11 +103,11 @@ def normalize(plan: dict, req_ids: list[str], story_list: list[dict] | None = No
     for x in sprints:
         x.pop("_old")
         x["after"] = [renamed[a] for a in dict.fromkeys(x.pop("_after")) if renamed.get(a) not in (None, x["id"])]
-    _assign_tasks(plan, sprints, renamed)
+    _assign_tasks(plan, sprints, renamed, existing)
     plan["sprints"] = sprints
 
 
-def _assign_tasks(plan: dict, sprints: list[dict], renamed: dict) -> None:
+def _assign_tasks(plan: dict, sprints: list[dict], renamed: dict, existing: bool = False) -> None:
     by_req = {r: s["id"] for s in sprints for r in s["requirements"]}
     order = [s["id"] for s in sprints]
     for t in plan["tasks"]:
@@ -111,7 +118,8 @@ def _assign_tasks(plan: dict, sprints: list[dict], renamed: dict) -> None:
         t["sprint"] = sid
     for s in sprints:
         if not any(t["sprint"] == s["id"] for t in plan["tasks"]):
-            title = "Build the architecture skeleton" if s["id"] == ARCH_ID else f"Implement: {s['goal']}"
+            arch_title = EXISTING_TASK if existing else "Build the architecture skeleton"
+            title = arch_title if s["id"] == ARCH_ID else f"Implement: {s['goal']}"
             plan["tasks"].append({"id": "", "title": title, "details": s["goal"], "requirements": s["requirements"],
                                   "sprint": s["id"], "done": False})
     plan["tasks"].sort(key=lambda t: order.index(t["sprint"]))
@@ -193,19 +201,21 @@ def number(sprint: dict) -> int:
 
 def task_instruction(plan: dict, sprint: dict, work: str, existing: bool = False) -> str:
     """Builder instruction for one ticket (`work` is its brief) within its feature. `existing`: the project was
-    imported from a repository, so F0 extends the existing code instead of laying out the whole system."""
+    imported from a repository, so F0 is groundwork in the existing architecture instead of laying out the whole
+    system, and every feature keeps that architecture."""
     n_features = len(plan["sprints"]) - 1
     head = work
     if sprint["id"] == ARCH_ID:
         later = "\n".join(f"- {s['id']}: {s['goal']} ({', '.join(s['requirements'])})" for s in plan["sprints"][1:])
         if existing:
-            return (f"ARCHITECTURE (F0, before {n_features} features) ON AN EXISTING CODEBASE. {head}\n\n"
-                    f"The system already exists: read the relevant code first and keep it. Add only the skeleton of "
-                    f"the NEW parts the contract describes (new modules, functions, commands or endpoints with their "
-                    f"real signatures) and wire them into the existing code with small edits. Never rewrite, stub "
-                    f"out, rename, move or delete existing modules or tests; the existing test suite must keep "
-                    f"passing. Where new feature logic is missing, raise a clear 'not implemented yet (F<n>)' error. "
-                    f"Later features:\n{later}")
+            return (f"GROUNDWORK (F0, before {n_features} features) ON AN EXISTING CODEBASE. {head}\n\n"
+                    f"The system and its architecture already exist: read docs/notes/codebase-analysis.md and the "
+                    f"relevant code first, and keep them. Make only the small shared preparations the contract needs "
+                    f"for the new parts (new modules, functions, commands or endpoints with their real signatures, "
+                    f"in the existing packages and style) and wire them into the existing code with small edits. "
+                    f"{KEEP_ARCHITECTURE} Never stub out, rename or delete existing modules or tests; the existing "
+                    f"test suite must keep passing. Where new feature logic is missing, raise a clear 'not "
+                    f"implemented yet (F<n>)' error. Later features:\n{later}")
         return (f"ARCHITECTURE (F0, before {n_features} features). {head}\n\n"
                 f"Build the walking skeleton of the WHOLE system exactly as the contract says: full file layout, "
                 f"entry points, every public module/class/function/command/endpoint with its real signature, the "
@@ -217,7 +227,8 @@ def task_instruction(plan: dict, sprint: dict, work: str, existing: bool = False
             f"(requirements {', '.join(sprint['requirements'])}{after}). {head}\n\n"
             f"Implement this ticket completely on top of the existing architecture. Keep the contract, replace the "
             f"'not implemented yet' parts this ticket needs, and keep everything from earlier features working "
-            f"(re-run their acceptance checks). QA checks the ticket as soon as you finish.")
+            f"(re-run their acceptance checks). QA checks the ticket as soon as you finish."
+            + (f" {KEEP_ARCHITECTURE}" if existing else ""))
 
 
 def summary(plan: dict) -> str:

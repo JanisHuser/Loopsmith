@@ -99,4 +99,9 @@ def test_an_imported_repository_is_planned_as_existing_code(project, monkeypatch
     p["repo"]["mode"] = "clone"
     store.save(p)
     scrum_master.plan_sprint(project, threading.Event(), p["plan"]["sprints"][0], {})
-    assert "EXISTING CODEBASE" in seen["task"] and "skeleton of the new parts" in seen["task"]
+    assert "EXISTING CODEBASE" in seen["task"] and "inside the existing architecture" in seen["task"]
+    assert "ARCHITECTURE IS FIXED" in seen["task"]
+    p["repo"]["mode"] = "fork"
+    store.save(p)
+    scrum_master.plan_sprint(project, threading.Event(), p["plan"]["sprints"][0], {})
+    assert "ARCHITECTURE IS FIXED" in seen["task"]

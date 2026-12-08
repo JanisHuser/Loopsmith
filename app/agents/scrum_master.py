@@ -35,7 +35,7 @@ def _arch_label(p: dict, sprint: dict) -> str:
     if sprint["id"] != ARCH_ID:
         return ""
     if existing_code(p):
-        return " (architecture: only the skeleton of the new parts, added to the existing code)"
+        return " (groundwork: only the shared preparations of the new parts, inside the existing architecture)"
     return " (architecture: the skeleton of the whole system)"
 
 

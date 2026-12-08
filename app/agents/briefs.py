@@ -43,10 +43,14 @@ def existing_code(p: dict) -> bool:
 
 
 EXISTING_CODE = """THIS IS AN EXISTING CODEBASE (imported from a repository). Its code is the base everything builds on:
-- Keep every existing file, module, name and the existing layout. Plan and build ADDITIONS and focused changes.
+- THE ARCHITECTURE IS FIXED. It is described in docs/notes/codebase-analysis.md: keep its layers, modules, layout,
+  frameworks, stack and conventions. Do not restructure, re-architect or migrate it; add no new framework, language
+  or top-level directory.
+- Keep every existing file, module, name and the existing layout. Plan and build ADDITIONS and focused changes:
+  extend the existing modules, and put new code where the analysis says new code goes, in the existing style.
 - Never recreate, rewrite from scratch, stub out, rename, move or delete existing modules or their tests. Never
   replace working code with a "skeleton" or "not implemented yet" placeholder.
-- The existing test suite must keep passing."""
+- The existing test suite must keep passing; use the existing test and run commands."""
 
 
 def existing_note(p: dict) -> str:

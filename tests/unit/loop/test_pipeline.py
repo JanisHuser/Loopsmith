@@ -25,3 +25,13 @@ def test_plan_violations_respect_the_gate():
     plan = {"structure": {"preset": "python-package", "layout": ["main.py"]}}
     assert planning.plan_violations({}, plan)  # report mode still checks the plan
     assert planning.plan_violations({"guidance": {"STRUCTURE_GATE": "off"}}, plan) == []
+
+
+def test_plan_violations_on_existing_code_add_the_architecture_rules():
+    plan = {"structure": {"preset": "custom", "layout": ["calc/core.py", "src/new.py"]},
+            "tasks": [{"id": "T1", "title": "Rewrite calc from scratch"}]}
+    assert planning.plan_violations({}, plan) == []  # a new project: only the structure rules
+    found = planning.plan_violations({}, plan, ["calc/"])
+    assert [(f["category"], f["rule"]) for f in found] == [("architecture", "layout"), ("architecture", "restructure")]
+    off = planning.plan_violations({"guidance": {"STRUCTURE_GATE": "off"}}, plan, ["calc/"])
+    assert len(off) == 2  # the existing architecture is kept even with the structure gate off

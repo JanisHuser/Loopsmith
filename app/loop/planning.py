@@ -1,21 +1,24 @@
-"""Planning: the Architect writes the plan, the structure rules check its layout (it is asked again with the
-findings, up to three times), features are normalized (ordered by what they need), and the plan is saved and
-committed."""
+"""Planning: the Architect writes the plan, the structure rules check its layout and, on an existing codebase, the
+architecture rules check that it keeps the existing architecture (it is asked again with the findings, up to three
+times), features are normalized (ordered by what they need), and the plan is saved and committed."""
 from ..agents import architect
+from ..agents.briefs import existing_code
 from ..core import config, guidance, store
-from ..project import lifecycle, sprint_plan
-from ..workspace import structure
+from ..project import architecture, lifecycle, sprint_plan
+from ..workspace import structure, survey
 from . import runner
 
 ATTEMPTS = 3
 
 
-def plan_violations(p: dict, plan: dict) -> list[dict]:
-    """Structure rules the planned layout breaks. Gate 'off' = no check; layout missing = nothing to check."""
+def plan_violations(p: dict, plan: dict, existing_top: list[str] | None = None) -> list[dict]:
+    """Structure rules the planned layout breaks (gate 'off' = no check; layout missing = nothing to check), and on an
+    existing codebase (`existing_top`: its top level) how the plan breaks the existing architecture."""
+    out = architecture.findings(plan, existing_top) if existing_top is not None else []
     g = guidance.effective(p)
     if not guidance.gate_active(g, "STRUCTURE_GATE") or not plan["structure"]["layout"]:
-        return []
-    return structure.validate_layout(plan["structure"]["layout"], guidance.rules({**p, "plan": plan}, g))
+        return out
+    return structure.validate_layout(plan["structure"]["layout"], guidance.rules({**p, "plan": plan}, g)) + out
 
 
 def make_plan(pid: str, stop_ev) -> None:
@@ -24,20 +27,22 @@ def make_plan(pid: str, stop_ev) -> None:
     runner.step(pid, "architect", "Architect: planning architecture, contract and features")
     user = architect.brief(pid)
     in_sprints = config.BUILD_MODE == "sprints"
+    existing = existing_code(p)
+    top = survey.top_level(survey.tracked_files(store.workspace(pid))) if existing else None
     feedback = ""
     for attempt in range(ATTEMPTS):
-        plan = architect.write_plan(pid, user + feedback, in_sprints)
-        violations = plan_violations(p, plan)
+        plan = architect.write_plan(pid, user + feedback, in_sprints, existing)
+        violations = plan_violations(p, plan, top)
         if not violations:
             break
         last = attempt == ATTEMPTS - 1
-        store.emit(pid, "warn", f"Plan breaks {len(violations)} structure rule(s)"
+        store.emit(pid, "warn", f"Plan breaks {len(violations)} structure or architecture rule(s)"
                                 f"{'; continuing anyway' if last else '; asking the planner again'}:\n"
                                 f"{structure.format_findings(violations, 15)}")
-        feedback = (f"\n\nYOUR PREVIOUS PLAN BROKE THESE STRUCTURE RULES. Produce the whole plan again and fix the "
-                    f"layout and contract:\n{structure.format_findings(violations, 40)}")
+        feedback = (f"\n\nYOUR PREVIOUS PLAN BROKE THESE STRUCTURE OR ARCHITECTURE RULES. Produce the whole plan again "
+                    f"and fix the layout, contract and tasks:\n{structure.format_findings(violations, 40)}")
     if in_sprints:
-        sprint_plan.normalize(plan, [r["id"] for r in p["requirements"]], p.get("stories") or [])
+        sprint_plan.normalize(plan, [r["id"] for r in p["requirements"]], p.get("stories") or [], existing)
     else:
         plan.pop("sprints", None)
         plan.pop("features", None)

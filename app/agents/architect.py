@@ -56,6 +56,24 @@ Add to the JSON: "features":[{"id":"F0","goal":"Architecture: ...","stories":[],
  {"id":"F2","goal":"...","stories":["US-2"],"requirements":[],"after":["F1"]}] and "feature" on every task."""
 
 
+SPRINTS_EXISTING = """
+BUILD FEATURE BY FEATURE ON THE EXISTING CODEBASE. The contract covers the existing system plus the additions, built
+in order:
+- Feature F0 is GROUNDWORK, not a new architecture: only the small shared preparations the later features need,
+  inside the existing architecture (a new module in an existing package, wiring into the existing entry points,
+  configuration), and a check that the existing setup, tests and run commands work. It never restructures, moves
+  or rewrites existing code. F0 serves no requirement on its own.
+- Then as many features F1..Fn as the system needs: each delivers ONE coherent, demoable feature by extending the
+  existing modules. Order them so that a feature comes after every feature it needs, and name those in "after"
+  (only the direct ones). Prefer more, smaller features over a few big ones. Features are planned in USER STORIES:
+  every story belongs to exactly one feature, and its requirements are built and verified there. Requirements that
+  no story covers go to the feature where they fit ("requirements").
+- Every task names its feature ("feature": "F0", "F1", ...). Keep tasks small; a feature has as many as it needs.
+Add to the JSON: "features":[{"id":"F0","goal":"Groundwork: ...","stories":[],"requirements":[],"after":[]},
+ {"id":"F1","goal":"...","stories":["US-1"],"requirements":[],"after":[]},
+ {"id":"F2","goal":"...","stories":["US-2"],"requirements":[],"after":["F1"]}] and "feature" on every task."""
+
+
 def validate_plan(d) -> None:
     assert isinstance(d, dict), "must be an object"
     assert d.get("contract") and d.get("tasks"), "need 'contract' and 'tasks'"
@@ -85,15 +103,17 @@ def brief(pid: str) -> str:
     user += f"\n\nExisting files in the repository (build on them if present):\n{file_tree(pid, 3)}"
     if existing_code(p):
         user += (f"{existing_note(p)}\nThe contract describes the existing system as it is plus what the requirements "
-                 f"add. Read the code (setup, tests, entry points) before you plan; reuse its stack, test and run "
-                 f"commands. Feature F0 only adds the skeleton of the NEW parts and wires them into the existing code; "
-                 f"no task recreates something that already exists.")
+                 f"add. Read the code (setup, tests, entry points) and the codebase analysis before you plan; reuse "
+                 f"its stack, test and run commands. structure.preset is \"custom\" (no preset layout: the existing "
+                 f"one stays) and structure.layout is the existing layout plus the new files, inside the existing "
+                 f"directories. No feature restructures the code and no task recreates something that exists.")
     if p.get("plan_feedback"):
         user += f"\n\nTHE USER REJECTED THE PREVIOUS ARCHITECTURE. Their feedback (follow it):\n{p['plan_feedback']}"
     return user
 
 
-def write_plan(pid: str, user: str, in_sprints: bool) -> dict:
-    """One planning call: the validated plan (with features when in_sprints). Not saved."""
-    return llm.ask_json(SYSTEM + (SPRINTS if in_sprints else ""), user, validate_plan,
-                        meter={"pid": pid, "role": "planning"})
+def write_plan(pid: str, user: str, in_sprints: bool, existing: bool = False) -> dict:
+    """One planning call: the validated plan (with features when in_sprints; on an existing codebase F0 is groundwork
+    within its architecture). Not saved."""
+    features = (SPRINTS_EXISTING if existing else SPRINTS) if in_sprints else ""
+    return llm.ask_json(SYSTEM + features, user, validate_plan, meter={"pid": pid, "role": "planning"})
