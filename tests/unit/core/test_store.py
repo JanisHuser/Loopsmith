@@ -47,6 +47,28 @@ def test_create_project_clones_without_an_upstream(projects, original, monkeypat
     assert (store.workspace(p["id"]) / "calc.py").exists()
 
 
+@pytest.fixture
+def worked_on(original):
+    """The repo after an earlier Loopsmith project pushed its data to it."""
+    data = '{"description": "old", "requirements": [{"id": "R1", "title": "old", "description": "old"}]}'
+    gitrepo.commit(original, {".loopsmith/requirements.json": data, ".loopsmith/sessions/old.json": "{}"}, "old")
+    return original
+
+
+def test_importing_a_repo_resumes_its_loopsmith_data(projects, worked_on):
+    p = store.create_project("calc", "", {"mode": "clone", "url": str(worked_on), "branch": "main"})
+    assert [r["id"] for r in p["requirements"]] == ["R1"]
+    assert (store.lsdir(p["id"]) / "sessions" / "old.json").exists()
+
+
+def test_importing_fresh_leaves_out_the_loopsmith_data(projects, worked_on):
+    p = store.create_project("calc", "new", {"mode": "clone", "url": str(worked_on), "branch": "main", "fresh": True})
+    assert p["requirements"] == [] and p["description"] == "new"
+    assert not (store.lsdir(p["id"]) / "sessions" / "old.json").exists()
+    assert (store.workspace(p["id"]) / "calc.py").exists()  # the code stays
+    assert gitrepo.git(store.workspace(p["id"]), "status", "--porcelain") == ""  # the removal is committed
+
+
 def test_create_project_cleans_up_when_the_fork_fails(projects, monkeypatch):
     def fail(url):
         raise RuntimeError("GitHub fork failed: 403")

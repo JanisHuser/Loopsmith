@@ -71,7 +71,10 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
             if upstream:
                 github.set_upstream(ws, upstream)
             repo_state.update(url=url, branch=branch, base=base, **({"upstream": upstream} if upstream else {}))
-            imported = _import_from_repo(ws)
+            if repo.get("fresh"):  # ignore what an earlier Loopsmith project left in the repo
+                shutil.rmtree(ws / LS, ignore_errors=True)
+            else:
+                imported = _import_from_repo(ws)
         else:
             ws.mkdir(parents=True)
             subprocess.run(["git", "init", "-q", "-b", "main"], cwd=ws)
@@ -80,7 +83,6 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
                 subprocess.run(["git", "remote", "add", "origin", url], cwd=ws)
                 repo_state.update(url=url, branch="main", base="main")
     except Exception:
-        import shutil
         shutil.rmtree(d, ignore_errors=True)
         raise
     subprocess.run(["git", "config", "user.email", "loopsmith@localhost"], cwd=ws)

@@ -195,7 +195,8 @@ $("#form-new").onsubmit = guard(async (e) => {
   try {
     const p = await api("/api/projects", { method: "POST", body: {
       name: f.name.value, description: f.description.value,
-      repo: { mode: f.mode.value, name: f.repo_name.value, url: f.url.value, branch: f.branch.value, private: f.private.checked } } });
+      repo: { mode: f.mode.value, name: f.repo_name.value, url: f.url.value, branch: f.branch.value, private: f.private.checked,
+        fresh: f.fresh.checked } } });
     $("#dlg-new").close();
     await openProject(p.id);
     if (!p.requirements.length) switchTab("conversations");
@@ -265,7 +266,8 @@ $("#btn-restore").onclick = guard(() => setArchived(false));
 $("#btn-delete-project").onclick = guard(async () => {
   const name = state.project.name;
   const typed = prompt(`Delete "${name}" permanently?\n\nThe workspace, conversations, events and usage are removed from this machine. `
-    + `A GitHub repository is not touched. This cannot be undone.\n\nType the project name to confirm:`);
+    + `A GitHub repository is not touched: requirements and chats already pushed there come back if you import it again `
+    + `(tick "Start fresh" when importing to leave them out). This cannot be undone.\n\nType the project name to confirm:`);
   if (typed === null) return;
   if (typed.trim() !== name) { toast("The name did not match; nothing was deleted", true); return; }
   await api(`/api/projects/${encodeURIComponent(state.pid)}`, { method: "DELETE" });

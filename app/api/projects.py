@@ -21,6 +21,7 @@ class RepoIn(BaseModel):
     branch: str = ""
     private: bool = True
     auto_push: bool = True
+    fresh: bool = False  # clone/fork: drop the repo's .loopsmith/ data instead of resuming it
 
 
 class ProjectIn(BaseModel):
