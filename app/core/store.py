@@ -129,7 +129,8 @@ def load(pid: str) -> dict:
     tickets.migrate(p)
     stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     if (p.get("plan") or {}).get("sprints"):
-        from ..project.sprint_plan import reconcile
+        from ..project.sprint_plan import migrate, reconcile
+        migrate(p)
         reconcile(p["plan"], p.get("stories") or [], p.get("tickets") or [])
     return p
 

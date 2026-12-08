@@ -1,8 +1,8 @@
-"""What reaches the remote repository: a sprint, once it ends.
+"""What reaches the remote repository: a feature, once it ends.
 
-All work happens on local branches (app/workspace/branches.py). When a sprint ends it is merged into the development
+All work happens on local branches (app/workspace/branches.py). When a feature ends it is merged into the development
 branch, and that is pushed to the project's remote branch. Nothing else is pushed by the loop: no ticket, iteration
-or sprint branch, and no commit in between. The hardening loop after the last sprint is delivered the same way
+or feature branch, and no commit in between. The hardening loop after the last feature is delivered the same way
 when it ends.
 """
 from ..core import store
@@ -11,7 +11,7 @@ from . import build
 
 
 def end_sprint(pid: str, branch: str, label: str) -> None:
-    """Merge a finished sprint's branch into development, then deliver development."""
+    """Merge a finished feature's branch into development, then deliver development."""
     ws = store.workspace(pid)
     store.git_commit(pid, f"{label}: ended")
     if not branches.exists(ws, branch):

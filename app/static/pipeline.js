@@ -54,7 +54,7 @@ function sprintSub(plan) {
   const sp = plan?.sprints; if (!sp) return "";
   const finished = sp.filter((s) => s.status === "done" || s.status === "carried").length;
   const cur = sp.find((s) => s.status === "active");
-  return cur ? `sprint ${cur.id} (${finished}/${sp.length})` : `${finished}/${sp.length} sprints`;
+  return cur ? `feature ${cur.id} (${finished}/${sp.length})` : `${finished}/${sp.length} features`;
 }
 
 function renderPipeline(p, sessions) {
@@ -102,9 +102,9 @@ function renderNextStep(p, ps, sessions) {
     actions = btn("▶ Continue loop", "build") + btn(`Open ${esc(open[0].id)}`, `req:${open[0].id}`, "ghost");
   } else if (p.status === "needs_attention" && (p.plan?.sprints || []).some((x) => x.status === "active")) {
     const sp = p.plan.sprints.find((x) => x.status === "active");
-    title = `Sprint ${esc(sp.id)} fails QA`;
-    text = `${esc(p.phase_detail || "")} The next sprint only starts once this one passes, unless you skip it.`;
-    actions = btn("▶ Keep fixing", "build") + btn(`Skip sprint ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn("Open board", "board", "ghost");
+    title = `Feature ${esc(sp.id)} fails QA`;
+    text = `${esc(p.phase_detail || "")} The next feature only starts once this one passes, unless you skip it.`;
+    actions = btn("▶ Keep building", "build") + btn(`Skip feature ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn("Open board", "board", "ghost");
   } else if (p.status === "needs_attention" && !failing.length) {
     title = "Requirements met, but gates still failing";
     text = `${esc(p.phase_detail || "")} Open the Quality tab for the findings, or relax the gate in the project's Guidance tab.`;
@@ -148,9 +148,9 @@ function renderNextStep(p, ps, sessions) {
     else if (a === "questions") window.discussOpenQuestions?.();
     else if (a.startsWith("skip:")) {
       const sid = a.slice(5);
-      if (!confirm(`Skip sprint ${sid}? Its open tickets are marked failed and the loop moves on to the next sprint.`)) return;
+      if (!confirm(`Skip feature ${sid}? Its open tickets are marked failed and the loop moves on to the next feature.`)) return;
       api(`/api/projects/${state.pid}/sprints/${sid}/skip`, { method: "POST" })
-        .then((pr) => { state.project = pr; toast(`Sprint ${sid} skipped: continue the loop`); window.refreshProject?.(true); })
+        .then((pr) => { state.project = pr; toast(`Feature ${sid} skipped: continue the loop`); window.refreshProject?.(true); })
         .catch((e) => toast(e.message, true));
     }
   });

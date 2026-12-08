@@ -35,9 +35,9 @@ def test_commits_are_never_pushed_on_their_own(project, pushes):
 
 def test_nothing_is_delivered_without_a_remote_or_with_auto_push_off(project, pushes):
     branches.ensure_dev(store.workspace(project))
-    assert delivery.deliver(project, "Sprint S1") is False
+    assert delivery.deliver(project, "Sprint F1") is False
     remote(project, auto_push=False)
-    assert delivery.deliver(project, "Sprint S1") is False and pushes == []
+    assert delivery.deliver(project, "Sprint F1") is False and pushes == []
 
 
 def test_ending_a_sprint_merges_it_into_development_and_pushes_development(project, pushes):
@@ -47,13 +47,13 @@ def test_ending_a_sprint_merges_it_into_development_and_pushes_development(proje
     sprint = branches.start(ws, branches.sprint_branch(1, "login"))
     (ws / "login.py").write_text("x")
     store.git_commit(project, "builder:TKT-1")
-    delivery.end_sprint(project, sprint, "Sprint S1 done")
+    delivery.end_sprint(project, sprint, "Sprint F1 done")
     assert branches.current_branch(ws) == "development"
     assert "login.py" in git(ws, "ls-tree", "--name-only", "development").split()
     assert pushes == [("main", "development")]
     texts = [e["text"] for e in store.read_events(project, 0)[0]]
-    assert "Sprint S1 done: merged loopsmith-ai/sprint-1/login into development" in texts
-    assert "Sprint S1 done: pushed development to main on the remote" in texts
+    assert "Sprint F1 done: merged loopsmith-ai/feature-1/login into development" in texts
+    assert "Sprint F1 done: pushed development to main on the remote" in texts
 
 
 def test_a_failed_push_is_reported(project, monkeypatch):
@@ -62,5 +62,5 @@ def test_a_failed_push_is_reported(project, monkeypatch):
     warned = []
     monkeypatch.setattr(github, "push", lambda *a, **k: (1, "rejected"))
     monkeypatch.setattr(store, "emit", lambda pid, kind, text, **kw: warned.append((kind, text)))
-    assert delivery.deliver(project, "Sprint S1") is False
-    assert warned == [("warn", "Sprint S1: git push of development failed: rejected")]
+    assert delivery.deliver(project, "Sprint F1") is False
+    assert warned == [("warn", "Sprint F1: git push of development failed: rejected")]

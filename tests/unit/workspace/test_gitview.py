@@ -24,7 +24,7 @@ def test_branches_list_development_then_sprints_tickets_iterations_newest_first(
         branches.finish(ws, sprint, "development")
     git(ws, "branch", "sprint-3")  # a project from before the loopsmith-ai/ names
     names = [b["name"] for b in gitview.branches(ws)]
-    assert names == ["development", "sprint-3", "loopsmith-ai/sprint-1/goal-1", "loopsmith-ai/sprint-0/goal-0",
+    assert names == ["development", "sprint-3", "loopsmith-ai/feature-1/goal-1", "loopsmith-ai/feature-0/goal-0",
                      "loopsmith-ai/ticket-2/work", "loopsmith-ai/ticket-1/work",
                      "loopsmith-ai/iteration-10/fixes", "loopsmith-ai/iteration-2/fixes",
                      "loopsmith-ai/iteration-1/fixes", "main"]

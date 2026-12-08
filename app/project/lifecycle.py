@@ -18,7 +18,7 @@ STAGES = ("idea", "discovery", "requirements", "planning", "implementation", "qa
 GATES = {  # gate -> (setting, title, stage the project returns to on rejection)
     "concept": ("APPROVE_CONCEPT", "Approve the product concept", "discovery"),
     "requirements": ("APPROVE_REQUIREMENTS", "Approve the user stories", "requirements"),
-    "architecture": ("APPROVE_ARCHITECTURE", "Approve the architecture and sprint plan", "planning"),
+    "architecture": ("APPROVE_ARCHITECTURE", "Approve the architecture and feature plan", "planning"),
     "scope": ("APPROVE_SCOPE", "Approve a scope change", "requirements"),
     "acceptance": ("APPROVE_ACCEPTANCE", "Accept the final implementation", "implementation"),
 }

@@ -1,12 +1,12 @@
 // Work tab, three views (tabs above the summary):
-//   Board         the tickets (all, or one sprint's) in four columns: Ready (backlog, ready, blocked) · In progress
-//                 (assigned, in progress, reopened) · Review (review, QA) · Done (done, failed, cancelled).
+//   Board         the tickets (all, or one feature's) in four columns: Ready (backlog, ready, blocked) · In progress
+//                 (assigned, in progress) · Review (review, QA) · Done (done, failed, cancelled).
 //                 Only top-level tickets are cards; their sub-tasks (any depth) fold out inside the card. While
 //                 searching, every matching ticket is a card.
-//   Backlog       the active sprint, the upcoming sprints, the unplanned backlog and the completed sprints as
+//   Backlog       the active feature, the upcoming features, the unplanned backlog and the completed features as
 //                 sections; user stories as rows with their ticket trees underneath.
 //   Task history  every status change of the tickets in view, newest first.
-// A summary bar (counts, progress, verdict) and a toolbar (search, sprint, All/Open/Done, new ticket) sit on top.
+// A summary bar (counts, progress, verdict) and a toolbar (search, feature, All/Open/Done, new ticket) sit on top.
 // A ticket opens a detail panel with two tabs: Overview (description, criteria, requirements, sub-tasks, links and
 // the comment thread, which also holds the workers' finish reports and QA's findings) and Task history; Edit and More
 // (move, link) in the head.
@@ -21,7 +21,7 @@ const TERMINAL = ["done", "failed", "cancelled"];
 const WORKING = ["assigned", "in_progress", "reopened"];
 const TICKET_TYPES = ["task", "story", "chore", "bug"];
 const TK_STATUS = { backlog: "Backlog", ready: "Ready", assigned: "Assigned", in_progress: "In progress", review: "Review",
-  qa: "In QA", done: "Done", blocked: "Blocked", failed: "Failed", cancelled: "Cancelled", reopened: "Reopened" };
+  qa: "In QA", done: "Done", blocked: "Blocked", failed: "Failed", cancelled: "Cancelled", reopened: "Back to backlog" };
 const STATUS_TONE = { done: "ok", reopened: "warn", review: "warn", qa: "warn", failed: "bad", blocked: "bad",
   in_progress: "run", assigned: "run" };
 const LINK_LABEL = { relates_to: "relates to", regression_of: "regression of", caused_by: "caused by", duplicates: "duplicates" };
@@ -111,8 +111,8 @@ function renderSummary(p, mine, sp) {
 function renderToolbar(sprints) {
   const label = (x) => `${x.id} · ${x.goal.slice(0, 50)}${x.status === "active" ? " (active)" : x.status === "done" ? " ✓" : ""}`;
   const backlog = board.view === "backlog";
-  setHtml($("#board-bar"), backlog || !sprints.length ? "" : `<select id="board-sprint-pick" class="wk-select" aria-label="Which sprint">
-      <option value="">All sprints</option>${sprints.map((x) => `<option value="${esc(x.id)}" ${x.id === board.sprint ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>`);
+  setHtml($("#board-bar"), backlog || !sprints.length ? "" : `<select id="board-sprint-pick" class="wk-select" aria-label="Which feature">
+      <option value="">All features</option>${sprints.map((x) => `<option value="${esc(x.id)}" ${x.id === board.sprint ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>`);
   $("#board-search").hidden = backlog;
   $("#board-filter").hidden = board.view !== "board";
   $$("#board-filter [data-filter]").forEach((b) => b.classList.toggle("active", b.dataset.filter === board.filter));
@@ -137,9 +137,14 @@ function renderColumns(p, mine, sp) {
   });
 }
 
+// Priority A (what QA sent back) is taken first; B is the default and not shown on cards.
+const prioTag = (t) => t.priority && t.priority !== "B" ? `<span class="wk-prio p-${esc(t.priority)}" title="Priority ${esc(t.priority)}">${esc(t.priority)}</span>` : "";
+// Dependencies that are not done yet: a worker does not start the ticket before they are.
+const unmetOf = (all, t) => (t.depends_on || []).filter((d) => (all.find((x) => x.id === d) || { status: "done" }).status !== "done");
+
 function cardFoot(t) {
-  if (t.status === "done") return t.reopens ? `<span class="wk-reopen" title="QA sent it back ${t.reopens} time(s)">↻ ${t.reopens}</span>` : `<span class="wk-done">✓ Done</span>`;
-  return `<span>${pill(t)}${t.reopens ? ` <span class="wk-reopen" title="QA sent it back ${t.reopens} time(s)">↻ ${t.reopens}</span>` : ""}</span>`;
+  if (t.status === "done") return t.reopens ? `<span class="wk-reopen" title="Failed QA ${t.reopens} time(s) before it passed">↻ ${t.reopens}</span>` : `<span class="wk-done">✓ Done</span>`;
+  return `<span>${pill(t)}${t.reopens ? ` <span class="wk-reopen" title="QA sent it back to the backlog ${t.reopens} time(s)">↻ ${t.reopens}</span>` : ""}</span>`;
 }
 
 function card(p, t) {
@@ -150,9 +155,9 @@ function card(p, t) {
   const kids = desc.length ? `<button class="wk-kids" data-kids="${esc(t.id)}" aria-expanded="${open}">${open ? "▾" : "▸"}
       ${desc.filter((c) => c.status === "done").length}/${desc.length} sub-tasks</button>${open ? `<div class="tk-subtree">${subRows(all, t)}</div>` : ""}` : "";
   return `<article class="wk-task s-${esc(t.status)} ${t.id === board.open ? "sel" : ""}" data-tid="${esc(t.id)}" tabindex="0" role="button" aria-label="${esc(`${t.id}: ${t.title}`)}">
-    <div class="wk-taskhead"><span>${esc(t.id)}${t.parent ? ` <span class="muted" title="sub-task of ${esc(t.parent)}">↳ ${esc(t.parent)}</span>` : ""}</span>${typeTag(t.type)}</div>
+    <div class="wk-taskhead"><span>${esc(t.id)}${t.parent ? ` <span class="muted" title="sub-task of ${esc(t.parent)}">↳ ${esc(t.parent)}</span>` : ""}</span>${prioTag(t)}${typeTag(t.type)}</div>
     <h3>${esc(t.title)}</h3>
-    <div class="wk-taskfoot"><span class="wk-where">${esc(where)}${t.waiting_on ? ` · waits for ${esc(t.waiting_on)}` : ""}${notes ? ` · 💬 ${notes}` : ""}</span>${cardFoot(t)}</div>${kids}</article>`;
+    <div class="wk-taskfoot"><span class="wk-where">${esc(where)}${t.waiting_on ? ` · waits for ${esc(t.waiting_on)}` : ""}${unmetOf(all, t).length ? ` · after ${esc(unmetOf(all, t).join(", "))}` : ""}${notes ? ` · 💬 ${notes}` : ""}</span>${cardFoot(t)}</div>${kids}</article>`;
 }
 
 function bindTickets(root) {
@@ -206,7 +211,7 @@ function ticketRow(t) {
 
 function storyRow(p, st, tickets) {
   const [cls, label] = storyState(p, st);
-  // top-level tickets of the sprint only: sub-tasks show in their parent's tree
+  // top-level tickets of the feature only: sub-tasks show in their parent's tree
   const mine = topOnly(tickets).filter((t) => t.story === st.id || (!t.story && t.requirements.some((r) => st.requirements.includes(r))));
   return `<div class="bl-story"><div class="bl-row" data-story="${esc(st.id)}" tabindex="0" role="button">
       <span class="mono">${esc(st.id)}</span><b class="grow">${esc(st.title)}</b>
@@ -224,17 +229,17 @@ function sprintSection(p, x, tickets) {
   const pts = sts.reduce((a, st) => a + (st.complexity || 0), 0);
   const [cls, label] = SPRINT_STATE[x.status] || SPRINT_STATE.todo;
   const shut = board.shut.has(x.id) || (x.status === "done" && !board.shut.has(`open:${x.id}`));
-  // Without stories (older plans, the architecture sprint) the sprint's own tickets / requirements are the rows.
+  // Without stories (older plans, the architecture) the feature's own tickets / requirements are the rows.
   const loose = topOnly(mine).filter((t) => !sts.some((st) => t.story === st.id || (!t.story && t.requirements.some((r) => st.requirements.includes(r)))));
   const body = sts.map((st) => storyRow(p, st, mine)).join("")
     + (loose.length ? `<div class="bl-story"><div class="bl-row muted small">${sts.length ? "Technical" : "Tickets"}</div><div class="bl-tickets">${loose.map(ticketRow).join("")}</div></div>` : "")
-    || `<p class="muted small">${x.requirements.length ? `Requirements: ${esc(x.requirements.join(", "))} · tickets are planned when the sprint starts.` : "Planned when the sprint starts."}</p>`;
+    || `<p class="muted small">${x.requirements.length ? `Requirements: ${esc(x.requirements.join(", "))} · tickets are planned when the feature starts.` : "Planned when the feature starts."}</p>`;
   return `<section class="bl-sprint ${esc(x.status)}">
     <div class="bl-head" data-toggle="${esc(x.id)}"><span class="caret">${shut ? "▸" : "▾"}</span>
       <b class="mono">${esc(x.id)}</b><span class="grow">${esc(x.goal)}</span>
       <span class="muted small">${sts.length} stories · ${pts} pts · ${mine.length ? `${done}/${mine.length} tickets` : "not planned"}</span>
       <span class="badge ${cls}">${label}</span>
-      ${x.status === "carried" || x.status === "done" ? `<button class="ghost small" data-reopen="${esc(x.id)}" title="Make it the active sprint again: verify and fix it before the next sprint">Reopen</button>` : ""}
+      ${x.status === "carried" || x.status === "done" ? `<button class="ghost small" data-reopen="${esc(x.id)}" title="Make it the active feature again: its open tickets are built and QA-checked before the next feature">Reopen</button>` : ""}
       <button class="ghost small" data-board="${esc(x.id)}">Board →</button></div>
     ${mine.length ? `<div class="progress"><div style="width:${Math.round(done / mine.length * 100)}%"></div></div>` : ""}
     ${shut ? "" : `<div class="bl-body">${body}</div>`}</section>`;
@@ -249,17 +254,17 @@ function renderBacklog(p, sprints, tickets) {
   const upcoming = sprints.filter((x) => x.status === "todo");
   const finished = sprints.filter((x) => x.status === "done" || x.status === "carried").reverse();  // newest first
   const backlog = `<section class="bl-sprint backlog"><div class="bl-head"><span class="caret"></span><b>Backlog</b>
-      <span class="grow muted small">not in a sprint; the next run plans a new sprint for them</span>
+      <span class="grow muted small">not in a feature; the next run plans a new feature for them</span>
       <span class="muted small">${backlogStories.length} stories${backlogReqs.length ? ` · ${backlogReqs.length} requirements` : ""}</span></div>
     <div class="bl-body">${backlogStories.map((st) => storyRow(p, st, [])).join("")
       + backlogReqs.map((r) => `<div class="bl-story"><div class="bl-row" data-req="${esc(r.id)}" tabindex="0" role="button"><span class="mono">${esc(r.id)}</span><span class="grow">${esc(r.title)}</span><span class="muted small">requirement</span></div></div>`).join("")
       || `<p class="muted small">Empty: every story is planned.</p>`}</div></section>`;
   const head = (t) => `<h4 class="bl-group">${t}</h4>`;
   setHtml($("#board"), `<div class="backlog">
-    ${active.length ? head("Active sprint") + active.map((x) => sprintSection(p, x, tickets)).join("") : ""}
-    ${upcoming.length ? head("Upcoming sprints") + upcoming.map((x) => sprintSection(p, x, tickets)).join("") : ""}
+    ${active.length ? head("Active feature") + active.map((x) => sprintSection(p, x, tickets)).join("") : ""}
+    ${upcoming.length ? head("Upcoming features") + upcoming.map((x) => sprintSection(p, x, tickets)).join("") : ""}
     ${head("Product backlog")}${backlog}
-    ${finished.length ? head("Completed sprints") + finished.map((x) => sprintSection(p, x, tickets)).join("") : ""}</div>`);
+    ${finished.length ? head("Completed features") + finished.map((x) => sprintSection(p, x, tickets)).join("") : ""}</div>`);
   $$("#board [data-toggle]").forEach((h) => h.onclick = (e) => {
     if (e.target.closest("[data-board], [data-reopen]")) return;
     const id = h.dataset.toggle, x = sprints.find((y) => y.id === id);
@@ -271,9 +276,9 @@ function renderBacklog(p, sprints, tickets) {
   $$("#board [data-board]").forEach((b) => b.onclick = () => showSprint(b.dataset.board));
   $$("#board [data-reopen]").forEach((b) => b.onclick = guard(async () => {
     const sid = b.dataset.reopen;
-    if (!confirm(`Reopen sprint ${sid}? It becomes the active sprint again; continue the loop to verify and fix it.`)) return;
+    if (!confirm(`Reopen feature ${sid}? It becomes the active feature again; continue the loop to build and QA its open tickets.`)) return;
     state.project = await api(`/api/projects/${state.pid}/sprints/${sid}/reopen`, { method: "POST" });
-    toast(`Sprint ${sid} reopened: continue the loop`); renderBoard();
+    toast(`Feature ${sid} reopened: continue the loop`); renderBoard();
   }));
   bindTickets("#board");
   $$("#board [data-story]").forEach((el) => el.onclick = () => window.openReq?.(el.dataset.story));
@@ -383,8 +388,9 @@ function renderDrawer(p) {
   if (other) { dr._html = null; board.dtab = "overview"; if (board.editing !== t.id) board.editing = ""; }
   const up = upOf(all, t);
   const tabs = [["overview", "Overview"], ["history", "Task history"]];
-  const meta = [`Sprint ${esc(t.sprint)}`, `Created by ${esc(t.created_by)}`, t.assignee ? `Assigned to ${esc(t.assignee)}` : "",
-    t.reopens ? `<span class="wk-reopen">Reopened ${t.reopens} time${t.reopens > 1 ? "s" : ""}</span>` : "",
+  const meta = [`Feature ${esc(t.sprint)}`, `Priority ${esc(t.priority || "B")}`, `Created by ${esc(t.created_by)}`, t.assignee ? `Assigned to ${esc(t.assignee)}` : "",
+    t.reopens ? `<span class="wk-reopen">Failed QA ${t.reopens} time${t.reopens > 1 ? "s" : ""}</span>` : "",
+    unmetOf(all, t).length ? `waits for ${esc(unmetOf(all, t).join(", "))}` : "",
     t.attempts ? `${t.attempts} attempt(s)` : "", t.waiting_on ? `waits for ${esc(t.waiting_on)}` : "",
     t.branch ? `Branch <code class="mono" title="The git branch this ticket's work is done on">${esc(t.branch)}</code>` : ""].filter(Boolean).join(" &nbsp;·&nbsp; ");
   setHtml(dr, `<div class="wk-dhead">
@@ -395,6 +401,10 @@ function renderDrawer(p) {
         <details class="wk-more"><summary class="btn">More ⌄</summary><div class="wk-menu">
           <label class="small muted" for="tk-parent">Move under</label>
           <div class="row gap"><input id="tk-parent" value="${esc(t.parent || "")}" placeholder="TKT-n (empty: top level)"><button class="btn" id="tk-parent-set">Move</button></div>
+          <label class="small muted" for="tk-deps">Depends on <span>(direct prerequisites only)</span></label>
+          <div class="row gap"><input id="tk-deps" value="${esc((t.depends_on || []).join(", "))}" placeholder="TKT-n, TKT-m"><button class="btn" id="tk-deps-set">Set</button></div>
+          <label class="small muted" for="tk-prio">Priority</label>
+          <div class="row gap"><select id="tk-prio">${["A", "B", "C"].map((x) => `<option ${x === (t.priority || "B") ? "selected" : ""}>${x}</option>`).join("")}</select><button class="btn" id="tk-prio-set">Set</button></div>
           <label class="small muted" for="tk-link-to">Link to</label>
           <div class="row gap"><select id="tk-link-type" aria-label="Link type">${Object.entries(LINK_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
             <input id="tk-link-to" placeholder="TKT-n"><button class="btn" id="tk-link-add">Link</button></div>
@@ -405,18 +415,20 @@ function renderDrawer(p) {
   bindDrawer(dr, t);
 }
 
-// A worker builds the ticket now, outside the sprint loop; the instructions become a comment it answers.
+// A worker builds the ticket now, outside the feature loop; the instructions become a comment it answers.
 function giveButton(p, t) {
   const busy = ["assigned", "in_progress"].includes(t.status) && p.running;
   if (busy) return `<span class="wk-pill run">Worker on it</span>`;
   const why = p.running ? "A job is running for this project: stop it first"
     : kidsOf(p.tickets || [], t.id).some((c) => c.status !== "cancelled") ? "Has sub-tasks: give those to the worker"
-    : !(p.plan?.sprints || []).some((s) => s.id === t.sprint) ? "Run the loop once to plan the project" : "";
+    : !(p.plan?.sprints || []).some((s) => s.id === t.sprint) ? "Run the loop once to plan the project"
+    : unmetOf(p.tickets || [], t).length ? `Depends on ${unmetOf(p.tickets || [], t).join(", ")}, not done yet`
+    : (p.tickets || []).some((x) => x.sprint === t.sprint && x.id !== t.id && ["review", "qa"].includes(x.status)) ? "Another ticket of this feature waits for QA" : "";
   return `<details class="wk-more wk-give"><summary class="btn primary${why ? " disabled" : ""}" ${why ? `title="${esc(why)}" aria-disabled="true"` : ""}>▶ Give to worker</summary>
     ${why ? "" : `<div class="wk-menu"><label class="small muted" for="tk-give-note">Instructions for the worker <span>(optional, posted as a comment)</span></label>
       <textarea id="tk-give-note" rows="4" placeholder="e.g. Keep the public API unchanged; add a test for the empty input."></textarea>
       <button class="btn primary" id="tk-give">Start the worker</button>
-      <p class="muted small">The worker builds this ticket now on its own branch, merged into its sprint's branch (or development once the sprint has ended). It then waits in Review for QA.</p></div>`}</details>`;
+      <p class="muted small">The worker builds this ticket now on its own branch. QA checks it right after: on a pass it is merged into its feature's branch (or development once the feature has ended); on a fail it goes back to the backlog with priority A and QA's findings as comments.</p></div>`}</details>`;
 }
 
 function bindDrawer(dr, t) {
@@ -453,6 +465,8 @@ function bindDrawer(dr, t) {
     const [type, ticket] = b.dataset.unlink.split("|"); send(`${base}/links/remove`, { type, ticket });
   });
   on("#tk-parent-set", () => send(`${base}/parent`, { parent: $("#tk-parent", dr).value.trim().toUpperCase() }, "PUT"));
+  on("#tk-deps-set", () => send(`${base}/depends`, { depends_on: $("#tk-deps", dr).value.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean) }, "PUT"));
+  on("#tk-prio-set", () => send(`${base}/priority`, { priority: $("#tk-prio", dr).value }, "PUT"));
   on("[data-copy]", () => copyText(t.id, `${t.id} copied`));
   const give = $(".wk-give > summary", dr);
   if (give?.getAttribute("aria-disabled")) give.onclick = (e) => { e.preventDefault(); toast(give.title); };

@@ -34,7 +34,7 @@ def git_commit_diff(pid: str, ref: str):
 
 @router.post("/api/projects/{pid}/git/push")
 def git_push(pid: str):
-    """Push the development branch (the finished sprints) to the project's remote; a GitHub repo that no longer
+    """Push the development branch (the finished features) to the project's remote; a GitHub repo that no longer
     exists is created again first."""
     p = store.load(pid)
     if not p["repo"].get("url"):

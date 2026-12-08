@@ -20,9 +20,9 @@ def project(monkeypatch, tmp_path):
 def test_read_task_reads_the_own_ticket_or_another_one(project):
     h = task_tools.hooks(project, "builder:TKT-1", "TKT-1")
     own = h["read_task"]()
-    assert own.startswith("TICKET TKT-1 (story): Calculator") and "- TKT-2 [backlog] Parser" in own
+    assert own.startswith("TICKET TKT-1 (story, priority B): Calculator") and "- TKT-2 [backlog] Parser" in own
     assert "Comments: 1 — read them with read_comments." in own
-    assert h["read_task"]("tkt-2").startswith("TICKET TKT-2 (task): Parser\nPart of: TKT-1 Calculator")
+    assert h["read_task"]("tkt-2").startswith("TICKET TKT-2 (task, priority B): Parser\nPart of: TKT-1 Calculator")
     assert h["read_task"]("TKT-9").startswith("error:")
 
 
@@ -39,3 +39,20 @@ def test_write_comment_goes_on_the_own_ticket(project):
     c = tickets.get(store.load(project), "TKT-2")["comments"][0]
     assert (c["by"], c["text"]) == ("builder:TKT-2", "done, see parse.py")
     assert h["write_comment"]("  ").startswith("error:")
+
+
+def test_a_status_update_is_due_every_n_minutes_and_a_comment_resets_the_clock(project):
+    now = [0.0]
+    clock = task_tools.StatusClock(5, now=lambda: now[0])
+    remind = clock.reminder("TKT-1")
+    now[0] = 299
+    assert remind() is None
+    now[0] = 300
+    assert remind().startswith("STATUS UPDATE DUE: 5 minute(s) have passed since your last comment on TKT-1")
+    assert remind() is None  # asked once per period
+    now[0] = 590
+    h = task_tools.hooks(project, "builder:TKT-1", "TKT-1", clock)
+    h["write_comment"]("Status: parser done, wiring the CLI next")
+    now[0] = 880
+    assert remind() is None and clock.last == 590
+    assert task_tools.StatusClock(0, now=lambda: 10 ** 6).due() is False  # 0 = off

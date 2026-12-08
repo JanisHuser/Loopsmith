@@ -42,12 +42,12 @@ def test_apply_runs_edits_and_requests_and_logs(project, monkeypatch):
     monkeypatch.setattr(discovery, "apply_changes", lambda pid, texts: seen.append(texts) or "added subtraction")
     changes.queue_edit(project, "stories", [{"id": "US-1", "title": "Calculate better", "requirements": ["REQ-1"]}])
     changes.request(project, "also subtract")
-    assert changes.apply(project, "before sprint S1") == ["CR-1", "CR-2"]
+    assert changes.apply(project, "before sprint F1") == ["CR-1", "CR-2"]
     p = store.load(project)
     assert p["stories"][0]["title"] == "Calculate better" and seen == [["also subtract"]]
     assert [c["status"] for c in changes.all_(project)] == ["applied", "applied"]
-    assert changes.all_(project)[1]["note"] == "before sprint S1: added subtraction"
-    assert p["decisions"][-1]["text"] == "Applied change(s) CR-1, CR-2 before sprint S1"
+    assert changes.all_(project)[1]["note"] == "before sprint F1: added subtraction"
+    assert p["decisions"][-1]["text"] == "Applied change(s) CR-1, CR-2 before sprint F1"
     assert changes.apply(project, "again") == []
 
 
@@ -82,7 +82,7 @@ def test_realist_change_pass_keeps_ids_and_unchanged_tests(project, monkeypatch)
 
 def test_between_iterations_puts_new_stories_into_a_sprint_and_writes_tests(project, monkeypatch):
     p = store.load(project)
-    p["plan"] = {"stack": "py", "contract": "c", "tasks": [], "sprints": [{"id": "S1", "stories": ["US-1"]}]}
+    p["plan"] = {"stack": "py", "contract": "c", "tasks": [], "sprints": [{"id": "F1", "stories": ["US-1"]}]}
     sprint_plan.normalize(p["plan"], ["REQ-1"], p["stories"])
     store.save(p)
 

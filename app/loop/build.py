@@ -13,7 +13,7 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
     (default: for fix agents). The result carries the worker's report, with the files the commit changed."""
     lines = instruction.splitlines() or [""]
     ticket = next((ln[ln.index("TICKET ") + 7:] for ln in lines if "TICKET " in ln), "")  # "TKT-3 (bug): title"
-    fixer = role.startswith("fixer:")
+    fixer = role.startswith("fixer:")  # fix iterations of the build mode without features
     runner.step(pid, "fixer" if fixer else "worker",
                 f"{'Fixer' if fixer else 'Worker'}: "
                 f"{ticket[:140] if ticket else role.split(':', 1)[-1] + ': ' + lines[0][:120]}")
@@ -51,6 +51,14 @@ def leave(pid: str, name: str, base: str = branches.DEV_BRANCH) -> bool:
     done = branches.finish(store.workspace(pid), name, base)
     remirror(pid, f"bookkeeping after merging {name}")
     return done
+
+
+def switch(pid: str, name: str) -> None:
+    """Commit what is pending and check out branch `name` without merging the current one into it (a ticket QA has
+    not passed stays on its own branch)."""
+    store.git_commit(pid, f"save before switching to {name}")
+    branches.switch(store.workspace(pid), name)
+    remirror(pid, f"bookkeeping on {name}")
 
 
 def remirror(pid: str, message: str) -> None:

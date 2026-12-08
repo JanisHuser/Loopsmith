@@ -1,5 +1,5 @@
 """What the user decides about the loop: draft/refine stories, answer clarifications, approve or reject at an
-approval point, re-run the DevOps agent, skip or reopen a sprint, hand a ticket to a worker, discard the plan."""
+approval point, re-run the DevOps agent, skip or reopen a feature, hand a ticket to a worker, discard the plan."""
 from ..core import store
 from ..project import board, clarify, lifecycle, sprint_plan, tickets
 from ..workspace import branches
@@ -73,44 +73,46 @@ def reconfigure_environment(pid: str) -> None:
 
 
 def skip_sprint(pid: str, sid: str) -> dict:
-    """The user gives up on a stuck sprint: carry it over and let the loop go on with the next one."""
+    """The user gives up on a stuck feature: carry it over and let the loop go on with the next one."""
     if runner.is_running(pid):
         raise RuntimeError("stop the running job first")
     p = store.load(pid)
     sprint = next((s for s in (p.get("plan") or {}).get("sprints") or [] if s["id"] == sid), None)
     if sprint is None or sprint["status"] in ("done", "carried"):
-        raise RuntimeError(f"{sid} is not an open sprint")
+        raise RuntimeError(f"{sid} is not an open feature")
     sprint_plan.carry_over(p, sid, "skipped by the user")
     store.save(p)
-    store.git_commit(pid, f"sprint {sid} skipped")
+    store.git_commit(pid, f"feature {sid} skipped")
     if branches.exists(store.workspace(pid), sprints.sprint_branch(sprint)):  # what it built goes on, like a carry-over
-        delivery.end_sprint(pid, sprints.sprint_branch(sprint), f"Sprint {sid} skipped")
-    store.emit(pid, "sprint", f"Sprint {sid} skipped by you: the loop continues with the next sprint", sprint=sid)
+        delivery.end_sprint(pid, sprints.sprint_branch(sprint), f"Feature {sid} skipped")
+    store.emit(pid, "sprint", f"Feature {sid} skipped by you: the loop continues with the next feature", sprint=sid)
     return store.load(pid)
 
 
 def reopen_sprint(pid: str, sid: str) -> dict:
-    """Undo a carry-over: the sprint becomes the active one again and its failed tickets go back to QA (bugs to
-    READY), so the next run verifies and fixes it before any later sprint."""
+    """Undo a carry-over: the feature becomes the active one again and its failed tickets go back to the backlog
+    with priority A, so the next run builds and QA-checks them before any later feature."""
     if runner.is_running(pid):
         raise RuntimeError("stop the running job first")
     p = store.load(pid)
     plan_sprints = (p.get("plan") or {}).get("sprints") or []
     sprint = next((s for s in plan_sprints if s["id"] == sid), None)
     if sprint is None or sprint["status"] not in ("done", "carried"):
-        raise RuntimeError(f"{sid} is not a finished sprint")
+        raise RuntimeError(f"{sid} is not a finished feature")
     for s in plan_sprints:
         if s["status"] == "active" and s["id"] != sid:
-            s["status"] = "todo"  # a later sprint that had started waits again
+            s["status"] = "todo"  # a later feature that had started waits again
     sprint.update(status="active", carried=[])
     for t in tickets.for_sprint(p, sid):
         if t["status"] == "failed":
-            tickets.set_status(p, t["id"], "ready" if t["type"] == "bug" else "qa", "user", "sprint reopened")
-    lifecycle.log(p, "decision", f"Sprint {sid} reopened: it is verified and fixed again before the next sprint",
-                  "user")
+            t["priority"], t["qa_fails"], t["attempts"] = "A", 0, 0
+            tickets.set_status(p, t["id"], "backlog", "user", "feature reopened")
+    tickets.refresh(p, sid)
+    lifecycle.log(p, "decision", f"Feature {sid} reopened: its open tickets are built and QA-checked again before "
+                  f"the next feature", "user")
     store.save(p)
-    store.git_commit(pid, f"sprint {sid} reopened")
-    store.emit(pid, "sprint", f"Sprint {sid} reopened by you", sprint=sid)
+    store.git_commit(pid, f"feature {sid} reopened")
+    store.emit(pid, "sprint", f"Feature {sid} reopened by you", sprint=sid)
     return store.load(pid)
 
 
@@ -128,8 +130,8 @@ def replan(pid: str) -> None:
 
 
 def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
-    """Start a worker on one ticket now, outside the sprint loop (sprints.work_on). `note`: the user's
-    instructions, posted as a comment the worker reads and answers."""
+    """Start a worker on one ticket now, outside the feature loop (sprints.work_on); QA checks it afterwards.
+    `note`: the user's instructions, posted as a comment the worker reads and answers."""
     from ..conversations import chat
     if runner.is_running(pid):
         raise RuntimeError("a job is already running for this project: stop it first")
@@ -141,7 +143,7 @@ def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
         if t is None:
             raise KeyError(tid)
         if not any(s["id"] == t["sprint"] for s in (p.get("plan") or {}).get("sprints") or []):
-            raise ValueError(f"{tid} has no sprint in the plan: run the loop once to plan the project")
+            raise ValueError(f"{tid} has no feature in the plan: run the loop once to plan the project")
         if note.strip():
             tickets.comment(p, tid, "user", note)
         tickets.hand_over(p, tid, "worker-1")

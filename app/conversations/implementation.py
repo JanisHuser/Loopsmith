@@ -2,7 +2,7 @@
 
 start() launches the build loop (loop/pipeline.start_build, the same entry point as the Build button) and opens a chat
 session of mode "implementation", titled "Implementation". While the loop runs, the events the pipeline already
-emits (plan, sprints, builds, verification, Run phase, approvals, questions, errors) are turned into short
+emits (plan, features, builds, verification, Run phase, approvals, questions, errors) are turned into short
 assistant messages in that session, so the user can follow along and reply there. Screenshots of the running app
 (app/workspace/screenshots.py) appear inline as `![Screenshot](screenshots/<name>)`.
 """
@@ -97,7 +97,7 @@ def describe(ev: dict) -> str | None:
     if kind == "plan":
         return f"**Plan ready.** {_first(text)}"
     if kind == "sprint":
-        return f"**Sprint:** {_first(text)}"
+        return f"**Feature:** {_first(text)}"
     if kind == "summary" and role.split(":")[0] in ("builder", "fixer"):
         what = "Fixed" if role.startswith("fixer") else "Built"
         return f"**{what}** `{role.split(':', 1)[-1]}`: {_first(text)}"

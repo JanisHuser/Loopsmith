@@ -1,0 +1,28 @@
+from app.project import ticket_deps
+
+
+def t(tid, status="backlog", deps=()):
+    return {"id": tid, "status": status, "depends_on": list(deps)}
+
+
+ALL = [t("TKT-8", "done"), t("TKT-9", "review", ["TKT-8"]), t("TKT-10", deps=["TKT-9"]), t("TKT-11", "failed")]
+
+
+def test_only_direct_dependencies_are_kept():
+    assert ticket_deps.direct(ALL, ["TKT-8", "TKT-9", "TKT-9"]) == ["TKT-9"]
+    assert ticket_deps.direct(ALL, ["TKT-8", "TKT-11"]) == ["TKT-8", "TKT-11"]
+    assert ticket_deps.reachable(ALL, ["TKT-10"]) == {"TKT-9", "TKT-8"}
+
+
+def test_cycles_are_detected():
+    assert ticket_deps.would_cycle(ALL, "TKT-8", ["TKT-10"])
+    assert ticket_deps.would_cycle(ALL, "TKT-8", ["TKT-8"])
+    assert not ticket_deps.would_cycle(ALL, "TKT-10", ["TKT-8"])
+
+
+def test_a_dependency_is_met_only_when_done():
+    assert ticket_deps.unmet(ALL, ALL[2]) == ["TKT-9"]  # in review: built, but not through QA
+    assert ticket_deps.unmet(ALL, ALL[1]) == []
+    assert ticket_deps.unmet(ALL, t("x", deps=["TKT-404"])) == []  # a deleted ticket holds nothing up
+    assert ticket_deps.broken(ALL, t("x", deps=["TKT-11", "TKT-8"])) == ["TKT-11"]
+    assert ticket_deps.dependents(ALL, "TKT-9") == ["TKT-10"]

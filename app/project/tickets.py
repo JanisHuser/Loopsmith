@@ -1,44 +1,51 @@
-"""Ticket pool of the sprint build (pure functions over the project dict, no LLM, no I/O).
+"""Ticket pool of the feature build (pure functions over the project dict, no LLM, no I/O).
 
 Task lifecycle:   BACKLOG -> READY -> ASSIGNED -> IN_PROGRESS -> REVIEW -> QA -> DONE
-QA failure:       QA -> REOPENED -> IN_PROGRESS (fixer) -> QA -> ...   (the same ticket, never a new one)
-Additional:       BLOCKED (a dependency failed / waits for the user) · FAILED (out of retries, sprint ended) · CANCELLED
+QA failure:       QA -> BACKLOG (priority A, findings as comments) -> READY -> ...   (the same ticket, never a new one)
+Additional:       BLOCKED (a dependency failed / waits for the user) · FAILED (out of retries, feature ended)
+                  · CANCELLED
 
 Tree: any ticket can have a parent, whatever its type, at any depth (`parent`). The type only says what kind of work
 it is. Leaves are the work: a worker only takes a ticket without open children. A ticket with children (a container)
-takes its build status from them: IN_PROGRESS while one of them is being worked on, REVIEW once all are delivered.
-It is DONE only when all its children are.
+takes its status from them: IN_PROGRESS while one of them is being worked on, REVIEW once all are built, DONE once
+all passed QA.
 
 Comments (`comments`): a thread on the ticket. The user and the agents write there. Agents work with a ticket only
-through tools (app/agents/task_tools.py): read_task, read_comments, write_comment. A worker's finish report is posted to the
-thread as its comment (kind "report"), a QA failure as QA's comment (kind "finding"); there is no separate report
-or findings store.
+through tools (app/agents/task_tools.py): read_task, read_comments, write_comment. A worker's finish report is posted
+to the thread as its comment (kind "report"), its periodic status updates as plain comments, a QA failure as QA's
+comment (kind "finding"); there is no separate report or findings store.
 
-Links (`links`): typed references to other tickets (relates_to, regression_of, caused_by, duplicates). Ordering
-constraints stay in `depends_on` (shown as "blocked by").
+Dependencies (`depends_on`, shown as "blocked by"): only the DIRECT prerequisites (app/project/ticket_deps.py). A
+dependency is met once its ticket is DONE. Links (`links`) are other typed references (relates_to, regression_of,
+caused_by, duplicates).
 
-- The Scrum Master writes a sprint's tickets into the BACKLOG; a ticket is READY once its dependencies are
-  delivered (REVIEW, QA or DONE).
-- A worker takes the next READY leaf (ASSIGNED), works on it (IN_PROGRESS) and submits it (REVIEW). A run that
-  does not finish goes back to READY until it is out of retries (FAILED).
-- When the sprint's tickets are built, the Scrum Master forwards them as one package to QA.
-- QA judges per user story (requirement): PASS -> the tickets serving it are DONE; FAIL -> the topmost tickets that
-  serve it are REOPENED with the QA finding attached, and a fixer works on them. Their sub-tasks stay as they are.
-  A failure no ticket of the sprint owns (a gate, a regression of an earlier sprint) becomes a bug ticket, linked to
-  the earlier ticket when there is one. Tickets without a story are DONE once the functional gates pass.
-- When the sprint ends, whatever is not DONE is FAILED (it stays visible on the board).
+Priority (`priority`): A, B (default) or C. READY tickets are taken by priority, bugs first within one priority.
+
+- The Scrum Master writes a feature's tickets into the BACKLOG; a ticket is READY once all its dependencies are DONE.
+  A worker never starts a ticket before that.
+- A worker takes the next READY leaf (ASSIGNED), works on it on the ticket's branch (IN_PROGRESS) and submits it
+  (REVIEW). A run that does not finish goes back to READY until it is out of retries (FAILED).
+- QA checks every submitted ticket right away (QA). While it does, no worker starts another ticket of that feature.
+  PASS -> DONE, and the ticket's branch is merged into the feature. FAIL -> QA's findings are posted as comments
+  and the ticket goes back to the BACKLOG with priority A; its worker (or the next one) works on it again.
+- Once the feature's tickets are done, QA verifies the feature as a whole; what fails goes back to the done tickets
+  that serve it (priority A) or, when no ticket owns it (a gate, a regression of an earlier feature), becomes a bug.
+- When the feature ends, whatever is not DONE is FAILED (it stays visible on the board).
 """
 import time
 from typing import Any
 
+from . import ticket_deps
+
 TYPES = ("story", "task", "chore", "bug")
 STATES = ("backlog", "ready", "assigned", "in_progress", "review", "qa", "done",
-          "blocked", "failed", "cancelled", "reopened")
+          "blocked", "failed", "cancelled", "reopened")  # reopened: older projects only (migrated to backlog)
 LINK_TYPES = ("relates_to", "regression_of", "caused_by", "duplicates")
-DELIVERED = ("review", "qa", "done")  # satisfies a dependency
+PRIORITIES = ("A", "B", "C")
+DEFAULT_PRIORITY = "B"
+BUILT = ("review", "qa", "done")  # a worker finished it
 TERMINAL = ("done", "failed", "cancelled")
-REOPENABLE = ("review", "qa", "done", "reopened")  # what a QA failure sends back
-WORKING = ("assigned", "in_progress", "reopened")
+WORKING = ("assigned", "in_progress")
 
 
 def _now() -> float:
@@ -50,14 +57,16 @@ def all_(p: dict) -> list[dict]:
 
 
 def migrate(p: dict) -> None:
-    """Older projects: tree and link fields, REWORK became REOPENED, report and findings moved into the thread."""
+    """Older projects: tree, link and priority fields, REWORK/REOPENED became BACKLOG with priority A, report and
+    findings moved into the thread."""
     for t in all_(p):
         t.setdefault("parent", "")
         t.setdefault("links", [])
         t.setdefault("reopens", 0)
         t.setdefault("comments", [])
-        if t["status"] == "rework":
-            t["status"] = "reopened"
+        t.setdefault("priority", DEFAULT_PRIORITY)
+        if t["status"] in ("rework", "reopened"):  # QA failures go back to the backlog with priority A now
+            t["status"], t["priority"] = "backlog", "A"
         _legacy_to_comments(t)
 
 
@@ -264,7 +273,8 @@ def thread_text(t: dict, last: int = 20) -> str:
 def add(p: dict, sprint: str, title: str, kind: str = "task", description: str = "",
         acceptance: list[str] | None = None, requirements: list[str] | None = None,
         depends_on: list[str] | None = None, by: str = "scrum-master", key: str = "", story: str = "",
-        parent: str = "", links: list[dict] | None = None) -> dict:
+        parent: str = "", links: list[dict] | None = None, priority: str = DEFAULT_PRIORITY) -> dict:
+    """A new ticket in the BACKLOG. depends_on keeps only known tickets and only the direct ones."""
     tickets = all_(p)
     n = max((_num(t) for t in tickets), default=0) + 1
     known = {t["id"] for t in tickets}
@@ -274,7 +284,8 @@ def add(p: dict, sprint: str, title: str, kind: str = "task", description: str =
         "description": description.strip(), "acceptance": [str(a) for a in acceptance or [] if str(a).strip()],
         "requirements": [r for r in requirements or [] if r in req_ids],
         "story": story if story in {s["id"] for s in p.get("stories") or []} else "",
-        "depends_on": [d for d in depends_on or [] if d in known], "status": "backlog", "key": key,
+        "depends_on": ticket_deps.direct(tickets, [d for d in depends_on or [] if d in known]),
+        "status": "backlog", "key": key, "priority": priority if priority in PRIORITIES else DEFAULT_PRIORITY,
         "parent": parent if parent in known else "",
         "links": [{"type": x["type"], "ticket": x["ticket"]} for x in links or []
                   if x.get("type") in LINK_TYPES and x.get("ticket") in known],
@@ -282,6 +293,33 @@ def add(p: dict, sprint: str, title: str, kind: str = "task", description: str =
         "created_by": by, "assignee": "", "attempts": 0, "waiting_on": "",
         "history": [{"t": _now(), "status": "backlog", "by": by, "note": "created"}]}
     tickets.append(t)
+    return t
+
+
+def set_depends(p: dict, tid: str, deps: list[str], by: str = "user") -> dict:
+    """Replace the ticket's dependencies. Unknown tickets and cycles are refused; indirect ones are dropped."""
+    t = _need(p, tid)
+    deps = [str(d).strip().upper() for d in deps if str(d).strip()]
+    for d in deps:
+        if get(p, d) is None:
+            raise ValueError(f"unknown ticket {d}")
+    if ticket_deps.would_cycle(all_(p), tid, deps):
+        raise ValueError(f"{tid} cannot depend on {', '.join(deps)}: that would make a cycle")
+    new = ticket_deps.direct(all_(p), deps)
+    if new != t["depends_on"]:
+        t["depends_on"] = new
+        t["history"].append({"t": _now(), "status": t["status"], "by": by,
+                             "note": f"depends on {', '.join(new)}" if new else "no dependencies"})
+    return t
+
+
+def set_priority(p: dict, tid: str, priority: str, by: str = "user") -> dict:
+    t = _need(p, tid)
+    if priority not in PRIORITIES:
+        raise ValueError(f"unknown priority {priority!r}")
+    if t.get("priority") != priority:
+        t["priority"] = priority
+        t["history"].append({"t": _now(), "status": t["status"], "by": by, "note": f"priority {priority}"})
     return t
 
 
@@ -307,81 +345,111 @@ def set_status(p: dict, tid: str, status: str, by: str, note: str = "") -> dict:
 
 
 def rollup(p: dict, sid: str) -> None:
-    """Containers that were never reopened follow their children: IN_PROGRESS once one of them started, REVIEW
-    once all are delivered. Deepest first, so a change travels up the whole tree. After a reopen, QA and the fixer
-    drive the container itself."""
+    """Containers follow their children: IN_PROGRESS once one of them started, REVIEW once all are built, DONE once
+    all passed QA. Deepest first, so a change travels up the whole tree."""
     mine = sorted(for_sprint(p, sid), key=lambda t: -depth(p, t["id"]))
     for t in mine:
         kids = _open_children(p, t["id"])
-        if not kids or t["reopens"] or t["status"] not in ("backlog", "ready", "in_progress", "review"):
+        if not kids or t["status"] in ("failed", "cancelled"):
             continue
         sts = [c["status"] for c in kids]
-        if all(s in DELIVERED for s in sts):
+        if all(s == "done" for s in sts):
+            if t["status"] != "done":
+                set_status(p, t["id"], "done", "qa", "all sub-tasks passed QA")
+        elif all(s in BUILT for s in sts):
             if t["status"] != "review":
-                set_status(p, t["id"], "review", "scrum-master", "all sub-tasks delivered")
-        elif any(s not in ("backlog", "ready", "blocked") for s in sts) and t["status"] != "in_progress":
+                set_status(p, t["id"], "review", "scrum-master", "all sub-tasks built")
+        elif t["status"] != "in_progress" and (any(s not in ("backlog", "ready", "blocked") for s in sts)
+                                               or t["status"] in ("done", "review")):
             set_status(p, t["id"], "in_progress", "scrum-master", "sub-tasks in progress")
 
 
 def refresh(p: dict, sid: str) -> None:
-    """BACKLOG -> READY once dependencies are delivered; BLOCKED while one of them failed or was cancelled."""
-    status = {t["id"]: t["status"] for t in all_(p)}
+    """BACKLOG -> READY once every dependency is DONE; BLOCKED while one of them failed or was cancelled (and back
+    to BACKLOG when that changes)."""
+    every = all_(p)
     for t in for_sprint(p, sid):
-        if t["status"] not in ("backlog", "blocked") or t.get("waiting_on"):  # waiting for the user's answer
+        if t["status"] not in ("backlog", "ready", "blocked") or t.get("waiting_on"):  # waiting for the user's answer
             continue
-        deps = [status.get(d) for d in t["depends_on"]]
-        if any(s in ("failed", "cancelled") for s in deps):
+        deps = {"depends_on": inherited_deps(p, t)}
+        if ticket_deps.broken(every, deps):
             if t["status"] != "blocked":
                 set_status(p, t["id"], "blocked", "scrum-master", "a dependency failed")
-        elif all(s in DELIVERED for s in deps):
-            set_status(p, t["id"], "ready", "scrum-master", "dependencies delivered" if deps else "")
+        elif waits := ticket_deps.unmet(every, deps):
+            if t["status"] != "backlog":
+                set_status(p, t["id"], "backlog", "scrum-master", f"waits for {', '.join(waits)}")
+        elif t["status"] != "ready":
+            set_status(p, t["id"], "ready", "scrum-master", "dependencies done" if t["depends_on"] else "")
     rollup(p, sid)
 
 
+def inherited_deps(p: dict, t: dict) -> list[str]:
+    """The ticket's dependencies and those of its ancestors: a sub-task waits for what its parent waits for."""
+    return list(dict.fromkeys([*t.get("depends_on", []), *(d for a in ancestors(p, t["id"]) for d in a["depends_on"])]))
+
+
+def _rank(t: dict) -> tuple:
+    return PRIORITIES.index(t.get("priority") or DEFAULT_PRIORITY), t["type"] != "bug", _num(t)
+
+
 def ready(p: dict, sid: str) -> list[dict]:
-    """READY leaves of a sprint: bugs first, then in creation order."""
+    """READY leaves of a feature: priority A first (what QA sent back), then bugs, then in creation order."""
     refresh(p, sid)
     out = [t for t in for_sprint(p, sid) if t["status"] == "ready" and is_leaf(p, t)]
-    return sorted(out, key=lambda t: (t["type"] != "bug", _num(t)))
+    return sorted(out, key=_rank)
+
+
+def awaiting_qa(p: dict, sid: str) -> list[dict]:
+    """Leaves of the feature a worker finished that QA has not decided on yet."""
+    return [t for t in for_sprint(p, sid) if t["status"] in ("review", "qa") and is_leaf(p, t)]
+
+
+def waiting(p: dict, sid: str) -> list[dict]:
+    """Leaves that cannot be started: their dependencies are not DONE (or never will be)."""
+    refresh(p, sid)
+    return [t for t in for_sprint(p, sid) if t["status"] in ("backlog", "blocked") and is_leaf(p, t)]
 
 
 def requeue_orphans(p: dict, sid: str) -> list[str]:
-    """Tickets a stopped run left ASSIGNED or IN_PROGRESS have no worker any more: back to READY (REOPENED when a
-    fixer was working on a QA finding). Containers are left to rollup."""
+    """Tickets a stopped run left ASSIGNED or IN_PROGRESS have no worker any more, and tickets left in REVIEW or QA
+    have no QA verdict: back to the BACKLOG (built again; the ticket's branch keeps the work). Containers are left
+    to rollup."""
     out = []
     for t in for_sprint(p, sid):
-        if t["status"] in ("assigned", "in_progress") and (is_leaf(p, t) or t["reopens"]):
-            back = "reopened" if t["reopens"] else "ready"
-            set_status(p, t["id"], back, "scrum-master", "worker stopped; taken again")
+        if t["status"] in ("assigned", "in_progress", "review", "qa", "reopened") and is_leaf(p, t):
+            set_status(p, t["id"], "backlog", "scrum-master", "run stopped; taken again")
             out.append(t["id"])
+    refresh(p, sid)
     return out
 
 
 def take(p: dict, sid: str, worker: str) -> dict | None:
-    """Assign the next READY leaf to `worker`. Waiting dependencies never deadlock a sprint: when nothing is ready
-    and nothing is being worked on, the oldest BACKLOG leaf is taken anyway."""
+    """Assign the next READY leaf to `worker`. None while a ticket of the feature waits for its QA verdict (the
+    feature is locked until QA decided) and when nothing is ready: a ticket whose dependencies are not DONE is
+    never started."""
+    if awaiting_qa(p, sid):
+        return None
     r = ready(p, sid)
-    if not r:
-        busy = any(t["status"] in ("assigned", "in_progress") and is_leaf(p, t) for t in for_sprint(p, sid))
-        waiting = [t for t in for_sprint(p, sid) if t["status"] == "backlog" and is_leaf(p, t)]
-        if busy or not waiting:
-            return None
-        set_status(p, waiting[0]["id"], "ready", "scrum-master", "dependencies not delivered; taken anyway")
-        r = [waiting[0]]
-    return set_status(p, r[0]["id"], "assigned", worker)
+    return set_status(p, r[0]["id"], "assigned", worker) if r else None
 
 
 def hand_over(p: dict, tid: str, worker: str) -> dict:
-    """The user gives a ticket to a worker now, whatever its status. Only leaves: a ticket with open sub-tasks is
-    built through them. A question the ticket waited on no longer holds it back."""
+    """The user gives a ticket to a worker now. Only leaves (a ticket with open sub-tasks is built through them),
+    only once its dependencies are DONE, and not while another ticket of its feature waits for QA. A question the
+    ticket waited on no longer holds it back."""
     t = _need(p, tid)
     if not is_leaf(p, t):
         raise ValueError(f"{tid} has sub-tasks: give those to the worker")
+    if waits := ticket_deps.unmet(all_(p), {"depends_on": inherited_deps(p, t)}):
+        raise ValueError(f"{tid} depends on {', '.join(waits)}, which {'is' if len(waits) == 1 else 'are'} not done")
+    if busy := [x["id"] for x in awaiting_qa(p, t["sprint"]) if x["id"] != tid]:
+        raise ValueError(f"{', '.join(busy)} of the same feature waits for QA: try again once QA decided")
     t["waiting_on"] = ""
     return set_status(p, tid, "assigned", worker, "given to the worker by the user")
 
 
 def submit(p: dict, tid: str, worker: str, report: dict | None = None) -> dict:
+    """The worker is done with the ticket: it goes to QA (REVIEW until QA picks it up)."""
     t = set_status(p, tid, "review", worker, (report or {}).get("summary", "")[:300])
     attach_report(p, tid, worker, report)
     return t
@@ -396,83 +464,92 @@ def retry(p: dict, tid: str, worker: str, reason: str, max_retries: int) -> dict
     return set_status(p, tid, "ready", "scrum-master", f"retry {t['attempts']}/{max_retries}: {reason}")
 
 
-def to_qa(p: dict, sid: str) -> list[str]:
-    """The Scrum Master forwards everything submitted (REVIEW) to QA as one implementation package."""
-    rollup(p, sid)
-    out = []
-    for t in for_sprint(p, sid):
-        if t["status"] == "review":
-            set_status(p, t["id"], "qa", "scrum-master", "implementation package to QA")
-            out.append(t["id"])
-    return out
-
-
 # --------------------------------------------------------------------------- QA
-def owners(p: dict, sid: str, key: str) -> list[dict]:
-    """The topmost tickets of the sprint that serve requirement `key` (none of their ancestors serves it too).
-    Failed and cancelled tickets own nothing."""
-    serving = [t for t in for_sprint(p, sid) if key in t["requirements"] and t["status"] not in ("failed", "cancelled")]
-    ids = {t["id"] for t in serving}
-    return [t for t in serving if not any(a["id"] in ids for a in ancestors(p, t["id"]))]
+def qa_start(p: dict, tid: str) -> dict:
+    return set_status(p, tid, "qa", "qa", "QA checks the ticket")
 
 
-def reopen(p: dict, tid: str, key: str, text: str, round_no: int, by: str = "qa") -> dict:
-    """QA failure: the ticket goes back, with what QA found as QA's comment."""
+def qa_pass(p: dict, tid: str, label: str) -> dict:
+    """QA passed: the ticket is DONE (its branch is merged into the feature); containers follow."""
+    t = set_status(p, tid, "done", "qa", f"PASS ({label})")
+    t["qa_fails"] = 0
+    rollup(p, t["sprint"])
+    return t
+
+
+def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int = 0, by: str = "qa") -> dict:
+    """QA failed: one comment per finding on the ticket, then back to the BACKLOG with priority A, so a worker takes
+    it before anything else. After `max_fails` failures in a row (0 = no limit) the ticket is FAILED instead."""
     t = _need(p, tid)
-    comment(p, tid, by, finding_text(round_no, key, text), kind="finding")
+    for f in findings or ["QA failed without details"]:
+        comment(p, tid, by, f"QA ({label}): FAIL.\n{f.strip()}", kind="finding")
     t["reopens"] += 1
-    return set_status(p, tid, "reopened", by, f"FAIL in QA round {round_no}: {key}")
+    t["qa_fails"] = t.get("qa_fails", 0) + 1
+    t["priority"] = "A"
+    t["attempts"] = 0
+    if max_fails and t["qa_fails"] > max_fails:
+        set_status(p, tid, "failed", by, f"FAIL ({label}): failed QA {t['qa_fails']} times in a row")
+    else:
+        set_status(p, tid, "backlog", by, f"FAIL ({label}): back to the backlog with priority A")
+    refresh(p, t["sprint"])
+    return t
+
+
+def owners(p: dict, sid: str, key: str) -> list[dict]:
+    """The leaves of the feature that serve requirement `key`, or serve it through an ancestor (the work on it is in
+    the leaves). Failed and cancelled tickets own nothing."""
+    serving = {t["id"] for t in for_sprint(p, sid) if key in t["requirements"]}
+    return [t for t in for_sprint(p, sid) if is_leaf(p, t) and t["status"] not in ("failed", "cancelled")
+            and (t["id"] in serving or any(a["id"] in serving for a in ancestors(p, t["id"])))]
 
 
 def file_bug(p: dict, sid: str, key: str, title: str, description: str, requirements: list[str],
-             round_no: int) -> dict:
-    """A failure no ticket of the sprint owns (a gate, a regression of an earlier sprint): one bug per failure key per
-    sprint, reopened while it keeps failing. A regression links the latest earlier ticket that served it."""
+             label: str) -> dict:
+    """A failure no open ticket of the feature owns (a gate, a regression of an earlier feature): one bug per
+    failure key per feature, priority A, sent back again while it keeps failing. A regression links the latest
+    earlier ticket that served it."""
     t = next((t for t in for_sprint(p, sid) if t["type"] == "bug" and t["key"] == key), None)
     if t is None:
         earlier = [x for x in all_(p) if x["sprint"] != sid and key in x["requirements"]]
         links = [{"type": "regression_of", "ticket": max(earlier, key=_num)["id"]}] if earlier else []
-        t = add(p, sid, title, "bug", description, requirements=requirements, by="qa", key=key, links=links)
-        return set_status(p, t["id"], "ready", "qa", f"defect found in QA round {round_no}")
+        t = add(p, sid, title, "bug", description, requirements=requirements, by="qa", key=key, links=links,
+                priority="A")
+        comment(p, t["id"], "qa", f"QA ({label}): FAIL.\n{description.strip()}", kind="finding")
+        refresh(p, sid)
+        return t
     t["description"] = description.strip()
-    if t["status"] not in ("ready", "assigned", "in_progress"):
-        set_status(p, t["id"], "ready", "qa", f"still failing in QA round {round_no}")
+    if t["status"] in ("done", "failed", "review", "qa"):
+        return qa_fail(p, t["id"], [description], label)
     return t
 
 
-def apply_qa(p: dict, sid: str, passed: set[str], failed: set[str], gates_ok: bool, round_no: int,
-             details: dict[str, str] | None = None) -> None:
-    """QA verdicts per story. passed/failed: requirement ids (and gate:<kind> keys); details: what failed, per key.
-    A failing requirement reopens its owners; a ticket whose requirements all pass is DONE, a container only once
-    all its children are. Bug keys not in `failed` (and gates when gates_ok) count as fixed."""
-    details = details or {}
-    reopened: set[str] = set()
-    for key in sorted(k for k in failed if not k.startswith("gate:")):
-        for t in owners(p, sid, key):
-            if t["status"] in REOPENABLE and t["type"] != "bug":
-                reopen(p, t["id"], key, details.get(key, f"{key} fails QA"), round_no)
-                reopened.add(t["id"])
-    for t in sorted(for_sprint(p, sid), key=lambda t: -depth(p, t["id"])):  # children before their parents
-        if t["id"] in reopened or t["status"] not in ("qa", "review", "reopened"):
+def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: dict[str, list[str]],
+                     label: str, max_fails: int = 0) -> list[str]:
+    """Feature verification failed: each failing requirement goes back to its done leaves (their worker built it;
+    one comment each, priority A); a failure no ticket owns (a gate, an earlier feature's story) becomes a bug.
+    Returns the tickets sent back."""
+    out: list[str] = []
+    for key in sorted(failures):
+        text = failures[key]
+        mine = [t for t in owners(p, sid, key) if t["type"] != "bug"] if not key.startswith("gate:") else []
+        if any(t["status"] not in ("done",) for t in mine):
+            continue  # still being built: QA judges it again when it is done
+        if mine:
+            for t in mine:
+                qa_fail(p, t["id"], [text], label, max_fails)
+                out.append(t["id"])
             continue
-        if t["type"] == "bug" and t["key"]:
-            if t["key"] not in failed and (gates_ok or not t["key"].startswith("gate:")):
-                set_status(p, t["id"], "done", "qa", f"PASS in QA round {round_no}")
-            continue
-        reqs = set(t["requirements"])
-        if reqs & failed:
-            continue  # a sub-task of a reopened owner: it waits for the next round
-        kids_done = all(c["status"] == "done" for c in _open_children(p, t["id"]))
-        if kids_done and ((reqs and reqs <= passed) or (not reqs and gates_ok)):
-            set_status(p, t["id"], "done", "qa", f"PASS in QA round {round_no}")
+        what = key.replace("gate:", "the ") + (" gate" if key.startswith("gate:") else "")
+        out.append(file_bug(p, sid, key, f"{what} fails QA", text, requirements.get(key) or [], label)["id"])
+    return list(dict.fromkeys(out))
 
 
 def close_sprint(p: dict, sid: str) -> list[str]:
-    """Sprint end: whatever is not DONE (or cancelled) is FAILED."""
+    """Feature end: whatever is not DONE (or cancelled) is FAILED."""
     out = []
     for t in for_sprint(p, sid):
         if t["status"] not in TERMINAL:
-            set_status(p, t["id"], "failed", "scrum-master", f"sprint ended in {t['status']}")
+            set_status(p, t["id"], "failed", "scrum-master", f"feature ended in {t['status']}")
             out.append(t["id"])
     return out
 
@@ -481,8 +558,9 @@ def close_sprint(p: dict, sid: str) -> list[str]:
 def brief(t: dict, p: dict | None = None) -> str:
     """The ticket as read_task shows it: where it sits in the tree (with p) and its sub-tasks. The comment thread
     (reports, QA findings, remarks) is not included: agents read it with read_comments."""
-    reopened = f", reopened {t['reopens']}x" if t.get("reopens") else ""
-    lines = [f"TICKET {t['id']} ({t['type']}{reopened}): {t['title']}"]
+    reopened = f", failed QA {t['reopens']}x" if t.get("reopens") else ""
+    lines = [f"TICKET {t['id']} ({t['type']}, priority {t.get('priority') or DEFAULT_PRIORITY}{reopened}): "
+             f"{t['title']}"]
     if p is not None:
         up = ancestors(p, t["id"])
         if up:
@@ -493,6 +571,9 @@ def brief(t: dict, p: dict | None = None) -> str:
         lines += ["", "Done when:", *[f"- {a}" for a in t["acceptance"]]]
     if t["requirements"]:
         lines += ["", f"User stories: {', '.join(t['requirements'])}"]
+    if t.get("depends_on"):
+        status = {x["id"]: x["status"] for x in all_(p)} if p is not None else {}
+        lines += ["", "Depends on: " + ", ".join(f"{d} [{status.get(d, '?')}]" for d in t["depends_on"])]
     if p is not None and (kids := children(p, t["id"])):
         lines += ["", "Sub-tasks:", *[f"- {c['id']} [{c['status']}] {c['title']}" for c in kids]]
     n = len(t.get("comments") or [])
@@ -514,7 +595,8 @@ def listing(p: dict, sid: str | None = None) -> str:
     ids = {t["id"] for t in rows}
 
     def line(t: dict, level: int) -> list[str]:
-        out = ["  " * level + f"{t['id']} [{t['status']}] {t['type']}: {t['title']}"
+        prio = f" prio {t['priority']}" if t.get("priority", DEFAULT_PRIORITY) != DEFAULT_PRIORITY else ""
+        out = ["  " * level + f"{t['id']} [{t['status']}{prio}] {t['type']}: {t['title']}"
                + (f" ({', '.join(t['requirements'])})" if t["requirements"] else "")
                + (f" after {', '.join(t['depends_on'])}" if t["depends_on"] else "")]
         for c in children(p, t["id"]):

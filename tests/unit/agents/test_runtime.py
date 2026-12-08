@@ -55,3 +55,17 @@ def test_list_parameters_are_text_and_handlers_accept_both(tmp_path):
     tb = ToolBox(tmp_path, "builder", ["finish"])
     tb.t_finish("done", tests_run="pytest -q\nnode --test", known_limitations=["a"])
     assert tb.report["tests_run"] == ["pytest -q", "node --test"] and tb.report["known_limitations"] == ["a"]
+
+
+def call(name, args="{}"):
+    return {"role": "assistant", "content": "", "tool_calls": [{"id": name, "type": "function",
+                                                               "function": {"name": name, "arguments": args}}]}
+
+
+def test_a_due_reminder_is_put_to_the_agent_after_its_step(monkeypatch, tmp_path):
+    sent = scripted(monkeypatch, [call("list_files"), call("finish", '{"summary": "ok"}')])
+    notes = ["STATUS UPDATE DUE: write one", None]
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    res = runtime.loop("p", "builder:TKT-1", [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}],
+                       tb, remind=lambda: notes.pop(0))
+    assert res["ok"] and sent[1][-1] == {"role": "user", "content": "STATUS UPDATE DUE: write one"}

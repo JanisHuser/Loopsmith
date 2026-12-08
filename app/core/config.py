@@ -61,18 +61,24 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                            "a verified project waits for your acceptance before it is completed"),
     "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
-    "BUILD_MODE": ("Sprints", "Build mode", "select", "sprints",
-                   "sprints = architecture sprint for the whole system, then one sprint per feature; "
-                   "all_at_once = build every task, then verify everything. Applies to new plans.",
+    "BUILD_MODE": ("Features", "Build mode", "select", "sprints",
+                   "sprints = the architecture (F0) for the whole system, then feature by feature, every ticket "
+                   "checked by QA; all_at_once = build every task, then verify and fix everything. Applies to new "
+                   "plans.",
                    ["sprints", "all_at_once"]),
-    "TASK_MAX_RETRIES": ("Sprints", "Retries per ticket", "int", 1,
+    "TASK_MAX_RETRIES": ("Features", "Retries per ticket", "int", 1,
                          "a worker run that does not finish goes back to READY this many times, then FAILED"),
-    "SPRINT_ON_FAIL": ("Sprints", "When a sprint fails QA", "select", "stop",
-                       "stop = the loop stops after the sprint's rounds and asks you (continue = more rounds, or "
-                       "skip the sprint); carry_over = move on to the next sprint automatically",
+    "TICKET_QA_MAX_FAILS": ("Features", "QA failures per ticket", "int", 3,
+                            "a ticket that fails QA goes back to the backlog with priority A; after this many failures "
+                            "in a row it is FAILED instead (0 = no limit)"),
+    "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
+                              "a worker writes a short status update to its ticket at least this often (0 = off)"),
+    "SPRINT_ON_FAIL": ("Features", "When a feature fails QA", "select", "stop",
+                       "stop = the loop stops after the feature's QA rounds and asks you (continue = more rounds, or "
+                       "skip the feature); carry_over = move on to the next feature automatically",
                        ["stop", "carry_over"]),
-    "SPRINT_MAX_ITERATIONS": ("Sprints", "Verification rounds per sprint", "int", 3,
-                              "after this many rounds a sprint's failing requirements are carried over"),
+    "SPRINT_MAX_ITERATIONS": ("Features", "QA rounds per feature", "int", 3,
+                              "after this many rounds of feature-wide QA its failing requirements are carried over"),
     "COMMAND_TIMEOUT": ("Loop", "Shell command timeout (s)", "int", 300, ""),
     "TOOL_OUTPUT_LIMIT": ("Loop", "Tool output limit (chars)", "int", 8000, "longer outputs are truncated"),
     "SANDBOX_ENV_AGENT": ("Sandbox", "DevOps agent sets up the sandbox", "select", "auto",
@@ -101,7 +107,7 @@ GUIDANCE_KEYS = list(GUIDANCE_FIELDS)
 SECTIONS: dict[str, tuple[str, list[str]]] = {
     "Models": ("Which models the agents use and where they run.", ["Model", "Models per role", "Model host"]),
     "Workflow": ("How the loop plans, builds and verifies, and where it waits for you.",
-                 ["Loop", "Sprints", "Stories", "Approvals"]),
+                 ["Loop", "Features", "Stories", "Approvals"]),
     "Development guidance": ("Defaults for every project: how code is structured, tested, checked and run. "
                              "Each project can override them in its Guidance tab.",
                              ["Guidance · Structure", "Guidance · Test", "Guidance · Quality", "Guidance · Run"]),
@@ -216,8 +222,9 @@ def reset(key: str) -> None:
 
 ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_REQUIREMENTS",
              "thinker": "MODEL_REQUIREMENTS", "realist": "MODEL_REQUIREMENTS",
-             "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "devops": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
-             "chat-build": "MODEL_BUILDER", "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW",
+             "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "devops": "MODEL_BUILDER",
+             "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER", "chat-build": "MODEL_BUILDER",
+             "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW", "qa": "MODEL_REVIEW",
              "chat-ask": "MODEL_ASK"}
 ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),
          ("MODEL_TESTS", "Test-writer"), ("MODEL_REVIEW", "Reviewer"), ("MODEL_ASK", "Ask chats")]
@@ -229,7 +236,7 @@ def model_for(role: str | None) -> str:
     key = ROLE_KEYS.get(phase)
     if key and value(key):
         return value(key)
-    if phase in ("verifier", "reviewer") and value("REVIEW_MODEL"):  # legacy setting
+    if phase in ("verifier", "reviewer", "qa") and value("REVIEW_MODEL"):  # legacy setting
         return value("REVIEW_MODEL")
     return value("LLM_MODEL")
 

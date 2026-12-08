@@ -601,7 +601,7 @@ function renderLoop() {
     planning (${added.map((r) => esc(r.id)).join(", ")}). The loop handles them; start over only if they change the architecture.</p>` : "";
 }
 const taskItem = (t) => `<li>${t.done ? "✅" : "⬜"} ${esc(t.title)} <span class="muted">(${esc(t.requirements.join(", ") || "—")})</span></li>`;
-// Once the Scrum Master planned a sprint, its tickets are what the workers build: show them with live status.
+// Once the Scrum Master planned a feature, its tickets are what the workers build: show them with live status.
 const TICKET_ICON = { done: "✅", in_progress: "▶", assigned: "▶", review: "🔍", qa: "🔍", reopened: "↻", blocked: "⚠", failed: "✕", cancelled: "–" };
 const ticketItem = (t) => `<li class="tk-li ${esc(t.status)}" data-ticket="${esc(t.id)}" data-sprint="${esc(t.sprint)}">${TICKET_ICON[t.status] || "⬜"}
   <span class="mono small">${esc(t.id)}</span> ${esc(t.title)} <span class="muted small">${esc(t.status.replace("_", " "))}${t.type === "bug" ? " · bug" : ""}${t.parent ? ` · under ${esc(t.parent)}` : ""}</span></li>`;
@@ -611,11 +611,11 @@ function sprintList(plan, tickets = []) {
     const [cls, label] = SPRINT_BADGE[sp.status] || SPRINT_BADGE.todo;
     const mine = tickets.filter((t) => t.sprint === sp.id);
     const items = mine.length ? mine.map(ticketItem).join("") : plan.tasks.filter((t) => t.sprint === sp.id).map(taskItem).join("");
-    return `<div class="sprint ${esc(sp.status)}"><div class="sprint-head"><b class="mono">${esc(sp.id)}</b> ${esc(sp.goal)}
+    return `<div class="sprint ${esc(sp.status)}"><div class="sprint-head"><b class="mono">${esc(sp.id)}</b> ${esc(sp.goal)}${(sp.after || []).length ? ` <span class="muted small">after ${esc(sp.after.join(", "))}</span>` : ""}
         <span class="badge ${cls}">${label}${sp.rounds ? ` · ${sp.rounds} round${sp.rounds > 1 ? "s" : ""}` : ""}</span></div>
       ${(sp.stories || []).length ? `<div class="small muted mono">${esc(sp.stories.join(", "))}</div>` : sp.requirements.length ? `<div class="small muted mono">${esc(sp.requirements.join(", "))}</div>` : ""}
       ${sp.carried?.length ? `<div class="small" style="color:var(--bad)">carried over: ${esc(sp.carried.join(", "))}</div>` : ""}
-      <div class="small muted">${mine.length ? `tickets (${mine.filter((t) => t.status === "done").length}/${mine.length} done)` : "planned tasks (the Scrum Master turns them into tickets when the sprint starts)"}</div>
+      <div class="small muted">${mine.length ? `tickets (${mine.filter((t) => t.status === "done").length}/${mine.length} done)` : "planned tasks (the Scrum Master turns them into tickets when the feature starts)"}</div>
       <ol>${items}</ol></div>`;
   }).join("") + `</div>`;
 }
@@ -623,7 +623,7 @@ document.addEventListener("click", (e) => {  // a ticket in the plan opens it on
   const li = e.target.closest("[data-ticket]");
   if (li && li.closest("#plan")) window.openTicket?.(li.dataset.sprint, li.dataset.ticket);
 });
-// Traceability matrix: one column per verification round ("S1 r2" = sprint S1, QA round 2; "it 5" = hardening).
+// Traceability matrix: one column per verification round ("F1 r2" = feature F1, QA round 2; "TKT-3 QA" = QA of one ticket; "it 5" = hardening).
 const roundLabel = (h) => h.label || `it ${h.iteration}`;
 function matrixHtml(p, its) {
   return `<table class="data-table matrix"><tr><th>Story</th><th>Req</th><th>Title</th><th>Check</th>${its.map((h) => `<th class="c" title="iteration ${h.iteration}">${esc(roundLabel(h))}</th>`).join("")}<th>Now</th></tr>` +

@@ -1,6 +1,6 @@
-"""The Builder: a senior engineer who implements tasks and tickets and fixes what verification finds.
+"""The Builder: a senior engineer who implements tasks and tickets, and what QA sent back on them.
 
-Workers (a task or ticket) and fixers (a failing requirement or gate) are both builder runs. The builder can test,
+Workers (a ticket) are builder runs; so are the fix runs of the build mode without features. The builder can test,
 run and quality-check its work with the same phases the verify loop uses, dispute an acceptance check it believes
 is wrong, and ask the user for clarification. app/loop/build.py commits each run and handles the disputes.
 """
@@ -17,10 +17,13 @@ SYSTEM = f"""You are a senior software engineer working autonomously in a projec
 
 Work method (follow strictly):
 1. Look before you change: list_files / read_file the relevant code.
-2. Make small, complete changes. Write real, working code: no placeholders, TODOs, or stubs (only an
-   architecture sprint may leave clearly marked "not implemented yet" stubs for features of later sprints).
-   Existing code is the base you build on: extend it with edit_file. Never rewrite an existing module from
-   scratch or replace it with a shorter stub, even in an architecture or setup ticket.
+2. Make small, complete changes. Write real, working code: no placeholders, TODOs, or stubs (only the
+   architecture (F0) may leave clearly marked "not implemented yet" stubs for later features).
+   You only UPDATE and INSERT code: existing code is the base you build on. Change existing files with edit_file,
+   touching only the lines your ticket needs; create new files with write_file. Never write an existing file again
+   as a whole, never rewrite or restructure a module, the project layout or the solution, and never replace code
+   with a shorter stub, not even in an architecture or setup ticket. Do not delete or move files with
+   run_command. Code outside your ticket stays as it is.
 3. Follow the CONTRACT exactly (names, paths, signatures, commands). Acceptance tests depend on it.
 4. TEST and RUN are separate steps:
    - TEST: run_tests runs the project's own unit tests; run the relevant acceptance check command with
@@ -37,7 +40,9 @@ Work method (follow strictly):
    Working on a ticket: read it with read_task and its thread with read_comments before you start (the thread
    holds remarks from the user and teammates, earlier reports and what QA found). Answer the remarks addressed to
    you with write_comment (what you did about it, or why not), and leave a comment for whoever works on the ticket
-   after you. Your finish report is posted to the thread as your comment.
+   after you. Your finish report is posted to the thread as your comment. When you are asked for a status update,
+   write a short one to the ticket with write_comment right away. QA checks the ticket as soon as you finish;
+   when it fails, the ticket comes back to you with QA's findings as comments.
 8. When done, call finish with your report: summary, tests_run, test_results, known_limitations, open_issues.
    Compiling is not done: done means the relevant tests and checks pass."""
 
@@ -106,12 +111,15 @@ def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None)
 
     names = list(TOOLS)
     ticket_hooks = {}
+    clock = None
     if ref is not None and ref[0] == "ticket":
         names[-1:-1] = task_tools.NAMES
-        ticket_hooks = task_tools.hooks(pid, role, ref[1])
+        clock = task_tools.StatusClock(config.WORKER_STATUS_MINUTES)
+        ticket_hooks = task_tools.hooks(pid, role, ref[1], clock)
     tb = ToolBox(store.workspace(pid), "builder", names,
                  hooks={"dispute_check": dispute_check, "ask_clarification": ask_clarification,
                         **ticket_hooks, **phase_tool_hooks(pid)}, path_check=path_checker(pid))
+    tb.remind = clock.reminder(ref[1]) if clock is not None and ref is not None else None
     return tb, disputes
 
 
@@ -141,5 +149,5 @@ def build(pid: str, role: str, instruction: str, focus: list[str] | None = None,
     p = store.load(pid)
     tb, disputes = toolbox(pid, role, ref)
     task = f"{context(p, focus)}\n\n=== YOUR TASK ===\n{instruction}"
-    res = run_agent(pid, role, SYSTEM, task, tb, should_stop=should_stop, meter=meter, lean=True)
+    res = run_agent(pid, role, SYSTEM, task, tb, should_stop=should_stop, meter=meter, lean=True, remind=tb.remind)
     return res, tb, disputes

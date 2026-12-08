@@ -1,17 +1,20 @@
 """Branch flow of the build loop (plain git, no LLM).
 
 DEV_BRANCH is the local integration branch; it is the only branch that reaches the remote repository, and only
-when a sprint ends (app/loop/delivery.py). Every other branch Loopsmith makes is named under PREFIX:
+when a feature ends (app/loop/delivery.py). Every other branch Loopsmith makes is named under PREFIX:
 
-  loopsmith-ai/sprint-<n>/<goal>        a sprint, off DEV_BRANCH; built, verified and fixed there, merged into
-                                        DEV_BRANCH when the sprint ends (done or carried over)
-  loopsmith-ai/ticket-<n>/<title>       one ticket, off its sprint branch; each worker or fixer run on the ticket
-                                        is merged back into the sprint branch
-  loopsmith-ai/iteration-<n>/fixes      fix work that belongs to no ticket (the hardening loop), off its base
+  loopsmith-ai/feature-<n>/<goal>       a feature, off DEV_BRANCH; built and verified there, merged into DEV_BRANCH
+                                        when the feature ends (done or carried over)
+  loopsmith-ai/ticket-<n>/<title>       one ticket, off its feature branch; merged into the feature branch only once
+                                        QA passed the ticket
+  loopsmith-ai/iteration-<n>/fixes      fix work that belongs to no ticket (the hardening loop without features)
 
-Each branch remembers the branch it came from (git config branch.<name>.loopsmithBase), so a run that was stopped
-part-way can be folded back where it belongs: a ticket into its sprint, an iteration into development. An unfinished
-sprint is never merged into development early; the next run picks it up again.
+Older projects have loopsmith-ai/sprint-<n>/<goal> branches; they are handled like feature branches.
+
+Each branch remembers the branch it came from (git config branch.<name>.loopsmithBase). A run that was stopped
+part-way leaves a ticket's branch unmerged (QA has not passed it; the next worker continues on it) and folds an
+iteration back into development. An unfinished feature is never merged into development early; the next run picks
+it up again.
 """
 import re
 import subprocess
@@ -33,7 +36,8 @@ def _slug(text: str, limit: int = 40) -> str:
 
 
 def sprint_branch(n: int, goal: str = "") -> str:
-    return f"{PREFIX}/sprint-{n}/{_slug(goal) or 'sprint'}"
+    """loopsmith-ai/feature-2/add-and-subtract for feature F2."""
+    return f"{PREFIX}/feature-{n}/{_slug(goal) or 'feature'}"
 
 
 def ticket_branch(tid: str, title: str = "") -> str:
@@ -47,7 +51,12 @@ def iteration_branch(n: int) -> str:
 
 
 def is_sprint(name: str) -> bool:
-    return name.startswith(f"{PREFIX}/sprint-")
+    """A feature's branch (sprint-<n>: older projects)."""
+    return name.startswith((f"{PREFIX}/feature-", f"{PREFIX}/sprint-"))
+
+
+def is_ticket(name: str) -> bool:
+    return name.startswith(f"{PREFIX}/ticket-")
 
 
 def _git(ws: Path, *args: str) -> subprocess.CompletedProcess:
@@ -82,7 +91,7 @@ def merged(ws: Path, branch: str, into: str) -> bool:
 
 
 def published(ws: Path) -> str:
-    """What goes to the remote repository: DEV_BRANCH (the finished sprints), HEAD before there is one."""
+    """What goes to the remote repository: DEV_BRANCH (the finished features), HEAD before there is one."""
     return DEV_BRANCH if exists(ws, DEV_BRANCH) else "HEAD"
 
 
@@ -109,15 +118,21 @@ def _merge(ws: Path, source: str, message: str) -> None:
 
 def ensure_dev(ws: Path) -> None:
     """Check out DEV_BRANCH. Created at HEAD if missing. Work committed elsewhere since (the plan, the first build,
-    an iteration interrupted by a stop) is merged into it; a stopped ticket is folded into its sprint, and an
-    unfinished sprint is left alone until it ends. Commit pending changes before calling this."""
+    an iteration interrupted by a stop) is merged into it; a stopped ticket stays on its branch (QA has not passed
+    it), and an unfinished feature is left alone until it ends. Commit pending changes before calling this."""
     cur = current_branch(ws)
     if cur == DEV_BRANCH or not head(ws):
         return
     base = base_of(ws, cur) if cur else ""
-    if base and base != DEV_BRANCH and exists(ws, base):  # a ticket or fix branch inside a sprint
-        finish(ws, cur, base)
+    if base and base != DEV_BRANCH and exists(ws, base):  # a ticket or fix branch inside a feature
+        if is_ticket(cur):
+            _ok(ws, "checkout", "-q", base)  # not verified by QA: it stays on its own branch
+        else:
+            finish(ws, cur, base)
         cur = base
+    elif is_ticket(cur):  # a ticket off development (a ticket given to a worker after its feature ended)
+        _ok(ws, "checkout", "-q", base if base and exists(ws, base) else DEV_BRANCH)
+        return
     if not exists(ws, DEV_BRANCH):
         _ok(ws, "checkout", "-q", "-b", DEV_BRANCH)
         return
@@ -131,7 +146,7 @@ def ensure_dev(ws: Path) -> None:
 
 def start(ws: Path, name: str, base: str = DEV_BRANCH) -> str:
     """Check out branch `name` off `base`. A leftover `name` whose work is already on `base` is reset to it; one
-    with unmerged work (a sprint stopped part-way) is kept and brought up to date with `base`."""
+    with unmerged work (a feature or ticket stopped part-way) is kept and brought up to date with `base`."""
     if base == DEV_BRANCH:
         ensure_dev(ws)
     else:
@@ -144,6 +159,11 @@ def start(ws: Path, name: str, base: str = DEV_BRANCH) -> str:
         _ok(ws, "checkout", "-q", "-B", name)
     _ok(ws, "config", f"branch.{name}.{_BASE_KEY}", base)
     return name
+
+
+def switch(ws: Path, name: str) -> None:
+    """Check out the existing branch `name`, merging nothing."""
+    _ok(ws, "checkout", "-q", name)
 
 
 def finish(ws: Path, name: str, base: str = "") -> bool:

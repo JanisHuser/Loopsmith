@@ -1,6 +1,7 @@
 """Sandboxed file/shell tools the agents use. Everything is confined to the project workspace."""
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
@@ -32,10 +33,12 @@ DEFS = {
     "read_file": _fn("read_file", "Read a text file with line numbers.",
                      {"path": {"type": "string"},
                       "start_line": {"type": "integer"}, "end_line": {"type": "integer"}}, ["path"]),
-    "write_file": _fn("write_file", "Create a file, or overwrite one with the full content. Change existing code "
-                      "with edit_file: a rewrite that drops most of an existing file is refused.",
+    "write_file": _fn("write_file", "Create a NEW file with its full content. Existing files are changed with "
+                      "edit_file only: writing an existing file again as a whole is refused.",
                       {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
-    "edit_file": _fn("edit_file", "Replace an exact, unique snippet in a file. Read the file first.",
+    "edit_file": _fn("edit_file", "Update or insert code: replace an exact, unique snippet in a file (to insert, "
+                     "repeat an anchor line in `new` with the added code). Read the file first. Keep each edit small: "
+                     "one that replaces most of a file is refused.",
                      {"path": {"type": "string"}, "old": {"type": "string", "description": "Exact text to replace"},
                       "new": {"type": "string"}}, ["path", "old", "new"]),
     "search": _fn("search", "Regex search across workspace files. Returns file:line: text.",
@@ -88,7 +91,7 @@ DEFS = {
                            "command": {"type": "string", "description": "Run from the workspace root"},
                            "description": {"type": "string"}}, ["req_id", "command"]),
     "create_ticket": _fn("create_ticket",
-                         "Add a ticket to this sprint's backlog. Returns its id (use it in depends_on or parent "
+                         "Add a ticket to this feature's backlog. Returns its id (use it in depends_on or parent "
                          "of later tickets).",
                          {"title": {"type": "string"},
                           "type": {"type": "string", "enum": ["story", "task", "chore"]},
@@ -97,7 +100,8 @@ DEFS = {
                           "acceptance": _lines("Done when ... (observable outcomes)"),
                           "story": {"type": "string", "description": "The user story id it belongs to (US-n)"},
                           "requirements": _ids("Requirement ids this ticket serves"),
-                          "depends_on": _ids("Ticket ids that must be done first"),
+                          "depends_on": _ids("REQUIRED when this ticket needs another ticket's work: the ids of its "
+                                             "DIRECT prerequisites only (they must be done before it starts)"),
                           "parent": {"type": "string",
                                      "description": "Ticket id this one is a sub-task of (any type, any depth)"}},
                          ["title", "type", "description"]),
@@ -118,7 +122,7 @@ DEFS = {
                             "Save the idempotent bash script that installs everything this project needs in the "
                             "sandbox. It is re-run whenever the sandbox is recreated.",
                             {"content": {"type": "string", "description": "the whole script"}}, ["content"]),
-    "list_tickets": _fn("list_tickets", "List the tickets of this sprint with their status.", {}, []),
+    "list_tickets": _fn("list_tickets", "List the tickets of this feature with their status.", {}, []),
     "submit_verdict": _fn("submit_verdict",
                           "Submit your verdict: PASS (passed=true), FAIL (passed=false), or NEEDS REVIEW "
                           "(needs_review=true) when you cannot verify it for lack of information or environment.",
@@ -231,6 +235,30 @@ def _shrink_error(rel: str, old: str, new: str) -> str:
             f"code really must go, remove it in small edit_file steps and say why in your report.")
 
 
+# Workers only update and insert code: an existing file of this size is never written again as a whole, and one
+# edit may not replace most of it (a rewrite in disguise). New files and small ones are free.
+REWRITE_MIN_LINES = 20
+REWRITE_SHARE = 0.5  # the most of an existing file one edit_file may replace
+
+
+def _overwrite_error(rel: str, old: str) -> str:
+    """An error when write_file would replace the existing file `old` as a whole, else ""."""
+    if len(old.splitlines()) < REWRITE_MIN_LINES:
+        return ""
+    return (f"error: refused, {rel} already exists ({len(old.splitlines())} lines). You update and insert code, you "
+            f"never write an existing file again as a whole: read it and change only the parts your ticket needs "
+            f"with edit_file (insert new code next to an existing anchor line).")
+
+
+def _rewrite_error(rel: str, text: str, old: str) -> str:
+    """An error when one edit replaces most of the existing file `text`, else ""."""
+    lines = len(text.splitlines())
+    if lines < REWRITE_MIN_LINES or len(old.splitlines()) <= lines * REWRITE_SHARE:
+        return ""
+    return (f"error: refused, this edit replaces {len(old.splitlines())} of the {lines} lines of {rel}: that is a "
+            f"rewrite. Change only what your ticket needs, in small edit_file steps on the exact lines involved.")
+
+
 def _truncate(s: str, limit: int | None = None) -> str:
     limit = limit or config.TOOL_OUTPUT_LIMIT
     if len(s) <= limit:
@@ -249,6 +277,7 @@ class ToolBox:
         self.hooks = hooks or {}
         self.path_check = path_check  # (rel_path) -> warning text or "", e.g. structure rules
         self.report: dict = {}  # structured finish report of the last run
+        self.remind: Callable[[], str | None] | None = None  # runtime.loop's remind (a worker's status clock)
 
     @property
     def schemas(self):
@@ -321,7 +350,8 @@ class ToolBox:
         full.parent.mkdir(parents=True, exist_ok=True)
         new = not full.exists()
         if not new and self.mode == "builder":
-            err = _shrink_error(self._rel(full), full.read_text(errors="replace"), content)
+            before = full.read_text(errors="replace")
+            err = _overwrite_error(self._rel(full), before) or _shrink_error(self._rel(full), before, content)
             if err:
                 return err
         full.write_text(content)
@@ -338,7 +368,8 @@ class ToolBox:
         if n > 1:
             return f"error: `old` text occurs {n} times; include more surrounding lines to make it unique."
         result = text.replace(old, new, 1)
-        err = _shrink_error(self._rel(full), text, result) if self.mode == "builder" else ""
+        err = (_rewrite_error(self._rel(full), text, old) or _shrink_error(self._rel(full), text, result)
+               if self.mode == "builder" else "")
         if err:
             return err
         full.write_text(result)

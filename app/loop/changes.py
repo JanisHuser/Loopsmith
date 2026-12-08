@@ -4,8 +4,8 @@ Two kinds of entries, kept in data/projects/<id>/pending.json (not in project.js
 saves all the time, so nothing the user queues can be overwritten):
   request  free text ("also support sin and cos"); the Realist folds it into the stories and requirements
   edit     the user's edited list of stories or requirements, saved through the normal paths
-apply() runs at the start of every sprint, every QA round and every hardening iteration (and when a run starts).
-Requirements that do not change keep their acceptance tests; new work gets tests and a sprint of its own.
+apply() runs at the start of every feature, every QA round and every hardening iteration (and when a run starts).
+Requirements that do not change keep their acceptance tests; new work gets tests and a feature of its own.
 """
 import json
 import threading

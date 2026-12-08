@@ -1,4 +1,4 @@
-"""The Architect: the implementation plan and its contract (layout, interfaces, commands, tasks, sprints).
+"""The Architect: the implementation plan and its contract (layout, interfaces, commands, tasks, features).
 
 write_plan() asks once and returns the validated plan; app/loop/planning.py checks it against the structure rules,
 asks again with the findings, and saves it.
@@ -40,18 +40,20 @@ Reply with ONLY JSON:
  "tasks":[{"id":"T1","title":"...","details":"...","requirements":["REQ-1"]}]}"""
 
 SPRINTS = """
-WORK IN SPRINTS (like Scrum). The contract still covers the COMPLETE system, but it is built in order:
-- Sprint S0 is the ARCHITECTURE sprint: the walking skeleton of the whole system: the full file layout, entry
-  points, every public module/class/function/CLI command/endpoint from the contract with its real signature, the
-  wiring between components, setup, the unit test harness with a first passing test, and working run commands.
-  S0 serves no requirement on its own.
-- Then as many feature sprints S1..Sn as the system needs: each delivers ONE coherent, demoable feature,
-  ordered so that each builds on the ones before. Prefer more, smaller sprints over a few big ones. Sprints are
-  planned in USER STORIES: every story belongs to exactly one feature sprint, and its requirements are built and
-  verified there. Requirements that no story covers go to the sprint where they fit ("requirements").
-- Every task names its sprint ("sprint": "S0", "S1", ...). Keep tasks small; a sprint has as many as it needs.
-Add to the JSON: "sprints":[{"id":"S0","goal":"Architecture: ...","stories":[],"requirements":[]},
- {"id":"S1","goal":"...","stories":["US-1"],"requirements":[]}] and "sprint" on every task."""
+BUILD FEATURE BY FEATURE. The contract still covers the COMPLETE system, but it is built in order:
+- Feature F0 is the ARCHITECTURE: the walking skeleton of the whole system: the full file layout, entry points,
+  every public module/class/function/CLI command/endpoint from the contract with its real signature, the wiring
+  between components, setup, the unit test harness with a first passing test, and working run commands.
+  F0 serves no requirement on its own.
+- Then as many features F1..Fn as the system needs: each delivers ONE coherent, demoable feature. Order them so
+  that a feature comes after every feature it needs, and name those in "after" (only the direct ones). Prefer
+  more, smaller features over a few big ones. Features are planned in USER STORIES: every story belongs to exactly
+  one feature, and its requirements are built and verified there. Requirements that no story covers go to the
+  feature where they fit ("requirements").
+- Every task names its feature ("feature": "F0", "F1", ...). Keep tasks small; a feature has as many as it needs.
+Add to the JSON: "features":[{"id":"F0","goal":"Architecture: ...","stories":[],"requirements":[],"after":[]},
+ {"id":"F1","goal":"...","stories":["US-1"],"requirements":[],"after":[]},
+ {"id":"F2","goal":"...","stories":["US-2"],"requirements":[],"after":["F1"]}] and "feature" on every task."""
 
 
 def validate_plan(d) -> None:
@@ -84,7 +86,7 @@ def brief(pid: str) -> str:
     if existing_code(p):
         user += (f"{existing_note(p)}\nThe contract describes the existing system as it is plus what the requirements "
                  f"add. Read the code (setup, tests, entry points) before you plan; reuse its stack, test and run "
-                 f"commands. Sprint S0 only adds the skeleton of the NEW parts and wires them into the existing code; "
+                 f"commands. Feature F0 only adds the skeleton of the NEW parts and wires them into the existing code; "
                  f"no task recreates something that already exists.")
     if p.get("plan_feedback"):
         user += f"\n\nTHE USER REJECTED THE PREVIOUS ARCHITECTURE. Their feedback (follow it):\n{p['plan_feedback']}"
@@ -92,6 +94,6 @@ def brief(pid: str) -> str:
 
 
 def write_plan(pid: str, user: str, in_sprints: bool) -> dict:
-    """One planning call: the validated plan (with sprints when in_sprints). Not saved."""
+    """One planning call: the validated plan (with features when in_sprints). Not saved."""
     return llm.ask_json(SYSTEM + (SPRINTS if in_sprints else ""), user, validate_plan,
                         meter={"pid": pid, "role": "planning"})

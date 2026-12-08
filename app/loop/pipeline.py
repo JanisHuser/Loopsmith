@@ -8,7 +8,8 @@
                                           └──── failures fed back ───────┘
 
 The agents live in app/agents/; this package only orders their work: planning.py, acceptance.py, build.py,
-verify.py, fixing.py, sprints.py. User decisions on a running or stopped loop are in actions.py.
+verify.py, sprints.py (features, tickets), ticket_qa.py (QA per ticket), fixing.py (only without features).
+User decisions on a running or stopped loop are in actions.py.
 """
 from ..agents.briefs import all_reqs, req_brief
 from ..core import config, guidance, store
@@ -46,8 +47,8 @@ def start_build(pid: str, allow_session: str | None = None) -> None:
 
 def to_development(pid: str) -> None:
     """The loop works on development; anything committed on another branch first (plan, build, a stopped
-    iteration) is merged into it. A stopped ticket goes back into its sprint's branch; an unfinished sprint stays on
-    its branch until it ends (app/workspace/branches.py)."""
+    iteration) is merged into it. A stopped ticket stays on its own branch (QA has not passed it); an unfinished
+    feature stays on its branch until it ends (app/workspace/branches.py)."""
     store.git_commit(pid, "save before switching to development")
     branches.ensure_dev(store.workspace(pid))
     build.remirror(pid, "bookkeeping on development")
@@ -74,7 +75,7 @@ def scope_summary(p: dict) -> str:
 
 
 def between_iterations(pid: str, stop_ev, where: str, only: set[str] | None = None) -> bool:
-    """Iteration boundary: apply what the user queued while the loop ran (changes.py). New stories go into a sprint
+    """Iteration boundary: apply what the user queued while the loop ran (changes.py). New stories go into a feature
     of their own; new or changed requirements get acceptance tests (only those in `only`, when given)."""
     if not changes.apply(pid, where):
         return False
@@ -97,7 +98,7 @@ def _approved_until_build(pid: str, stop_ev) -> bool:
         planning.make_plan(pid, stop_ev)
     p = store.load(pid)
     if checkpoint(pid, "architecture", f"Stack: {p['plan']['stack']}\n\n"
-                  + (f"Sprints:\n{sprint_plan.summary(p['plan'])}\n\n" if p["plan"].get("sprints") else "")
+                  + (f"Features:\n{sprint_plan.summary(p['plan'])}\n\n" if p["plan"].get("sprints") else "")
                   + f"CONTRACT:\n{p['plan']['contract']}"):
         return False
     return not (p.get("plan_reqs") and scope_summary(p) and checkpoint(pid, "scope", scope_summary(p)))
@@ -113,8 +114,8 @@ def run(pid: str, stop_ev) -> None:
     store.save(p)
     if store.load(pid)["plan"].get("sprints"):
         to_development(pid)
-        if not sprints.run(pid, stop_ev):  # architecture sprint, then feature by feature; the loop below hardens
-            return  # a sprint failed QA and waits for the user
+        if not sprints.run(pid, stop_ev):  # architecture, then feature by feature; the loop below hardens
+            return  # a feature failed QA and waits for the user
     acceptance.ensure_checks(pid, stop_ev)
     if not store.load(pid).get("built"):
         build.initial_build(pid, stop_ev)
@@ -126,7 +127,8 @@ def run(pid: str, stop_ev) -> None:
 
 
 def harden(pid: str, stop_ev) -> None:
-    """Verify the whole project and fix until every requirement and gate passes or the iteration budget is spent."""
+    """Verify the whole project and send failures back to the workers (as tickets) until every requirement and gate
+    passes or the iteration budget is spent."""
     best = -1
     no_progress = 0
     while True:
@@ -157,9 +159,11 @@ def harden(pid: str, stop_ev) -> None:
             store.git_commit(pid, "verification report")
             delivery.deliver(pid, "Hardening")
             return
-        # Feed back on a fresh iteration branch; its merge into development is what the next round verifies.
         p = store.update(pid, iteration=p["iteration"] + 1)
-        fixing.fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, no_progress >= 1)
+        if (p.get("plan") or {}).get("sprints"):  # failures become priority-A tickets for the workers, QA'd each
+            sprints.harden_round(pid, stop_ev, results, blocked, gates)
+        else:  # the build mode without features has no tickets: fix iterations on a fresh iteration branch
+            fixing.fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, no_progress >= 1)
 
 
 def _done(pid: str, n: int, iteration: int) -> None:

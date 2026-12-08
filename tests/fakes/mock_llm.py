@@ -1,7 +1,7 @@
 """Scripted fake OpenAI-compatible server for testing Loopsmith without a GPU.
 
 It builds a tiny calculator CLI. The first build deliberately ships a subtraction bug so you can watch
-the verify → fix loop work. Run:  uvicorn tests.fakes.mock_llm:app --port 8081
+QA send the ticket back and the worker fix it. Run:  uvicorn tests.fakes.mock_llm:app --port 8081
 """
 import json
 import re
@@ -56,18 +56,19 @@ PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
         "tasks": [{"title": "Implement calc.py", "details": "add + sub + validation", "requirements": ["REQ-1", "REQ-2", "REQ-3"]},
                   {"title": "Write README", "details": "usage", "requirements": ["REQ-4"]}]}
 
-# Sprint mode ("WORK IN SPRINTS" in the planning prompt): skeleton first, then two feature sprints.
+# Feature mode ("BUILD FEATURE BY FEATURE" in the planning prompt): skeleton first, then two features, F2 after F1.
 SPRINT_PLAN = {**PLAN,
-               "sprints": [{"id": "S0", "goal": "Architecture: calc.py CLI entry point", "stories": []},
-                           {"id": "S1", "goal": "Add and subtract", "stories": ["US-1"]},
-                           {"id": "S2", "goal": "Input validation and docs", "stories": ["US-2", "US-3"]}],
+               "features": [{"id": "F0", "goal": "Architecture: calc.py CLI entry point", "stories": []},
+                            {"id": "F1", "goal": "Add and subtract", "stories": ["US-1"]},
+                            {"id": "F2", "goal": "Input validation and docs", "stories": ["US-2", "US-3"],
+                             "after": ["F1"]}],
                "tasks": [{"title": "Create calc.py skeleton", "details": "argument parsing", "requirements": [],
-                          "sprint": "S0"},
+                          "feature": "F0"},
                          {"title": "Implement calc.py add and sub", "details": "", "requirements": ["REQ-1", "REQ-2"],
-                          "sprint": "S1"},
+                          "feature": "F1"},
                          {"title": "Implement calc.py validation", "details": "", "requirements": ["REQ-3"],
-                          "sprint": "S2"},
-                         {"title": "Write README", "details": "usage", "requirements": ["REQ-4"], "sprint": "S2"}]}
+                          "feature": "F2"},
+                         {"title": "Write README", "details": "usage", "requirements": ["REQ-4"], "feature": "F2"}]}
 
 CALC = '''import sys
 
@@ -181,6 +182,28 @@ def implementation_reply(system, task, msgs, steps, prompt):
                  if last.startswith("Implementation started") else f"I could not start yet: {last}", prompt=prompt)
 
 
+def _team_reply(system, task, msgs, steps, prompt):
+    """The Scrum Master and the ticket QA engineer (None for every other agent)."""
+    if "Scrum Master" in system:
+        # One ticket per planned task (story when it serves requirements), each depending on the one created
+        # before it in this feature (a direct dependency only), then finish.
+        planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)$", task, re.M)
+        if steps < len(planned):
+            title, reqs = planned[steps]
+            ids = [r.strip() for r in reqs.split(",") if r.strip()]
+            made = re.findall(r"^created (TKT-\d+)", "\n".join(m.get("content") or "" for m in msgs
+                                                                if m["role"] == "tool"), re.M)
+            return reply("", [tc("create_ticket", title=title, type="story" if ids else "task",
+                                 description=f"Implement: {title}", acceptance=[f"{title} works"],
+                                 requirements=ids, depends_on=made[-1:])], prompt)
+        return reply("", [tc("finish", summary="feature backlog ready")], prompt)
+    if "ticket QA engineer" in system:
+        seq = [tc("read_task"), tc("read_comments"),
+               tc("submit_verdict", passed=True, evidence="Done-when notes hold; the worker's report matches.")]
+        return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
+    return None
+
+
 @app.post("/v1/chat/completions")
 async def chat(req: Request):
     body = await req.json()
@@ -189,7 +212,8 @@ async def chat(req: Request):
     system = msgs[0]["content"]
     prompt = sum(len(json.dumps(m)) for m in msgs) // 4
     # steps taken since the last real user message
-    last_user = max(i for i, m in enumerate(msgs) if m["role"] == "user" and not m["content"].startswith("You did not"))
+    last_user = max(i for i, m in enumerate(msgs) if m["role"] == "user"
+                    and not m["content"].startswith(("You did not", "STATUS UPDATE DUE")))
     steps = sum(1 for m in msgs[last_user:] if m["role"] == "assistant")
     task = msgs[last_user]["content"]
     rid = (re.search(r"(REQ-\d+)", task.split("=== YOUR TASK ===")[-1].split("REQUIREMENT UNDER REVIEW:")[-1]
@@ -214,22 +238,14 @@ async def chat(req: Request):
     if "You are the Realist" in system:
         return reply("```json\n" + json.dumps(STORIES) + "\n```", prompt=prompt)
     if "implementation plan" in system:
-        return reply(json.dumps(SPRINT_PLAN if "WORK IN SPRINTS" in system else PLAN), prompt=prompt)
+        return reply(json.dumps(SPRINT_PLAN if "BUILD FEATURE BY FEATURE" in system else PLAN), prompt=prompt)
     if "You are the DevOps engineer" in system:
         seq = [tc("run_command", command="python3 --version"),
                tc("write_env_script", content="#!/bin/bash\nset -e\npython3 --version\n"),
                tc("finish", summary="python3 is already installed; nothing else needed for a stdlib CLI")]
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
-    if "Scrum Master" in system:
-        # One ticket per planned task (story when it serves requirements), then finish.
-        planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)$", task, re.M)
-        if steps < len(planned):
-            title, reqs = planned[steps]
-            ids = [r.strip() for r in reqs.split(",") if r.strip()]
-            return reply("", [tc("create_ticket", title=title, type="story" if ids else "task",
-                                 description=f"Implement: {title}", acceptance=[f"{title} works"],
-                                 requirements=ids)], prompt)
-        return reply("", [tc("finish", summary="sprint backlog ready")], prompt)
+    if (planned := _team_reply(system, task, msgs, steps, prompt)) is not None:
+        return planned
     if "independent QA engineer" in system:
         if rid not in TESTS:
             return reply("", [tc("finish", summary="review-only")], prompt) if steps == 0 else reply("done", prompt=prompt)
@@ -270,13 +286,19 @@ async def chat(req: Request):
         return reply("I wrote the concept and added **Show help**. Questions:\n1. Floats or integers only?\n"
                      "2. Any other operations? Say *ready* to hand over to the Realist.", prompt=prompt)
     if "senior software engineer" in system:
-        buggy = "fixer:" not in json.dumps(msgs[-1:]) and "FAILS verification" not in task
+        fixing = "fixer:" in json.dumps(msgs[-1:]) or "FAILS verification" in task or "FAILED QA" in task
+        buggy = not fixing
         if "Write README" in task:
             seq = [tc("ask_clarification", question="Should the README also explain installation?",
                       assumption="No: it is a single standard-library script"),
                    tc("write_file", path="README.md", content="# calc\n\n    python3 calc.py add 2 3\n    python3 calc.py sub 7 2\n"),
                    tc("finish", summary="README written", tests_run=["cat README.md"], test_results="shows add and sub",
                       known_limitations=["no installation section"])]
+        elif fixing and "FAILED QA" in task:  # QA sent the ticket back: update the one line, no rewrite
+            seq = [tc("edit_file", path="calc.py", old='else a + b)', new='else a - b)'),
+                   tc("run_command", command="python3 calc.py sub 7 2"),
+                   tc("finish", summary="calc.py subtraction fixed after QA", tests_run=["python3 calc.py sub 7 2"],
+                      test_results="prints 5", known_limitations=["integers only"], open_issues=["no floats yet"])]
         else:
             sub = "a + b" if buggy else "a - b"  # deliberate bug on the first build
             seq = [tc("write_file", path="calc.py", content=CALC.replace("{SUB}", sub)),

@@ -195,6 +195,26 @@ def set_ticket_parent(pid: str, tid: str, body: ParentIn):
     return project(pid)
 
 
+class DependsIn(BaseModel):
+    depends_on: list[str] = []
+
+
+@router.put("/api/projects/{pid}/tickets/{tid}/depends")
+def set_ticket_depends(pid: str, tid: str, body: DependsIn):
+    guard(board.set_depends, pid, tid, body.depends_on)
+    return project(pid)
+
+
+class PriorityIn(BaseModel):
+    priority: str
+
+
+@router.put("/api/projects/{pid}/tickets/{tid}/priority")
+def set_ticket_priority(pid: str, tid: str, body: PriorityIn):
+    guard(board.set_priority, pid, tid, body.priority)
+    return project(pid)
+
+
 @router.post("/api/projects/{pid}/tickets/{tid}/links")
 def link_ticket(pid: str, tid: str, body: LinkIn):
     guard(board.link, pid, tid, body.type, body.ticket)

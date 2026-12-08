@@ -14,9 +14,9 @@ def project(monkeypatch, tmp_path):
     p["requirements"] = [{"id": "REQ-1", "title": "Add", "description": "", "acceptance_criteria": ["2+3=5"],
                           "verification": "automated", "priority": "must"}]
     p["plan"] = {"stack": "py", "contract": "calc.py", "tasks": [
-        {"title": "Skeleton", "details": "cli", "requirements": [], "sprint": "S0"},
-        {"title": "Addition", "details": "add", "requirements": ["REQ-1"], "sprint": "S1"}],
-        "sprints": [{"id": "S1", "goal": "Add", "requirements": ["REQ-1"]}]}
+        {"title": "Skeleton", "details": "cli", "requirements": [], "sprint": "F0"},
+        {"title": "Addition", "details": "add", "requirements": ["REQ-1"], "sprint": "F1"}],
+        "sprints": [{"id": "F1", "goal": "Add", "requirements": ["REQ-1"]}]}
     sprint_plan.normalize(p["plan"], ["REQ-1"])
     store.save(p)
     return p["id"]
@@ -37,10 +37,28 @@ def test_scrum_master_tickets_are_stored(project, monkeypatch):
     p = store.load(project)
     ids = scrum_master.plan_sprint(project, threading.Event(), p["plan"]["sprints"][1], {})
     t = store.load(project)["tickets"]
-    assert ids == ["TKT-1", "TKT-2"] and t[1]["depends_on"] == ["TKT-1"] and t[0]["sprint"] == "S1"
-    assert seen["role"] == "scrum:S1" and "create_ticket" in seen["tools"]
-    assert "PLANNED TASK T2: Addition: add (REQ-1)" in seen["task"] and "LATER SPRINTS" in seen["task"]
-    assert "USER STORIES OF THIS SPRINT:" in seen["task"] and "REQUIREMENTS OF THIS SPRINT" in seen["task"]
+    assert ids == ["TKT-1", "TKT-2"] and t[1]["depends_on"] == ["TKT-1"] and t[0]["sprint"] == "F1"
+    assert seen["role"] == "scrum:F1" and "create_ticket" in seen["tools"]
+    assert "PLANNED TASK T2: Addition: add (REQ-1)" in seen["task"] and "LATER FEATURES" in seen["task"]
+    assert "USER STORIES OF THIS FEATURE:" in seen["task"] and "REQUIREMENTS OF THIS FEATURE" in seen["task"]
+
+
+def test_dependencies_must_exist_and_only_direct_ones_are_kept(project, monkeypatch):
+    outs = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        assert "DEPENDENCIES ARE MANDATORY" in system and "DIRECT prerequisites" in system
+        for args in ({"title": "a"}, {"title": "b", "depends_on": ["TKT-1"]},
+                     {"title": "c", "depends_on": ["TKT-1", "TKT-2"]}, {"title": "d", "depends_on": ["TKT-9"]}):
+            outs.append(tb.execute("create_ticket", {"type": "task", "description": "x", **args})[0])
+        return {"result": "planned"}
+
+    monkeypatch.setattr(scrum_master, "run_agent", agent)
+    scrum_master.plan_sprint(project, threading.Event(), store.load(project)["plan"]["sprints"][1], {})
+    assert outs[2] == ("created TKT-3, depends on TKT-2 (dropped indirect dependencies TKT-1: they come through "
+                       "the others)")
+    assert outs[3].startswith("error: depends_on names unknown tickets TKT-9")
+    assert [t["depends_on"] for t in store.load(project)["tickets"]] == [[], ["TKT-1"], ["TKT-2"]]
 
 
 def test_without_tickets_the_planned_tasks_become_tickets(project, monkeypatch):
@@ -49,8 +67,9 @@ def test_without_tickets_the_planned_tasks_become_tickets(project, monkeypatch):
     scrum_master.plan_sprint(project, threading.Event(), p["plan"]["sprints"][0], {})
     scrum_master.plan_sprint(project, threading.Event(), p["plan"]["sprints"][1], {})
     t = store.load(project)["tickets"]
-    assert [(x["sprint"], x["type"], x["title"]) for x in t] == [("S0", "task", "Skeleton"),
-                                                                 ("S1", "story", "Addition")]
+    assert [(x["sprint"], x["type"], x["title"]) for x in t] == [("F0", "task", "Skeleton"),
+                                                                 ("F1", "story", "Addition")]
+    assert t[1]["depends_on"] == [] and t[0]["depends_on"] == []  # one planned task per feature: nothing to chain
 
 
 def test_scrum_master_builds_a_ticket_tree(project, monkeypatch):

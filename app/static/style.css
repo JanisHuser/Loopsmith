@@ -1138,3 +1138,5 @@ tr.gate-row:hover td { background: var(--panel2); }
 .markup-head .btn.primary { color: #fff; }
 .markup-check { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11px; color: var(--warn); }
 .markup-check span { flex: 1; }
+.wk-prio { font: 650 11px/1 var(--mono, monospace); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--line, currentColor); margin-left: auto; margin-right: 6px; }
+.wk-prio.p-A { color: var(--bad); border-color: var(--bad); } .wk-prio.p-C { color: var(--muted, inherit); }

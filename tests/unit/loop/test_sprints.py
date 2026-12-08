@@ -11,7 +11,8 @@ from app.loop import acceptance
 from app.loop import actions
 from app.loop import build
 from app.agents import builder as builder_agent
-from app.loop import fixing
+from app.loop import ticket_qa
+from app.project import tickets
 from app.agents import scrum_master
 from app.loop import verify
 from app.workspace import github
@@ -33,105 +34,186 @@ def project(monkeypatch, tmp_path):
     p["requirements"] = [{"id": r, "title": r, "description": "", "acceptance_criteria": [],
                           "verification": "automated", "priority": "must",
                           "check": {"command": f"bash {r}.sh"}} for r in REQS[:2]]
-    p["plan"] = plan(sprints=[{"id": "S1", "goal": "a", "requirements": ["REQ-1", "REQ-2"]}])
+    p["plan"] = plan(sprints=[{"id": "F1", "goal": "a", "requirements": ["REQ-1", "REQ-2"]}])
     sprint_plan.normalize(p["plan"], REQS[:2])
     store.save(p)
     return p["id"]
 
 
 def scripted_verify(monkeypatch, rounds):
-    """Each verify call pops the next list of failing requirement ids."""
-    calls, fixes = [], []
+    """Each feature-wide verify call pops the next list of failing requirement ids."""
+    calls = []
 
     def fake_verify(pid, stop_ev, scope=None, smoke_blocks=True, label=""):
-        assert smoke_blocks is False  # sprints never let the smoke test block
-        assert re.fullmatch(r"S\d+ r\d+", label)  # the matrix column of a sprint QA round
+        assert smoke_blocks is False  # features never let the smoke test block
+        assert re.fullmatch(r"F\d+ r\d+", label)  # the matrix column of a feature QA round
         failing = rounds.pop(0)
         calls.append(scope)
         return [{"id": r, "passed": r not in failing, "check": {"exit": 1, "output": "boom"} if r in failing
                  else None, "verdict": None} for r in sorted(scope)], {}
 
     monkeypatch.setattr(verify, "verify", fake_verify)
-    def fix(pid, ev, n, failing, blocked, gates, stalled, on_item=None, base=None):
-        fixes.append((n, [r["id"] for r in failing]))
-        for item in fixing.fix_items(store.load(pid), failing, blocked, gates, stalled):
-            assert on_item(item, "start").startswith("TICKET TKT-")
-            on_item(item, "done", {"report": {"summary": f"fixed {item['key']}"}})
-
-    monkeypatch.setattr(fixing, "fix_iteration", fix)
-    return calls, fixes
+    return calls
 
 
-def test_sprint_is_done_when_its_requirements_pass(project, monkeypatch):
-    calls, fixes = scripted_verify(monkeypatch, [["REQ-2"], []])
-    sprints._verify_fix(project, threading.Event(), "S1", "Sprint S1")
+def scripted_workers(monkeypatch, verdicts=None):
+    """Workers commit a file named after their ticket; ticket QA pops the next verdict (default: PASS)."""
+    runs, checks = [], []
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        tid = role.split(":")[1]
+        (store.workspace(pid) / f"{tid}.txt").write_text(instruction)
+        runs.append((role, branches.current_branch(store.workspace(pid)), instruction))
+        store.git_commit(pid, role)
+        return {"ok": True, "result": f"built {tid}", "report": {"summary": f"built {tid}",
+                                                                 "files_changed": [f"{tid}.txt"]}}
+
+    def check(pid, stop_ev, tid, changed):
+        p = store.load(pid)
+        assert tickets.get(p, tid)["status"] == "qa" and changed == [f"{tid}.txt"]
+        assert tickets.take(p, tickets.get(p, tid)["sprint"], "w2") is None  # the feature is locked during QA
+        checks.append((tid, branches.current_branch(store.workspace(pid))))
+        return (verdicts or [(True, [])]).pop(0) if verdicts else (True, [])
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(ticket_qa, "check", check)
+    return runs, checks
+
+
+def on_dev(pid, name):
+    return name in git(store.workspace(pid), "ls-tree", "--name-only", "development").split()
+
+
+def test_feature_is_done_when_its_requirements_pass(project, monkeypatch):
+    calls = scripted_verify(monkeypatch, [["REQ-2"], []])
+    runs, checks = scripted_workers(monkeypatch)
+    pipeline.to_development(project)
+    assert sprints._rounds(project, threading.Event(), "F1", "Feature F1") is True
     p = store.load(project)
     s = p["plan"]["sprints"][1]
     assert (s["status"], s["rounds"], s["carried"]) == ("done", 2, [])
-    assert calls == [{"REQ-1", "REQ-2"}] * 2 and fixes == [(1, ["REQ-2"])]
-    bug = p["tickets"][0]  # QA filed a bug for REQ-2 and closed it once it passed
-    assert (bug["type"], bug["key"], bug["status"], bug["created_by"]) == ("bug", "REQ-2", "done", "qa")
-    assert bug["comments"][-1]["text"] == "Report: fixed REQ-2" and bug["comments"][-1]["kind"] == "report"
+    assert calls == [{"REQ-1", "REQ-2"}] * 2
+    bug = p["tickets"][0]  # QA filed a priority-A bug for REQ-2; a worker built it and ticket QA passed it
+    assert (bug["type"], bug["key"], bug["status"], bug["created_by"], bug["priority"]) == (
+        "bug", "REQ-2", "done", "qa", "A")
+    assert [c.get("kind") for c in bug["comments"]] == ["finding", "report"]
+    assert "Requirement REQ-2 FAILS verification" in bug["comments"][0]["text"]
+    assert [r[0] for r in runs] == ["builder:TKT-1"] and checks == [("TKT-1", bug["branch"])]
+    assert on_dev(project, "TKT-1.txt")  # passed QA: merged
 
 
-def test_sprint_carries_over_after_its_budget(project, monkeypatch):
+def test_feature_carries_over_after_its_budget(project, monkeypatch):
     monkeypatch.setenv("SPRINT_ON_FAIL", "carry_over")
     monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "2")
-    _, fixes = scripted_verify(monkeypatch, [["REQ-2"], ["REQ-2"]])
-    sprints._verify_fix(project, threading.Event(), "S1", "Sprint S1")
+    monkeypatch.setenv("TICKET_QA_MAX_FAILS", "1")
+    scripted_verify(monkeypatch, [["REQ-2"], ["REQ-2"]])
+    runs, _ = scripted_workers(monkeypatch, [(False, ["still wrong"]), (False, ["still wrong"])])
+    pipeline.to_development(project)
+    sprints._rounds(project, threading.Event(), "F1", "Feature F1")
     p = store.load(project)
     s = p["plan"]["sprints"][1]
-    assert (s["status"], s["carried"]) == ("carried", ["REQ-2"]) and len(fixes) == 1
-    assert [(t["key"], t["status"]) for t in p["tickets"]] == [("REQ-2", "failed")]  # one bug, reopened, failed
+    assert (s["status"], s["carried"]) == ("carried", ["REQ-2"]) and len(runs) == 2
+    assert [(t["key"], t["status"], t["qa_fails"]) for t in p["tickets"]] == [("REQ-2", "failed", 3)]
+    assert not on_dev(project, "TKT-1.txt")  # never passed QA: never merged
 
 
-def test_run_builds_sprints_in_order_on_sprint_branches(project, monkeypatch):
+def test_a_ticket_failing_qa_goes_back_with_priority_a_and_is_merged_only_once_it_passes(project, monkeypatch):
+    p = store.load(project)
+    first = tickets.add(p, "F1", "first", "story", requirements=["REQ-1"])
+    tickets.add(p, "F1", "second", "story", requirements=["REQ-2"], depends_on=[first["id"]])
+    store.save(p)
+    pipeline.to_development(project)
+    runs, checks = scripted_workers(monkeypatch, [(False, ["REQ-1 FAILS: exit 1"]), (True, []), (True, [])])
+    merged = []
+    inner = build.leave
+    monkeypatch.setattr(build, "leave", lambda pid, name, base: merged.append(
+        (name, on_dev(pid, "TKT-1.txt"))) or inner(pid, name, base))
+    assert sprints.work_tickets(project, threading.Event(), "F1", "Feature F1", "development") == 3
+    p = store.load(project)
+    a, b = p["tickets"]
+    # the dependent ticket starts only once the first one passed QA; the failed one comes back first
+    assert [r[0] for r in runs] == ["builder:TKT-1", "builder:TKT-1", "builder:TKT-2"]
+    assert "FAILED QA 1 TIME(S)" not in runs[0][2] and "FAILED QA 1 TIME(S)" in runs[1][2]
+    assert merged == [(a["branch"], False), (b["branch"], True)]  # the failed run was not merged
+    assert (a["status"], a["priority"], a["reopens"], b["status"]) == ("done", "A", 1, "done")
+    finding = next(c for c in a["comments"] if c.get("kind") == "finding")
+    assert finding["by"] == "qa" and finding["text"] == "QA (QA of TKT-1): FAIL.\nREQ-1 FAILS: exit 1"
+    assert [h["status"] for h in a["history"]] == ["backlog", "ready", "assigned", "in_progress", "review", "qa",
+                                                   "backlog", "ready", "assigned", "in_progress", "review", "qa",
+                                                   "done"]
+    assert on_dev(project, "TKT-2.txt") and checks[0][1] == a["branch"]
+
+
+def test_a_failing_story_sends_its_done_ticket_back_to_its_worker(project, monkeypatch):
+    p = store.load(project)
+    story = tickets.add(p, "F1", "story 2", "story", requirements=["REQ-2"])
+    tickets.comment(p, story["id"], "user", "mind negative numbers")
+    tickets.set_status(p, story["id"], "done", "qa")
+    store.save(p)
+    scripted_verify(monkeypatch, [["REQ-2"], []])
+    runs, _ = scripted_workers(monkeypatch)
+    pipeline.to_development(project)
+    sprints._rounds(project, threading.Event(), "F1", "Feature F1")
+    t = store.load(project)["tickets"]
+    assert len(t) == 1 and t[0]["status"] == "done" and t[0]["reopens"] == 1  # no bug ticket
+    user, finding, report = t[0]["comments"]
+    assert user["text"] == "mind negative numbers"
+    assert finding["by"] == "qa" and "Requirement REQ-2 FAILS verification" in finding["text"]
+    assert report["text"].startswith("Report: built TKT-1")
+    assert runs[0][2].startswith("FEATURE F1 of 1: a") and "THIS TICKET FAILED QA 1 TIME(S)" in runs[0][2]
+    assert "mind negative numbers" not in runs[0][2]  # the worker reads the thread with read_comments
+    assert [h["status"] for h in t[0]["history"]][-8:] == ["done", "backlog", "ready", "assigned", "in_progress",
+                                                           "review", "qa", "done"]
+
+
+def test_run_builds_features_in_order_on_feature_branches(project, monkeypatch):
     built, verified, pushes = [], [], []
     ws = store.workspace(project)
 
     def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
-        sid = "S0" if "ARCHITECTURE" in instruction else "S1"
+        sid = "F0" if "ARCHITECTURE" in instruction else "F1"
         (store.workspace(pid) / f"{sid}.txt").write_text(sid)
         built.append((role, branches.current_branch(store.workspace(pid))))
         store.git_commit(pid, role)
         return {"ok": True, "result": f"built {sid}"}
 
-    def on_dev():
+    def dev_files():
         return sorted(f for f in git(ws, "ls-tree", "--name-only", "development").split() if f.endswith(".txt"))
 
     def push(ws_, branch, src="HEAD"):
-        pushes.append((branch, src, on_dev()))
+        pushes.append((branch, src, dev_files()))
         return 0, "ok"
 
     monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(ticket_qa, "check", lambda *a: (True, []))
     monkeypatch.setattr(acceptance, "ensure_checks", lambda *a, **k: None)
     monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
     monkeypatch.setattr(github, "push", push)
     scripted_verify(monkeypatch, [[], []])
     inner = verify.verify
     monkeypatch.setattr(verify, "verify", lambda pid, ev, **kw: verified.append(
-        (branches.current_branch(ws), on_dev())) or inner(pid, ev, **kw))
+        (branches.current_branch(ws), dev_files())) or inner(pid, ev, **kw))
     p = store.load(project)
     p["repo"].update(url="https://example.invalid/calc.git", auto_push=True)
     store.save(p)
     pipeline.to_development(project)
     sprints.run(project, threading.Event())
     p = store.load(project)
-    s0, s1 = (s["branch"] for s in p["plan"]["sprints"])
-    assert s0.startswith("loopsmith-ai/sprint-0/") and s1.startswith("loopsmith-ai/sprint-1/")
+    f0, f1 = (s["branch"] for s in p["plan"]["sprints"])
+    assert f0.startswith("loopsmith-ai/feature-0/") and f1.startswith("loopsmith-ai/feature-1/")
     t1, t2 = (t["branch"] for t in p["tickets"])  # each ticket is linked to its own branch
     assert t1.startswith("loopsmith-ai/ticket-1/") and t2.startswith("loopsmith-ai/ticket-2/")
     assert built == [("builder:TKT-1", t1), ("builder:TKT-2", t2)]
-    # each sprint is verified on its own branch; development only gets a sprint once it has ended
-    assert verified == [(s0, []), (s1, ["S0.txt"])]
-    assert pushes == [("main", "development", ["S0.txt"]), ("main", "development", ["S0.txt", "S1.txt"])]
-    assert [(t["sprint"], t["status"]) for t in p["tickets"]] == [("S0", "done"), ("S1", "done")]
+    # each feature is verified on its own branch; development only gets a feature once it has ended
+    assert verified == [(f0, []), (f1, ["F0.txt"])]
+    assert pushes == [("main", "development", ["F0.txt"]), ("main", "development", ["F0.txt", "F1.txt"])]
+    assert [(t["sprint"], t["status"]) for t in p["tickets"]] == [("F0", "done"), ("F1", "done")]
     assert [s["status"] for s in p["plan"]["sprints"]] == ["done", "done"]
     assert p["built"] and p["max_iterations"] == p["iteration"] + config.MAX_ITERATIONS
-    assert branches.current_branch(ws) == "development" and (ws / "S1.txt").exists()
+    assert branches.current_branch(ws) == "development" and (ws / "F1.txt").exists()
 
 
-def test_a_sprint_waiting_for_the_user_stays_off_development_and_is_not_pushed(project, monkeypatch):
+def test_a_feature_waiting_for_the_user_stays_off_development_and_is_not_pushed(project, monkeypatch):
     monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "1")
     pushes = []
     monkeypatch.setattr(github, "push", lambda *a, **k: pushes.append(a) or (0, "ok"))
@@ -142,26 +224,17 @@ def test_a_sprint_waiting_for_the_user_stays_off_development_and_is_not_pushed(p
     store.save(p)
     pipeline.to_development(project)
     ws = store.workspace(project)
-
-    def on_dev():
-        return "s1.txt" in git(ws, "ls-tree", "--name-only", "development").split()
-
-    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
-        (store.workspace(pid) / "s1.txt").write_text("s1")
-        store.git_commit(pid, role)
-        return {"ok": True, "result": "built"}
-
-    monkeypatch.setattr(build, "run_builder", builder)
+    scripted_workers(monkeypatch)
     monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
     scripted_verify(monkeypatch, [["REQ-2"]])
-    assert sprints._run_sprint(project, threading.Event(), "S1") is False
-    sprint = store.load(project)["plan"]["sprints"][1]
-    assert branches.current_branch(ws) == sprint["branch"] and (ws / "s1.txt").exists()
-    assert not on_dev() and pushes == []
-    pipeline.to_development(project)  # the user continues: the open sprint is not merged early
-    assert not on_dev()
-    actions.skip_sprint(project, "S1")  # ...but a skipped sprint ends, like a carry-over
-    assert branches.current_branch(ws) == "development" and (ws / "s1.txt").exists() and len(pushes) == 1
+    assert sprints._run_feature(project, threading.Event(), "F1") is False
+    feature = store.load(project)["plan"]["sprints"][1]
+    assert branches.current_branch(ws) == feature["branch"] and (ws / "TKT-1.txt").exists()
+    assert not on_dev(project, "TKT-1.txt") and pushes == []
+    pipeline.to_development(project)  # the user continues: the open feature is not merged early
+    assert not on_dev(project, "TKT-1.txt")
+    actions.skip_sprint(project, "F1")  # ...but a skipped feature ends, like a carry-over
+    assert branches.current_branch(ws) == "development" and (ws / "TKT-1.txt").exists() and len(pushes) == 1
 
 
 def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, monkeypatch):
@@ -172,19 +245,20 @@ def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, m
         return {"ok": False, "result": "step limit (60) reached"}
 
     monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(ticket_qa, "check", lambda *a: pytest.fail("an unfinished ticket is not QA'd"))
     monkeypatch.setenv("TASK_MAX_RETRIES", "1")
     p = store.load(project)
-    from app.project import tickets
-    tickets.add(p, "S1", "hard one", "story", requirements=["REQ-1"])
+    tickets.add(p, "F1", "hard one", "story", requirements=["REQ-1"])
     store.save(p)
     pipeline.to_development(project)
-    sprints._build(project, threading.Event(), p["plan"]["sprints"][1], "Sprint S1")
+    sprints.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
     t = store.load(project)["tickets"][0]
     assert runs == ["builder:TKT-1"] * 2 and t["status"] == "failed" and t["attempts"] == 2
+    assert branches.current_branch(store.workspace(project)) == "development"
 
 
 def test_a_worker_question_leaves_the_ticket_blocked(project, monkeypatch):
-    from app.project import clarify, tickets
+    from app.project import clarify
 
     def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
         p = store.load(pid)
@@ -194,45 +268,47 @@ def test_a_worker_question_leaves_the_ticket_blocked(project, monkeypatch):
 
     monkeypatch.setattr(build, "run_builder", builder)
     p = store.load(project)
-    tickets.add(p, "S1", "rounding", "story", requirements=["REQ-1"])
+    tickets.add(p, "F1", "rounding", "story", requirements=["REQ-1"])
     store.save(p)
     pipeline.to_development(project)
-    sprints._build(project, threading.Event(), p["plan"]["sprints"][1], "Sprint S1")
+    sprints.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
     p = store.load(project)
     assert p["tickets"][0]["status"] == "blocked" and p["clarifications"][0]["status"] == "open"
 
 
-def test_a_failing_sprint_stops_the_loop_and_resumes_with_a_fresh_budget(project, monkeypatch):
+def test_a_failing_feature_stops_the_loop_and_resumes_with_a_fresh_budget(project, monkeypatch):
     monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "2")
-    calls, fixes = scripted_verify(monkeypatch, [["REQ-2"], ["REQ-2"], ["REQ-2"], []])
-    sprints._save_sprint(project, "S1", status="active")  # as _run_sprint does
-    assert sprints._verify_fix(project, threading.Event(), "S1", "Sprint S1") is False
+    calls = scripted_verify(monkeypatch, [["REQ-2"], ["REQ-2"], ["REQ-2"], []])
+    runs, _ = scripted_workers(monkeypatch)
+    pipeline.to_development(project)
+    sprints._save_sprint(project, "F1", status="active")  # as _run_feature does
+    assert sprints._rounds(project, threading.Event(), "F1", "Feature F1") is False
     p = store.load(project)
     s = p["plan"]["sprints"][1]
     assert (s["status"], s["rounds"]) == ("active", 2) and p["status"] == "needs_attention"
-    assert "Sprint S1 fails QA after 2 round(s): REQ-2" in p["phase_detail"]
-    assert p["tickets"][0]["status"] == "ready"  # the bug waits for the next round, it is not FAILED
-    assert sprints._verify_fix(project, threading.Event(), "S1", "Sprint S1") is True  # "continue": 2 more rounds
+    assert "Feature F1 fails QA after 2 round(s): REQ-2" in p["phase_detail"]
+    assert (p["tickets"][0]["status"], p["tickets"][0]["priority"]) == ("ready", "A")  # waits, not FAILED
+    assert sprints._rounds(project, threading.Event(), "F1", "Feature F1") is True  # "continue": 2 more rounds
     s = store.load(project)["plan"]["sprints"][1]
-    assert (s["status"], s["rounds"]) == ("done", 4) and len(calls) == 4 and len(fixes) == 2
+    assert (s["status"], s["rounds"]) == ("done", 4) and len(calls) == 4 and len(runs) == 3
 
 
-def test_run_stops_at_a_failing_sprint(project, monkeypatch):
+def test_run_stops_at_a_failing_feature(project, monkeypatch):
     seen = []
-    monkeypatch.setattr(sprints, "_run_sprint", lambda pid, ev, sid: seen.append(sid) or sid != "S1")
-    assert sprints.run(project, threading.Event()) is False and seen == ["S0", "S1"]
+    monkeypatch.setattr(sprints, "_run_feature", lambda pid, ev, sid: seen.append(sid) or sid != "F1")
+    assert sprints.run(project, threading.Event()) is False and seen == ["F0", "F1"]
     assert not store.load(project).get("built")
 
 
-def test_skip_sprint_carries_it_over(project, monkeypatch):
+def test_skip_feature_carries_it_over(project, monkeypatch):
     p = store.load(project)
     p["plan"]["sprints"][1]["status"] = "active"
     store.save(p)
-    actions.skip_sprint(project, "S1")
+    actions.skip_sprint(project, "F1")
     s = store.load(project)["plan"]["sprints"][1]
     assert s["status"] == "carried" and s["carried"] == ["REQ-1", "REQ-2"]
-    with pytest.raises(RuntimeError, match="not an open sprint"):
-        actions.skip_sprint(project, "S1")
+    with pytest.raises(RuntimeError, match="not an open feature"):
+        actions.skip_sprint(project, "F1")
 
 
 def test_smoke_failures_do_not_block_sprints():
@@ -243,83 +319,44 @@ def test_smoke_failures_do_not_block_sprints():
     assert verify.smoke_not_blocking(start) is start  # the app must still start and get ready
 
 
-def test_reopen_a_carried_sprint(project, monkeypatch):
-    from app.project import tickets
+def test_reopen_a_carried_feature(project, monkeypatch):
     p = store.load(project)
     p["plan"]["sprints"][0]["status"] = "carried"
     p["plan"]["sprints"][1]["status"] = "active"
-    story = tickets.add(p, "S0", "skeleton", "task")
-    bug = tickets.add(p, "S0", "run gate fails", "bug")
+    story = tickets.add(p, "F0", "skeleton", "task")
+    bug = tickets.add(p, "F0", "run gate fails", "bug")
     for t in (story, bug):
         tickets.set_status(p, t["id"], "failed", "scrum-master")
     store.save(p)
-    actions.reopen_sprint(project, "S0")
+    actions.reopen_sprint(project, "F0")
     p = store.load(project)
     assert [s["status"] for s in p["plan"]["sprints"]] == ["active", "todo"]
-    assert [t["status"] for t in p["tickets"]] == ["qa", "ready"]
-    assert p["decisions"][-1]["text"].startswith("Sprint S0 reopened")
-    with pytest.raises(RuntimeError, match="not a finished sprint"):
-        actions.reopen_sprint(project, "S1")
+    assert [(t["status"], t["priority"]) for t in p["tickets"]] == [("ready", "A"), ("ready", "A")]
+    assert p["decisions"][-1]["text"].startswith("Feature F0 reopened")
+    with pytest.raises(RuntimeError, match="not a finished feature"):
+        actions.reopen_sprint(project, "F1")
 
 
-def test_a_failing_story_reopens_its_ticket_and_the_fixer_works_on_it(project, monkeypatch):
-    from app.project import tickets
+def test_workers_use_the_task_tools_on_their_ticket(project, monkeypatch):
+    monkeypatch.setenv("WORKER_STATUS_MINUTES", "5")
     p = store.load(project)
-    story = tickets.add(p, "S1", "story 2", "story", requirements=["REQ-2"])
-    tickets.comment(p, story["id"], "user", "mind negative numbers")
-    tickets.set_status(p, story["id"], "qa", "scrum-master")
-    store.save(p)
-    heads, refs = [], []
-
-    def fix(pid, ev, n, failing, blocked, gates, stalled, on_item=None, base=None):
-        for item in fixing.fix_items(store.load(pid), failing, blocked, gates, stalled):
-            heads.append(on_item(item, "start"))
-            refs.append(item.get("ref"))
-            assert tickets.get(store.load(pid), story["id"])["status"] == "in_progress"
-            on_item(item, "done", {"report": {"summary": f"fixed {item['key']}"}})
-
-    scripted_verify(monkeypatch, [["REQ-2"], []])
-    monkeypatch.setattr(fixing, "fix_iteration", fix)
-    sprints._verify_fix(project, threading.Event(), "S1", "Sprint S1")
-    t = store.load(project)["tickets"]
-    assert len(t) == 1 and t[0]["status"] == "done" and t[0]["reopens"] == 1  # no bug ticket
-    user, finding, report = t[0]["comments"]
-    assert user["text"] == "mind negative numbers"
-    assert finding["by"] == "qa" and "Requirement REQ-2 FAILS verification" in finding["text"]
-    assert report["text"] == "Report: fixed REQ-2" and refs == [("ticket", story["id"])]
-    assert heads[0].startswith(f"TICKET {story['id']} (story): story 2\nStart by reading the ticket with read_task")
-    assert "mind negative numbers" not in heads[0]  # the fixer reads the thread with read_comments
-    assert [h["status"] for h in t[0]["history"]][-5:] == ["reopened", "assigned", "in_progress", "qa", "done"]
-
-
-def test_workers_use_the_task_tools_on_their_ticket(project):
-    from app.project import tickets
-    p = store.load(project)
-    t = tickets.add(p, "S1", "a")
+    t = tickets.add(p, "F1", "a")
     store.save(p)
     tb, _ = builder_agent.toolbox(project, "builder:TKT-1", ("ticket", t["id"]))
-    assert {"read_task", "read_comments", "write_comment"} <= set(tb.names)
+    assert {"read_task", "read_comments", "write_comment"} <= set(tb.names) and tb.remind is not None
+    assert tb.remind() is None  # just started: no status update due yet
     out, _ = tb.execute("write_comment", {"text": "used Decimal as asked"})
     assert out == "comment 1 added to TKT-1"
     assert tb.execute("read_comments", {})[0].endswith("[1] builder:TKT-1: used Decimal as asked")
-    assert tb.execute("read_task", {})[0].startswith("TICKET TKT-1 (task): a")
+    assert tb.execute("read_task", {})[0].startswith("TICKET TKT-1 (task, priority B): a")
     tb, _ = builder_agent.toolbox(project, "fixer:REQ-1", ("story", "REQ-1"))
-    assert not {"read_task", "read_comments", "write_comment"} & set(tb.names)
+    assert not {"read_task", "read_comments", "write_comment"} & set(tb.names) and tb.remind is None
 
 
-def test_a_ticket_given_to_the_worker_is_built_on_its_own_branch(project, monkeypatch):
-    from app.project import tickets
-    seen = []
-
-    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
-        (store.workspace(pid) / "x.txt").write_text("x")
-        seen.append((role, ref, branches.current_branch(store.workspace(pid)), "keep it small" in instruction))
-        store.git_commit(pid, role)
-        return {"ok": True, "result": "built", "report": {"summary": "built x"}}
-
-    monkeypatch.setattr(build, "run_builder", builder)
+def test_a_ticket_given_to_the_worker_is_built_on_its_own_branch_and_qa_checked(project, monkeypatch):
+    runs, checks = scripted_workers(monkeypatch)
     p = store.load(project)
-    t = tickets.add(p, "S1", "x", requirements=["REQ-1"])
+    t = tickets.add(p, "F1", "x", requirements=["REQ-1"])
     tickets.comment(p, t["id"], "user", "keep it small")
     tickets.hand_over(p, t["id"], "worker-1")
     p["status"] = "stopped"
@@ -328,10 +365,23 @@ def test_a_ticket_given_to_the_worker_is_built_on_its_own_branch(project, monkey
     sprints.work_on(project, threading.Event(), t["id"])
     p = store.load(project)
     branch = "loopsmith-ai/ticket-1/x"
-    assert seen == [("builder:TKT-1", ("ticket", "TKT-1"), branch, False)]  # comments: read_comments
+    assert [(r[0], r[1], "keep it small" in r[2]) for r in runs] == [("builder:TKT-1", branch, False)]
+    assert checks == [("TKT-1", branch)]
     t = p["tickets"][0]
-    assert t["branch"] == branch
-    assert t["status"] == "review" and t["comments"][-1]["text"] == "Report: built x"
+    assert t["branch"] == branch and t["status"] == "done"
+    assert t["comments"][-1]["text"] == "Report: built TKT-1\n\nFiles changed:\n- TKT-1.txt"
     assert p["status"] == "stopped"  # the project keeps its status
     ws = store.workspace(project)
-    assert branches.current_branch(ws) == "development" and (ws / "x.txt").exists()
+    assert branches.current_branch(ws) == "development" and (ws / "TKT-1.txt").exists()
+
+
+def test_hardening_failures_become_priority_a_bugs_for_the_workers(project, monkeypatch):
+    runs, _ = scripted_workers(monkeypatch)
+    pipeline.to_development(project)
+    results = [{"id": "REQ-1", "passed": True}, {"id": "REQ-2", "passed": False, "check": {"exit": 1, "output": "x"},
+                                                  "verdict": None}]
+    sprints.harden_round(project, threading.Event(), results, [], {})
+    p = store.load(project)
+    bug = p["tickets"][0]
+    assert (bug["sprint"], bug["key"], bug["priority"], bug["status"]) == ("F1", "REQ-2", "A", "done")
+    assert runs[0][1] == bug["branch"] and on_dev(project, "TKT-1.txt")

@@ -56,7 +56,8 @@ def _lean(messages, keep_tail: int = 6):
     for m in messages[2:-keep_tail]:
         if m["role"] == "tool" and not m["content"].startswith("[") and len(m["content"]) > 400:
             first = m["content"].splitlines()[0][:160] if m["content"] else ""
-            m["content"] = f"[earlier output, {len(m['content'])} chars, elided to save tokens; re-run if needed] {first}"
+            m["content"] = (f"[earlier output, {len(m['content'])} chars, elided to save tokens; re-run if needed] "
+                            f"{first}")
         elif m["role"] == "assistant":
             for c in m.get("tool_calls") or []:
                 try:
@@ -107,8 +108,9 @@ def _chat(pid, role, tag, messages, tools: ToolBox, model, meter) -> dict:
 def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str = "task",
          model: str | None = None, max_steps: int | None = None, should_stop=lambda: False,
          terminal: str = "finish", meter: dict | None = None, on_step=None, tag: dict | None = None,
-         lean: bool = False) -> dict:
-    """Mutates `messages` in place. Returns {'ok', 'tool', 'result'}."""
+         lean: bool = False, remind=None) -> dict:
+    """Mutates `messages` in place. Returns {'ok', 'tool', 'result'}. remind(): called after every step; text it
+    returns is put to the agent as a user message (e.g. a status update that is due)."""
     tag = tag or {}
     meter = {"pid": pid, "role": role, **(meter or {})}
     nudges = 0
@@ -151,6 +153,9 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
                 on_step()
             if done and mode == "task":
                 return {"ok": True, "tool": name, "result": out}
+        note = remind() if remind else None
+        if note:
+            messages.append({"role": "user", "content": note})
     return {"ok": False, "tool": None, "result": f"step limit ({max_steps or config.MAX_AGENT_STEPS}) reached"}
 
 
