@@ -4,13 +4,13 @@
      feature serves them) plus the ones that passed before (regressions), with the project's test and run gates;
   2. when all of that passes, the ticket QA agent (app/agents/qa.py) judges the ticket itself ("Done when").
 
-The verdict and the findings go back to app/loop/sprints.py, which merges the ticket (PASS) or sends it back to the
+The verdict and the findings go back to app/loop/features.py, which merges the ticket (PASS) or sends it back to the
 backlog with priority A, QA's findings posted as comments (FAIL).
 """
 from ..agents import qa
 from ..core import guidance, store
-from ..project import sprint_plan, tickets
-from ..project.sprint_plan import FUNCTIONAL_GATES
+from ..project import feature_plan, tickets
+from ..project.feature_plan import FUNCTIONAL_GATES
 from ..workspace import phases
 from . import acceptance, fixing, runner, verify
 
@@ -20,7 +20,7 @@ def completes(p: dict, t: dict) -> set[str]:
     is DONE: after this ticket, they should be met."""
     out = set()
     for key in {*t["requirements"], *(r for a in tickets.ancestors(p, t["id"]) for r in a["requirements"])}:
-        others = [x for x in tickets.owners(p, t["sprint"], key) if x["id"] != t["id"]]
+        others = [x for x in tickets.owners(p, t["feature"], key) if x["id"] != t["id"]]
         if all(x["status"] == "done" for x in others):
             out.add(key)
     return out
@@ -29,8 +29,8 @@ def completes(p: dict, t: dict) -> set[str]:
 def scope_for(p: dict, t: dict) -> set[str]:
     """What QA verifies for this ticket: the requirements it completes, plus those of its feature and the features
     before that passed before (they must not regress)."""
-    feature = next((s for s in (p.get("plan") or {}).get("sprints") or [] if s["id"] == t["sprint"]), None)
-    earlier = sprint_plan.scope(p["plan"], feature) if feature else {r["id"] for r in p["requirements"]}
+    feature = next((s for s in (p.get("plan") or {}).get("features") or [] if s["id"] == t["feature"]), None)
+    earlier = feature_plan.scope(p["plan"], feature) if feature else {r["id"] for r in p["requirements"]}
     passed = {r["id"] for r in p["requirements"] if r["id"] in earlier and (r.get("result") or {}).get("passed")}
     return completes(p, t) | passed
 

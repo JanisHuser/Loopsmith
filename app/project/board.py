@@ -18,33 +18,33 @@ def commit_edit(pid: str, what: str, fn: Callable[[dict], object]) -> dict:
     return store.load(pid)
 
 
-def _sprint_for(p: dict, parent: str, sprint: str) -> str:
+def _feature_for(p: dict, parent: str, feature: str) -> str:
     """A sub-task lives in its parent's feature; a new top-level ticket in the given one, else the active one."""
     if parent:
         t = tickets.get(p, parent)
         if t is None:
             raise ValueError(f"unknown ticket {parent}")
-        return t["sprint"]
-    known = [s["id"] for s in (p.get("plan") or {}).get("sprints") or []]
-    if sprint:
-        if sprint not in known:
-            raise ValueError(f"unknown feature {sprint}")
-        return sprint
-    active = [s["id"] for s in (p.get("plan") or {}).get("sprints") or [] if s["status"] == "active"]
+        return t["feature"]
+    known = [s["id"] for s in (p.get("plan") or {}).get("features") or []]
+    if feature:
+        if feature not in known:
+            raise ValueError(f"unknown feature {feature}")
+        return feature
+    active = [s["id"] for s in (p.get("plan") or {}).get("features") or [] if s["status"] == "active"]
     if not active:
         raise ValueError("no active feature: pick the feature for the ticket")
     return active[0]
 
 
 def add_ticket(pid: str, title: str, kind: str = "task", description: str = "", parent: str = "",
-               sprint: str = "") -> dict:
+               feature: str = "") -> dict:
     if not title.strip():
         raise ValueError("a ticket needs a title")
 
     def go(p: dict) -> None:
-        t = tickets.add(p, _sprint_for(p, parent, sprint), title, kind, description, by="user", parent=parent)
+        t = tickets.add(p, _feature_for(p, parent, feature), title, kind, description, by="user", parent=parent)
         tickets.set_status(p, t["id"], "ready", "user", f"created under {parent}" if parent else "created")
-        tickets.refresh(p, t["sprint"])
+        tickets.refresh(p, t["feature"])
     return commit_edit(pid, f"ticket added: {title.strip()[:60]}", go)
 
 
@@ -63,7 +63,7 @@ def set_depends(pid: str, tid: str, depends_on: list[str]) -> dict:
     """The ticket's direct dependencies (indirect ones are dropped, cycles refused)."""
     def go(p: dict) -> None:
         t = tickets.set_depends(p, tid, depends_on, "user")
-        tickets.refresh(p, t["sprint"])
+        tickets.refresh(p, t["feature"])
     return commit_edit(pid, f"{tid} depends on {', '.join(depends_on) or 'nothing'}", go)
 
 

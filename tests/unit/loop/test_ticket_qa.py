@@ -5,7 +5,7 @@ import pytest
 from app.agents import qa
 from app.core import store
 from app.loop import acceptance, ticket_qa, verify
-from app.project import sprint_plan, tickets
+from app.project import feature_plan, tickets
 
 REQS = ["REQ-1", "REQ-2", "REQ-3"]
 
@@ -18,9 +18,9 @@ def project(monkeypatch, tmp_path):
                           "verification": "automated", "priority": "must", "check": {"command": f"bash {r}.sh"}}
                          for r in REQS]
     p["plan"] = {"stack": "py", "contract": "c", "tasks": [],
-                 "sprints": [{"id": "F1", "goal": "a", "requirements": ["REQ-1"]},
+                 "features": [{"id": "F1", "goal": "a", "requirements": ["REQ-1"]},
                              {"id": "F2", "goal": "b", "requirements": ["REQ-2", "REQ-3"]}]}
-    sprint_plan.normalize(p["plan"], REQS)
+    feature_plan.normalize(p["plan"], REQS)
     p["requirements"][0]["result"] = {"passed": True}  # F1 is done
     a = tickets.add(p, "F2", "api", requirements=["REQ-2"])
     tickets.add(p, "F2", "ui", requirements=["REQ-2"])

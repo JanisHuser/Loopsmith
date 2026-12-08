@@ -61,8 +61,8 @@ def fingerprint(p: dict, gate: str) -> str:
             [[s["id"], s.get("story"), s.get("requirements")] for s in p.get("stories") or []]
     elif gate == "architecture":
         plan = p.get("plan") or {}
-        sprints = [[s["id"], s["requirements"]] for s in plan.get("sprints") or []]
-        data = [plan.get("stack"), plan.get("contract"), sprints]
+        features = [[s["id"], s["requirements"]] for s in plan.get("features") or []]
+        data = [plan.get("stack"), plan.get("contract"), features]
     else:  # acceptance: the verified state
         data = [p.get("iteration"), [[r["id"], (r.get("result") or {}).get("passed")] for r in p["requirements"]]]
     return hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:16]

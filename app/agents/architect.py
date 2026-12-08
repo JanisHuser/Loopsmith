@@ -39,7 +39,7 @@ Reply with ONLY JSON:
  "contract":"...multi-line contract...",
  "tasks":[{"id":"T1","title":"...","details":"...","requirements":["REQ-1"]}]}"""
 
-SPRINTS = """
+FEATURES = """
 BUILD FEATURE BY FEATURE. The contract still covers the COMPLETE system, but it is built in order:
 - Feature F0 is the ARCHITECTURE: the walking skeleton of the whole system: the full file layout, entry points,
   every public module/class/function/CLI command/endpoint from the contract with its real signature, the wiring
@@ -56,7 +56,7 @@ Add to the JSON: "features":[{"id":"F0","goal":"Architecture: ...","stories":[],
  {"id":"F2","goal":"...","stories":["US-2"],"requirements":[],"after":["F1"]}] and "feature" on every task."""
 
 
-SPRINTS_EXISTING = """
+FEATURES_EXISTING = """
 BUILD FEATURE BY FEATURE ON THE EXISTING CODEBASE. The contract covers the existing system plus the additions, built
 in order:
 - Feature F0 is GROUNDWORK, not a new architecture: only the small shared preparations the later features need,
@@ -112,8 +112,8 @@ def brief(pid: str) -> str:
     return user
 
 
-def write_plan(pid: str, user: str, in_sprints: bool, existing: bool = False) -> dict:
-    """One planning call: the validated plan (with features when in_sprints; on an existing codebase F0 is groundwork
+def write_plan(pid: str, user: str, in_features: bool, existing: bool = False) -> dict:
+    """One planning call: the validated plan (with features when in_features; on an existing codebase F0 is groundwork
     within its architecture). Not saved."""
-    features = (SPRINTS_EXISTING if existing else SPRINTS) if in_sprints else ""
+    features = (FEATURES_EXISTING if existing else FEATURES) if in_features else ""
     return llm.ask_json(SYSTEM + features, user, validate_plan, meter={"pid": pid, "role": "planning"})

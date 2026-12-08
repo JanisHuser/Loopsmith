@@ -12,16 +12,16 @@ def ws(tmp_path):
     return tmp_path
 
 
-def test_branches_list_development_then_sprints_tickets_iterations_newest_first(ws):
+def test_branches_list_development_then_features_tickets_iterations_newest_first(ws):
     branches.ensure_dev(ws)
     for n in (1, 2, 10):
         branches.start(ws, branches.iteration_branch(n))
         branches.finish(ws, branches.iteration_branch(n))
     for n in (0, 1):
-        sprint = branches.start(ws, branches.sprint_branch(n, f"goal {n}"))
-        ticket = branches.start(ws, f"loopsmith-ai/ticket-{n + 1}/work", sprint)  # older projects
+        feature = branches.start(ws, branches.feature_branch(n, f"goal {n}"))
+        ticket = branches.start(ws, f"loopsmith-ai/ticket-{n + 1}/work", feature)  # older projects
         branches.finish(ws, ticket)
-        branches.finish(ws, sprint, "development")
+        branches.finish(ws, feature, "development")
     git(ws, "branch", "sprint-3")  # a project from before the loopsmith-ai/ names
     names = [b["name"] for b in gitview.branches(ws)]
     assert names == ["development", "sprint-3", "loopsmith-ai/feature-1/goal-1", "loopsmith-ai/feature-0/goal-0",

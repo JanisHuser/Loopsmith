@@ -39,7 +39,7 @@ def findings(plan: dict, existing_top: list[str]) -> list[dict]:
            for d in new_top_level((plan.get("structure") or {}).get("layout") or [], existing_top)]
     items = [(t.get("id") or "task", f"{t.get('title', '')} {t.get('details', '')}") for t in plan.get("tasks") or []]
     items += [(x.get("id") or "feature", str(x.get("goal") or ""))
-              for x in (plan.get("features") or plan.get("sprints") or []) if isinstance(x, dict)]
+              for x in (plan.get("features") or plan.get("features") or []) if isinstance(x, dict)]
     for where, text in items:
         m = RESTRUCTURE.search(text)
         if m:

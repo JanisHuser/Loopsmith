@@ -83,7 +83,7 @@ def remirror(pid: str, message: str) -> None:
 
 
 def initial_build(pid: str, stop_ev) -> None:
-    """Build the plan's tasks in order (the non-sprint build mode)."""
+    """Build the plan's tasks in order (the non-feature build mode)."""
     p = store.load(pid)
     for t in p["plan"]["tasks"]:
         if t.get("done"):

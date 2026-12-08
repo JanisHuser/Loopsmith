@@ -16,12 +16,12 @@ def ws(tmp_path):
 
 
 def test_branch_names_carry_the_kind_number_and_a_short_description():
-    assert branches.sprint_branch(2, "Users can log in!") == "loopsmith-ai/feature-2/users-can-log-in"
-    assert branches.sprint_branch(3) == "loopsmith-ai/feature-3/feature"
+    assert branches.feature_branch(2, "Users can log in!") == "loopsmith-ai/feature-2/users-can-log-in"
+    assert branches.feature_branch(3) == "loopsmith-ai/feature-3/feature"
     assert branches.iteration_branch(4) == "loopsmith-ai/iteration-4/fixes"
-    long = branches.sprint_branch(1, "x" * 30 + " " + "y" * 30)
+    long = branches.feature_branch(1, "x" * 30 + " " + "y" * 30)
     assert long == "loopsmith-ai/feature-1/" + "x" * 30 + "-" + "y" * 9
-    assert branches.is_sprint(long) and not branches.is_sprint(IT1)
+    assert branches.is_feature(long) and not branches.is_feature(IT1)
     assert branches.is_ticket(LEGACY_TICKET) and not branches.is_ticket(long)  # no new ticket branches are made
 
 
@@ -101,35 +101,35 @@ def test_start_resets_a_leftover_branch_whose_work_is_merged(ws):
     assert branches.head(ws) == git(ws, "rev-parse", "development")
 
 
-def test_tickets_merge_into_their_sprint_and_the_sprint_reaches_development_only_when_it_ends(ws):
+def test_tickets_merge_into_their_feature_and_the_feature_reaches_development_only_when_it_ends(ws):
     branches.ensure_dev(ws)
     dev = branches.head(ws)
-    sprint = branches.start(ws, branches.sprint_branch(1, "login"))
-    ticket = branches.start(ws, LEGACY_TICKET, sprint)
+    feature = branches.start(ws, branches.feature_branch(1, "login"))
+    ticket = branches.start(ws, LEGACY_TICKET, feature)
     commit(ws, {"form.py": "f\n"}, "builder:TKT-1")
     branches.finish(ws, ticket)  # back into the branch it came from
-    assert branches.current_branch(ws) == sprint
-    assert git(ws, "log", "-1", "--format=%s") == f"Merge {ticket} into {sprint}"
+    assert branches.current_branch(ws) == feature
+    assert git(ws, "log", "-1", "--format=%s") == f"Merge {ticket} into {feature}"
     assert branches.head(ws) != dev and git(ws, "rev-parse", "development") == dev  # development untouched
-    branches.finish(ws, sprint, "development")
+    branches.finish(ws, feature, "development")
     assert branches.current_branch(ws) == "development" and (ws / "form.py").exists()
 
 
 def test_a_stopped_ticket_stays_on_its_branch_and_its_feature_stays_open(ws):
     branches.ensure_dev(ws)
     dev = branches.head(ws)
-    sprint = branches.start(ws, branches.sprint_branch(1, "login"))
-    branches.start(ws, LEGACY_TICKET, sprint)
+    feature = branches.start(ws, branches.feature_branch(1, "login"))
+    branches.start(ws, LEGACY_TICKET, feature)
     commit(ws, {"form.py": "f\n"}, "builder:TKT-1 (stopped)")
     branches.ensure_dev(ws)  # the next run of the loop
     assert branches.current_branch(ws) == "development" and branches.head(ws) == dev
     ticket = LEGACY_TICKET
-    assert "form.py" not in git(ws, "ls-tree", "--name-only", sprint)  # QA has not passed it: not merged
+    assert "form.py" not in git(ws, "ls-tree", "--name-only", feature)  # QA has not passed it: not merged
     assert "form.py" in git(ws, "ls-tree", "--name-only", ticket)
     # the feature resumes on its branch, and picks up what reached development meanwhile; the ticket continues
     commit(ws, {"queued.md": "q\n"}, "queued change")
-    assert branches.start(ws, sprint) == sprint and (ws / "queued.md").exists()
-    assert branches.start(ws, ticket, sprint) == ticket and (ws / "form.py").exists()
+    assert branches.start(ws, feature) == feature and (ws / "queued.md").exists()
+    assert branches.start(ws, ticket, feature) == ticket and (ws / "form.py").exists()
 
 
 def test_switch_leaves_the_current_branch_unmerged(ws):
@@ -149,21 +149,21 @@ def test_published_is_development_once_it_exists(ws):
 def test_a_conflict_only_in_the_bookkeeping_mirror_does_not_stop_a_merge(ws):
     commit(ws, {".loopsmith/tickets.json": "[]\n"}, "mirror")
     branches.ensure_dev(ws)
-    sprint = branches.start(ws, branches.sprint_branch(1))
-    commit(ws, {".loopsmith/tickets.json": "[1]\n", "s.py": "s\n"}, "sprint work")
+    feature = branches.start(ws, branches.feature_branch(1))
+    commit(ws, {".loopsmith/tickets.json": "[1]\n", "s.py": "s\n"}, "feature work")
     git(ws, "checkout", "-q", "development")
     commit(ws, {".loopsmith/tickets.json": "[2]\n"}, "bookkeeping on development")
-    branches.finish(ws, sprint, "development")  # the caller writes the mirror again afterwards
+    branches.finish(ws, feature, "development")  # the caller writes the mirror again afterwards
     assert branches.current_branch(ws) == "development" and (ws / "s.py").exists()
     assert not git(ws, "status", "--porcelain")
 
 
 def test_a_conflict_in_the_code_aborts_the_merge(ws):
     branches.ensure_dev(ws)
-    sprint = branches.start(ws, branches.sprint_branch(1))
-    commit(ws, {"app.py": "x = 2\n"}, "sprint")
+    feature = branches.start(ws, branches.feature_branch(1))
+    commit(ws, {"app.py": "x = 2\n"}, "feature")
     git(ws, "checkout", "-q", "development")
     commit(ws, {"app.py": "x = 3\n"}, "other")
     with pytest.raises(RuntimeError, match="failed"):
-        branches.finish(ws, sprint, "development")
+        branches.finish(ws, feature, "development")
     assert not git(ws, "status", "--porcelain") and (ws / "app.py").read_text() == "x = 3\n"

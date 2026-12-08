@@ -45,9 +45,9 @@ def test_hardening_fixes_land_on_the_iteration_branch_and_merge_into_development
     assert "Merge loopsmith-ai/iteration-1/fixes into development" in git(ws, "log", "--format=%s", "-5")
 
 
-def test_a_fix_on_a_ticket_goes_to_the_ticket_branch_off_the_sprint(project, fixes):
+def test_a_fix_on_a_ticket_goes_to_the_ticket_branch_off_the_feature(project, fixes):
     ws = store.workspace(project)
-    sprint = build.enter(project, branches.sprint_branch(1, "adding"))
+    feature = build.enter(project, branches.feature_branch(1, "adding"))
     ticket = "loopsmith-ai/ticket-1/adds"
 
     def on_item(item, phase, res=None):
@@ -55,9 +55,9 @@ def test_a_fix_on_a_ticket_goes_to_the_ticket_branch_off_the_sprint(project, fix
             item["branch"] = ticket
         return ""
 
-    fixing.fix_iteration(project, threading.Event(), 2, FAIL, [], {}, False, on_item=on_item, base=sprint)
+    fixing.fix_iteration(project, threading.Event(), 2, FAIL, [], {}, False, on_item=on_item, base=feature)
     assert fixes == [ticket]
-    assert branches.current_branch(ws) == sprint and (ws / "fix.py").exists()
-    assert f"Merge {ticket} into {sprint}" in git(ws, "log", "--format=%s", "-5")
-    assert "fix.py" not in git(ws, "ls-tree", "--name-only", "development").split()  # the sprint is still open
+    assert branches.current_branch(ws) == feature and (ws / "fix.py").exists()
+    assert f"Merge {ticket} into {feature}" in git(ws, "log", "--format=%s", "-5")
+    assert "fix.py" not in git(ws, "ls-tree", "--name-only", "development").split()  # the feature is still open
     assert not branches.exists(ws, branches.iteration_branch(2))  # unused, so not left behind

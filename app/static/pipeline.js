@@ -42,7 +42,7 @@ function pipelineState(p, sessions) {
     spec: reqs.length ? `${reqs.length} requirements` : "empty",
     plan: p.plan ? ((p.plan.stack || "").length > 18 ? p.plan.stack.slice(0, 17) + "…" : p.plan.stack) : "—",
     checks: auto.length ? `${withCheck.length}/${auto.length} written` : "—",
-    build: sprintSub(p.plan) || (tasks.length ? `${tasks.filter((t) => t.done).length}/${tasks.length} tasks` : "—"),
+    build: featureSub(p.plan) || (tasks.length ? `${tasks.filter((t) => t.done).length}/${tasks.length} tasks` : "—"),
     verify: p.history?.length ? `${passed}/${reqs.length} met` : "—",
     done: st === "done" ? "all verified ✓" : "",
     fix: p.iteration ? `iteration ${p.iteration}` : "fix failures",
@@ -50,8 +50,8 @@ function pipelineState(p, sessions) {
   return { active, mode, sub, order: STAGES.map((s) => s.id), iteration: p.iteration || 0 };
 }
 
-function sprintSub(plan) {
-  const sp = plan?.sprints; if (!sp) return "";
+function featureSub(plan) {
+  const sp = plan?.features; if (!sp) return "";
   const finished = sp.filter((s) => s.status === "done" || s.status === "carried").length;
   const cur = sp.find((s) => s.status === "active");
   return cur ? `feature ${cur.id} (${finished}/${sp.length})` : `${finished}/${sp.length} features`;
@@ -100,8 +100,8 @@ function renderNextStep(p, ps, sessions) {
     title = `${open.length} requirement${open.length === 1 ? "" : "s"} not verified yet`;
     text = `${reqs.length - open.length} of ${reqs.length} met. ${open.map((r) => esc(r.id)).join(", ")} ${open.length === 1 ? "was" : "were"} added or changed after the last run.`;
     actions = btn("▶ Continue loop", "build") + btn(`Open ${esc(open[0].id)}`, `req:${open[0].id}`, "ghost");
-  } else if (p.status === "needs_attention" && (p.plan?.sprints || []).some((x) => x.status === "active")) {
-    const sp = p.plan.sprints.find((x) => x.status === "active");
+  } else if (p.status === "needs_attention" && (p.plan?.features || []).some((x) => x.status === "active")) {
+    const sp = p.plan.features.find((x) => x.status === "active");
     title = `Feature ${esc(sp.id)} fails QA`;
     text = `${esc(p.phase_detail || "")} The next feature only starts once this one passes, unless you skip it.`;
     actions = btn("▶ Keep building", "build") + btn(`Skip feature ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn("Open board", "board", "ghost");
@@ -149,7 +149,7 @@ function renderNextStep(p, ps, sessions) {
     else if (a.startsWith("skip:")) {
       const sid = a.slice(5);
       if (!confirm(`Skip feature ${sid}? Its open tickets are marked failed and the loop moves on to the next feature.`)) return;
-      api(`/api/projects/${state.pid}/sprints/${sid}/skip`, { method: "POST" })
+      api(`/api/projects/${state.pid}/features/${sid}/skip`, { method: "POST" })
         .then((pr) => { state.project = pr; toast(`Feature ${sid} skipped: continue the loop`); window.refreshProject?.(true); })
         .catch((e) => toast(e.message, true));
     }

@@ -1,5 +1,5 @@
 from app.project import stories
-from app.project import sprint_plan
+from app.project import feature_plan
 
 
 def req(rid, crit=("works",), **kw):
@@ -97,38 +97,38 @@ def test_migrate_plain_projects_get_no_stories():
     assert stories.migrate(p) and p["stories"] == []
 
 
-def test_sprints_plan_stories_and_derive_requirements():
+def test_features_plan_stories_and_derive_requirements():
     sts = [{"id": "US-1", "requirements": ["REQ-1", "REQ-3"]}, {"id": "US-2", "requirements": ["REQ-2", "REQ-3"]},
            {"id": "US-3", "requirements": ["REQ-4"]}]
-    plan = {"tasks": [], "sprints": [{"id": "F0", "goal": "arch"}, {"id": "A", "goal": "a", "stories": ["US-2"]},
+    plan = {"tasks": [], "features": [{"id": "F0", "goal": "arch"}, {"id": "A", "goal": "a", "stories": ["US-2"]},
                                      {"id": "B", "goal": "b", "stories": "US-1"}]}
-    sprint_plan.normalize(plan, ["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5"], sts)
-    got = [(s["id"], s["stories"], s["requirements"]) for s in plan["sprints"]]
+    feature_plan.normalize(plan, ["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5"], sts)
+    got = [(s["id"], s["stories"], s["requirements"]) for s in plan["features"]]
     assert got == [("F0", [], []), ("F1", ["US-2"], ["REQ-2", "REQ-3"]), ("F2", ["US-1"], ["REQ-1"]),
-                   ("F3", ["US-3"], ["REQ-4", "REQ-5"])]  # REQ-5 has no story: with the last feature sprint
-    new = sprint_plan.assign_new(plan, ["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5", "REQ-6"],
+                   ("F3", ["US-3"], ["REQ-4", "REQ-5"])]  # REQ-5 has no story: with the last feature
+    new = feature_plan.assign_new(plan, ["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5", "REQ-6"],
                              [*sts, {"id": "US-4", "requirements": ["REQ-6"]}])
-    assert new == ["REQ-6"] and plan["sprints"][-1]["stories"] == ["US-4"]
+    assert new == ["REQ-6"] and plan["features"][-1]["stories"] == ["US-4"]
 
 
-def test_reconcile_maps_stories_into_old_plans_and_drops_the_duplicate_sprint():
+def test_reconcile_maps_stories_into_old_plans_and_drops_the_duplicate_feature():
     sts = [{"id": f"US-{i}", "requirements": [f"REQ-{i}"]} for i in range(1, 5)]
-    plan = {"tasks": [], "sprints": [
+    plan = {"tasks": [], "features": [
         {"id": "F0", "status": "done", "requirements": []},
         {"id": "F1", "status": "done", "requirements": ["REQ-1", "REQ-2"]},
         {"id": "F2", "status": "active", "requirements": ["REQ-3"]},
         {"id": "F3", "status": "todo", "requirements": ["REQ-4"]},
         {"id": "F4", "status": "todo", "stories": ["US-1", "US-2", "US-3", "US-4"], "requirements": []},
         {"id": "F5", "status": "todo", "stories": [], "requirements": []}]}
-    assert sprint_plan.reconcile(plan, sts, [{"sprint": "F5"}])
-    got = [(s["id"], s["stories"]) for s in plan["sprints"]]
+    assert feature_plan.reconcile(plan, sts, [{"feature": "F5"}])
+    got = [(s["id"], s["stories"]) for s in plan["features"]]
     # F4 duplicated every story: dropped. F5 is empty but has tickets: kept.
     assert got == [("F0", []), ("F1", ["US-1", "US-2"]), ("F2", ["US-3"]), ("F3", ["US-4"]), ("F5", [])]
-    assert not sprint_plan.reconcile(plan, sts, [{"sprint": "F5"}])  # stable
+    assert not feature_plan.reconcile(plan, sts, [{"feature": "F5"}])  # stable
 
 
-def test_a_new_story_over_planned_requirements_joins_their_sprint():
-    plan = {"tasks": [], "sprints": [{"id": "F1", "status": "todo", "stories": ["US-1"], "requirements": ["REQ-1"]}]}
+def test_a_new_story_over_planned_requirements_joins_their_feature():
+    plan = {"tasks": [], "features": [{"id": "F1", "status": "todo", "stories": ["US-1"], "requirements": ["REQ-1"]}]}
     sts = [{"id": "US-1", "requirements": ["REQ-1"]}, {"id": "US-2", "requirements": ["REQ-1"]}]
-    assert sprint_plan.assign_new(plan, ["REQ-1"], sts) == [] and len(plan["sprints"]) == 1
-    assert plan["sprints"][0]["stories"] == ["US-1", "US-2"]
+    assert feature_plan.assign_new(plan, ["REQ-1"], sts) == [] and len(plan["features"]) == 1
+    assert plan["features"][0]["stories"] == ["US-1", "US-2"]

@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import config
 from ..workspace import github
-from ..project import stories, tickets
+from ..project import feature_plan, stories, tickets
 from .config import PROJECTS_DIR
 
 _lock = threading.RLock()
@@ -130,13 +130,12 @@ def load(pid: str) -> dict:
     """The project, with older projects migrated to stories + requirements and the story links up to date."""
     with _lock:
         p = json.loads((project_dir(pid) / "project.json").read_text())
+    feature_plan.migrate(p)  # sprints -> features
     stories.migrate(p)
     tickets.migrate(p)
     stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
-    if (p.get("plan") or {}).get("sprints"):
-        from ..project.sprint_plan import migrate, reconcile
-        migrate(p)
-        reconcile(p["plan"], p.get("stories") or [], p.get("tickets") or [])
+    if (p.get("plan") or {}).get("features"):
+        feature_plan.reconcile(p["plan"], p.get("stories") or [], p.get("tickets") or [])
     return p
 
 
@@ -299,7 +298,7 @@ def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
 
 # --------------------------------------------------------------------------- git
 def git_commit(pid: str, message: str) -> None:
-    """Commit everything in the workspace on the checked-out branch (local only: the remote gets finished sprints,
+    """Commit everything in the workspace on the checked-out branch (local only: the remote gets finished features,
     app/loop/delivery.py). The first line of `message` is the subject, the rest the body
     (app/workspace/commits.py)."""
     ws = workspace(pid)

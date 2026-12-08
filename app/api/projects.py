@@ -111,9 +111,10 @@ def put_stories(pid: str, body: StoriesIn):
     return project(pid)
 
 
-@router.post("/api/projects/{pid}/sprints/{sid}/skip")
-def skip_sprint(pid: str, sid: str):
-    return guard(actions.skip_sprint, pid, sid)
+@router.post("/api/projects/{pid}/features/{sid}/skip")
+@router.post("/api/projects/{pid}/sprints/{sid}/skip", include_in_schema=False)  # before features were features
+def skip_feature(pid: str, sid: str):
+    return guard(actions.skip_feature, pid, sid)
 
 
 class ChangeIn(BaseModel):
@@ -140,9 +141,10 @@ def reconfigure_environment(pid: str):
     return {"ok": True}
 
 
-@router.post("/api/projects/{pid}/sprints/{sid}/reopen")
-def reopen_sprint(pid: str, sid: str):
-    return guard(actions.reopen_sprint, pid, sid)
+@router.post("/api/projects/{pid}/features/{sid}/reopen")
+@router.post("/api/projects/{pid}/sprints/{sid}/reopen", include_in_schema=False)
+def reopen_feature(pid: str, sid: str):
+    return guard(actions.reopen_feature, pid, sid)
 
 
 @router.post("/api/projects/{pid}/refine-requirements")
@@ -163,7 +165,8 @@ class TicketIn(BaseModel):
     type: str = "task"
     description: str = ""
     parent: str = ""
-    sprint: str = ""
+    feature: str = ""
+    sprint: str = ""  # older clients
 
 
 class TicketEditIn(BaseModel):
@@ -188,7 +191,7 @@ class CommentIn(BaseModel):
 
 @router.post("/api/projects/{pid}/tickets")
 def add_ticket(pid: str, body: TicketIn):
-    guard(board.add_ticket, pid, body.title, body.type, body.description, body.parent, body.sprint)
+    guard(board.add_ticket, pid, body.title, body.type, body.description, body.parent, body.feature or body.sprint)
     return project(pid)
 
 

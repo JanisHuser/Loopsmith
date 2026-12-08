@@ -101,8 +101,8 @@ def _need(p: dict, tid: str) -> dict:
     return t
 
 
-def for_sprint(p: dict, sid: str) -> list[dict]:
-    return [t for t in all_(p) if t["sprint"] == sid]
+def for_feature(p: dict, sid: str) -> list[dict]:
+    return [t for t in all_(p) if t["feature"] == sid]
 
 
 def _num(t: dict) -> int:
@@ -270,7 +270,7 @@ def thread_text(t: dict, last: int = 20) -> str:
 
 
 # --------------------------------------------------------------------------- lifecycle
-def add(p: dict, sprint: str, title: str, kind: str = "task", description: str = "",
+def add(p: dict, feature: str, title: str, kind: str = "task", description: str = "",
         acceptance: list[str] | None = None, requirements: list[str] | None = None,
         depends_on: list[str] | None = None, by: str = "scrum-master", key: str = "", story: str = "",
         parent: str = "", links: list[dict] | None = None, priority: str = DEFAULT_PRIORITY) -> dict:
@@ -280,7 +280,7 @@ def add(p: dict, sprint: str, title: str, kind: str = "task", description: str =
     known = {t["id"] for t in tickets}
     req_ids = {r["id"] for r in p.get("requirements") or []}
     t: dict[str, Any] = {
-        "id": f"TKT-{n}", "sprint": sprint, "type": kind if kind in TYPES else "task", "title": title.strip()[:200],
+        "id": f"TKT-{n}", "feature": feature, "type": kind if kind in TYPES else "task", "title": title.strip()[:200],
         "description": description.strip(), "acceptance": [str(a) for a in acceptance or [] if str(a).strip()],
         "requirements": [r for r in requirements or [] if r in req_ids],
         "story": story if story in {s["id"] for s in p.get("stories") or []} else "",
@@ -346,7 +346,7 @@ def set_status(p: dict, tid: str, status: str, by: str, note: str = "") -> dict:
 def rollup(p: dict, sid: str) -> None:
     """Containers follow their children: IN_PROGRESS once one of them started, REVIEW once all are built, DONE once
     all passed QA. Deepest first, so a change travels up the whole tree."""
-    mine = sorted(for_sprint(p, sid), key=lambda t: -depth(p, t["id"]))
+    mine = sorted(for_feature(p, sid), key=lambda t: -depth(p, t["id"]))
     for t in mine:
         kids = _open_children(p, t["id"])
         if not kids or t["status"] in ("failed", "cancelled"):
@@ -367,7 +367,7 @@ def refresh(p: dict, sid: str) -> None:
     """BACKLOG -> READY once every dependency is DONE; BLOCKED while one of them failed or was cancelled (and back
     to BACKLOG when that changes)."""
     every = all_(p)
-    for t in for_sprint(p, sid):
+    for t in for_feature(p, sid):
         if t["status"] not in ("backlog", "ready", "blocked") or t.get("waiting_on"):  # waiting for the user's answer
             continue
         deps = {"depends_on": inherited_deps(p, t)}
@@ -394,19 +394,19 @@ def _rank(t: dict) -> tuple:
 def ready(p: dict, sid: str) -> list[dict]:
     """READY leaves of a feature: priority A first (what QA sent back), then bugs, then in creation order."""
     refresh(p, sid)
-    out = [t for t in for_sprint(p, sid) if t["status"] == "ready" and is_leaf(p, t)]
+    out = [t for t in for_feature(p, sid) if t["status"] == "ready" and is_leaf(p, t)]
     return sorted(out, key=_rank)
 
 
 def awaiting_qa(p: dict, sid: str) -> list[dict]:
     """Leaves of the feature a worker finished that QA has not decided on yet."""
-    return [t for t in for_sprint(p, sid) if t["status"] in ("review", "qa") and is_leaf(p, t)]
+    return [t for t in for_feature(p, sid) if t["status"] in ("review", "qa") and is_leaf(p, t)]
 
 
 def waiting(p: dict, sid: str) -> list[dict]:
     """Leaves that cannot be started: their dependencies are not DONE (or never will be)."""
     refresh(p, sid)
-    return [t for t in for_sprint(p, sid) if t["status"] in ("backlog", "blocked") and is_leaf(p, t)]
+    return [t for t in for_feature(p, sid) if t["status"] in ("backlog", "blocked") and is_leaf(p, t)]
 
 
 def requeue_orphans(p: dict, sid: str) -> list[str]:
@@ -414,7 +414,7 @@ def requeue_orphans(p: dict, sid: str) -> list[str]:
     have no QA verdict: back to the BACKLOG (built again; the feature's branch keeps the work). Containers are left
     to rollup."""
     out = []
-    for t in for_sprint(p, sid):
+    for t in for_feature(p, sid):
         if t["status"] in ("assigned", "in_progress", "review", "qa", "reopened") and is_leaf(p, t):
             set_status(p, t["id"], "backlog", "scrum-master", "run stopped; taken again")
             out.append(t["id"])
@@ -441,7 +441,7 @@ def hand_over(p: dict, tid: str, worker: str) -> dict:
         raise ValueError(f"{tid} has sub-tasks: give those to the worker")
     if waits := ticket_deps.unmet(all_(p), {"depends_on": inherited_deps(p, t)}):
         raise ValueError(f"{tid} depends on {', '.join(waits)}, which {'is' if len(waits) == 1 else 'are'} not done")
-    if busy := [x["id"] for x in awaiting_qa(p, t["sprint"]) if x["id"] != tid]:
+    if busy := [x["id"] for x in awaiting_qa(p, t["feature"]) if x["id"] != tid]:
         raise ValueError(f"{', '.join(busy)} of the same feature waits for QA: try again once QA decided")
     t["waiting_on"] = ""
     return set_status(p, tid, "assigned", worker, "given to the worker by the user")
@@ -472,7 +472,7 @@ def qa_pass(p: dict, tid: str, label: str) -> dict:
     """QA passed: the ticket is DONE (its branch is merged into the feature); containers follow."""
     t = set_status(p, tid, "done", "qa", f"PASS ({label})")
     t["qa_fails"] = 0
-    rollup(p, t["sprint"])
+    rollup(p, t["feature"])
     return t
 
 
@@ -490,15 +490,15 @@ def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int =
         set_status(p, tid, "failed", by, f"FAIL ({label}): failed QA {t['qa_fails']} times in a row")
     else:
         set_status(p, tid, "backlog", by, f"FAIL ({label}): back to the backlog with priority A")
-    refresh(p, t["sprint"])
+    refresh(p, t["feature"])
     return t
 
 
 def owners(p: dict, sid: str, key: str) -> list[dict]:
     """The leaves of the feature that serve requirement `key`, or serve it through an ancestor (the work on it is in
     the leaves). Failed and cancelled tickets own nothing."""
-    serving = {t["id"] for t in for_sprint(p, sid) if key in t["requirements"]}
-    return [t for t in for_sprint(p, sid) if is_leaf(p, t) and t["status"] not in ("failed", "cancelled")
+    serving = {t["id"] for t in for_feature(p, sid) if key in t["requirements"]}
+    return [t for t in for_feature(p, sid) if is_leaf(p, t) and t["status"] not in ("failed", "cancelled")
             and (t["id"] in serving or any(a["id"] in serving for a in ancestors(p, t["id"])))]
 
 
@@ -507,9 +507,9 @@ def file_bug(p: dict, sid: str, key: str, title: str, description: str, requirem
     """A failure no open ticket of the feature owns (a gate, a regression of an earlier feature): one bug per
     failure key per feature, priority A, sent back again while it keeps failing. A regression links the latest
     earlier ticket that served it."""
-    t = next((t for t in for_sprint(p, sid) if t["type"] == "bug" and t["key"] == key), None)
+    t = next((t for t in for_feature(p, sid) if t["type"] == "bug" and t["key"] == key), None)
     if t is None:
-        earlier = [x for x in all_(p) if x["sprint"] != sid and key in x["requirements"]]
+        earlier = [x for x in all_(p) if x["feature"] != sid and key in x["requirements"]]
         links = [{"type": "regression_of", "ticket": max(earlier, key=_num)["id"]}] if earlier else []
         t = add(p, sid, title, "bug", description, requirements=requirements, by="qa", key=key, links=links,
                 priority="A")
@@ -543,10 +543,10 @@ def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: 
     return list(dict.fromkeys(out))
 
 
-def close_sprint(p: dict, sid: str) -> list[str]:
+def close_feature(p: dict, sid: str) -> list[str]:
     """Feature end: whatever is not DONE (or cancelled) is FAILED."""
     out = []
-    for t in for_sprint(p, sid):
+    for t in for_feature(p, sid):
         if t["status"] not in TERMINAL:
             set_status(p, t["id"], "failed", "scrum-master", f"feature ended in {t['status']}")
             out.append(t["id"])
@@ -590,7 +590,7 @@ def pointer(t: dict) -> str:
 
 def listing(p: dict, sid: str | None = None) -> str:
     """One line per ticket, sub-tasks indented under their parent."""
-    rows = [t for t in all_(p) if sid is None or t["sprint"] == sid]
+    rows = [t for t in all_(p) if sid is None or t["feature"] == sid]
     ids = {t["id"] for t in rows}
 
     def line(t: dict, level: int) -> list[str]:

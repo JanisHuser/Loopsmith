@@ -73,7 +73,7 @@ def fix_items(p: dict, failing: list[dict], blocked: list[str], gates: dict, sta
 
 def fix_iteration(pid: str, stop_ev, n: int, failing: list[dict], blocked: list[str], gates: dict, stalled: bool,
                   on_item=None, base: str = branches.DEV_BRANCH) -> None:
-    """Run the fix agents for iteration n and merge their work into `base` (development, or the sprint's branch).
+    """Run the fix agents for iteration n and merge their work into `base` (development, or the feature's branch).
     A fix works on the branch on_item gives it (item["branch"]: its ticket's branch), else on iteration-<n>.
     on_item(item, "start") may return text put before the item's instruction and may set item["ref"] (the ticket
     the fix works on) and item["branch"]; on_item(item, "done", result) follows with the fix agent's result."""

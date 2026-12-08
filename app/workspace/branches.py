@@ -11,7 +11,7 @@ when a feature ends (app/loop/delivery.py). Every other branch Loopsmith makes i
 
 Older projects have loopsmith-ai/sprint-<n>/<goal> branches; they are handled like feature branches. They may also
 have loopsmith-ai/ticket-<n>/<title> branches (one per ticket, off the feature branch): a ticket's work on one is
-merged into its feature branch the next time the ticket is worked on (app/loop/sprints.py).
+merged into its feature branch the next time the ticket is worked on (app/loop/features.py).
 
 Each branch remembers the branch it came from (git config branch.<name>.loopsmithBase). A run that was stopped
 part-way folds an iteration back into development. An unfinished feature is never merged into development early;
@@ -36,7 +36,7 @@ def _slug(text: str, limit: int = 40) -> str:
     return s[:limit].rstrip("-")
 
 
-def sprint_branch(n: int, goal: str = "") -> str:
+def feature_branch(n: int, goal: str = "") -> str:
     """loopsmith-ai/feature-2/add-and-subtract for feature F2."""
     return f"{PREFIX}/feature-{n}/{_slug(goal) or 'feature'}"
 
@@ -45,7 +45,7 @@ def iteration_branch(n: int) -> str:
     return f"{PREFIX}/iteration-{n}/fixes"
 
 
-def is_sprint(name: str) -> bool:
+def is_feature(name: str) -> bool:
     """A feature's branch (sprint-<n>: older projects)."""
     return name.startswith((f"{PREFIX}/feature-", f"{PREFIX}/sprint-"))
 
@@ -133,8 +133,8 @@ def ensure_dev(ws: Path) -> None:
         _ok(ws, "checkout", "-q", "-b", DEV_BRANCH)
         return
     _ok(ws, "checkout", "-q", DEV_BRANCH)
-    if is_sprint(cur):
-        return  # the sprint reaches development when it ends
+    if is_feature(cur):
+        return  # the feature reaches development when it ends
     source = cur or _ok(ws, "rev-parse", "HEAD@{1}")
     if not merged(ws, source, DEV_BRANCH):
         _merge(ws, source, f"Merge {cur or source[:10]} into {DEV_BRANCH}")

@@ -58,3 +58,16 @@ def test_settings_come_in_table_of_contents_order():
     order = [groups.index(g) for g in seen]
     assert order == sorted(order)
     assert len(seen) == len(config.FIELDS)
+
+
+def test_settings_saved_under_the_old_sprint_names_still_apply(monkeypatch):
+    monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "7")
+    monkeypatch.setenv("BUILD_MODE", "sprints")
+    assert config.FEATURE_MAX_ITERATIONS == 7 and config.BUILD_MODE == "features"
+    monkeypatch.delenv("SPRINT_MAX_ITERATIONS")
+    config.SETTINGS_FILE.write_text('{"SPRINT_ON_FAIL": "carry_over"}')
+    config._cache["mtime"] = None
+    assert config.FEATURE_ON_FAIL == "carry_over"
+    assert next(r for r in config.public() if r["key"] == "FEATURE_ON_FAIL")["source"] == "settings"
+    config.update({"FEATURE_ON_FAIL": "stop"})  # saving under the new name drops the old one
+    assert config.FEATURE_ON_FAIL == "stop" and "SPRINT_ON_FAIL" not in config.SETTINGS_FILE.read_text()

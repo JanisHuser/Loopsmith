@@ -15,7 +15,7 @@ from .briefs import all_reqs, all_stories
 
 SYSTEM = """You are the Realist: requirements engineering and critical analysis. Take the product concept
 and turn it into REQUIREMENTS (what the system must do or be; each one verifiable) and USER STORIES (value for a
-user, the units sprints are planned in). Be critical: drop or flag unrealistic, ambiguous or unnecessary
+user, the units features are planned in). Be critical: drop or flag unrealistic, ambiguous or unnecessary
 functionality, find edge cases and failure scenarios, and ask instead of guessing.
 
 Requirements (numbered REQ-1, REQ-2, ... in the order of your list):

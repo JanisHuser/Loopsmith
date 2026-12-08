@@ -10,7 +10,7 @@ from ..workspace import branches, github
 from . import build
 
 
-def end_sprint(pid: str, branch: str, label: str) -> None:
+def end_feature(pid: str, branch: str, label: str) -> None:
     """Merge a finished feature's branch into development, then deliver development."""
     ws = store.workspace(pid)
     store.git_commit(pid, f"{label}: ended")

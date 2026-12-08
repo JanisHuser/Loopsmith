@@ -96,7 +96,7 @@ def describe(ev: dict) -> str | None:
     kind, text, role = ev.get("kind"), ev.get("text") or "", str(ev.get("role") or "")
     if kind == "plan":
         return f"**Plan ready.** {_first(text)}"
-    if kind == "sprint":
+    if kind == "feature":
         return f"**Feature:** {_first(text)}"
     if kind == "summary" and role.split(":")[0] in ("builder", "fixer"):
         what = "Fixed" if role.startswith("fixer") else "Built"

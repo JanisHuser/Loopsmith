@@ -593,7 +593,7 @@ function renderLoop() {
       <div class="mono muted">test: ${esc(plan.test?.command || "—")}</div>
       <div class="mono muted">run: start ${esc(plan.run?.start || "—")} · ready ${esc(plan.run?.ready || "—")} · smoke ${esc(plan.run?.smoke || "—")}</div>
       <div class="mono muted">structure: ${esc(plan.structure?.preset || "—")}${plan.structure?.layout?.length ? ` · ${plan.structure.layout.length} planned paths` : ""}</div>
-      ${plan.sprints ? sprintList(plan, p.tickets || []) : `<ol>${plan.tasks.map(taskItem).join("")}</ol>`}
+      ${plan.features ? featureList(plan, p.tickets || []) : `<ol>${plan.tasks.map(taskItem).join("")}</ol>`}
       <details><summary>Contract</summary><pre class="code">${esc(plan.contract)}</pre></details></div>`
     : `<p class="muted">No plan yet. It is created when you run the loop.</p>`);
   const added = plan && p.plan_reqs ? p.requirements.filter((r) => r.id && !p.plan_reqs.includes(r.id)) : [];
@@ -603,15 +603,15 @@ function renderLoop() {
 const taskItem = (t) => `<li>${t.done ? "✅" : "⬜"} ${esc(t.title)} <span class="muted">(${esc(t.requirements.join(", ") || "—")})</span></li>`;
 // Once the Scrum Master planned a feature, its tickets are what the workers build: show them with live status.
 const TICKET_ICON = { done: "✅", in_progress: "▶", assigned: "▶", review: "🔍", qa: "🔍", reopened: "↻", blocked: "⚠", failed: "✕", cancelled: "–" };
-const ticketItem = (t) => `<li class="tk-li ${esc(t.status)}" data-ticket="${esc(t.id)}" data-sprint="${esc(t.sprint)}">${TICKET_ICON[t.status] || "⬜"}
+const ticketItem = (t) => `<li class="tk-li ${esc(t.status)}" data-ticket="${esc(t.id)}" data-feature="${esc(t.feature)}">${TICKET_ICON[t.status] || "⬜"}
   <span class="mono small">${esc(t.id)}</span> ${esc(t.title)} <span class="muted small">${esc(t.status.replace("_", " "))}${t.type === "bug" ? " · bug" : ""}${t.parent ? ` · under ${esc(t.parent)}` : ""}</span></li>`;
-const SPRINT_BADGE = { done: ["pass", "done"], carried: ["fail", "carried over"], active: ["building", "in progress"], todo: ["", "planned"] };
-function sprintList(plan, tickets = []) {
-  return `<div class="sprints">` + plan.sprints.slice().reverse().map((sp) => {  // newest first
-    const [cls, label] = SPRINT_BADGE[sp.status] || SPRINT_BADGE.todo;
-    const mine = tickets.filter((t) => t.sprint === sp.id);
-    const items = mine.length ? mine.map(ticketItem).join("") : plan.tasks.filter((t) => t.sprint === sp.id).map(taskItem).join("");
-    return `<div class="sprint ${esc(sp.status)}"><div class="sprint-head"><b class="mono">${esc(sp.id)}</b> ${esc(sp.goal)}${(sp.after || []).length ? ` <span class="muted small">after ${esc(sp.after.join(", "))}</span>` : ""}
+const FEATURE_BADGE = { done: ["pass", "done"], carried: ["fail", "carried over"], active: ["building", "in progress"], todo: ["", "planned"] };
+function featureList(plan, tickets = []) {
+  return `<div class="features">` + plan.features.slice().reverse().map((sp) => {  // newest first
+    const [cls, label] = FEATURE_BADGE[sp.status] || FEATURE_BADGE.todo;
+    const mine = tickets.filter((t) => t.feature === sp.id);
+    const items = mine.length ? mine.map(ticketItem).join("") : plan.tasks.filter((t) => t.feature === sp.id).map(taskItem).join("");
+    return `<div class="feature ${esc(sp.status)}"><div class="feature-head"><b class="mono">${esc(sp.id)}</b> ${esc(sp.goal)}${(sp.after || []).length ? ` <span class="muted small">after ${esc(sp.after.join(", "))}</span>` : ""}
         <span class="badge ${cls}">${label}${sp.rounds ? ` · ${sp.rounds} round${sp.rounds > 1 ? "s" : ""}` : ""}</span></div>
       ${(sp.stories || []).length ? `<div class="small muted mono">${esc(sp.stories.join(", "))}</div>` : sp.requirements.length ? `<div class="small muted mono">${esc(sp.requirements.join(", "))}</div>` : ""}
       ${sp.carried?.length ? `<div class="small" style="color:var(--bad)">carried over: ${esc(sp.carried.join(", "))}</div>` : ""}
@@ -621,7 +621,7 @@ function sprintList(plan, tickets = []) {
 }
 document.addEventListener("click", (e) => {  // a ticket in the plan opens it on the board
   const li = e.target.closest("[data-ticket]");
-  if (li && li.closest("#plan")) window.openTicket?.(li.dataset.sprint, li.dataset.ticket);
+  if (li && li.closest("#plan")) window.openTicket?.(li.dataset.feature, li.dataset.ticket);
 });
 // Traceability matrix: one column per verification round ("F1 r2" = feature F1, QA round 2; "TKT-3 QA" = QA of one ticket; "it 5" = hardening).
 const roundLabel = (h) => h.label || `it ${h.iteration}`;

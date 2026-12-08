@@ -21,7 +21,8 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "REVIEW_MODEL": ("Models per role", "Legacy: reviewer + test-writer model", "str", "",
                      "superseded by the per-role models below"),
     "MODEL_REQUIREMENTS": ("Models per role", "Thinker + Realist (concept, user stories, chat)", "str", "", "empty = default model"),
-    "MODEL_PLANNING": ("Models per role", "Planning (plan, contract, sprint planning)", "str", "", "few calls: use your strongest model"),
+    "MODEL_PLANNING": ("Models per role", "Planning (plan, contract, feature planning)", "str", "",
+                       "few calls: use your strongest model"),
     "MODEL_BUILDER": ("Models per role", "Builder (build, fix, build chats)", "str", "", "most tokens go here: fast + good at code"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
     "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "", "ideally a different model than the builder"),
@@ -54,18 +55,18 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "APPROVE_REQUIREMENTS": ("Approvals", "Approve the user stories", "bool", False,
                              "the loop waits for you before planning"),
     "APPROVE_ARCHITECTURE": ("Approvals", "Approve the architecture", "bool", False,
-                             "the loop waits after planning: contract, stack and sprints"),
+                             "the loop waits after planning: contract, stack and features"),
     "APPROVE_SCOPE": ("Approvals", "Approve scope changes", "bool", False,
                       "user stories added after planning need your approval before they are built"),
     "APPROVE_ACCEPTANCE": ("Approvals", "Accept the final implementation", "bool", False,
                            "a verified project waits for your acceptance before it is completed"),
     "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
-    "BUILD_MODE": ("Features", "Build mode", "select", "sprints",
-                   "sprints = the architecture (F0) for the whole system, then feature by feature, every ticket "
+    "BUILD_MODE": ("Features", "Build mode", "select", "features",
+                   "features = the architecture (F0) for the whole system, then feature by feature, every ticket "
                    "checked by QA; all_at_once = build every task, then verify and fix everything. Applies to new "
                    "plans.",
-                   ["sprints", "all_at_once"]),
+                   ["features", "all_at_once"]),
     "TASK_MAX_RETRIES": ("Features", "Retries per ticket", "int", 1,
                          "a worker run that does not finish goes back to READY this many times, then FAILED"),
     "TICKET_QA_MAX_FAILS": ("Features", "QA failures per ticket", "int", 3,
@@ -73,11 +74,11 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                             "in a row it is FAILED instead (0 = no limit)"),
     "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
                               "a worker writes a short status update to its ticket at least this often (0 = off)"),
-    "SPRINT_ON_FAIL": ("Features", "When a feature fails QA", "select", "stop",
+    "FEATURE_ON_FAIL": ("Features", "When a feature fails QA", "select", "stop",
                        "stop = the loop stops after the feature's QA rounds and asks you (continue = more rounds, or "
                        "skip the feature); carry_over = move on to the next feature automatically",
                        ["stop", "carry_over"]),
-    "SPRINT_MAX_ITERATIONS": ("Features", "QA rounds per feature", "int", 3,
+    "FEATURE_MAX_ITERATIONS": ("Features", "QA rounds per feature", "int", 3,
                               "after this many rounds of feature-wide QA its failing requirements are carried over"),
     "COMMAND_TIMEOUT": ("Loop", "Shell command timeout (s)", "int", 300, ""),
     "TOOL_OUTPUT_LIMIT": ("Loop", "Tool output limit (chars)", "int", 8000, "longer outputs are truncated"),
@@ -151,14 +152,30 @@ def _overrides() -> dict:
         return _cache["data"]
 
 
+# Settings renamed when sprints became features: a value saved or set under the old name still applies.
+RENAMED = {"FEATURE_ON_FAIL": "SPRINT_ON_FAIL", "FEATURE_MAX_ITERATIONS": "SPRINT_MAX_ITERATIONS"}
+OLD_VALUES = {"BUILD_MODE": {"sprints": "features"}}
+
+
+def _raw(key: str):
+    """The value saved on the Settings page, else the environment's, under the key or its old name; None if unset."""
+    o = _overrides()
+    for k in (key, RENAMED.get(key)):
+        if k and k in o:
+            return o[k]
+    for k in (key, RENAMED.get(key)):
+        if k and k in os.environ:
+            return os.environ[k]
+    return None
+
+
 def value(key: str):
     kind, default = FIELDS[key][2], FIELDS[key][3]
-    o = _overrides()
-    if key in o:
-        return _cast(kind, o[key])
-    if key in os.environ:
-        return _cast(kind, os.environ[key])
-    return default
+    v = _raw(key)
+    if v is None:
+        return default
+    v = _cast(kind, v)
+    return OLD_VALUES.get(key, {}).get(v, v)
 
 
 def public() -> list[dict]:
@@ -168,7 +185,9 @@ def public() -> list[dict]:
         spec = FIELDS[k]
         group, label, kind, default, help_ = spec[:5]
         v = value(k)
-        source = "settings" if k in _overrides() else ("env" if k in os.environ else "default")
+        old = RENAMED.get(k, "")
+        source = "settings" if k in _overrides() or old in _overrides() else (
+            "env" if k in os.environ or old in os.environ else "default")
         secret = kind == "secret"
         row = {"key": k, "section": section_of(group), "group": group, "label": label, "type": kind, "help": help_,
                "source": source,
@@ -187,6 +206,7 @@ def update(changes: dict) -> None:
             if k not in FIELDS or v is None:
                 continue
             kind = FIELDS[k][2]
+            data.pop(RENAMED.get(k, ""), None)  # the new name replaces a value saved under the old one
             if v == "" and kind not in ("secret", "text"):
                 data.pop(k, None)
                 continue
@@ -216,6 +236,7 @@ def reset(key: str) -> None:
     with _lock:
         data = json.loads(SETTINGS_FILE.read_text() or "{}") if SETTINGS_FILE.exists() else {}
         data.pop(key, None)
+        data.pop(RENAMED.get(key, ""), None)
         SETTINGS_FILE.write_text(json.dumps(data, indent=2))
         _cache["mtime"] = None
 

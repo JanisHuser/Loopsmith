@@ -57,7 +57,7 @@ PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
                   {"title": "Write README", "details": "usage", "requirements": ["REQ-4"]}]}
 
 # Feature mode ("BUILD FEATURE BY FEATURE" in the planning prompt): skeleton first, then two features, F2 after F1.
-SPRINT_PLAN = {**PLAN,
+FEATURE_PLAN = {**PLAN,
                "features": [{"id": "F0", "goal": "Architecture: calc.py CLI entry point", "stories": []},
                             {"id": "F1", "goal": "Add and subtract", "stories": ["US-1"]},
                             {"id": "F2", "goal": "Input validation and docs", "stories": ["US-2", "US-3"],
@@ -71,11 +71,11 @@ SPRINT_PLAN = {**PLAN,
                          {"title": "Write README", "details": "usage", "requirements": ["REQ-4"], "feature": "F2"}]}
 
 # Existing code ("GROUNDWORK" in the planning prompt): F0 prepares the existing code instead of laying out a skeleton.
-EXISTING_PLAN = {**SPRINT_PLAN,
-                 "features": [{**SPRINT_PLAN["features"][0], "goal": "Groundwork: calc.py CLI entry point"},
-                              *SPRINT_PLAN["features"][1:]],
-                 "tasks": [{**SPRINT_PLAN["tasks"][0], "title": "Wire the calc.py entry point"},
-                           *SPRINT_PLAN["tasks"][1:]]}
+EXISTING_PLAN = {**FEATURE_PLAN,
+                 "features": [{**FEATURE_PLAN["features"][0], "goal": "Groundwork: calc.py CLI entry point"},
+                              *FEATURE_PLAN["features"][1:]],
+                 "tasks": [{**FEATURE_PLAN["tasks"][0], "title": "Wire the calc.py entry point"},
+                           *FEATURE_PLAN["tasks"][1:]]}
 
 # The codebase analyst's note on an imported repository.
 ANALYSIS = """## Purpose
@@ -302,7 +302,7 @@ async def chat(req: Request):
     if "You are the Realist" in system:
         return reply("```json\n" + json.dumps(STORIES) + "\n```", prompt=prompt)
     if "implementation plan" in system:
-        features = EXISTING_PLAN if "GROUNDWORK" in system else SPRINT_PLAN
+        features = EXISTING_PLAN if "GROUNDWORK" in system else FEATURE_PLAN
         plan = features if "BUILD FEATURE BY FEATURE" in system else PLAN
         return reply(json.dumps(plan), prompt=prompt)
     if "You are the DevOps engineer" in system:

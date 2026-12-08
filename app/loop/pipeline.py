@@ -8,16 +8,16 @@
                                           └──── failures fed back ───────┘
 
 The agents live in app/agents/; this package only orders their work: planning.py, acceptance.py, build.py,
-verify.py, sprints.py (features, tickets), ticket_qa.py (QA per ticket), fixing.py (only without features).
+verify.py, features.py (features, tickets), ticket_qa.py (QA per ticket), fixing.py (only without features).
 User decisions on a running or stopped loop are in actions.py.
 """
 from ..agents.briefs import all_reqs, req_brief
 from ..core import config, guidance, store
-from ..project import lifecycle, sprint_plan
+from ..project import lifecycle, feature_plan
 from ..project.concept import concept_text
 from ..workspace import branches
 from . import (acceptance, analysis, build, changes, delivery, discovery, environment, fixing, planning, report, runner,
-               sprints, verify)
+               features, verify)
 
 
 def start_build(pid: str, allow_session: str | None = None) -> None:
@@ -69,7 +69,7 @@ def checkpoint(pid: str, gate: str, summary: str) -> bool:
 
 def scope_summary(p: dict) -> str:
     """Requirements added after the plan was made (the scope approval point)."""
-    known = set(p.get("plan_reqs") or []) | {r for s in (p.get("plan") or {}).get("sprints") or []
+    known = set(p.get("plan_reqs") or []) | {r for s in (p.get("plan") or {}).get("features") or []
                                             for r in s["requirements"]}
     return "\n\n".join(req_brief(r) for r in p["requirements"] if r["id"] not in known)
 
@@ -80,8 +80,8 @@ def between_iterations(pid: str, stop_ev, where: str, only: set[str] | None = No
     if not changes.apply(pid, where):
         return False
     p = store.load(pid)
-    if (p.get("plan") or {}).get("sprints"):
-        sprint_plan.assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
+    if (p.get("plan") or {}).get("features"):
+        feature_plan.assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
         store.save(p)
     acceptance.ensure_checks(pid, stop_ev, only=only)
     return True
@@ -98,7 +98,7 @@ def _approved_until_build(pid: str, stop_ev) -> bool:
         planning.make_plan(pid, stop_ev)
     p = store.load(pid)
     if checkpoint(pid, "architecture", f"Stack: {p['plan']['stack']}\n\n"
-                  + (f"Features:\n{sprint_plan.summary(p['plan'])}\n\n" if p["plan"].get("sprints") else "")
+                  + (f"Features:\n{feature_plan.summary(p['plan'])}\n\n" if p["plan"].get("features") else "")
                   + f"CONTRACT:\n{p['plan']['contract']}"):
         return False
     return not (p.get("plan_reqs") and scope_summary(p) and checkpoint(pid, "scope", scope_summary(p)))
@@ -113,9 +113,9 @@ def run(pid: str, stop_ev) -> None:
     p = store.load(pid)
     lifecycle.set_stage(p, "implementation", "building", "orchestrator")
     store.save(p)
-    if store.load(pid)["plan"].get("sprints"):
+    if store.load(pid)["plan"].get("features"):
         to_development(pid)
-        if not sprints.run(pid, stop_ev):  # architecture, then feature by feature; the loop below hardens
+        if not features.run(pid, stop_ev):  # architecture, then feature by feature; the loop below hardens
             return  # a feature failed QA and waits for the user
     acceptance.ensure_checks(pid, stop_ev)
     if not store.load(pid).get("built"):
@@ -161,8 +161,8 @@ def harden(pid: str, stop_ev) -> None:
             delivery.deliver(pid, "Hardening")
             return
         p = store.update(pid, iteration=p["iteration"] + 1)
-        if (p.get("plan") or {}).get("sprints"):  # failures become priority-A tickets for the workers, QA'd each
-            sprints.harden_round(pid, stop_ev, results, blocked, gates)
+        if (p.get("plan") or {}).get("features"):  # failures become priority-A tickets for the workers, QA'd each
+            features.harden_round(pid, stop_ev, results, blocked, gates)
         else:  # the build mode without features has no tickets: fix iterations on a fresh iteration branch
             fixing.fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, no_progress >= 1)
 

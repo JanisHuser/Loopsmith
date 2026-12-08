@@ -6,7 +6,7 @@ from app.loop import changes, discovery, pipeline
 from app.core import llm, store
 from app.loop import acceptance
 from app.loop import runner
-from app.project import sprint_plan
+from app.project import feature_plan
 
 
 @pytest.fixture
@@ -42,12 +42,12 @@ def test_apply_runs_edits_and_requests_and_logs(project, monkeypatch):
     monkeypatch.setattr(discovery, "apply_changes", lambda pid, texts: seen.append(texts) or "added subtraction")
     changes.queue_edit(project, "stories", [{"id": "US-1", "title": "Calculate better", "requirements": ["REQ-1"]}])
     changes.request(project, "also subtract")
-    assert changes.apply(project, "before sprint F1") == ["CR-1", "CR-2"]
+    assert changes.apply(project, "before feature F1") == ["CR-1", "CR-2"]
     p = store.load(project)
     assert p["stories"][0]["title"] == "Calculate better" and seen == [["also subtract"]]
     assert [c["status"] for c in changes.all_(project)] == ["applied", "applied"]
-    assert changes.all_(project)[1]["note"] == "before sprint F1: added subtraction"
-    assert p["decisions"][-1]["text"] == "Applied change(s) CR-1, CR-2 before sprint F1"
+    assert changes.all_(project)[1]["note"] == "before feature F1: added subtraction"
+    assert p["decisions"][-1]["text"] == "Applied change(s) CR-1, CR-2 before feature F1"
     assert changes.apply(project, "again") == []
 
 
@@ -80,10 +80,10 @@ def test_realist_change_pass_keeps_ids_and_unchanged_tests(project, monkeypatch)
     assert [s["id"] for s in p["stories"]] == ["US-1", "US-2"] and p["stories"][1]["requirements"] == ["REQ-2"]
 
 
-def test_between_iterations_puts_new_stories_into_a_sprint_and_writes_tests(project, monkeypatch):
+def test_between_iterations_puts_new_stories_into_a_feature_and_writes_tests(project, monkeypatch):
     p = store.load(project)
-    p["plan"] = {"stack": "py", "contract": "c", "tasks": [], "sprints": [{"id": "F1", "stories": ["US-1"]}]}
-    sprint_plan.normalize(p["plan"], ["REQ-1"], p["stories"])
+    p["plan"] = {"stack": "py", "contract": "c", "tasks": [], "features": [{"id": "F1", "stories": ["US-1"]}]}
+    feature_plan.normalize(p["plan"], ["REQ-1"], p["stories"])
     store.save(p)
 
     def apply_changes(pid, texts):
@@ -99,7 +99,7 @@ def test_between_iterations_puts_new_stories_into_a_sprint_and_writes_tests(proj
     assert pipeline.between_iterations(project, threading.Event(), "now") is False  # nothing queued
     changes.request(project, "also subtract")
     assert pipeline.between_iterations(project, threading.Event(), "now", only={"REQ-1"}) is True
-    last = store.load(project)["plan"]["sprints"][-1]
+    last = store.load(project)["plan"]["features"][-1]
     assert (last["stories"], last["requirements"]) == (["US-2"], ["REQ-2"]) and checks == [{"REQ-1"}]
 
 

@@ -2,7 +2,7 @@
 direct dependencies between them."""
 from ..core import store
 from ..project import stories, tickets
-from ..project.sprint_plan import ARCH_ID
+from ..project.feature_plan import ARCH_ID
 from ..project.stories import lines
 from .briefs import existing_code, existing_note, file_tree, req_brief
 from .runtime import run_agent
@@ -31,28 +31,28 @@ as its worker finishes it; only then is it merged into the feature.
 - When the backlog is complete, call finish with the feature goal in one or two sentences."""
 
 
-def _arch_label(p: dict, sprint: dict) -> str:
-    if sprint["id"] != ARCH_ID:
+def _arch_label(p: dict, feature: dict) -> str:
+    if feature["id"] != ARCH_ID:
         return ""
     if existing_code(p):
         return " (groundwork: only the shared preparations of the new parts, inside the existing architecture)"
     return " (architecture: the skeleton of the whole system)"
 
 
-def _context(p: dict, sprint: dict) -> str:
+def _context(p: dict, feature: dict) -> str:
     reqs = {r["id"]: r for r in p["requirements"]}
-    planned = [t for t in p["plan"]["tasks"] if t.get("sprint") == sprint["id"]]
-    later = [s for s in p["plan"]["sprints"] if int(s["id"][1:]) > int(sprint["id"][1:])]
+    planned = [t for t in p["plan"]["tasks"] if t.get("feature") == feature["id"]]
+    later = [s for s in p["plan"]["features"] if int(s["id"][1:]) > int(feature["id"][1:])]
     tree = file_tree(p["id"])
     return "\n".join([
         f"Project: {p['name']}\nStack: {p['plan']['stack']}\n\nCONTRACT:\n{p['plan']['contract']}", "",
-        f"FEATURE TO PLAN: {sprint['id']}: {sprint['goal']}"
-        + (f" (builds on {', '.join(sprint['after'])})" if sprint.get("after") else "")
-        + _arch_label(p, sprint) + existing_note(p), "",
+        f"FEATURE TO PLAN: {feature['id']}: {feature['goal']}"
+        + (f" (builds on {', '.join(feature['after'])})" if feature.get("after") else "")
+        + _arch_label(p, feature) + existing_note(p), "",
         "USER STORIES OF THIS FEATURE:", *([stories.brief(st) for st in p.get("stories") or []
-                                           if st["id"] in (sprint.get("stories") or [])] or ["(none)"]), "",
+                                           if st["id"] in (feature.get("stories") or [])] or ["(none)"]), "",
         "REQUIREMENTS OF THIS FEATURE (each is verified by its own acceptance test):",
-        *([req_brief(reqs[r]) for r in sprint["requirements"] if r in reqs] or ["(none: technical feature)"]), "",
+        *([req_brief(reqs[r]) for r in feature["requirements"] if r in reqs] or ["(none: technical feature)"]), "",
         "PLANNED TASKS (from the architect; refine them into tickets):",
         *[f"PLANNED TASK {t['id']}: {t['title']}: {t.get('details', '')} ({', '.join(t['requirements'])})"
           for t in planned], "",
@@ -61,10 +61,10 @@ def _context(p: dict, sprint: dict) -> str:
         f"CURRENT FILES:\n{tree}"])
 
 
-def plan_sprint(pid: str, stop_ev, sprint: dict, meter: dict) -> list[str]:
+def plan_feature(pid: str, stop_ev, feature: dict, meter: dict) -> list[str]:
     """Let the Scrum Master write the feature's backlog. Falls back to one ticket per planned task, each depending
     on the one before."""
-    sid = sprint["id"]
+    sid = feature["id"]
     created: list[str] = []
 
     def create_ticket(title, description="", acceptance=None, requirements=None, depends_on=None, story="",
@@ -95,26 +95,26 @@ def plan_sprint(pid: str, stop_ev, sprint: dict, meter: dict) -> list[str]:
     tb = ToolBox(store.workspace(pid), "reviewer",
                  ["list_files", "read_file", "search", "create_ticket", "list_tickets", "finish"],
                  hooks={"create_ticket": create_ticket, "list_tickets": list_tickets})
-    res = run_agent(pid, f"scrum:{sid}", SYSTEM, _context(store.load(pid), sprint), tb, should_stop=stop_ev.is_set,
+    res = run_agent(pid, f"scrum:{sid}", SYSTEM, _context(store.load(pid), feature), tb, should_stop=stop_ev.is_set,
                     meter=meter, max_steps=40)
     if stop_ev.is_set():
         return created
     if not created:
-        created = _fallback(pid, sprint)
+        created = _fallback(pid, feature)
         store.emit(pid, "warn", f"Scrum Master created no tickets for {sid} ({res['result'][:200]}); "
                                 f"using the planned tasks instead")
-    store.emit(pid, "sprint", f"Feature {sid} planned: {len(created)} tickets\n"
-                              f"{tickets.listing(store.load(pid), sid)}", sprint=sid)
+    store.emit(pid, "feature", f"Feature {sid} planned: {len(created)} tickets\n"
+                              f"{tickets.listing(store.load(pid), sid)}", feature=sid)
     return created
 
 
-def _fallback(pid: str, sprint: dict) -> list[str]:
+def _fallback(pid: str, feature: dict) -> list[str]:
     p = store.load(pid)
     out: list[str] = []
     for t in p["plan"]["tasks"]:
-        if t.get("sprint") == sprint["id"]:
-            kind = "task" if sprint["id"] == ARCH_ID or not t["requirements"] else "story"
-            out.append(tickets.add(p, sprint["id"], t["title"], kind, t.get("details", ""),
+        if t.get("feature") == feature["id"]:
+            kind = "task" if feature["id"] == ARCH_ID or not t["requirements"] else "story"
+            out.append(tickets.add(p, feature["id"], t["title"], kind, t.get("details", ""),
                                    requirements=t["requirements"], depends_on=out[-1:], by="planner")["id"])
     store.save(p)
     return out

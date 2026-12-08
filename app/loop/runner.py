@@ -9,7 +9,7 @@ from ..core import store
 _threads: dict[str, threading.Thread] = {}
 _stops: dict[str, threading.Event] = {}
 
-STEPS = ("analysis", "thinker", "realist", "architect", "sprint_planning", "write_tests", "setup", "unit_tests",
+STEPS = ("analysis", "thinker", "realist", "architect", "feature_planning", "write_tests", "setup", "unit_tests",
          "acceptance_tests", "static_analysis", "run_app", "review", "worker", "dispute", "merge")
 
 

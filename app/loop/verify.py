@@ -17,7 +17,7 @@ from .report import GATES
 
 def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = True,
            label: str = "") -> tuple[list[dict], dict]:
-    """`scope` limits the round to those requirements (a sprint); the gates always cover the whole project.
+    """`scope` limits the round to those requirements (a feature); the gates always cover the whole project.
     Returns (per-requirement results, project-level gates)."""
     p = store.load(pid)
     reqs = [r for r in p["requirements"] if scope is None or r["id"] in scope]
@@ -139,13 +139,13 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
 
 
 def smoke_not_blocking(run: dict) -> dict:
-    """During sprints the app must start and get ready; the smoke test exercises the main feature path, which only
-    exists once the feature sprints are done. A failing smoke is reported to QA but does not block the sprint; the
+    """During features the app must start and get ready; the smoke test exercises the main feature path, which only
+    exists once the features are done. A failing smoke is reported to QA but does not block the feature; the
     hardening loop enforces it."""
     if run.get("stage") != "smoke" or run.get("passed"):
         return run
     return {**run, "passed": True, "smoke_failed": True,
-            "detail": f"{run['detail']} (not blocking during sprints: the smoke test needs later features)"}
+            "detail": f"{run['detail']} (not blocking during features: the smoke test needs later features)"}
 
 
 def outcome(passed: bool, check: dict | None, verdict: dict | None) -> str:

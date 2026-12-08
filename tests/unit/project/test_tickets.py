@@ -259,10 +259,10 @@ def test_migrate_old_tickets(p):
                                "reopens": 0, "comments": [], "priority": "A"}
 
 
-def test_close_sprint_fails_what_is_not_done(p):
+def test_close_feature_fails_what_is_not_done(p):
     a, b = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "b")
     tickets.set_status(p, a["id"], "done", "qa")
-    assert tickets.close_sprint(p, "S1") == [b["id"]]
+    assert tickets.close_feature(p, "S1") == [b["id"]]
     assert b["status"] == "failed" and b["history"][-1]["note"] == "feature ended in backlog"
 
 

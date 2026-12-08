@@ -4,7 +4,7 @@ TOP = ["README.md", "calc/", "tests/"]
 
 
 def _plan(layout=(), tasks=(), features=()):
-    return {"structure": {"layout": list(layout)}, "tasks": list(tasks), "sprints": list(features)}
+    return {"structure": {"layout": list(layout)}, "tasks": list(tasks), "features": list(features)}
 
 
 def test_a_plan_that_extends_the_existing_code_keeps_the_architecture():

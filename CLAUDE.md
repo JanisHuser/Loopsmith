@@ -17,7 +17,7 @@ app/                   FastAPI backend, one package per layer, one module per co
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          lifecycle, notes (docs/notes/*.md), mockups (docs/mockups/*.html + .json markups), board,
-                         sprint_plan (the sprint plan's rules)
+                         feature_plan (the feature plan's rules)
   workspace/             the project's repo and sandbox, no LLM: shell (run_shell), sandbox, branches (one per
                          feature), commits (messages), gitview, github, structure (rules), phases (Test: run_tests +
                          coverage; Run: start → ready → smoke → stop), quality (analysis, goals, locked configs,
@@ -27,9 +27,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
                          designer, chat (conversational modes)
   loop/                  orchestration only: runner (jobs, stop, status), pipeline (the loop), planning,
-                         acceptance, build, verify (gates), fixing, report, sprints (runs them), discovery, environment,
+                         acceptance, build, verify (gates), fixing, report, features (runs them), discovery, environment,
                          changes (queued edits), actions (user decisions), delivery (what reaches the remote: a
-                         sprint once it ends; branch flow in workspace/branches.py)
+                         feature once it ends; branch flow in workspace/branches.py)
   conversations/         chat sessions (turns, persistence) and the Implementation progress conversation
   static/                vanilla JS UI, no build step (app.js core, one file per page/area)
 sandbox/               per-project sandbox image (analyzers are installed here)

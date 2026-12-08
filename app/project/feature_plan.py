@@ -1,9 +1,9 @@
 """The feature plan's rules (pure functions on the plan): F0 is the architecture, then one feature per coherent
 piece of functionality, ordered so that a feature comes after every feature it needs (`after`); every user story in
-exactly one feature, every requirement in exactly one feature. app/loop/sprints.py builds the features.
+exactly one feature, every requirement in exactly one feature. app/loop/features.py builds the features.
 
-The plan keeps them under `plan["sprints"]` and tickets name theirs in `sprint` (older projects); what users and
-agents see is "feature" and the ids F0..Fn.
+The plan keeps them under `plan["features"]`; tickets and planned tasks name theirs in `feature`. Older projects called
+them sprints (`plan["sprints"]`, ticket `sprint`, ids S0..Sn): `migrate` turns those into features when they load.
 """
 import re
 from typing import Any
@@ -23,21 +23,32 @@ def _fid(i: int) -> str:
     return f"F{i}"
 
 
+def _rekey(d: dict, old: str, new: str) -> bool:
+    """Rename key `old` to `new` in `d` (an existing `new` wins). Returns whether `old` was there."""
+    if old not in d:
+        return False
+    value = d.pop(old)
+    d.setdefault(new, value)
+    return True
+
+
 def migrate(p: dict) -> bool:
-    """Older plans named sprints S0..Sn: they become features F0..Fn (in the plan, its tasks and the tickets).
-    Returns whether anything changed."""
+    """Older projects planned sprints: `plan["sprints"]` becomes `plan["features"]`, `sprint` on tasks and tickets
+    becomes `feature`, and the ids S0..Sn become F0..Fn (in the plan, its tasks and the tickets). Returns whether
+    anything changed."""
     plan = p.get("plan") or {}
-    old = {x["id"]: _fid(int(x["id"][1:])) for x in plan.get("sprints") or []
+    changed = _rekey(plan, "sprints", "features")
+    for t in [*(plan.get("tasks") or []), *(p.get("tickets") or [])]:
+        changed = _rekey(t, "sprint", "feature") or changed
+    old = {x["id"]: _fid(int(x["id"][1:])) for x in plan.get("features") or []
            if re.fullmatch(r"S\d+", str(x.get("id")))}
     if not old:
-        return False
-    for x in plan["sprints"]:
+        return changed
+    for x in plan["features"]:
         x["id"] = old.get(x["id"], x["id"])
         x["after"] = [old.get(a, a) for a in x.get("after") or []]
-    for t in plan.get("tasks") or []:
-        t["sprint"] = old.get(t.get("sprint"), t.get("sprint"))
-    for t in p.get("tickets") or []:
-        t["sprint"] = old.get(t["sprint"], t["sprint"])
+    for t in [*(plan.get("tasks") or []), *(p.get("tickets") or [])]:
+        t["feature"] = old.get(t.get("feature"), t.get("feature"))
     return True
 
 
@@ -61,18 +72,19 @@ def normalize(plan: dict, req_ids: list[str], story_list: list[dict] | None = No
     """Make the planner's features consistent, in place: F0 first, then in build order (`after`), ids F0..Fn,
     every user story in exactly one feature, every requirement in exactly one feature (with its first story), every
     task in an existing feature, every feature with at least one task. Without stories, features list requirements
-    directly. The planner writes `features` (older planners: `sprints`); the result is kept in plan["sprints"].
+    directly. The planner writes `features` (older planners: `sprints`); the result is kept in plan["features"].
     `existing`: an existing codebase, where F0 is groundwork within its architecture, not a new skeleton."""
     story_reqs = {st["id"]: [r for r in st.get("requirements") or [] if r in req_ids] for st in story_list or []}
-    raw = [x for x in plan.pop("features", None) or plan.get("sprints") or [] if isinstance(x, dict)]
+    raw = [x for x in plan.pop("features", None) or plan.pop("sprints", None) or [] if isinstance(x, dict)]
     for t in plan.get("tasks") or []:
-        t["sprint"] = t.pop("feature", None) or t.get("sprint")
+        t["feature"] = t.get("feature") or t.pop("sprint", None)
+        t.pop("sprint", None)
     arch = next((x for x in raw if str(x.get("id")) in (ARCH_ID, "S0")), None)
     seen_s: set[str] = set()
     seen_r: set[str] = set()
     default_goal = EXISTING_GOAL if existing else "Architecture: skeleton of the whole system"
     arch_goal = str((arch or {}).get("goal") or default_goal)
-    sprints: list[dict[str, Any]] = [{"id": ARCH_ID, "goal": arch_goal, "stories": [], "requirements": [],
+    features: list[dict[str, Any]] = [{"id": ARCH_ID, "goal": arch_goal, "stories": [], "requirements": [],
                                       "_old": "", "_after": []}]
 
     def add(goal: str, sts: list[str], extra: list[str], old: str, after: list[str] | None = None) -> None:
@@ -82,7 +94,7 @@ def normalize(plan: dict, req_ids: list[str], story_list: list[dict] | None = No
         seen_s.update(sts)
         seen_r.update(reqs)
         if sts or reqs:
-            sprints.append({"id": "", "goal": goal or ", ".join(sts or reqs), "stories": sts, "requirements": reqs,
+            features.append({"id": "", "goal": goal or ", ".join(sts or reqs), "stories": sts, "requirements": reqs,
                             "_old": old, "_after": after or []})
 
     for x in _order([x for x in raw if x is not arch]):
@@ -90,53 +102,53 @@ def normalize(plan: dict, req_ids: list[str], story_list: list[dict] | None = No
             str(x.get("id")), [str(a) for a in stories.ids(x.get("after"))])
     add("Remaining stories", [x for x in story_reqs if x not in seen_s], [], "")
     rest = [r for r in req_ids if r not in seen_r]
-    if rest and len(sprints) > 1 and story_reqs:
-        sprints[-1]["requirements"] += rest  # requirements no story covers: with the last feature
+    if rest and len(features) > 1 and story_reqs:
+        features[-1]["requirements"] += rest  # requirements no story covers: with the last feature
         seen_r.update(rest)
     add("Remaining requirements", [], rest, "")
-    for i, x in enumerate(sprints):
+    for i, x in enumerate(features):
         x.update(id=_fid(i), status="todo", rounds=0, carried=[])
     renamed = {ARCH_ID: ARCH_ID, "S0": ARCH_ID}  # planner's feature id -> new id
-    for x in sprints[1:]:
+    for x in features[1:]:
         if x["_old"]:
             renamed[x["_old"]] = x["id"]
-    for x in sprints:
+    for x in features:
         x.pop("_old")
         x["after"] = [renamed[a] for a in dict.fromkeys(x.pop("_after")) if renamed.get(a) not in (None, x["id"])]
-    _assign_tasks(plan, sprints, renamed, existing)
-    plan["sprints"] = sprints
+    _assign_tasks(plan, features, renamed, existing)
+    plan["features"] = features
 
 
-def _assign_tasks(plan: dict, sprints: list[dict], renamed: dict, existing: bool = False) -> None:
-    by_req = {r: s["id"] for s in sprints for r in s["requirements"]}
-    order = [s["id"] for s in sprints]
+def _assign_tasks(plan: dict, features: list[dict], renamed: dict, existing: bool = False) -> None:
+    by_req = {r: s["id"] for s in features for r in s["requirements"]}
+    order = [s["id"] for s in features]
     for t in plan["tasks"]:
-        sid = renamed.get(str(t.get("sprint") or ""))
+        sid = renamed.get(str(t.get("feature") or ""))
         if sid is None:  # unknown feature: the latest one that owns one of its requirements, else F0
             owners = [by_req[r] for r in t.get("requirements") or [] if r in by_req]
             sid = max(owners, key=order.index) if owners else ARCH_ID
-        t["sprint"] = sid
-    for s in sprints:
-        if not any(t["sprint"] == s["id"] for t in plan["tasks"]):
+        t["feature"] = sid
+    for s in features:
+        if not any(t["feature"] == s["id"] for t in plan["tasks"]):
             arch_title = EXISTING_TASK if existing else "Build the architecture skeleton"
             title = arch_title if s["id"] == ARCH_ID else f"Implement: {s['goal']}"
             plan["tasks"].append({"id": "", "title": title, "details": s["goal"], "requirements": s["requirements"],
-                                  "sprint": s["id"], "done": False})
-    plan["tasks"].sort(key=lambda t: order.index(t["sprint"]))
+                                  "feature": s["id"], "done": False})
+    plan["tasks"].sort(key=lambda t: order.index(t["feature"]))
     for i, t in enumerate(plan["tasks"], 1):
         t["id"] = f"T{i}"
 
 
 def _home(plan: dict, st: dict) -> dict | None:
     """The feature where a story's requirements are built: the earliest one holding any of them."""
-    return next((x for x in plan["sprints"] if set(st.get("requirements") or []) & set(x["requirements"])), None)
+    return next((x for x in plan["features"] if set(st.get("requirements") or []) & set(x["requirements"])), None)
 
 
 def assign_new(plan: dict, req_ids: list[str], story_list: list[dict] | None = None) -> list[str]:
     """Stories and requirements added after planning get a feature of their own at the end; a new story whose
     requirements are all planned already joins the feature that builds them. Returns the new requirement ids."""
-    known = {r for s in plan["sprints"] for r in s["requirements"]}
-    known_s = {x for s in plan["sprints"] for x in s.get("stories") or []}
+    known = {r for s in plan["features"] for r in s["requirements"]}
+    known_s = {x for s in plan["features"] for x in s.get("stories") or []}
     new_s = []
     for st in story_list or []:
         if st["id"] in known_s:
@@ -151,11 +163,11 @@ def assign_new(plan: dict, req_ids: list[str], story_list: list[dict] | None = N
                                 if r in req_ids and r not in known),
                               *(r for r in req_ids if r not in known)]))
     if new or new_s:
-        sid = _fid(len(plan["sprints"]))
-        plan["sprints"].append({"id": sid, "goal": "Stories added later", "stories": new_s, "requirements": new,
+        sid = _fid(len(plan["features"]))
+        plan["features"].append({"id": sid, "goal": "Stories added later", "stories": new_s, "requirements": new,
                                 "status": "todo", "rounds": 0, "carried": [], "after": []})
         plan["tasks"].append({"id": f"T{len(plan['tasks']) + 1}", "title": f"Implement {', '.join(new or new_s)}",
-                              "details": "", "requirements": new, "sprint": sid, "done": False})
+                              "details": "", "requirements": new, "feature": sid, "done": False})
     return new
 
 
@@ -164,49 +176,49 @@ def reconcile(plan: dict, story_list: list[dict], ticket_list: list[dict]) -> bo
     features without a story list get the stories whose requirements they build; a story listed twice stays in the
     first feature; an upcoming feature left with nothing to do (no stories, requirements or tickets) is dropped.
     Returns whether the plan changed."""
-    sprints = plan.get("sprints") or []
-    if not sprints:
+    features = plan.get("features") or []
+    if not features:
         return False
-    before = [(x["id"], list(x.get("stories") or [])) for x in sprints]
-    for x in sprints:
+    before = [(x["id"], list(x.get("stories") or [])) for x in features]
+    for x in features:
         if x.get("stories") is None:
             x["stories"] = [st["id"] for st in story_list if _home(plan, st) is x]
     seen: set[str] = set()
-    for x in sprints:
+    for x in features:
         x["stories"] = [i for i in dict.fromkeys(x["stories"]) if i not in seen]
         seen.update(x["stories"])
-    busy = {t["sprint"] for t in ticket_list}
-    plan["sprints"] = [x for x in sprints if x["id"] == ARCH_ID or x["status"] != "todo" or x["stories"]
+    busy = {t["feature"] for t in ticket_list}
+    plan["features"] = [x for x in features if x["id"] == ARCH_ID or x["status"] != "todo" or x["stories"]
                        or x["requirements"] or x["id"] in busy]
-    return before != [(x["id"], x["stories"]) for x in plan["sprints"]]
+    return before != [(x["id"], x["stories"]) for x in plan["features"]]
 
 
-def scope(plan: dict, sprint: dict) -> set[str]:
+def scope(plan: dict, feature: dict) -> set[str]:
     """Requirements verified in this feature: its own and those of every earlier feature (regressions)."""
     out: set[str] = set()
-    for s in plan["sprints"]:
+    for s in plan["features"]:
         out.update(s["requirements"])
-        if s["id"] == sprint["id"]:
+        if s["id"] == feature["id"]:
             break
     return out
 
 
 def pending(plan: dict) -> list[dict]:
-    return [s for s in plan.get("sprints") or [] if s["status"] not in ("done", "carried")]
+    return [s for s in plan.get("features") or [] if s["status"] not in ("done", "carried")]
 
 
-def number(sprint: dict) -> int:
-    return int(sprint["id"][1:])
+def number(feature: dict) -> int:
+    return int(feature["id"][1:])
 
 
-def task_instruction(plan: dict, sprint: dict, work: str, existing: bool = False) -> str:
+def task_instruction(plan: dict, feature: dict, work: str, existing: bool = False) -> str:
     """Builder instruction for one ticket (`work` is its brief) within its feature. `existing`: the project was
     imported from a repository, so F0 is groundwork in the existing architecture instead of laying out the whole
     system, and every feature keeps that architecture."""
-    n_features = len(plan["sprints"]) - 1
+    n_features = len(plan["features"]) - 1
     head = work
-    if sprint["id"] == ARCH_ID:
-        later = "\n".join(f"- {s['id']}: {s['goal']} ({', '.join(s['requirements'])})" for s in plan["sprints"][1:])
+    if feature["id"] == ARCH_ID:
+        later = "\n".join(f"- {s['id']}: {s['goal']} ({', '.join(s['requirements'])})" for s in plan["features"][1:])
         if existing:
             return (f"GROUNDWORK (F0, before {n_features} features) ON AN EXISTING CODEBASE. {head}\n\n"
                     f"The system and its architecture already exist: read docs/notes/codebase-analysis.md and the "
@@ -222,9 +234,9 @@ def task_instruction(plan: dict, sprint: dict, work: str, existing: bool = False
                 f"wiring between them, setup, a unit test harness with at least one passing test, and run commands "
                 f"that work. Feature logic comes in later features. Where it is missing, raise or return a clear "
                 f"'not implemented yet (F<n>)' error; never fake results. Later features:\n{later}")
-    after = f", builds on {', '.join(sprint['after'])}" if sprint.get("after") else ""
-    return (f"FEATURE {sprint['id']} of {n_features}: {sprint['goal']} "
-            f"(requirements {', '.join(sprint['requirements'])}{after}). {head}\n\n"
+    after = f", builds on {', '.join(feature['after'])}" if feature.get("after") else ""
+    return (f"FEATURE {feature['id']} of {n_features}: {feature['goal']} "
+            f"(requirements {', '.join(feature['requirements'])}{after}). {head}\n\n"
             f"Implement this ticket completely on top of the existing architecture. Keep the contract, replace the "
             f"'not implemented yet' parts this ticket needs, and keep everything from earlier features working "
             f"(re-run their acceptance checks). QA checks the ticket as soon as you finish."
@@ -237,14 +249,14 @@ def summary(plan: dict) -> str:
                      + (f" [after {', '.join(s['after'])}]" if s.get("after") else "")
                      + (f" ({', '.join(s.get('stories') or s['requirements'])})" if s["requirements"] else "")
                      + (f" · carried over: {', '.join(s['carried'])}" if s.get("carried") else "")
-                     for s in plan.get("sprints") or [])
+                     for s in plan.get("features") or [])
 
 
 def carry_over(p: dict, sid: str, why: str, failing: list[str] | None = None) -> None:
     """Close a feature that is not done: open tickets FAILED, the feature carried over with what still fails (given,
     or taken from the last verification results)."""
-    tickets.close_sprint(p, sid)
-    for x in p["plan"]["sprints"]:
+    tickets.close_feature(p, sid)
+    for x in p["plan"]["features"]:
         if x["id"] == sid:
             if failing is None:
                 failing = [r["id"] for r in p["requirements"] if r["id"] in x["requirements"]

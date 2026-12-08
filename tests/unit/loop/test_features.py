@@ -5,8 +5,8 @@ import pytest
 
 from app.workspace import branches
 from app.core import config, store
-from app.loop import pipeline, sprints
-from app.project import sprint_plan
+from app.loop import pipeline, features
+from app.project import feature_plan
 from app.loop import acceptance
 from app.loop import actions
 from app.loop import build
@@ -23,19 +23,19 @@ REQS = ["REQ-1", "REQ-2", "REQ-3", "REQ-4"]
 
 
 def plan(**kw):
-    return {"stack": "py", "contract": "c", "tasks": kw.get("tasks", []), "sprints": kw.get("sprints")}
+    return {"stack": "py", "contract": "c", "tasks": kw.get("tasks", []), "features": kw.get("features")}
 
 
 # --------------------------------------------------------------------------- driver (pipeline calls scripted)
 @pytest.fixture
 def project(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
-    p = store.create_project("sprinty", "test")
+    p = store.create_project("featurey", "test")
     p["requirements"] = [{"id": r, "title": r, "description": "", "acceptance_criteria": [],
                           "verification": "automated", "priority": "must",
                           "check": {"command": f"bash {r}.sh"}} for r in REQS[:2]]
-    p["plan"] = plan(sprints=[{"id": "F1", "goal": "a", "requirements": ["REQ-1", "REQ-2"]}])
-    sprint_plan.normalize(p["plan"], REQS[:2])
+    p["plan"] = plan(features=[{"id": "F1", "goal": "a", "requirements": ["REQ-1", "REQ-2"]}])
+    feature_plan.normalize(p["plan"], REQS[:2])
     store.save(p)
     return p["id"]
 
@@ -71,7 +71,7 @@ def scripted_workers(monkeypatch, verdicts=None):
     def check(pid, stop_ev, tid, changed):
         p = store.load(pid)
         assert tickets.get(p, tid)["status"] == "qa" and changed == [f"{tid}.txt"]
-        assert tickets.take(p, tickets.get(p, tid)["sprint"], "w2") is None  # the feature is locked during QA
+        assert tickets.take(p, tickets.get(p, tid)["feature"], "w2") is None  # the feature is locked during QA
         checks.append((tid, branches.current_branch(store.workspace(pid))))
         return (verdicts or [(True, [])]).pop(0) if verdicts else (True, [])
 
@@ -91,9 +91,9 @@ def test_feature_is_done_when_its_requirements_pass(project, monkeypatch):
     calls = scripted_verify(monkeypatch, [["REQ-2"], []])
     runs, checks = scripted_workers(monkeypatch)
     pipeline.to_development(project)
-    assert sprints._rounds(project, threading.Event(), "F1", "Feature F1") is True
+    assert features._rounds(project, threading.Event(), "F1", "Feature F1") is True
     p = store.load(project)
-    s = p["plan"]["sprints"][1]
+    s = p["plan"]["features"][1]
     assert (s["status"], s["rounds"], s["carried"]) == ("done", 2, [])
     assert calls == [{"REQ-1", "REQ-2"}] * 2
     bug = p["tickets"][0]  # QA filed a priority-A bug for REQ-2; a worker built it and ticket QA passed it
@@ -107,15 +107,15 @@ def test_feature_is_done_when_its_requirements_pass(project, monkeypatch):
 
 
 def test_feature_carries_over_after_its_budget(project, monkeypatch):
-    monkeypatch.setenv("SPRINT_ON_FAIL", "carry_over")
-    monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "2")
+    monkeypatch.setenv("FEATURE_ON_FAIL", "carry_over")
+    monkeypatch.setenv("FEATURE_MAX_ITERATIONS", "2")
     monkeypatch.setenv("TICKET_QA_MAX_FAILS", "1")
     scripted_verify(monkeypatch, [["REQ-2"], ["REQ-2"]])
     runs, _ = scripted_workers(monkeypatch, [(False, ["still wrong"]), (False, ["still wrong"])])
     pipeline.to_development(project)
-    sprints._rounds(project, threading.Event(), "F1", "Feature F1")
+    features._rounds(project, threading.Event(), "F1", "Feature F1")
     p = store.load(project)
-    s = p["plan"]["sprints"][1]
+    s = p["plan"]["features"][1]
     assert (s["status"], s["carried"]) == ("carried", ["REQ-2"]) and len(runs) == 2
     assert [(t["key"], t["status"], t["qa_fails"]) for t in p["tickets"]] == [("REQ-2", "failed", 3)]
     assert not on_dev(project, "TKT-1.txt")  # never passed QA: never merged
@@ -129,7 +129,7 @@ def test_a_ticket_failing_qa_goes_back_with_priority_a_and_is_fixed_on_the_featu
     pipeline.to_development(project)
     feature = build.enter(project, F1_BRANCH)  # as the feature run does
     runs, checks = scripted_workers(monkeypatch, [(False, ["REQ-1 FAILS: exit 1"]), (True, []), (True, [])])
-    assert sprints.work_tickets(project, threading.Event(), "F1", "Feature F1", feature) == 3
+    assert features.work_tickets(project, threading.Event(), "F1", "Feature F1", feature) == 3
     p = store.load(project)
     a, b = p["tickets"]
     # the dependent ticket starts only once the first one passed QA; the failed one comes back first
@@ -166,7 +166,7 @@ def test_a_ticket_from_before_brings_its_own_branch_onto_the_feature_branch(proj
     store.git_commit(project, "builder:TKT-1 (stopped)")
     branches.switch(ws, feature)
     runs, _ = scripted_workers(monkeypatch)
-    sprints.work_tickets(project, threading.Event(), "F1", "Feature F1", feature)
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", feature)
     assert runs[0][1] == feature and (ws / "old.txt").exists()
     assert store.load(project)["tickets"][0]["branch"] == feature
 
@@ -180,7 +180,7 @@ def test_a_failing_story_sends_its_done_ticket_back_to_its_worker(project, monke
     scripted_verify(monkeypatch, [["REQ-2"], []])
     runs, _ = scripted_workers(monkeypatch)
     pipeline.to_development(project)
-    sprints._rounds(project, threading.Event(), "F1", "Feature F1")
+    features._rounds(project, threading.Event(), "F1", "Feature F1")
     t = store.load(project)["tickets"]
     assert len(t) == 1 and t[0]["status"] == "done" and t[0]["reopens"] == 1  # no bug ticket
     user, finding, report = t[0]["comments"]
@@ -224,42 +224,42 @@ def test_run_builds_features_in_order_on_feature_branches(project, monkeypatch):
     p["repo"].update(url="https://example.invalid/calc.git", auto_push=True)
     store.save(p)
     pipeline.to_development(project)
-    sprints.run(project, threading.Event())
+    features.run(project, threading.Event())
     p = store.load(project)
-    f0, f1 = (s["branch"] for s in p["plan"]["sprints"])
+    f0, f1 = (s["branch"] for s in p["plan"]["features"])
     assert f0.startswith("loopsmith-ai/feature-0/") and f1.startswith("loopsmith-ai/feature-1/")
     assert [t["branch"] for t in p["tickets"]] == [f0, f1]  # each ticket is built on its feature's branch
     assert built == [("builder:TKT-1", f0), ("builder:TKT-2", f1)]
     # each feature is verified on its own branch; development only gets a feature once it has ended
     assert verified == [(f0, []), (f1, ["F0.txt"])]
     assert pushes == [("main", "development", ["F0.txt"]), ("main", "development", ["F0.txt", "F1.txt"])]
-    assert [(t["sprint"], t["status"]) for t in p["tickets"]] == [("F0", "done"), ("F1", "done")]
-    assert [s["status"] for s in p["plan"]["sprints"]] == ["done", "done"]
+    assert [(t["feature"], t["status"]) for t in p["tickets"]] == [("F0", "done"), ("F1", "done")]
+    assert [s["status"] for s in p["plan"]["features"]] == ["done", "done"]
     assert p["built"] and p["max_iterations"] == p["iteration"] + config.MAX_ITERATIONS
     assert branches.current_branch(ws) == "development" and (ws / "F1.txt").exists()
 
 
 def test_a_feature_waiting_for_the_user_stays_off_development_and_is_not_pushed(project, monkeypatch):
-    monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "1")
+    monkeypatch.setenv("FEATURE_MAX_ITERATIONS", "1")
     pushes = []
     monkeypatch.setattr(github, "push", lambda *a, **k: pushes.append(a) or (0, "ok"))
     monkeypatch.setattr(acceptance, "ensure_checks", lambda *a, **k: None)
     p = store.load(project)
     p["repo"].update(url="https://example.invalid/calc.git", auto_push=True)
-    p["plan"]["sprints"][0]["status"] = "done"
+    p["plan"]["features"][0]["status"] = "done"
     store.save(p)
     pipeline.to_development(project)
     ws = store.workspace(project)
     scripted_workers(monkeypatch)
     monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
     scripted_verify(monkeypatch, [["REQ-2"]])
-    assert sprints._run_feature(project, threading.Event(), "F1") is False
-    feature = store.load(project)["plan"]["sprints"][1]
+    assert features._run_feature(project, threading.Event(), "F1") is False
+    feature = store.load(project)["plan"]["features"][1]
     assert branches.current_branch(ws) == feature["branch"] and (ws / "TKT-1.txt").exists()
     assert not on_dev(project, "TKT-1.txt") and pushes == []
     pipeline.to_development(project)  # the user continues: the open feature is not merged early
     assert not on_dev(project, "TKT-1.txt")
-    actions.skip_sprint(project, "F1")  # ...but a skipped feature ends, like a carry-over
+    actions.skip_feature(project, "F1")  # ...but a skipped feature ends, like a carry-over
     assert branches.current_branch(ws) == "development" and (ws / "TKT-1.txt").exists() and len(pushes) == 1
 
 
@@ -277,7 +277,7 @@ def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, m
     tickets.add(p, "F1", "hard one", "story", requirements=["REQ-1"])
     store.save(p)
     pipeline.to_development(project)
-    sprints.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
     t = store.load(project)["tickets"][0]
     assert runs == ["builder:TKT-1"] * 2 and t["status"] == "failed" and t["attempts"] == 2
     assert branches.current_branch(store.workspace(project)) == "development"
@@ -297,70 +297,70 @@ def test_a_worker_question_leaves_the_ticket_blocked(project, monkeypatch):
     tickets.add(p, "F1", "rounding", "story", requirements=["REQ-1"])
     store.save(p)
     pipeline.to_development(project)
-    sprints.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
     p = store.load(project)
     assert p["tickets"][0]["status"] == "blocked" and p["clarifications"][0]["status"] == "open"
 
 
 def test_a_failing_feature_stops_the_loop_and_resumes_with_a_fresh_budget(project, monkeypatch):
-    monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "2")
+    monkeypatch.setenv("FEATURE_MAX_ITERATIONS", "2")
     calls = scripted_verify(monkeypatch, [["REQ-2"], ["REQ-2"], ["REQ-2"], []])
     runs, _ = scripted_workers(monkeypatch)
     pipeline.to_development(project)
-    sprints._save_sprint(project, "F1", status="active")  # as _run_feature does
-    assert sprints._rounds(project, threading.Event(), "F1", "Feature F1") is False
+    features._save_feature(project, "F1", status="active")  # as _run_feature does
+    assert features._rounds(project, threading.Event(), "F1", "Feature F1") is False
     p = store.load(project)
-    s = p["plan"]["sprints"][1]
+    s = p["plan"]["features"][1]
     assert (s["status"], s["rounds"]) == ("active", 2) and p["status"] == "needs_attention"
     assert "Feature F1 fails QA after 2 round(s): REQ-2" in p["phase_detail"]
     assert (p["tickets"][0]["status"], p["tickets"][0]["priority"]) == ("ready", "A")  # waits, not FAILED
-    assert sprints._rounds(project, threading.Event(), "F1", "Feature F1") is True  # "continue": 2 more rounds
-    s = store.load(project)["plan"]["sprints"][1]
+    assert features._rounds(project, threading.Event(), "F1", "Feature F1") is True  # "continue": 2 more rounds
+    s = store.load(project)["plan"]["features"][1]
     assert (s["status"], s["rounds"]) == ("done", 4) and len(calls) == 4 and len(runs) == 3
 
 
 def test_run_stops_at_a_failing_feature(project, monkeypatch):
     seen = []
-    monkeypatch.setattr(sprints, "_run_feature", lambda pid, ev, sid: seen.append(sid) or sid != "F1")
-    assert sprints.run(project, threading.Event()) is False and seen == ["F0", "F1"]
+    monkeypatch.setattr(features, "_run_feature", lambda pid, ev, sid: seen.append(sid) or sid != "F1")
+    assert features.run(project, threading.Event()) is False and seen == ["F0", "F1"]
     assert not store.load(project).get("built")
 
 
 def test_skip_feature_carries_it_over(project, monkeypatch):
     p = store.load(project)
-    p["plan"]["sprints"][1]["status"] = "active"
+    p["plan"]["features"][1]["status"] = "active"
     store.save(p)
-    actions.skip_sprint(project, "F1")
-    s = store.load(project)["plan"]["sprints"][1]
+    actions.skip_feature(project, "F1")
+    s = store.load(project)["plan"]["features"][1]
     assert s["status"] == "carried" and s["carried"] == ["REQ-1", "REQ-2"]
     with pytest.raises(RuntimeError, match="not an open feature"):
-        actions.skip_sprint(project, "F1")
+        actions.skip_feature(project, "F1")
 
 
-def test_smoke_failures_do_not_block_sprints():
+def test_smoke_failures_do_not_block_features():
     smoke = {"passed": False, "stage": "smoke", "detail": "smoke command failed (exit 22)"}
     out = verify.smoke_not_blocking(smoke)
-    assert out["passed"] is True and out["smoke_failed"] and "not blocking during sprints" in out["detail"]
+    assert out["passed"] is True and out["smoke_failed"] and "not blocking during features" in out["detail"]
     start = {"passed": False, "stage": "start", "detail": "the app exited during start-up"}
     assert verify.smoke_not_blocking(start) is start  # the app must still start and get ready
 
 
 def test_reopen_a_carried_feature(project, monkeypatch):
     p = store.load(project)
-    p["plan"]["sprints"][0]["status"] = "carried"
-    p["plan"]["sprints"][1]["status"] = "active"
+    p["plan"]["features"][0]["status"] = "carried"
+    p["plan"]["features"][1]["status"] = "active"
     story = tickets.add(p, "F0", "skeleton", "task")
     bug = tickets.add(p, "F0", "run gate fails", "bug")
     for t in (story, bug):
         tickets.set_status(p, t["id"], "failed", "scrum-master")
     store.save(p)
-    actions.reopen_sprint(project, "F0")
+    actions.reopen_feature(project, "F0")
     p = store.load(project)
-    assert [s["status"] for s in p["plan"]["sprints"]] == ["active", "todo"]
+    assert [s["status"] for s in p["plan"]["features"]] == ["active", "todo"]
     assert [(t["status"], t["priority"]) for t in p["tickets"]] == [("ready", "A"), ("ready", "A")]
     assert p["decisions"][-1]["text"].startswith("Feature F0 reopened")
     with pytest.raises(RuntimeError, match="not a finished feature"):
-        actions.reopen_sprint(project, "F1")
+        actions.reopen_feature(project, "F1")
 
 
 def test_workers_use_the_task_tools_on_their_ticket(project, monkeypatch):
@@ -388,7 +388,7 @@ def test_a_ticket_given_to_the_worker_is_built_on_its_feature_branch_and_qa_chec
     p["status"] = "stopped"
     store.save(p)
     pipeline.to_development(project)
-    sprints.work_on(project, threading.Event(), t["id"])
+    features.work_on(project, threading.Event(), t["id"])
     p = store.load(project)
     branch = F1_BRANCH  # the feature has not started (or has ended): merged into development on PASS
     assert [(r[0], r[1], "keep it small" in r[2]) for r in runs] == [("builder:TKT-1", branch, False)]
@@ -405,10 +405,10 @@ def test_a_ticket_given_to_the_worker_while_its_feature_is_open_stays_on_the_fea
     runs, checks = scripted_workers(monkeypatch)
     p = store.load(project)
     t = tickets.add(p, "F1", "x", requirements=["REQ-1"])
-    p["plan"]["sprints"][1]["status"] = "active"
+    p["plan"]["features"][1]["status"] = "active"
     store.save(p)
     pipeline.to_development(project)
-    sprints.work_on(project, threading.Event(), t["id"])
+    features.work_on(project, threading.Event(), t["id"])
     ws = store.workspace(project)
     assert runs[0][1] == checks[0][1] == F1_BRANCH and on_dev(project, "TKT-1.txt", F1_BRANCH)
     assert branches.current_branch(ws) == "development" and not (ws / "TKT-1.txt").exists()  # not merged early
@@ -419,8 +419,8 @@ def test_hardening_failures_become_priority_a_bugs_for_the_workers(project, monk
     pipeline.to_development(project)
     results = [{"id": "REQ-1", "passed": True}, {"id": "REQ-2", "passed": False, "check": {"exit": 1, "output": "x"},
                                                   "verdict": None}]
-    sprints.harden_round(project, threading.Event(), results, [], {})
+    features.harden_round(project, threading.Event(), results, [], {})
     p = store.load(project)
     bug = p["tickets"][0]
-    assert (bug["sprint"], bug["key"], bug["priority"], bug["status"]) == ("F1", "REQ-2", "A", "done")
+    assert (bug["feature"], bug["key"], bug["priority"], bug["status"]) == ("F1", "REQ-2", "A", "done")
     assert runs[0][1] == bug["branch"] == F1_BRANCH and on_dev(project, "TKT-1.txt")  # passed QA: merged

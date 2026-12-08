@@ -55,3 +55,16 @@ def test_create_project_cleans_up_when_the_fork_fails(projects, monkeypatch):
     with pytest.raises(RuntimeError, match="403"):
         store.create_project("calc", "", {"mode": "fork", "url": "https://github.com/octo/calc"})
     assert not any((projects / "projects").glob("calc-*"))
+
+
+def test_a_project_saved_with_sprints_loads_with_features(projects):
+    import json
+    p = store.create_project("calc", "")
+    raw = json.loads((store.project_dir(p["id"]) / "project.json").read_text())
+    raw["plan"] = {"sprints": [{"id": "S0", "goal": "arch", "status": "done", "requirements": [], "after": []}],
+                   "tasks": [{"id": "T1", "sprint": "S0"}]}
+    raw["tickets"] = [{"id": "TKT-1", "sprint": "S0", "status": "done", "history": []}]
+    (store.project_dir(p["id"]) / "project.json").write_text(json.dumps(raw))
+    q = store.load(p["id"])
+    assert [x["id"] for x in q["plan"]["features"]] == ["F0"] and "sprints" not in q["plan"]
+    assert q["plan"]["tasks"][0]["feature"] == "F0" and q["tickets"][0]["feature"] == "F0"

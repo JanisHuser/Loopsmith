@@ -2,9 +2,9 @@
 
 Requirements (p["requirements"], REQ-n) are what gets verified: acceptance criteria, a locked acceptance test, a QA
 verdict. kind is "functional" or "non_functional" (performance, security, usability, ...). A non-functional
-requirement is project-wide: it is verified with the first sprint whose stories need it and re-checked after that.
+requirement is project-wide: it is verified with the first feature whose stories need it and re-checked after that.
 
-User stories (p["stories"], US-n) are the planning layer: value for a user, sized for a sprint.
+User stories (p["stories"], US-n) are the planning layer: value for a user, sized for a feature.
   story          {"as_a", "i_want", "so_that"}
   requirements   ids of the requirements this story delivers (many-to-many: a requirement can serve several stories)
   edge_cases     edge cases and failure scenarios

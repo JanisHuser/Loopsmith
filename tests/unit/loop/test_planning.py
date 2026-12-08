@@ -5,7 +5,7 @@ import pytest
 from app.agents import architect
 from app.core import store
 from app.loop import planning
-from app.project import sprint_plan
+from app.project import feature_plan
 from tests.unit import gitrepo
 
 
@@ -31,13 +31,13 @@ def _plan(layout, title):
 
 
 def test_the_planner_is_asked_again_until_it_keeps_the_architecture(cloned, monkeypatch):
-    monkeypatch.setenv("BUILD_MODE", "sprints")
+    monkeypatch.setenv("BUILD_MODE", "features")
     calls = []
     plans = iter([_plan(["src/calc/core.py"], "Restructure calc into src/"),
                   _plan(["calc/core.py", "calc/history.py"], "Add calc/history.py")])
 
-    def write_plan(pid, user, in_sprints, existing=False):
-        calls.append((user, in_sprints, existing))
+    def write_plan(pid, user, in_features, existing=False):
+        calls.append((user, in_features, existing))
         return next(plans)
 
     monkeypatch.setattr(architect, "write_plan", write_plan)
@@ -46,5 +46,5 @@ def test_the_planner_is_asked_again_until_it_keeps_the_architecture(cloned, monk
     assert "ARCHITECTURE RULES" in calls[1][0] and "[architecture/layout]" in calls[1][0]
     plan = store.load(cloned)["plan"]
     assert plan["tasks"][-1]["title"] == "Add calc/history.py"
-    assert plan["sprints"][0]["goal"] == sprint_plan.EXISTING_GOAL
-    assert plan["tasks"][0]["title"] == sprint_plan.EXISTING_TASK
+    assert plan["features"][0]["goal"] == feature_plan.EXISTING_GOAL
+    assert plan["tasks"][0]["title"] == feature_plan.EXISTING_TASK

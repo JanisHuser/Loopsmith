@@ -2,9 +2,9 @@
 approval point, re-run the DevOps agent, skip or reopen a feature, hand a ticket to a worker, discard the plan."""
 from ..agents.briefs import existing_code
 from ..core import store
-from ..project import board, clarify, lifecycle, sprint_plan, tickets
+from ..project import board, clarify, lifecycle, feature_plan, tickets
 from ..workspace import branches
-from . import analysis, delivery, discovery, environment, pipeline, runner, sprints
+from . import analysis, delivery, discovery, environment, pipeline, runner, features
 
 
 def draft_requirements(pid: str) -> None:
@@ -80,38 +80,39 @@ def reconfigure_environment(pid: str) -> None:
     runner.launch(pid, lambda pid, ev: environment.configure(pid, ev, runner.meter(store.load(pid)), force=True))
 
 
-def skip_sprint(pid: str, sid: str) -> dict:
+def skip_feature(pid: str, sid: str) -> dict:
     """The user gives up on a stuck feature: carry it over and let the loop go on with the next one."""
     if runner.is_running(pid):
         raise RuntimeError("stop the running job first")
     p = store.load(pid)
-    sprint = next((s for s in (p.get("plan") or {}).get("sprints") or [] if s["id"] == sid), None)
-    if sprint is None or sprint["status"] in ("done", "carried"):
+    feature = next((s for s in (p.get("plan") or {}).get("features") or [] if s["id"] == sid), None)
+    if feature is None or feature["status"] in ("done", "carried"):
         raise RuntimeError(f"{sid} is not an open feature")
-    sprint_plan.carry_over(p, sid, "skipped by the user")
+    feature_plan.carry_over(p, sid, "skipped by the user")
     store.save(p)
     store.git_commit(pid, f"feature {sid} skipped")
-    if branches.exists(store.workspace(pid), sprints.sprint_branch(sprint)):  # what it built goes on, like a carry-over
-        delivery.end_sprint(pid, sprints.sprint_branch(sprint), f"Feature {sid} skipped")
-    store.emit(pid, "sprint", f"Feature {sid} skipped by you: the loop continues with the next feature", sprint=sid)
+    branch = features.feature_branch(feature)
+    if branches.exists(store.workspace(pid), branch):  # what it built goes on, like a carry-over
+        delivery.end_feature(pid, branch, f"Feature {sid} skipped")
+    store.emit(pid, "feature", f"Feature {sid} skipped by you: the loop continues with the next feature", feature=sid)
     return store.load(pid)
 
 
-def reopen_sprint(pid: str, sid: str) -> dict:
+def reopen_feature(pid: str, sid: str) -> dict:
     """Undo a carry-over: the feature becomes the active one again and its failed tickets go back to the backlog
     with priority A, so the next run builds and QA-checks them before any later feature."""
     if runner.is_running(pid):
         raise RuntimeError("stop the running job first")
     p = store.load(pid)
-    plan_sprints = (p.get("plan") or {}).get("sprints") or []
-    sprint = next((s for s in plan_sprints if s["id"] == sid), None)
-    if sprint is None or sprint["status"] not in ("done", "carried"):
+    plan_features = (p.get("plan") or {}).get("features") or []
+    feature = next((s for s in plan_features if s["id"] == sid), None)
+    if feature is None or feature["status"] not in ("done", "carried"):
         raise RuntimeError(f"{sid} is not a finished feature")
-    for s in plan_sprints:
+    for s in plan_features:
         if s["status"] == "active" and s["id"] != sid:
             s["status"] = "todo"  # a later feature that had started waits again
-    sprint.update(status="active", carried=[])
-    for t in tickets.for_sprint(p, sid):
+    feature.update(status="active", carried=[])
+    for t in tickets.for_feature(p, sid):
         if t["status"] == "failed":
             t["priority"], t["qa_fails"], t["attempts"] = "A", 0, 0
             tickets.set_status(p, t["id"], "backlog", "user", "feature reopened")
@@ -120,7 +121,7 @@ def reopen_sprint(pid: str, sid: str) -> dict:
                   f"the next feature", "user")
     store.save(p)
     store.git_commit(pid, f"feature {sid} reopened")
-    store.emit(pid, "sprint", f"Feature {sid} reopened by you", sprint=sid)
+    store.emit(pid, "feature", f"Feature {sid} reopened by you", feature=sid)
     return store.load(pid)
 
 
@@ -138,7 +139,7 @@ def replan(pid: str) -> None:
 
 
 def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
-    """Start a worker on one ticket now, outside the feature loop (sprints.work_on); QA checks it afterwards.
+    """Start a worker on one ticket now, outside the feature loop (features.work_on); QA checks it afterwards.
     `note`: the user's instructions, posted as a comment the worker reads and answers."""
     from ..conversations import chat
     if runner.is_running(pid):
@@ -150,12 +151,12 @@ def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
         t = tickets.get(p, tid)
         if t is None:
             raise KeyError(tid)
-        if not any(s["id"] == t["sprint"] for s in (p.get("plan") or {}).get("sprints") or []):
+        if not any(s["id"] == t["feature"] for s in (p.get("plan") or {}).get("features") or []):
             raise ValueError(f"{tid} has no feature in the plan: run the loop once to plan the project")
         if note.strip():
             tickets.comment(p, tid, "user", note)
         tickets.hand_over(p, tid, "worker-1")
     out = board.commit_edit(pid, f"{tid} given to the worker", go)
     store.emit(pid, "info", f"{tid} given to the worker by you" + (f": {note.strip()[:300]}" if note.strip() else ""))
-    runner.launch(pid, sprints.work_on, tid)
+    runner.launch(pid, features.work_on, tid)
     return out

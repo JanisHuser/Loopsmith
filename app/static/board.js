@@ -13,7 +13,7 @@
 // Uses helpers from app.js ($, $$, esc, state, setHtml, api, guard, toast) and overview.js (clarifications).
 
 const stored = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
-const board = { sprint: "", picked: false, pid: "", open: "", filter: "all", q: "", kids: new Set(), shut: new Set(),
+const board = { feature: "", picked: false, pid: "", open: "", filter: "all", q: "", kids: new Set(), shut: new Set(),
   view: stored("board-view", "board"), dtab: "overview", editing: "" };
 const COLUMNS = [[["backlog", "ready", "blocked"], "Ready", "ready"], [["assigned", "in_progress", "reopened"], "In progress", "in progress"],
   [["review", "qa"], "Review", "in review"], [["done", "failed", "cancelled"], "Done", "done"]];
@@ -54,7 +54,7 @@ function matching(list) {
   return list.filter((t) => `${t.id} ${t.title} ${t.description} ${t.requirements.join(" ")}`.toLowerCase().includes(q));
 }
 
-function showSprint(id) { board.sprint = id; board.picked = true; setView("board"); window.switchTab?.("work"); renderBoard(); }
+function showFeature(id) { board.feature = id; board.picked = true; setView("board"); window.switchTab?.("work"); renderBoard(); }
 function setView(v) {
   board.view = v;
   try { localStorage.setItem("board-view", v); } catch (e) { /* storage blocked: keep it for this page */ }
@@ -66,21 +66,21 @@ function renderBoard(countOnly = false) {
   const open = tickets.filter((t) => !TERMINAL.includes(t.status)).length;
   $("#board-count").hidden = !open; $("#board-count").textContent = open;
   if (countOnly) return;
-  if (board.pid !== p.id) Object.assign(board, { sprint: "", picked: false, pid: p.id, open: "", editing: "" });
-  const sprints = p.plan?.sprints || [];
-  if (board.sprint && !sprints.some((s) => s.id === board.sprint)) board.sprint = "";
+  if (board.pid !== p.id) Object.assign(board, { feature: "", picked: false, pid: p.id, open: "", editing: "" });
+  const features = p.plan?.features || [];
+  if (board.feature && !features.some((s) => s.id === board.feature)) board.feature = "";
   setHtml($("#board-questions"), window.clarificationsHtml?.(p) || "");
   window.bindClarifications?.("#board-questions");
   $$("#board-views [data-view]").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === board.view); b.setAttribute("aria-selected", b.dataset.view === board.view);
   });
-  const sp = sprints.find((s) => s.id === board.sprint);  // none: all work items
-  const scoped = sp ? tickets.filter((t) => t.sprint === sp.id) : tickets;
+  const sp = features.find((s) => s.id === board.feature);  // none: all work items
+  const scoped = sp ? tickets.filter((t) => t.feature === sp.id) : tickets;
   renderSummary(p, scoped, sp);
-  renderToolbar(sprints);
-  if (!sprints.length && !tickets.length) {
+  renderToolbar(features);
+  if (!features.length && !tickets.length) {
     setHtml($("#board"), `<p class="muted small">No tickets yet. The Scrum Master plans them when the loop runs.</p>`);
-  } else if (board.view === "backlog") renderBacklog(p, sprints, tickets);
+  } else if (board.view === "backlog") renderBacklog(p, features, tickets);
   else if (board.view === "history") renderTicketHistory(p, matching(scoped));
   else renderColumns(p, scoped, sp);
   renderDrawer(p);
@@ -100,7 +100,7 @@ function renderSummary(p, mine, sp) {
   const metric = (v, label, cls = "") => `<div class="wk-metric ${cls}"><strong>${v}</strong><span>${label}</span></div>`;
   const spState = sp && ({ done: ["ok", "done"], carried: ["bad", "carried over"], active: ["run", "active"], todo: ["", "planned"] }[sp.status] || ["", sp.status]);
   setHtml($("#board-summary"), `<div class="wk-summary">
-    ${sp ? `<div class="wk-sprint"><b class="mono">${esc(sp.id)}</b> <span>${esc(sp.goal)}</span> <span class="wk-pill ${spState[0]}">${esc(spState[1])}</span></div>` : ""}
+    ${sp ? `<div class="wk-feature"><b class="mono">${esc(sp.id)}</b> <span>${esc(sp.goal)}</span> <span class="wk-pill ${spState[0]}">${esc(spState[1])}</span></div>` : ""}
     ${metric(mine.length, "tickets")}${metric(done, "completed")}${metric(working, "in progress")}${review ? metric(review, "in review") : ""}
     ${reopened ? metric(reopened, "reopened by QA", "warn") : ""}${openBugs ? metric(openBugs, "open bugs", "bad") : ""}
     ${sp?.rounds ? metric(sp.rounds, `QA round${sp.rounds > 1 ? "s" : ""}`) : ""}
@@ -108,16 +108,16 @@ function renderSummary(p, mine, sp) {
     ${verdict}${sp?.carried?.length ? `<span class="wk-verdict bad">not finished: ${esc(sp.carried.join(", "))}</span>` : ""}</div>`);
 }
 
-function renderToolbar(sprints) {
+function renderToolbar(features) {
   const label = (x) => `${x.id} · ${x.goal.slice(0, 50)}${x.status === "active" ? " (active)" : x.status === "done" ? " ✓" : ""}`;
   const backlog = board.view === "backlog";
-  setHtml($("#board-bar"), backlog || !sprints.length ? "" : `<select id="board-sprint-pick" class="wk-select" aria-label="Which feature">
-      <option value="">All features</option>${sprints.map((x) => `<option value="${esc(x.id)}" ${x.id === board.sprint ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>`);
+  setHtml($("#board-bar"), backlog || !features.length ? "" : `<select id="board-feature-pick" class="wk-select" aria-label="Which feature">
+      <option value="">All features</option>${features.map((x) => `<option value="${esc(x.id)}" ${x.id === board.feature ? "selected" : ""}>${esc(label(x))}</option>`).join("")}</select>`);
   $("#board-search").hidden = backlog;
   $("#board-filter").hidden = board.view !== "board";
   $$("#board-filter [data-filter]").forEach((b) => b.classList.toggle("active", b.dataset.filter === board.filter));
-  const pick = $("#board-sprint-pick");
-  if (pick) pick.onchange = () => { board.sprint = pick.value; board.picked = true; renderBoard(); };
+  const pick = $("#board-feature-pick");
+  if (pick) pick.onchange = () => { board.feature = pick.value; board.picked = true; renderBoard(); };
 }
 
 // ---- board view: four columns; failed / cancelled tickets end up in Done with their status on the card
@@ -150,7 +150,7 @@ function cardFoot(t) {
 function card(p, t) {
   const all = p.tickets || [];
   const desc = descOf(all, t.id), open = board.kids.has(t.id);
-  const where = [t.requirements.slice(0, 2).join(", ") || roleOf(t.assignee || t.created_by), t.sprint].filter(Boolean).join(" · ");
+  const where = [t.requirements.slice(0, 2).join(", ") || roleOf(t.assignee || t.created_by), t.feature].filter(Boolean).join(" · ");
   const notes = (t.comments || []).length;
   const kids = desc.length ? `<button class="wk-kids" data-kids="${esc(t.id)}" aria-expanded="${open}">${open ? "▾" : "▸"}
       ${desc.filter((c) => c.status === "done").length}/${desc.length} sub-tasks</button>${open ? `<div class="tk-subtree">${subRows(all, t)}</div>` : ""}` : "";
@@ -192,7 +192,7 @@ function renderTicketHistory(p, mine) {
 }
 
 // ---- backlog view
-const SPRINT_STATE = { active: ["building", "active"], todo: ["", "upcoming"], done: ["pass", "done"], carried: ["fail", "finished with open stories"] };
+const FEATURE_STATE = { active: ["building", "active"], todo: ["", "upcoming"], done: ["pass", "done"], carried: ["fail", "finished with open stories"] };
 
 function storyState(p, st) {
   const rs = p.requirements.filter((r) => st.requirements.includes(r.id));
@@ -222,19 +222,19 @@ function storyRow(p, st, tickets) {
     ${mine.length ? `<div class="bl-tickets">${mine.map(ticketRow).join("")}</div>` : ""}</div>`;
 }
 
-function sprintSection(p, x, tickets) {
+function featureSection(p, x, tickets) {
   const sts = (p.stories || []).filter((st) => (x.stories || []).includes(st.id));
-  const mine = tickets.filter((t) => t.sprint === x.id);
+  const mine = tickets.filter((t) => t.feature === x.id);
   const done = mine.filter((t) => t.status === "done").length;
   const pts = sts.reduce((a, st) => a + (st.complexity || 0), 0);
-  const [cls, label] = SPRINT_STATE[x.status] || SPRINT_STATE.todo;
+  const [cls, label] = FEATURE_STATE[x.status] || FEATURE_STATE.todo;
   const shut = board.shut.has(x.id) || (x.status === "done" && !board.shut.has(`open:${x.id}`));
   // Without stories (older plans, the architecture) the feature's own tickets / requirements are the rows.
   const loose = topOnly(mine).filter((t) => !sts.some((st) => t.story === st.id || (!t.story && t.requirements.some((r) => st.requirements.includes(r)))));
   const body = sts.map((st) => storyRow(p, st, mine)).join("")
     + (loose.length ? `<div class="bl-story"><div class="bl-row muted small">${sts.length ? "Technical" : "Tickets"}</div><div class="bl-tickets">${loose.map(ticketRow).join("")}</div></div>` : "")
     || `<p class="muted small">${x.requirements.length ? `Requirements: ${esc(x.requirements.join(", "))} · tickets are planned when the feature starts.` : "Planned when the feature starts."}</p>`;
-  return `<section class="bl-sprint ${esc(x.status)}">
+  return `<section class="bl-feature ${esc(x.status)}">
     <div class="bl-head" data-toggle="${esc(x.id)}"><span class="caret">${shut ? "▸" : "▾"}</span>
       <b class="mono">${esc(x.id)}</b><span class="grow">${esc(x.goal)}</span>
       <span class="muted small">${sts.length} stories · ${pts} pts · ${mine.length ? `${done}/${mine.length} tickets` : "not planned"}</span>
@@ -245,15 +245,15 @@ function sprintSection(p, x, tickets) {
     ${shut ? "" : `<div class="bl-body">${body}</div>`}</section>`;
 }
 
-function renderBacklog(p, sprints, tickets) {
-  const planned = new Set(sprints.flatMap((x) => x.stories || []));
-  const inSprint = new Set(sprints.flatMap((x) => x.requirements));
+function renderBacklog(p, features, tickets) {
+  const planned = new Set(features.flatMap((x) => x.stories || []));
+  const inFeature = new Set(features.flatMap((x) => x.requirements));
   const backlogStories = (p.stories || []).filter((st) => !planned.has(st.id));
-  const backlogReqs = p.requirements.filter((r) => !inSprint.has(r.id) && !(r.stories || []).length);
-  const active = sprints.filter((x) => x.status === "active");
-  const upcoming = sprints.filter((x) => x.status === "todo");
-  const finished = sprints.filter((x) => x.status === "done" || x.status === "carried").reverse();  // newest first
-  const backlog = `<section class="bl-sprint backlog"><div class="bl-head"><span class="caret"></span><b>Backlog</b>
+  const backlogReqs = p.requirements.filter((r) => !inFeature.has(r.id) && !(r.stories || []).length);
+  const active = features.filter((x) => x.status === "active");
+  const upcoming = features.filter((x) => x.status === "todo");
+  const finished = features.filter((x) => x.status === "done" || x.status === "carried").reverse();  // newest first
+  const backlog = `<section class="bl-feature backlog"><div class="bl-head"><span class="caret"></span><b>Backlog</b>
       <span class="grow muted small">not in a feature; the next run plans a new feature for them</span>
       <span class="muted small">${backlogStories.length} stories${backlogReqs.length ? ` · ${backlogReqs.length} requirements` : ""}</span></div>
     <div class="bl-body">${backlogStories.map((st) => storyRow(p, st, [])).join("")
@@ -261,23 +261,23 @@ function renderBacklog(p, sprints, tickets) {
       || `<p class="muted small">Empty: every story is planned.</p>`}</div></section>`;
   const head = (t) => `<h4 class="bl-group">${t}</h4>`;
   setHtml($("#board"), `<div class="backlog">
-    ${active.length ? head("Active feature") + active.map((x) => sprintSection(p, x, tickets)).join("") : ""}
-    ${upcoming.length ? head("Upcoming features") + upcoming.map((x) => sprintSection(p, x, tickets)).join("") : ""}
+    ${active.length ? head("Active feature") + active.map((x) => featureSection(p, x, tickets)).join("") : ""}
+    ${upcoming.length ? head("Upcoming features") + upcoming.map((x) => featureSection(p, x, tickets)).join("") : ""}
     ${head("Product backlog")}${backlog}
-    ${finished.length ? head("Completed features") + finished.map((x) => sprintSection(p, x, tickets)).join("") : ""}</div>`);
+    ${finished.length ? head("Completed features") + finished.map((x) => featureSection(p, x, tickets)).join("") : ""}</div>`);
   $$("#board [data-toggle]").forEach((h) => h.onclick = (e) => {
     if (e.target.closest("[data-board], [data-reopen]")) return;
-    const id = h.dataset.toggle, x = sprints.find((y) => y.id === id);
+    const id = h.dataset.toggle, x = features.find((y) => y.id === id);
     const shut = board.shut.has(id) || (x.status === "done" && !board.shut.has(`open:${id}`));
     if (x.status === "done") { if (shut) board.shut.add(`open:${id}`); else board.shut.delete(`open:${id}`); }
     else if (shut) board.shut.delete(id); else board.shut.add(id);
     renderBoard();
   });
-  $$("#board [data-board]").forEach((b) => b.onclick = () => showSprint(b.dataset.board));
+  $$("#board [data-board]").forEach((b) => b.onclick = () => showFeature(b.dataset.board));
   $$("#board [data-reopen]").forEach((b) => b.onclick = guard(async () => {
     const sid = b.dataset.reopen;
     if (!confirm(`Reopen feature ${sid}? It becomes the active feature again; continue the loop to build and QA its open tickets.`)) return;
-    state.project = await api(`/api/projects/${state.pid}/sprints/${sid}/reopen`, { method: "POST" });
+    state.project = await api(`/api/projects/${state.pid}/features/${sid}/reopen`, { method: "POST" });
     toast(`Feature ${sid} reopened: continue the loop`); renderBoard();
   }));
   bindTickets("#board");
@@ -388,7 +388,7 @@ function renderDrawer(p) {
   if (other) { dr._html = null; board.dtab = "overview"; if (board.editing !== t.id) board.editing = ""; }
   const up = upOf(all, t);
   const tabs = [["overview", "Overview"], ["history", "Task history"]];
-  const meta = [`Feature ${esc(t.sprint)}`, `Priority ${esc(t.priority || "B")}`, `Created by ${esc(t.created_by)}`, t.assignee ? `Assigned to ${esc(t.assignee)}` : "",
+  const meta = [`Feature ${esc(t.feature)}`, `Priority ${esc(t.priority || "B")}`, `Created by ${esc(t.created_by)}`, t.assignee ? `Assigned to ${esc(t.assignee)}` : "",
     t.reopens ? `<span class="wk-reopen">Failed QA ${t.reopens} time${t.reopens > 1 ? "s" : ""}</span>` : "",
     unmetOf(all, t).length ? `waits for ${esc(unmetOf(all, t).join(", "))}` : "",
     t.attempts ? `${t.attempts} attempt(s)` : "", t.waiting_on ? `waits for ${esc(t.waiting_on)}` : "",
@@ -421,9 +421,9 @@ function giveButton(p, t) {
   if (busy) return `<span class="wk-pill run">Worker on it</span>`;
   const why = p.running ? "A job is running for this project: stop it first"
     : kidsOf(p.tickets || [], t.id).some((c) => c.status !== "cancelled") ? "Has sub-tasks: give those to the worker"
-    : !(p.plan?.sprints || []).some((s) => s.id === t.sprint) ? "Run the loop once to plan the project"
+    : !(p.plan?.features || []).some((s) => s.id === t.feature) ? "Run the loop once to plan the project"
     : unmetOf(p.tickets || [], t).length ? `Depends on ${unmetOf(p.tickets || [], t).join(", ")}, not done yet`
-    : (p.tickets || []).some((x) => x.sprint === t.sprint && x.id !== t.id && ["review", "qa"].includes(x.status)) ? "Another ticket of this feature waits for QA" : "";
+    : (p.tickets || []).some((x) => x.feature === t.feature && x.id !== t.id && ["review", "qa"].includes(x.status)) ? "Another ticket of this feature waits for QA" : "";
   return `<details class="wk-more wk-give"><summary class="btn primary${why ? " disabled" : ""}" ${why ? `title="${esc(why)}" aria-disabled="true"` : ""}>▶ Give to worker</summary>
     ${why ? "" : `<div class="wk-menu"><label class="small muted" for="tk-give-note">Instructions for the worker <span>(optional, posted as a comment)</span></label>
       <textarea id="tk-give-note" rows="4" placeholder="e.g. Keep the public API unchanged; add a test for the empty input."></textarea>
@@ -486,11 +486,11 @@ $$("#board-views [data-view]").forEach((b) => b.onclick = () => { setView(b.data
 $("#board-search").oninput = (e) => { board.q = e.target.value; renderBoard(); };
 $("#board-new").onclick = guard(async () => {
   const title = prompt("Title of the new ticket"); if (!title?.trim()) return;
-  state.project = await api(`/api/projects/${state.pid}/tickets`, { method: "POST", body: { title, sprint: board.view === "board" ? board.sprint : "" } });
+  state.project = await api(`/api/projects/${state.pid}/tickets`, { method: "POST", body: { title, feature: board.view === "board" ? board.feature : "" } });
   board.open = state.project.tickets.at(-1)?.id || ""; board.editing = board.open;  // straight into the details
   renderBoard();
 });
-function openTicket(sprint, id) { board.open = id; showSprint(sprint); }
+function openTicket(feature, id) { board.open = id; showFeature(feature); }
 window.openTicket = openTicket;
 window.renderBoard = renderBoard;
-window.showSprint = showSprint;
+window.showFeature = showFeature;
