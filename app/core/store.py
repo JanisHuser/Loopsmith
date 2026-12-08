@@ -387,7 +387,8 @@ def list_sessions(pid: str, running: set | frozenset = frozenset()) -> list[dict
         is_running = s["id"] in running
         out.append({k: s.get(k) for k in ("id", "mode", "title", "updated", "mockup")} |
                    {"busy": is_running, "status": session_status(s, is_running),
-                    "count": sum(1 for m in s["messages"] if m["role"] == "user")})
+                    "count": sum(1 for m in s["messages"] if m["role"] == "user"),
+                    "queued": len(s.get("queue") or [])})
     return out
 
 

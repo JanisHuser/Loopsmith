@@ -734,6 +734,14 @@ const CHAT_SECTIONS = [
   { mode: "implementation", title: "Implementation", hint: "Progress of the build loop; start it from a Requirements conversation", noNew: true },
   { mode: "mockup", title: "Mockups", hint: "The designer draws UI screens and revises them from your markups" },
 ];
+const QUEUE_WAIT = { busy: "after the current answer", loop: "when the build loop finishes" };
+// A message the server held back (the chat is answering, or the build loop runs) says so instead of vanishing.
+function queuedToast(r) {
+  if (!r?.queued) return;
+  toast(r.reason === "change" ? `Queued as change request ${r.change}: the running loop applies it at its next step`
+    : `Queued: sent ${QUEUE_WAIT[r.reason] || "later"}`);
+}
+window.queuedToast = queuedToast;
 const ST_LABEL = { draft: "Draft", working: "Working", waiting: "Waiting for you", idle: "Nothing open", done: "Done" };
 const stChip = (st) => `<span class="st ${st}">${ST_LABEL[st] || esc(st)}</span>`;
 function updateChatBadge() {
@@ -746,7 +754,7 @@ async function loadSessions() {
   updateChatBadge();
   const order = { working: 0, waiting: 1, idle: 2, draft: 3, done: 4 };
   const item = (s) => `<li data-id="${esc(s.id)}" class="chat-thread ${s.id === state.sid ? "active" : ""} st-${s.status}">
-      <span class="ttl">${esc(s.title)}</span><small>${s.mode === "implementation" && s.status === "draft" ? `<span class="st draft">Progress</span>` : stChip(s.status)} ${s.count} msg · ${ago(s.updated)}</small></li>`;
+      <span class="ttl">${esc(s.title)}</span><small>${s.queued ? `<span class="st" title="Messages waiting to be sent">${s.queued} queued</span> ` : ""}${s.mode === "implementation" && s.status === "draft" ? `<span class="st draft">Progress</span>` : stChip(s.status)} ${s.count} msg · ${ago(s.updated)}</small></li>`;
   $("#session-list").innerHTML = CHAT_SECTIONS.map((sec) => {
     const items = list.filter((s) => s.mode === sec.mode).sort((a, b) => order[a.status] - order[b.status] || b.updated - a.updated);
     const open = items.filter((s) => s.status !== "done"), done = items.filter((s) => s.status === "done");
@@ -791,15 +799,25 @@ async function loadSession(sid) {
       return h;
     }
     return "";
-  }).join("") + (s.busy ? `<div class="typing">working… (local models can be slow)</div>` : ""));
-  if (!s.messages.length) setHtml(box, `<div class="muted">${{
+  }).join("") + (s.busy ? `<div class="typing">working… (local models can be slow)</div>` : "")
+    + (s.queue || []).map((q) => `<article class="message user queued"><div class="message-author">You · queued, sent ${esc(QUEUE_WAIT[q.reason] || "later")}
+      <button class="btn small ghost" data-unqueue="${esc(q.id)}" title="Take this message back">✕ Cancel</button></div><div class="message-body">${esc(q.text)}</div></article>`).join(""));
+  $$("#messages [data-unqueue]").forEach((b) => b.onclick = guard(async () => {
+    await api(`/api/projects/${state.pid}/sessions/${state.sid}/queue/${b.dataset.unqueue}`, { method: "DELETE" });
+    toast("Queued message cancelled"); loadSession(state.sid);
+  }));
+  if (!s.messages.length && !(s.queue || []).length) setHtml(box, `<div class="muted">${{
     requirements: "Describe what you want to build. I'll ask questions and write user stories.",
     ask: "Ask about the code, plan or verification status. Nothing is changed.",
     build: "Tell me what to change. I'll edit and run the code in the sandbox.",
     implementation: "Progress of the build loop appears here.",
     mockup: "Describe a screen and I'll draw it as a mockup. Mark changes on it in the Mockups tab." }[s.mode]}</div>`);
   if (atBottom) box.scrollTop = box.scrollHeight;
-  $("#btn-send").disabled = s.busy; $("#btn-chat-stop").hidden = !s.busy;
+  const held = s.busy ? "after the current answer" : state.project?.running && s.mode !== "implementation"
+    ? (s.mode === "requirements" ? "as a change request for the running loop" : "when the build loop finishes") : "";
+  $("#btn-send").textContent = held ? "Queue ↗" : "Send ↗";
+  $("#btn-send").title = held ? `Your message is sent ${held}` : "";
+  $("#btn-chat-stop").hidden = !s.busy;
   if (changed) { loadSessions(); syncHash(); } else $$("#session-list li").forEach((li) => li.classList.toggle("active", li.dataset.id === sid));
   if (!s.busy && s.mode === "requirements") refreshProject();
 }
@@ -826,8 +844,8 @@ $("#chat-form").onsubmit = guard(async (e) => {
   e.preventDefault();
   const text = $("#chat-input").value.trim();
   if (!text || !state.sid) return;
-  await api(`/api/projects/${state.pid}/sessions/${state.sid}/message`, { method: "POST", body: { text } });
-  $("#chat-input").value = ""; loadSession(state.sid);
+  const r = await api(`/api/projects/${state.pid}/sessions/${state.sid}/message`, { method: "POST", body: { text } });
+  $("#chat-input").value = ""; queuedToast(r); loadSession(state.sid);
 });
 // Enter sends, Shift+Enter adds a line (not while an input method is composing).
 $("#chat-input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#chat-form").requestSubmit(); } };
@@ -990,7 +1008,7 @@ async function tick() {
   try {
     await pollEvents();
     if (state.project?.running) { await refreshProject(); if (state.tab === "usage" && Date.now() - state.usageAt > 5000) loadUsage(); }
-    if (state.session?.busy) await loadSession(state.sid);
+    if (state.session?.busy || state.session?.queue?.length) await loadSession(state.sid);
   } catch (e) { /* server restarting */ }
 }
 $("#nav-models").onclick = () => showPage("models");

@@ -122,11 +122,10 @@ def test_the_implementation_chat_answers_while_the_loop_runs(project, builds, mo
     s = implementation.start(project)
     monkeypatch.setattr(runner, "is_running", lambda pid: True)
     monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: None)
-    chat.send(project, s["id"], "how far is it?")
+    assert chat.send(project, s["id"], "how far is it?") == {"queued": False}
     chat._running.pop(s["id"], None)
-    other = store.create_session(project, "ask")
-    with pytest.raises(RuntimeError, match="build loop is running"):
-        chat.send(project, other["id"], "hi")
+    other = store.create_session(project, "ask")  # other chats wait for the loop
+    assert chat.send(project, other["id"], "hi")["reason"] == "loop"
     names = [x["function"]["name"] for x in chat_agent.toolbox(project, "implementation").schemas]
     assert "run_command" not in names and "write_file" not in names
 

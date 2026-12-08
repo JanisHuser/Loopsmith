@@ -367,11 +367,11 @@ $("#mockup-form").onsubmit = guard(async (e) => {
   const text = $("#mockup-input").value.trim();
   if (!mk.cur) {  // still drawing a new screen: talk to that conversation
     if (!text || !mk.newSid) return;
-    await api(`/api/projects/${state.pid}/sessions/${mk.newSid}/message`, { method: "POST", body: { text } });
+    queuedToast(await api(`/api/projects/${state.pid}/sessions/${mk.newSid}/message`, { method: "POST", body: { text } }));
   } else {
     await flushMarkups();
     const r = await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(mk.cur.name)}/revise`, { method: "POST", body: { text } });
-    mk.sid = r.session;
+    mk.sid = r.session; queuedToast(r);
   }
   $("#mockup-input").value = "";
   await loadDesigner();
@@ -391,7 +391,7 @@ $("#mockup-new-form").onsubmit = guard(async (e) => {
   const text = $("#mockup-new-text").value.trim();
   if (!text) return toast("Describe the screen first", true);
   const r = await api(`/api/projects/${state.pid}/mockups/new`, { method: "POST", body: { text } });
-  $("#mockup-new-text").value = "";
+  $("#mockup-new-text").value = ""; queuedToast(r);
   Object.assign(mk, { creating: false, newSid: r.session });
   renderMockupList(); renderStage();
   await loadDesigner();

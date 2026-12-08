@@ -5,6 +5,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .api import files, git, mockups, models, projects, sandbox, sessions, settings, system
 from .api.paths import NOVNC_DIR, STATIC
+from .conversations import chat
 from .core import store
 
 app = FastAPI(title="Loopsmith")
@@ -19,6 +20,7 @@ def recover_interrupted():
         if row["status"] in ("requirements", "planning", "testing", "building", "verifying"):
             store.update(row["id"], status="stopped",
                          phase_detail="Interrupted by a server restart. Press Continue loop to resume.")
+        chat.drain_project(row["id"])  # messages queued for a loop or a turn the restart ended
 
 
 @app.middleware("http")

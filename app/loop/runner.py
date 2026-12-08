@@ -8,6 +8,7 @@ from ..core import store
 
 _threads: dict[str, threading.Thread] = {}
 _stops: dict[str, threading.Event] = {}
+_on_finish: list = []  # fn(pid), called after every job ends (conversations send what waited for it)
 
 STEPS = ("analysis", "thinker", "realist", "architect", "feature_planning", "write_tests", "setup", "unit_tests",
          "acceptance_tests", "static_analysis", "run_app", "review", "worker", "dispute", "merge")
@@ -25,6 +26,25 @@ def is_running(pid: str) -> bool:
 def stop(pid: str) -> None:
     if pid in _stops:
         _stops[pid].set()
+
+
+def on_finish(fn) -> None:
+    """Call fn(pid) whenever a job of a project has ended, however it ended."""
+    if fn not in _on_finish:
+        _on_finish.append(fn)
+
+
+def _finished(pid: str) -> None:
+    for fn in _on_finish:
+        try:
+            fn(pid)
+        except Exception as e:  # a listener must not hide the job's own outcome
+            store.emit(pid, "error", f"after the job: {e}")
+
+
+def _after(t: threading.Thread, pid: str) -> None:
+    t.join()
+    _finished(pid)
 
 
 def launch(pid: str, target, *args) -> None:
@@ -53,6 +73,8 @@ def launch(pid: str, target, *args) -> None:
     t = threading.Thread(target=run, daemon=True)
     _threads[pid] = t
     t.start()
+    if _on_finish:  # once the job's thread is gone, so is_running() is False for the listeners
+        threading.Thread(target=_after, args=(t, pid), daemon=True).start()
 
 
 def check(stop_ev) -> None:

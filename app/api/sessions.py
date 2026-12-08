@@ -55,7 +55,12 @@ def patch_session(pid: str, sid: str, body: SessionPatch):
 
 @router.post("/api/projects/{pid}/sessions/{sid}/message")
 def message(pid: str, sid: str, body: MessageIn):
-    guard(chat.send, pid, sid, body.text)
+    return {"ok": True, **guard(chat.send, pid, sid, body.text)}
+
+
+@router.delete("/api/projects/{pid}/sessions/{sid}/queue/{qid}")
+def cancel_queued(pid: str, sid: str, qid: str):
+    guard(chat.cancel_queued, pid, sid, qid)
     return {"ok": True}
 
 

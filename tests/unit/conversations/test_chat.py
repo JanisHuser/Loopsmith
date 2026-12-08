@@ -151,3 +151,125 @@ def test_old_sessions_without_the_flag_still_wait():
     assert store.session_status(s, running=False) == "waiting"
     assert store.session_status({**s, "needs_input": False}, running=False) == "idle"
     assert store.session_status({**s, "needs_input": False, "closed": True}, running=False) == "done"
+
+
+# --------------------------------------------------------------------------- queue while busy or while the loop runs
+@pytest.fixture
+def turns(monkeypatch):
+    """Turns that start but never run: records which sessions started and with what."""
+    started: list[str] = []
+    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: started.append(sid))
+    monkeypatch.setattr(store, "emit", lambda *a, **k: None)
+    yield started
+    for sid in started:
+        chat._running.pop(sid, None)
+
+
+def _users(project, sid):
+    return [m["content"] for m in store.load_session(project, sid)["messages"] if m["role"] == "user"]
+
+
+def test_a_message_while_answering_is_queued_and_sent_after_the_turn(project, turns):
+    s = store.create_session(project, "ask")
+    assert chat.send(project, s["id"], "first") == {"queued": False}
+    r = chat.send(project, s["id"], "second")
+    assert r["queued"] and r["reason"] == "busy"
+    assert _users(project, s["id"]) == ["first"]
+    assert [q["text"] for q in store.load_session(project, s["id"])["queue"]] == ["second"]
+    assert not chat.drain(project, s["id"])  # still answering
+    chat._running.pop(s["id"])
+    assert chat.drain(project, s["id"])
+    assert _users(project, s["id"]) == ["first", "second"]
+    assert store.load_session(project, s["id"])["queue"] == []
+
+
+def test_a_message_while_the_loop_runs_waits_for_the_loop(project, turns, monkeypatch):
+    running = {"on": True}
+    monkeypatch.setattr(runner, "is_running", lambda pid: running["on"])
+    s = store.create_session(project, "ask")
+    r = chat.send(project, s["id"], "how is it going?")
+    assert r["queued"] and r["reason"] == "loop" and turns == []
+    assert next(x for x in store.list_sessions(project) if x["id"] == s["id"])["queued"] == 1
+    chat.drain_project(project)
+    assert turns == []
+    running["on"] = False
+    chat.drain_project(project)
+    assert turns == [s["id"]] and _users(project, s["id"]) == ["how is it going?"]
+
+
+def test_queued_messages_go_out_as_one_turn(project, turns, monkeypatch):
+    running = {"on": True}
+    monkeypatch.setattr(runner, "is_running", lambda pid: running["on"])
+    s = store.create_session(project, "build")
+    chat.send(project, s["id"], "one")
+    chat.send(project, s["id"], "two")
+    running["on"] = False
+    assert chat.drain(project, s["id"])
+    assert turns == [s["id"]] and _users(project, s["id"]) == ["one", "two"]
+
+
+def test_the_implementation_conversation_talks_while_the_loop_runs(project, turns, monkeypatch):
+    monkeypatch.setattr(runner, "is_running", lambda pid: True)
+    s = store.create_session(project, "implementation")
+    assert chat.send(project, s["id"], "status?") == {"queued": False}
+    assert turns == [s["id"]]
+
+
+def test_a_requirements_message_while_the_loop_runs_becomes_a_change_request(project, turns, monkeypatch):
+    from app.loop import changes
+    monkeypatch.setattr(runner, "is_running", lambda pid: True)
+    s = store.create_session(project, "requirements")
+    r = chat.send(project, s["id"], "also support sin and cos")
+    assert r == {"queued": True, "reason": "change", "change": "CR-1"}
+    assert [c["text"] for c in changes.pending(project)] == ["also support sin and cos"]
+    saved = store.load_session(project, s["id"])
+    assert saved["messages"][-1]["role"] == "assistant" and "CR-1" in saved["messages"][-1]["content"]
+    assert saved["needs_input"] is False and turns == []
+
+
+def test_requirements_written_while_answering_become_change_requests_if_the_loop_started(project, turns, monkeypatch):
+    from app.loop import changes
+    running = {"on": False}
+    monkeypatch.setattr(runner, "is_running", lambda pid: running["on"])
+    s = store.create_session(project, "requirements")
+    chat.send(project, s["id"], "build a calculator")
+    assert chat.send(project, s["id"], "with a dark theme")["reason"] == "busy"
+    running["on"] = True  # the Thinker handed over and the loop started
+    chat._running.pop(s["id"])
+    assert not chat.drain(project, s["id"])
+    assert [c["text"] for c in changes.pending(project)] == ["with a dark theme"]
+    assert store.load_session(project, s["id"])["queue"] == []
+
+
+def test_a_queued_message_can_be_cancelled(project, turns, monkeypatch):
+    monkeypatch.setattr(runner, "is_running", lambda pid: True)
+    s = store.create_session(project, "ask")
+    qid = chat.send(project, s["id"], "never mind")["id"]
+    chat.cancel_queued(project, s["id"], qid)
+    assert store.load_session(project, s["id"])["queue"] == []
+    with pytest.raises(ValueError):
+        chat.cancel_queued(project, s["id"], qid)
+
+
+def test_an_empty_message_is_refused(project, turns):
+    s = store.create_session(project, "ask")
+    with pytest.raises(ValueError):
+        chat.send(project, s["id"], "   ")
+
+
+def test_a_turn_keeps_what_was_queued_while_it_ran(project, monkeypatch):
+    s = store.create_session(project, "ask")
+    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: None)
+    chat.send(project, s["id"], "first")
+    monkeypatch.setattr(store, "git_commit", lambda *a, **k: None)
+    started: list[str] = []
+
+    def fake_loop(pid, role, messages, toolbox, **kw):
+        chat.send(project, s["id"], "written meanwhile")  # queued: the turn is running
+        messages.append({"role": "assistant", "content": "answer"})
+        kw["on_step"]()
+        return {"ok": True, "result": "ok"}
+    monkeypatch.setattr(chat, "loop", fake_loop)
+    monkeypatch.setattr(chat, "_start", lambda pid, sess, texts: started.append(texts))
+    _REAL_TURN(project, s["id"], chat._running[s["id"]])
+    assert started == [["written meanwhile"]]  # sent once the turn ended, not lost under its save

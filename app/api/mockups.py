@@ -58,8 +58,7 @@ def new_mockup(pid: str, body: MockupMessageIn):
     if not body.text.strip():
         raise HTTPException(400, "describe the screen you want")
     s = store.create_session(pid, "mockup", "New mockup: " + body.text.strip()[:50])
-    guard(chat.send, pid, s["id"], body.text.strip())
-    return {"session": s["id"]}
+    return {"session": s["id"], **guard(chat.send, pid, s["id"], body.text.strip())}
 
 
 @router.post("/api/projects/{pid}/mockups/{name}/revise")
@@ -67,8 +66,7 @@ def revise_mockup(pid: str, name: str, body: MockupMessageIn):
     """Send the open markups (and an optional message) to the mockup agent."""
     text = guard(mockups.revision_request, pid, name, body.text)
     s = chat.mockup_session(pid, mockups.name_of(name))
-    guard(chat.send, pid, s["id"], text)
-    return {"session": s["id"]}
+    return {"session": s["id"], **guard(chat.send, pid, s["id"], text)}
 
 
 @router.post("/api/projects/{pid}/mockups/{name}/build")
