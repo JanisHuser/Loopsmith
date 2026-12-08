@@ -2,12 +2,16 @@
 (app/loop/workqueue.py): chats go before loop tasks, and a chat that writes to the project waits while the project's
 loop task runs.
 
-Modes:
-  requirements – interview the user and maintain the requirements spec through tools
-  ask          – read-only Q&A about the code, plan and status
-  build        – interactive coding with the builder's tools (acceptance files stay locked)
-  mockup       – design UI mockups (HTML screens in docs/mockups/) and revise them from the user's markups
-  implementation – progress reports of a running build loop (app/chat/implementation.py); the user can ask about them
+Modes, one per agent the user can address with @name (agents/chat.py AGENTS):
+  requirements – @thinker: interview the user and maintain the requirements spec through tools
+  ask          – @analyst: read-only Q&A about the code, plan and status
+  build        – @builder: interactive coding with the builder's tools (acceptance files stay locked)
+  mockup       – @designer: design UI mockups (HTML screens in docs/mockups/) and revise them from the user's markups
+  implementation – @reporter: progress reports of a running build loop (app/chat/implementation.py)
+
+A chat's `mode` is the agent that answers. A message that @mentions an agent hands the chat to that agent before
+its turn; the agent keeps answering until another one is addressed. Assistant messages carry the `agent` that wrote
+them.
 
 Messages are never refused for being early. A message sent while the chat still has a turn in the queue (queued or
 answering) waits in the session's `queue`, saved with the session, and is sent on its own when that turn ends; on a
@@ -17,6 +21,9 @@ becomes a change request (loop/changes.py) instead, so the running loop folds it
 When the assistant needs input it calls ask_user: the turn ends, the questions are shown as a card (app/chat/
 questions.py) and this chat is blocked until the user answers or skips the card. Messages typed meanwhile wait in the
 queue and go with the answers. Other chats are not affected.
+
+Messages may link files the user uploaded (app/chat/files.py: one pool per project in .loopsmith/sessions/files/,
+linked by attaching them or by writing #name); the model sees them as a note after the message's text.
 """
 import threading
 import time
@@ -28,7 +35,7 @@ from ..agents.runtime import loop
 from ..core import livecalls, store
 from ..loop import changes, runner, workqueue
 from ..workspace import history
-from . import implementation, questions
+from . import files as attachments, implementation, questions
 
 MODES = ("requirements", "ask", "build", implementation.MODE, "mockup")
 READ_ONLY = ("ask", implementation.MODE)  # these run beside the project's loop task
@@ -55,33 +62,51 @@ def queue_note(sid: str) -> str:
     return workqueue.note(item) if item and item.state == "queued" else ""
 
 
-def send(pid: str, sid: str, text: str) -> dict:
-    """Send a message, or keep it in the chat's queue while the chat is busy or a question card is open.
+def _user(text: str, files: list[dict] | None = None) -> dict:
+    return {"role": "user", "content": text, **({"files": files} if files else {})}
+
+
+def _queued(q: dict) -> dict:
+    return _user(q["text"], q.get("files"))
+
+
+def send(pid: str, sid: str, text: str, files: list[str] | None = None) -> dict:
+    """Send a message, or keep it in the chat's queue while the chat is busy or a question card is open. `files`:
+    names of uploaded files (app/chat/files.py) linked to the message; files named as @name in the text are linked too.
     Returns {"queued": bool, "reason", "wait", ...}."""
     text = text.strip()
-    if not text:
+    attached = attachments.attach(pid, files or [], text)
+    if not text and not attached:
         raise ValueError("the message is empty")
+    target = agent.addressed(text)
     with implementation.lock:
         s = store.load_session(pid, sid)
         state = busy(sid)
-        if s["mode"] == "requirements" and runner.is_running(pid) and not state:
-            return _to_change_queue(pid, s, text)
         reason = "busy" if state else "question" if s.get("question") else None
+        if target and not reason:
+            s["mode"] = target
+        if s["mode"] == "requirements" and runner.is_running(pid) and not state:
+            return _to_change_queue(pid, s, text, attached)
         if reason:
             entry = {"id": uuid.uuid4().hex[:8], "text": text, "created": round(time.time(), 1), "reason": reason}
+            if attached:
+                entry["files"] = attached
+            if target:
+                entry["mode"] = target  # handed over when the queued message is sent
             s.setdefault("queue", []).append(entry)
             s["closed"] = False
             store.save_session(pid, s)
             store.emit(pid, "chat_queued", f"Queued {WAIT[reason]}", session=sid)
             return {"queued": True, "reason": reason, "wait": WAIT[reason], "id": entry["id"]}
-        _enqueue(pid, s, [{"role": "user", "content": text}])
+        _enqueue(pid, s, [_user(text, attached)])
     return {"queued": False}
 
 
-def _to_change_queue(pid: str, s: dict, text: str) -> dict:
+def _to_change_queue(pid: str, s: dict, text: str, files: list[dict] | None = None) -> dict:
     """A requirements message while the loop runs: queued as a change request, answered right here."""
-    cr = changes.request(pid, text)
-    s["messages"].append({"role": "user", "content": text})
+    paths = "".join(f"\n- attached: {attachments.FILES}/{f['name']}" for f in files or [])
+    cr = changes.request(pid, (text + paths).strip())
+    s["messages"].append(_user(text, files))
     s["messages"].append({"role": "assistant", "content": (
         f"The build loop is running, so I queued this as change request **{cr['id']}**. The loop applies it at its "
         "next feature start or QA round: the Realist folds it into the user stories and requirements, and new work "
@@ -107,10 +132,18 @@ def answer(pid: str, sid: str, given: dict | None) -> None:
         replies = None if given is None else questions.answers(card["items"], given)
         msgs = [{"role": "user", "content": questions.message(card["items"], replies),
                  "answers": {"items": card["items"], "given": replies, "skipped": replies is None}}]
-        msgs += [{"role": "user", "content": q["text"]} for q in s.get("queue") or []]
+        msgs += [_queued(q) for q in s.get("queue") or []]
+        _hand_over(s, s.get("queue") or [])
         s["queue"] = []
         s["question"] = None
         _enqueue(pid, s, msgs)
+
+
+def _hand_over(s: dict, queue: list[dict]) -> None:
+    """Queued messages that addressed an agent: the last one named answers them."""
+    named = [q["mode"] for q in queue if q.get("mode") in MODES]
+    if named:
+        s["mode"] = named[-1]
 
 
 def cancel_queued(pid: str, sid: str, qid: str) -> None:
@@ -155,11 +188,12 @@ def drain(pid: str, sid: str) -> bool:
         if not s.get("queue") or busy(sid) or s.get("question"):
             return False  # an open card takes the waiting messages along with its answers
         queue, s["queue"] = s["queue"], []
+        _hand_over(s, queue)
         if s["mode"] == "requirements" and runner.is_running(pid):
             for q in queue:  # written while it answered, and the loop is still running: change requests
-                _to_change_queue(pid, s, q["text"])
+                _to_change_queue(pid, s, q["text"], q.get("files"))
             return False
-        _enqueue(pid, s, [{"role": "user", "content": q["text"]} for q in queue])
+        _enqueue(pid, s, [_queued(q) for q in queue])
     store.emit(pid, "chat_dequeued", f"Sent {len(queue)} queued message(s)", session=sid)
     return True
 
@@ -223,11 +257,14 @@ def delete(pid: str, sid: str) -> dict:
 
 def _subjects(s: dict) -> dict[str, str]:
     """The commit subjects that quote this chat's title (store.git_commit calls in _turn and store.set_session),
-    renamed so the title leaves the history with the chat."""
-    mode, short = s["mode"], s["title"][:50]
-    gone = f"session {mode}: (deleted chat)"
-    return {f"session {mode}: {short}": gone, f"session {mode}: done — {short}": gone,
-            f"session {mode}: reopened — {short}": gone}
+    renamed so the title leaves the history with the chat. Any agent may have answered, so every mode is covered."""
+    short = s["title"][:50]
+    out: dict[str, str] = {}
+    for mode in MODES:
+        gone = f"session {mode}: (deleted chat)"
+        out |= {f"session {mode}: {short}": gone, f"session {mode}: done — {short}": gone,
+                f"session {mode}: reopened — {short}": gone}
+    return out
 
 
 def stop(sid: str) -> None:
@@ -259,10 +296,11 @@ def _turn(pid: str, sid: str, ev: threading.Event):
         p = store.load(pid)
         system = agent.system(s["mode"])
         messages = [{"role": "system", "content": f"{system}\n\n=== CURRENT PROJECT STATE ===\n{agent.context(p)}"}]
-        messages += [{k: v for k, v in m.items() if k != "answers"} for m in s["messages"]]
+        messages += [_for_model(pid, m) for m in s["messages"]]
+        start, name = len(s["messages"]), agent.agent_name(s["mode"])
 
         def persist():
-            s["messages"] = _keep_answers(s["messages"], messages[1:])
+            s["messages"] = _tag(_keep_answers(s["messages"], messages[1:]), start, name)
             _save(pid, s)
 
         res = loop(pid, f"chat-{s['mode']}", messages, agent.toolbox(pid, s["mode"], turn), mode="chat",
@@ -272,7 +310,7 @@ def _turn(pid: str, sid: str, ev: threading.Event):
             turn["needs_input"] = True  # a stopped turn always needs a look
             turn.pop("question", None)
             messages.append({"role": "assistant", "content": f"_(stopped: {res['result']})_"})
-        s["messages"] = _keep_answers(s["messages"], messages[1:])
+        s["messages"] = _tag(_keep_answers(s["messages"], messages[1:]), start, name)
         if s["title"].endswith(" chat") and s["messages"]:
             first = next((m["content"] for m in s["messages"] if m["role"] == "user"), "")
             s["title"] = first[:60] or s["title"]
@@ -294,10 +332,29 @@ def _turn(pid: str, sid: str, ev: threading.Event):
         # messages written while it answered are sent by the queue item's on_done (drain), once it left the queue
 
 
+def _for_model(pid: str, m: dict) -> dict:
+    """A stored message as the model sees it: answered cards are plain user messages, attached files a note."""
+    out = {k: v for k, v in m.items() if k not in ("answers", "files", "agent")}
+    if m.get("files"):
+        out["content"] = (m.get("content") or "") + attachments.note(pid, m["files"])
+    return out
+
+
 def _keep_answers(stored: list[dict], current: list[dict]) -> list[dict]:
-    """The model sees answered cards as plain user messages; the stored chat keeps the card answers for the UI."""
+    """The model sees answered cards and attached files as plain user messages (_for_model); the stored chat keeps
+    them as they were sent, for the UI."""
     out = [dict(m) for m in current]
     for i, m in enumerate(stored[:len(out)]):
-        if m.get("answers") and out[i].get("role") == "user":
-            out[i]["answers"] = m["answers"]
+        if (m.get("answers") or m.get("files")) and out[i].get("role") == "user":
+            out[i] = dict(m)
+        elif m.get("agent") and out[i].get("role") == m.get("role"):
+            out[i]["agent"] = m["agent"]
     return out
+
+
+def _tag(messages: list[dict], start: int, name: str) -> list[dict]:
+    """Mark the assistant messages of this turn (from `start` on) with the agent that wrote them."""
+    for m in messages[start:]:
+        if m.get("role") == "assistant":
+            m.setdefault("agent", name)
+    return messages

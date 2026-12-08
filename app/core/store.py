@@ -6,6 +6,7 @@ project's git repo under .loopsmith/ so it travels with the code on GitHub:
   .loopsmith/requirements.json   REQUIREMENTS.md   plan.json   CONTRACT.md   REPORT.md
   .loopsmith/acceptance/         locked acceptance tests (verifier only)
   .loopsmith/sessions/*.json     chats (app/chat/sessions.py)
+  .loopsmith/sessions/files/     files uploaded to the chats (app/chat/files.py)
   (notes are part of the code: docs/notes/*.md, see notes.py)
   .loopsmith/guidance.json       project overrides of the development guidance (structure, test, quality, run)
   .loopsmith/quality/            locked analyzer configs generated from the quality goals, baseline.json

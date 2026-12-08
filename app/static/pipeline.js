@@ -75,7 +75,7 @@ function renderNextStep(p, ps, sessions) {
   if (openQs && !["needs_attention", "error"].includes(p.status)) {
     tone = "attention";
     title = `${openQs} discovery question${openQs === 1 ? "" : "s"} remain${openQs === 1 ? "s" : ""} open`;
-    text = p.running ? "Answer them in a Requirements chat. The loop keeps running." : "Answer them in a Requirements chat before you run the loop.";
+    text = p.running ? "Answer them in a chat with @thinker. The loop keeps running." : "Answer them in a chat with @thinker before you run the loop.";
     actions = btn("Answer in chat", "questions");
   } else if (p.running) {
     tone = "ok"; title = "Nothing needs you right now";
@@ -91,8 +91,8 @@ function renderNextStep(p, ps, sessions) {
     actions = btn("Open chat", `chat:${waitingChat.id}`);
   } else if (!reqs.length) {
     title = "Describe what to build";
-    text = "A Requirements chat interviews you and writes user stories; ✨ Draft writes them from the description.";
-    actions = btn("+ Requirements chat", "newchat") + btn("✨ Draft from description", "draft", "ghost");
+    text = "In a chat, @thinker interviews you and writes user stories; ✨ Draft writes them from the description.";
+    actions = btn("+ Chat with @thinker", "newchat") + btn("✨ Draft from description", "draft", "ghost");
   } else if (p.status === "done" && reqs.every((r) => r.result?.passed)) {
     title = "All requirements verified ✓";
     text = `${reqs.length} of ${reqs.length} met. Add or change requirements to continue.`;

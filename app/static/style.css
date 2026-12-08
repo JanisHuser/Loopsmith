@@ -741,7 +741,10 @@ tr.gate-row:hover td { background: var(--panel2); }
 /* conversations */
 .chat-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 12px; min-height: 560px; height: calc(100vh - 190px); }
 .chat-sidebar { padding: 14px; overflow-y: auto; }
-.chat-sidebar h3 { margin: 0 0 12px; font-size: 12.5px; }
+.chat-sidebar h3 { margin: 0; font-size: 12.5px; }
+.chat-sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.chat-sidebar .threads { margin-bottom: 8px; }
+.mention { color: var(--accent); font-weight: 600; }
 .chat-group { padding: 10px 0; border-top: 1px solid var(--border); }
 .chat-group-title { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; }
 .threads { list-style: none; margin: 4px 0 0; padding: 0; }
@@ -772,17 +775,38 @@ tr.gate-row:hover td { background: var(--panel2); }
 .tool-event > summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-event pre { white-space: pre-wrap; max-height: 240px; overflow: auto; background: var(--code); padding: 6px; border-radius: 6px; }
 /* question cards (ask_user): the chat waits until they are answered or skipped */
-.q-card { max-width: 720px; padding: 14px 16px; border-radius: 9px; border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn-bg) 55%, var(--panel2)); font-size: 12.5px; }
-.q-card .q-intro { margin: 0 0 10px; }
-.q-item { border: 0; margin: 0 0 12px; padding: 0; min-width: 0; }
-.q-item legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
-.q-options { display: flex; flex-direction: column; gap: 4px; }
-.q-option { display: flex; align-items: center; gap: 7px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
-.q-option:hover { background: var(--panel); }
-.q-option input { width: auto; margin: 0; }
-.q-other, .q-text { margin-top: 4px; font-size: 12px; }
-.q-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-.q-answered .q-answers { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+/* question cards (ask_user): slim, answers as pills */
+.q-card { max-width: 640px; width: 100%; padding: 10px 12px 10px 14px; border-radius: 8px; font-size: 12.5px;
+  border: 1px solid var(--border); border-left: 3px solid var(--warn);
+  background: color-mix(in srgb, var(--warn-bg) 30%, var(--panel)); }
+.q-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--muted); font-size: 10.5px; }
+.q-head strong { color: var(--warn); font-weight: 650; letter-spacing: .02em; text-transform: uppercase; font-size: 10px; }
+.q-head .q-progress { margin-left: auto; font-variant-numeric: tabular-nums; }
+.q-card .q-intro { margin: 0 0 4px; }
+.q-item { border: 0; margin: 0; padding: 7px 0; min-width: 0; }
+.q-item + .q-item { border-top: 1px dashed color-mix(in srgb, var(--border) 80%, transparent); }
+.q-item legend { float: left; width: 100%; padding: 0; margin-bottom: 5px; font-weight: 600; line-height: 1.35; }
+.q-item legend .n { color: var(--muted); font-weight: 500; margin-right: 4px; }
+.q-item legend .q-kind { color: var(--muted); font-weight: 400; font-size: 10.5px; }
+.q-options { clear: both; display: flex; flex-wrap: wrap; gap: 5px; }
+.q-option { position: relative; margin: 0; cursor: pointer; }
+.q-option input { position: absolute; opacity: 0; pointer-events: none; width: auto; }
+.q-option span { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; line-height: 1.4;
+  border: 1px solid var(--border); background: var(--panel); color: var(--text); transition: background .12s, border-color .12s; }
+.q-option:hover span { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+.q-option input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.q-option input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.q-card .q-other { width: 110px; margin: 0; padding: 3px 10px; border-radius: 999px; font-size: 12px; line-height: 1.4;
+  border: 1px dashed color-mix(in srgb, var(--muted) 45%, var(--border)); background: transparent; transition: width .15s, border-color .15s; }
+.q-card .q-other:focus, .q-card .q-other.filled { width: 200px; border-style: solid; border-color: var(--accent); background: var(--panel); outline: none; }
+.q-card .q-text { clear: both; display: block; width: 100%; margin: 0; padding: 5px 9px; border-radius: 7px; font-size: 12px; min-height: 0;
+  border: 1px solid var(--border); background: var(--panel); }
+.q-card .q-text:focus { border-color: var(--accent); outline: none; }
+.q-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.q-actions .hint { margin-right: auto; color: var(--muted); font-size: 10.5px; }
+.q-card.done { align-self: flex-end; }
+.q-summary { margin: 0; padding-left: 16px; color: var(--muted); display: grid; gap: 2px; }
+.q-summary b { color: var(--text); font-weight: 600; }
 .dbg-queue-head { margin-top: 8px; }
 .dbg-queue { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 3px; }
 #chat-input:disabled { opacity: .6; cursor: not-allowed; }
@@ -790,6 +814,27 @@ tr.gate-row:hover td { background: var(--panel2); }
 .composer textarea { min-height: 67px; font-size: 12.5px; background: var(--code); }
 .composer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 7px; }
 .notice { color: var(--muted); font-size: 10.5px; }
+.composer-input { position: relative; }
+.composer-bottom .title-actions { flex-wrap: nowrap; flex-shrink: 0; }
+#chat-form.composer.dragover { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.file-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 7px; }
+.message .file-chips { margin: 8px 0 0; }
+.file-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 280px; padding: 2px 8px; border: 1px solid var(--border);
+  border-radius: 999px; background: var(--panel); color: var(--text); font-size: 11px; text-decoration: none; }
+.file-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-chip .subtle { color: var(--muted); flex-shrink: 0; }
+a.file-chip:hover { border-color: var(--accent); }
+.file-chip button { border: 0; background: none; padding: 0 0 0 2px; color: var(--muted); cursor: pointer; font-size: 11px; }
+.file-chip.uploading { opacity: .6; }
+.file-picker { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 20; min-width: 260px; max-width: 100%; max-height: 240px;
+  overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--border);
+  border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); font-size: 12px; }
+.file-picker li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.file-picker li.active, .file-picker li:hover { background: var(--panel2); }
+.file-picker li .subtle { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.file-picker li.pick-none, .file-picker li.pick-head { cursor: default; color: var(--muted); }
+.file-picker li.pick-head { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; padding-bottom: 2px; }
+.file-picker li.pick-head:hover, .file-picker li.pick-none:hover { background: none; }
 
 /* guidance */
 .guidance-list { overflow: hidden; }

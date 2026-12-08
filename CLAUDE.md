@@ -25,14 +25,16 @@ app/                   FastAPI backend, one package per layer, one module per co
   agents/                every LLM agent: its system prompt, its tools and one run function; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
-                         designer, chat (the chat modes; ask_user puts questions to the user as a card)
+                         designer, chat (the agents a chat addresses with @name, sticky until another is named; ask_user
+                         puts questions to the user as a card)
   loop/                  orchestration only: workqueue (one queue for chat turns and loop tasks, workers, chats
                          first), runner (jobs as queue tasks, stop, status), pipeline (the loop), planning,
                          acceptance, build, verify (gates), fixing, report, features (runs them), discovery, environment,
                          changes (queued edits), actions (user decisions), delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)
   chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,
-                         blocking question cards), questions (card parsing),
+                         blocking question cards), questions (card parsing), files (uploads in
+                         .loopsmith/sessions/files/, linked to messages or with #name),
                          implementation (the Implementation progress chat)
   static/                vanilla JS UI, no build step (app.js core, one file per page/area)
 sandbox/               per-project sandbox image (analyzers are installed here)

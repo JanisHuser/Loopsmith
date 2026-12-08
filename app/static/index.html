@@ -115,20 +115,26 @@
     <div class="tab" id="tab-chat" hidden>
       <div class="panel-title"><div><h2>Chat</h2></div></div>
       <div class="chat-layout">
-        <aside class="surface chat-sidebar"><h3>Project chats</h3><div id="session-list"></div></aside>
+        <aside class="surface chat-sidebar"><div class="chat-sidebar-head"><h3>Chats</h3>
+          <button id="btn-new-chat" class="btn small primary" title="Start a new chat; @mention an agent to talk to it">＋ New chat</button></div>
+          <div id="session-list"></div></aside>
         <section class="surface conversation">
-          <div id="chat-empty" class="muted pad-box">Pick a chat or start one with ＋.</div>
+          <div id="chat-empty" class="muted pad-box">Pick a chat or start a new one.</div>
           <div id="chat-view" hidden>
             <div class="conversation-head"><div class="grow"><strong id="chat-title"></strong></div>
-              <span id="chat-mode" class="state"></span><span id="chat-status" class="state"></span>
-              <button id="btn-start-impl" class="btn small primary" hidden title="Queue the build loop; progress goes to a new Implementation chat">▶ Start implementation</button>
+              <span id="chat-mode" class="state" title="The agent that answers; @mention another agent to hand the chat over"></span><span id="chat-status" class="state"></span>
+              <button id="btn-start-impl" class="btn small primary" hidden title="Queue the build loop; @reporter posts its progress in a new chat">▶ Start implementation</button>
               <button id="btn-done-session" class="btn small">✓ Mark done</button>
               <button id="btn-del-session" class="btn small">Delete</button></div>
             <div id="messages" class="messages"></div>
             <form id="chat-form" class="composer">
-              <textarea id="chat-input" rows="3" placeholder="Message the project…"></textarea>
-              <div class="composer-bottom"><span class="notice">Enter to send · Shift+Enter for a new line</span>
-                <span class="title-actions"><button type="button" id="btn-chat-stop" class="btn danger" hidden>Stop</button>
+              <div id="chat-attach" class="file-chips" hidden></div>
+              <div class="composer-input"><textarea id="chat-input" rows="3" placeholder="Message the team… (@ an agent, # a file)"></textarea>
+                <ul id="file-picker" class="file-picker" role="listbox" aria-label="Agents and files" hidden></ul></div>
+              <input type="file" id="chat-file" multiple hidden>
+              <div class="composer-bottom"><span class="notice">Enter to send · Shift+Enter for a new line · @ talks to an agent · # links an uploaded file · drop files to upload</span>
+                <span class="title-actions"><button type="button" id="btn-chat-attach" class="btn" title="Upload files and link them to this message">📎 Attach</button>
+                <button type="button" id="btn-chat-stop" class="btn danger" hidden>Stop</button>
                 <button class="btn primary" type="submit" id="btn-send">Send ↗</button></span></div>
             </form>
           </div>

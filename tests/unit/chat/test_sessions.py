@@ -403,3 +403,117 @@ def test_a_running_chat_or_job_blocks_the_delete(project, turns):
     chat.delete(project, other["id"])
     with pytest.raises(FileNotFoundError):
         store.load_session(project, other["id"])
+
+
+# --------------------------------------------------------------------------- linked files
+def test_a_message_links_attached_and_mentioned_files(project, monkeypatch):
+    from app.chat import files
+    files.save(project, "spec.md", b"add numbers")
+    files.save(project, "logo.png", b"\x89PNG\x00")
+    s = store.create_session(project, "ask")
+    _send_files(project, monkeypatch, s["id"], "build it like #spec.md", ["logo.png"])
+    msg = store.load_session(project, s["id"])["messages"][-1]
+    assert msg["content"] == "build it like #spec.md"
+    assert [f["name"] for f in msg["files"]] == ["logo.png", "spec.md"]
+    seen = []
+
+    def fake_loop(pid, role, messages, toolbox, **kw):
+        seen.append(messages[-1]["content"])
+        assert "files" not in messages[-1]
+        messages.append({"role": "assistant", "content": "ok"})
+        kw["on_step"]()
+        return {"ok": True, "result": "ok"}
+    monkeypatch.setattr(chat, "loop", fake_loop)
+    monkeypatch.setattr(store, "git_commit", lambda *a, **k: None)
+    _REAL_TURN(project, s["id"], threading.Event())
+    assert "add numbers" in seen[0] and ".loopsmith/sessions/files/logo.png" in seen[0]
+    stored = store.load_session(project, s["id"])["messages"][-2]
+    assert stored["content"] == "build it like #spec.md" and len(stored["files"]) == 2  # kept as sent, for the UI
+
+
+def test_a_message_of_only_files_is_sent_and_unknown_files_are_refused(project, monkeypatch):
+    from app.chat import files
+    files.save(project, "data.csv", b"a,b")
+    s = store.create_session(project, "ask")
+    _send_files(project, monkeypatch, s["id"], "", ["data.csv"])
+    assert store.load_session(project, s["id"])["messages"][-1]["files"][0]["name"] == "data.csv"
+    with pytest.raises(ValueError, match="no uploaded file"):
+        chat.send(project, s["id"], "hi", ["missing.txt"])
+
+
+def test_queued_messages_keep_their_files(project, turns):
+    from app.chat import files
+    _, gate = turns
+    files.save(project, "a.txt", b"1")
+    s = store.create_session(project, "ask")
+    chat.send(project, s["id"], "first")
+    _until(lambda: chat.busy(s["id"]) == "running")
+    chat.send(project, s["id"], "see this", ["a.txt"])
+    assert store.load_session(project, s["id"])["queue"][0]["files"][0]["name"] == "a.txt"
+    gate.set()
+    assert workqueue.wait_idle(pid=project)
+    assert store.load_session(project, s["id"])["messages"][-1]["files"][0]["name"] == "a.txt"
+
+
+def _send_files(project, monkeypatch, sid, text, names):
+    monkeypatch.setattr(chat, "_turn", lambda pid, sid, ev: None)
+    chat.send(project, sid, text, names)
+    assert workqueue.wait_idle(pid=project)
+
+
+# --------------------------------------------------------------------------- @agents
+def test_mentions_name_known_agents_only():
+    assert chat_agent.addressed("@builder add a test") == "build"
+    assert chat_agent.addressed("ask @Analyst why, then @builder") == "ask"
+    assert chat_agent.addressed("mail me@builder.com or @nobody") is None
+    assert chat_agent.agent_name("mockup") == "designer" and chat_agent.agent_name("implementation") == "reporter"
+    assert "you are @analyst" in chat_agent.system("ask") and "@builder (" in chat_agent.system("ask")
+
+
+def test_a_mention_hands_the_chat_to_that_agent_until_another_is_named(project, monkeypatch):
+    s = store.create_session(project, "requirements")
+    _send(project, monkeypatch, s["id"], "@builder add a sqrt button")
+    assert store.load_session(project, s["id"])["mode"] == "build"
+    _send(project, monkeypatch, s["id"], "and a test for it")
+    assert store.load_session(project, s["id"])["mode"] == "build"
+    _send(project, monkeypatch, s["id"], "@analyst is it covered?")
+    assert store.load_session(project, s["id"])["mode"] == "ask"
+
+
+def test_replies_carry_the_agent_that_wrote_them(project, monkeypatch):
+    s = _run_turn(project, monkeypatch, "ask", [])
+    assert s["messages"][-1] == {"role": "assistant", "content": "ok", "agent": "analyst"}
+    _send(project, monkeypatch, s["id"], "@builder fix it")
+    seen = []
+
+    def fake_loop(pid, role, messages, toolbox, **kw):
+        seen.append((role, messages[0]["content"], [m for m in messages if m.get("agent")]))
+        messages.append({"role": "assistant", "content": "fixed"})
+        return {"ok": True, "result": "ok"}
+    monkeypatch.setattr(chat, "loop", fake_loop)
+    _REAL_TURN(project, s["id"], threading.Event())
+    role, system, tagged = seen[0]
+    assert role == "chat-build" and "you are @builder" in system and tagged == []  # the model never sees the tag
+    msgs = store.load_session(project, s["id"])["messages"]
+    assert [m.get("agent") for m in msgs if m["role"] == "assistant"] == ["analyst", "builder"]
+
+
+def test_a_queued_mention_hands_over_when_it_is_sent(project, turns):
+    _, gate = turns
+    s = store.create_session(project, "ask")
+    chat.send(project, s["id"], "first")
+    _until(lambda: chat.busy(s["id"]) == "running")
+    chat.send(project, s["id"], "@designer draw the login screen")
+    assert store.load_session(project, s["id"])["mode"] == "ask"  # the running turn keeps its agent
+    gate.set()
+    assert workqueue.wait_idle(pid=project)
+    assert store.load_session(project, s["id"])["mode"] == "mockup"
+
+
+def test_naming_the_thinker_while_the_loop_runs_makes_a_change_request(project, turns, monkeypatch):
+    from app.loop import changes
+    started, _ = turns
+    monkeypatch.setattr(runner, "is_running", lambda pid: True)
+    s = store.create_session(project, "ask")
+    assert chat.send(project, s["id"], "@thinker also support sin")["reason"] == "change"
+    assert [c["text"] for c in changes.pending(project)] == ["@thinker also support sin"] and started == []

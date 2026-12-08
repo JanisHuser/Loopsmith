@@ -1,7 +1,10 @@
-"""The chat agents: the Thinker in requirements chats, a Q&A engineer, an interactive builder, the UI
-designer (app/agents/designer.py) and the progress reporter of a running build. Each mode has its system prompt,
-the project state it sees, and its tools; app/chat/sessions.py runs the turns.
+"""The chat agents: the Thinker (requirements), the analyst (read-only questions), an interactive builder, the UI
+designer (app/agents/designer.py) and the progress reporter of a running build. The user talks to them in one chat
+and addresses one with @name (AGENTS); each has its mode, its system prompt, the project state it sees, and its tools.
+app/chat/sessions.py runs the turns.
 """
+import re
+
 from ..core import guidance, store
 from ..project import lifecycle, mockups, notes, stories
 from ..project.concept import CONCEPT_KEYS, concept_text, normalize_concept
@@ -74,9 +77,39 @@ results you observed. Ask when a request is ambiguous. Save lasting decisions wi
 MOCKUP_CHAT = designer.SYSTEM + INPUT_RULE
 
 
+# The agents a chat can address with @name: name -> (mode, what they do). A chat's mode is the agent that answers;
+# a message that @mentions an agent hands the chat to it, and it answers until another one is addressed.
+AGENTS: dict[str, tuple[str, str]] = {
+    "thinker": ("requirements", "shapes the idea into a product concept and user stories"),
+    "analyst": ("ask", "answers questions about the code, plan and status; changes nothing"),
+    "builder": ("build", "changes and runs the code in the sandbox"),
+    "designer": ("mockup", "draws UI mockups and revises them from your markups"),
+    "reporter": (IMPLEMENTATION, "reports the progress of the build loop"),
+}
+_MENTION = re.compile(r"(?<![\w@.])@(" + "|".join(AGENTS) + r")\b", re.IGNORECASE)
+
+
+def agent_name(mode: str) -> str:
+    return next((name for name, (m, _) in AGENTS.items() if m == mode), mode)
+
+
+def addressed(text: str) -> str | None:
+    """The mode of the agent a message addresses: its first @mention of a known agent, else None."""
+    m = _MENTION.search(text or "")
+    return AGENTS[m.group(1).lower()][0] if m else None
+
+
+def team_rule(mode: str) -> str:
+    others = ", ".join(f"@{n} ({what})" for n, (m, what) in AGENTS.items() if m != mode)
+    return (f"\n\nTeam chat: you are @{agent_name(mode)}. The user addresses agents with @name, and the agent named "
+            f"last answers until another one is named. The others are {others}. Earlier replies in this chat may "
+            "come from them: build on what they said. If a request belongs to another agent's role, say so and "
+            "suggest the user @mentions that agent. Files the user links with #name are attached to their message.")
+
+
 def system(mode: str) -> str:
     return {"requirements": REQ_CHAT, "ask": ASK_CHAT, "build": BUILD_CHAT, IMPLEMENTATION: IMPL_CHAT,
-            "mockup": MOCKUP_CHAT}[mode]
+            "mockup": MOCKUP_CHAT}[mode] + team_rule(mode)
 
 
 def context(p: dict) -> str:

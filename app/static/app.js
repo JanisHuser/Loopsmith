@@ -265,7 +265,7 @@ $("#btn-archive").onclick = guard(() => setArchived(true));
 $("#btn-restore").onclick = guard(() => setArchived(false));
 $("#btn-delete-project").onclick = guard(async () => {
   const name = state.project.name;
-  const typed = prompt(`Delete "${name}" permanently?\n\nThe workspace, conversations, events and usage are removed from this machine. `
+  const typed = prompt(`Delete "${name}" permanently?\n\nThe workspace, chats, events and usage are removed from this machine. `
     + `A GitHub repository is not touched: requirements and chats already pushed there come back if you import it again `
     + `(tick "Start fresh" when importing to leave them out). This cannot be undone.\n\nType the project name to confirm:`);
   if (typed === null) return;
@@ -431,7 +431,7 @@ function renderReqPane() {
   const r = p.requirements.find((x) => x.id === rq.cur);
   if (!r) {
     $("#req-pane").innerHTML = `<div class="note-empty muted">No user stories yet.<br><br>
-      <button class="primary" data-go-chat>+ Requirements chat</button><br><br>
+      <button class="primary" data-go-chat>+ Chat with @thinker</button><br><br>
       or ＋ Add story, or ✨ Draft from the description.</div>`;
     $("#req-pane [data-go-chat]").onclick = () => newSession("requirements");
     return;
@@ -727,13 +727,25 @@ $("#btn-replan").onclick = guard(async () => {
 });
 
 // --------------------------------------------------------------- chat
-const CHAT_SECTIONS = [
-  { mode: "requirements", title: "Requirements", hint: "Interview that writes user stories" },
-  { mode: "ask", title: "Ask", hint: "Read-only questions about code, plan or status" },
-  { mode: "build", title: "Build", hint: "Edit code interactively in the sandbox" },
-  { mode: "implementation", title: "Implementation", hint: "Progress of the build loop; start it from a Requirements chat", noNew: true },
-  { mode: "mockup", title: "Mockups", hint: "The designer draws UI screens and revises them from your markups" },
+// One chat talks to the whole team: @name hands it to an agent (app/agents/chat.py AGENTS), who answers until
+// another one is named. A chat's mode is the agent that answers now.
+let CHAT_AGENTS = [
+  { name: "thinker", mode: "requirements", hint: "shapes the idea into a product concept and user stories" },
+  { name: "analyst", mode: "ask", hint: "answers questions about the code, plan and status; changes nothing" },
+  { name: "builder", mode: "build", hint: "changes and runs the code in the sandbox" },
+  { name: "designer", mode: "mockup", hint: "draws UI mockups and revises them from your markups" },
+  { name: "reporter", mode: "implementation", hint: "reports the progress of the build loop" },
 ];
+api("/api/chat-agents").then((a) => { if (a.length) CHAT_AGENTS = a; }).catch(() => {});
+const agentName = (mode) => (CHAT_AGENTS.find((a) => a.mode === mode) || {}).name || mode;
+// A user message with its @agents and #files marked (the text is escaped first).
+function mentionHtml(text, files) {
+  let h = esc(text);
+  const names = CHAT_AGENTS.map((a) => a.name).join("|");
+  h = h.replace(new RegExp(`(^|[^\\w@.])@(${names})\\b`, "gi"), '$1<span class="mention">@$2</span>');
+  for (const f of files || []) h = h.split(`#${esc(f.name)}`).join(`<span class="mention">#${esc(f.name)}</span>`);
+  return h;
+}
 // Why a message waits in the chat's queue ("loop": saved by an older version, sent when the loop finishes).
 const QUEUE_WAIT = { busy: "after the current answer", question: "with your answers to the questions", loop: "when the build loop finishes" };
 // A message the server held back (the chat is answering, or a question card is open) says so instead of vanishing.
@@ -756,20 +768,13 @@ async function loadSessions() {
   updateChatBadge();
   const order = { blocked: 0, working: 1, queued: 2, waiting: 3, idle: 4, draft: 5, done: 6 };
   const item = (s) => `<li data-id="${esc(s.id)}" class="chat-thread ${s.id === state.sid ? "active" : ""} st-${s.status}">
-      <span class="ttl">${esc(s.title)}</span><small>${s.queued ? `<span class="st" title="Messages waiting to be sent">${s.queued} queued</span> ` : ""}${s.mode === "implementation" && s.status === "draft" ? `<span class="st draft">Progress</span>` : stChip(s.status)} ${s.count} msg · ${ago(s.updated)}</small></li>`;
-  $("#session-list").innerHTML = CHAT_SECTIONS.map((sec) => {
-    const items = list.filter((s) => s.mode === sec.mode).sort((a, b) => order[a.status] - order[b.status] || b.updated - a.updated);
-    const open = items.filter((s) => s.status !== "done"), done = items.filter((s) => s.status === "done");
-    const waiting = open.filter((s) => WAITS.includes(s.status)).length;
-    return `<section class="chat-group">
-      <div class="chat-group-title" title="${esc(sec.hint)}">${sec.title}${waiting ? `<span class="tab-count wait">${waiting}</span>` : ""}
-        <span class="spacer"></span>${sec.noNew ? "" : `<button class="btn small add" data-new-mode="${sec.mode}" title="New ${sec.title.toLowerCase()} chat">＋</button>`}</div>
-      <ul class="threads">${open.map(item).join("") || (done.length ? "" : `<li class="chat-thread hint" ${sec.noNew ? "" : `data-new-mode="${sec.mode}"`}>${esc(sec.hint)}</li>`)}</ul>
-      ${done.length ? `<details class="done-group"><summary class="subtle">Done (${done.length})</summary><ul class="threads">${done.map(item).join("")}</ul></details>` : ""}
-    </section>`;
-  }).join("");
+      <span class="ttl">${esc(s.title)}</span><small>${s.queued ? `<span class="st" title="Messages waiting to be sent">${s.queued} queued</span> ` : ""}${s.mode === "implementation" && s.status === "draft" ? `<span class="st draft">Progress</span>` : stChip(s.status)} @${esc(agentName(s.mode))} · ${s.count} msg · ${ago(s.updated)}</small></li>`;
+  const items = [...list].sort((a, b) => order[a.status] - order[b.status] || b.updated - a.updated);
+  const open = items.filter((s) => s.status !== "done"), done = items.filter((s) => s.status === "done");
+  $("#session-list").innerHTML = `<ul class="threads">${open.map(item).join("") || (done.length ? "" : `<li class="chat-thread hint" data-new-chat>Start a chat and @mention an agent: ${CHAT_AGENTS.map((a) => `@${esc(a.name)}`).join(", ")}.</li>`)}</ul>
+    ${done.length ? `<details class="done-group"><summary class="subtle">Done (${done.length})</summary><ul class="threads">${done.map(item).join("")}</ul></details>` : ""}`;
   $$("#session-list li[data-id]").forEach((li) => li.onclick = () => loadSession(li.dataset.id));
-  $$("#session-list [data-new-mode]").forEach((b) => b.onclick = guard(() => newSession(b.dataset.newMode)));
+  $$("#session-list [data-new-chat]").forEach((b) => b.onclick = guard(() => newSession()));
   if (!state.sid) { $("#chat-view").hidden = true; $("#chat-empty").hidden = false; }
 }
 async function loadSession(sid) {
@@ -777,7 +782,7 @@ async function loadSession(sid) {
   const changed = state.sid !== sid;
   state.sid = sid; state.session = s;
   $("#chat-empty").hidden = true; $("#chat-view").hidden = false;
-  $("#chat-title").textContent = s.title; $("#chat-mode").textContent = cap(s.mode);
+  $("#chat-title").textContent = s.title; $("#chat-mode").textContent = `@${agentName(s.mode)}`;
   $("#chat-status").className = `state ${s.status === "done" ? "pass" : ["working", "queued"].includes(s.status) ? "active" : WAITS.includes(s.status) ? "wait" : ""}`;
   $("#chat-status").textContent = ST_LABEL[s.status] || s.status;
   $("#btn-done-session").textContent = s.status === "done" ? "↺ Reopen" : "✓ Mark done";
@@ -789,14 +794,14 @@ async function loadSession(sid) {
   const atBottom = changed || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
   const results = {};
   s.messages.forEach((m) => { if (m.role === "tool") results[m.tool_call_id] = m.content; });
-  if (changed) box._html = null;  // another chat: render fresh
+  if (changed) { box._html = null; clearAttachments(); }  // another chat: render fresh, nothing carried over
   const busyLine = s.status === "queued" ? `<div class="typing">queued: ${esc(s.queue_note || "waiting for a worker")}</div>`
     : s.busy ? `<div class="typing">working… (local models can be slow)</div>` : "";
   setHtml(box, s.messages.map((m) => {
     if (m.role === "user") return m.answers ? answeredCard(m.answers)
-      : `<article class="message user"><div class="message-author">You</div><div class="message-body">${esc(m.content)}</div></article>`;
+      : `<article class="message user"><div class="message-author">You</div>${m.content ? `<div class="message-body">${mentionHtml(m.content, m.files)}</div>` : ""}${fileLinks(m.files)}</article>`;
     if (m.role === "assistant") {
-      let h = m.content ? `<article class="message assistant"><div class="message-author">Assistant · ${esc(cap(s.mode))}</div>${md(m.content)}</article>` : "";
+      let h = m.content ? `<article class="message assistant"><div class="message-author">@${esc(m.agent || agentName(s.mode))}</div>${md(m.content)}</article>` : "";
       (m.tool_calls || []).forEach((c) => {
         if (c.function.name === "ask_user") return;  // shown as the question card
         h += `<details class="tool-event"><summary>↳ ${esc(c.function.name)} · ${esc(String(c.function.arguments).slice(0, 120))}</summary>
@@ -807,17 +812,14 @@ async function loadSession(sid) {
     return "";
   }).join("") + (s.question && !s.busy ? questionCard(s.question) : "") + busyLine
     + (s.queue || []).map((q) => `<article class="message user queued"><div class="message-author">You · queued, sent ${esc(QUEUE_WAIT[q.reason] || "later")}
-      <button class="btn small ghost" data-unqueue="${esc(q.id)}" title="Take this message back">✕ Cancel</button></div><div class="message-body">${esc(q.text)}</div></article>`).join(""));
+      <button class="btn small ghost" data-unqueue="${esc(q.id)}" title="Take this message back">✕ Cancel</button></div><div class="message-body">${mentionHtml(q.text, q.files)}</div>${fileLinks(q.files)}</article>`).join(""));
   $$("#messages [data-unqueue]").forEach((b) => b.onclick = guard(async () => {
     await api(`/api/projects/${state.pid}/sessions/${state.sid}/queue/${b.dataset.unqueue}`, { method: "DELETE" });
     toast("Queued message cancelled"); loadSession(state.sid);
   }));
-  if (!s.messages.length && !(s.queue || []).length) setHtml(box, `<div class="muted">${{
-    requirements: "Describe what you want to build. I'll ask questions and write user stories.",
-    ask: "Ask about the code, plan or verification status. Nothing is changed.",
-    build: "Tell me what to change. I'll edit and run the code in the sandbox.",
-    implementation: "Progress of the build loop appears here.",
-    mockup: "Describe a screen and I'll draw it as a mockup. Mark changes on it in the Mockups tab." }[s.mode]}</div>`);
+  if (!s.messages.length && !(s.queue || []).length) setHtml(box, `<div class="muted chat-intro"><p>@${esc(agentName(s.mode))} answers first. Talk to another agent by naming it with @:</p>
+    <ul>${CHAT_AGENTS.filter((a) => a.mode !== "implementation" || s.mode === "implementation").map((a) => `<li><b>@${esc(a.name)}</b> ${esc(a.hint)}</li>`).join("")}</ul>
+    <p>Link an uploaded file with #, or attach one with 📎.</p></div>`);
   if (atBottom) box.scrollTop = box.scrollHeight;
   const blocked = !!s.question && !s.busy;  // a question card holds this chat until it is answered or skipped
   const held = s.busy ? "after the current answer" : blocked ? "with your answers to the questions"
@@ -826,7 +828,7 @@ async function loadSession(sid) {
   $("#btn-send").title = held ? `Your message is sent ${held}` : "";
   $("#btn-chat-stop").hidden = !s.busy;
   $("#btn-chat-stop").textContent = s.status === "queued" ? "Remove from queue" : "Stop";
-  $("#chat-input").placeholder = blocked ? "Answer the questions above (or skip them); a message here goes along with your answers." : "Message the project…";
+  $("#chat-input").placeholder = blocked ? "Answer the questions above (or skip them); a message here goes along with your answers." : "Message the team… (@ an agent, # a file)";
   if (changed) { loadSessions(); syncHash(); } else $$("#session-list li").forEach((li) => li.classList.toggle("active", li.dataset.id === sid));
   if (!s.busy && s.mode === "requirements") refreshProject();
 }
@@ -837,21 +839,22 @@ function questionCard(card) {
   const field = (q) => {
     if (q.kind === "text") return `<textarea class="q-text" name="${esc(q.id)}" id="${esc(q.id)}-text" rows="2" placeholder="Your answer"></textarea>`;
     const type = q.kind === "many" ? "checkbox" : "radio";
-    return `<div class="q-options">${q.options.map((o, i) => `<label class="q-option"><input type="${type}" name="${esc(q.id)}" value="${esc(o)}" id="${esc(q.id)}-${i}"> <span>${esc(o)}</span></label>`).join("")}
-      <input class="q-other" id="${esc(q.id)}-other" placeholder="Other…"></div>`;
+    return `<div class="q-options">${q.options.map((o, i) => `<label class="q-option"><input type="${type}" name="${esc(q.id)}" value="${esc(o)}" id="${esc(q.id)}-${i}"><span>${esc(o)}</span></label>`).join("")}
+      <input class="q-other" id="${esc(q.id)}-other" placeholder="Other…" aria-label="Other answer"></div>`;
   };
   return `<article class="q-card" aria-label="Questions from the assistant">
-    <div class="message-author">Questions for you · this chat waits for your answers</div>
+    <div class="q-head"><strong>Questions</strong> chat waits for your answers <span class="q-progress">0 / ${items.length}</span></div>
     ${items[0]?.intro ? `<p class="q-intro">${esc(items[0].intro)}</p>` : ""}
-    <form>${items.map((q, n) => `<fieldset class="q-item" data-q="${esc(q.id)}"><legend>${n + 1}. ${esc(q.text)}
-        <span class="subtle small">${q.kind === "many" ? "pick any" : q.kind === "one" ? "pick one" : ""}</span></legend>${field(q)}</fieldset>`).join("")}
-      <div class="q-actions"><button type="button" class="btn" data-q-skip>Skip questions</button>
-        <button class="btn primary" type="submit">Send answers ↗</button></div></form></article>`;
+    <form>${items.map((q, n) => `<fieldset class="q-item" data-q="${esc(q.id)}"><legend><span class="n">${n + 1}</span>${esc(q.text)}${q.kind === "many" ? ` <span class="q-kind">pick any</span>` : ""}</legend>${field(q)}</fieldset>`).join("")}
+      <div class="q-actions"><span class="hint">Unanswered ones are skipped</span>
+        <button type="button" class="btn small" data-q-skip>Skip</button>
+        <button class="btn small primary" type="submit">Send answers ↗</button></div></form></article>`;
 }
 function answeredCard(a) {
-  const rows = (a.items || []).map((q, n) => `<li><span class="muted">${esc(q.text)}</span><br><b>${esc((a.given || {})[q.id] || "—")}</b></li>`).join("");
-  return `<article class="message user q-answered"><div class="message-author">You · answers to the questions</div>
-    ${a.skipped ? `<div class="message-body muted">Skipped the questions.</div>` : `<ol class="q-answers">${rows}</ol>`}</article>`;
+  const rows = (a.items || []).map((q) => `<li>${esc(q.text)} <b>${esc((a.given || {})[q.id] || "—")}</b></li>`).join("");
+  return `<article class="q-card done" aria-label="Your answers to the questions">
+    <div class="q-head"><strong>Questions</strong> ${a.skipped ? "skipped" : "answered"}</div>
+    <ol class="q-summary">${a.skipped ? "<li>Questions skipped</li>" : rows}</ol></article>`;
 }
 function readQuestionCard(form) {
   const out = {};
@@ -864,6 +867,13 @@ function readQuestionCard(form) {
     else out[fs.dataset.q] = other || picked[0] || "";
   });
   return out;
+}
+// The card's head counts the questions answered so far.
+function updateQuestionProgress(card) {
+  const answers = Object.values(readQuestionCard(card.querySelector("form")));
+  const n = answers.filter((v) => (Array.isArray(v) ? v.length : v)).length;
+  const el = card.querySelector(".q-progress");
+  if (el) el.textContent = `${n} / ${answers.length}`;
 }
 async function answerCard(body) {
   const sid = state.sid;
@@ -882,11 +892,16 @@ document.addEventListener("click", (e) => {
 // An "Other" answer to a one-choice question replaces the picked option, and picking an option clears it.
 document.addEventListener("input", (e) => {
   const fs = e.target.closest(".q-card .q-item");
-  if (!fs || fs.querySelector("input[type=checkbox]")) return;
-  if (e.target.matches(".q-other") && e.target.value) fs.querySelectorAll("input[type=radio]").forEach((x) => { x.checked = false; });
-  if (e.target.matches("input[type=radio]") && fs.querySelector(".q-other")) fs.querySelector(".q-other").value = "";
+  if (!fs) return;
+  const other = fs.querySelector(".q-other");
+  if (e.target === other) other.classList.toggle("filled", !!other.value.trim());
+  if (!fs.querySelector("input[type=checkbox]")) {
+    if (e.target === other && other.value) fs.querySelectorAll("input[type=radio]").forEach((x) => { x.checked = false; });
+    if (e.target.matches("input[type=radio]") && other) { other.value = ""; other.classList.remove("filled"); }
+  }
+  updateQuestionProgress(fs.closest(".q-card"));
 });
-async function newSession(mode) {
+async function newSession(mode = "requirements") {
   if (state.tab !== "chat") switchTab("chat");
   const s = await api(`/api/projects/${state.pid}/sessions`, { method: "POST", body: { mode } });
   state.sid = null; await loadSessions(); await loadSession(s.id); $("#chat-input").focus();
@@ -908,16 +923,131 @@ window.discussOpenQuestions = discussOpenQuestions;
 $("#chat-form").onsubmit = guard(async (e) => {
   e.preventDefault();
   const text = $("#chat-input").value.trim();
-  if (!text || !state.sid) return;
-  const r = await api(`/api/projects/${state.pid}/sessions/${state.sid}/message`, { method: "POST", body: { text } });
-  $("#chat-input").value = ""; queuedToast(r); loadSession(state.sid);
+  if (!state.sid || (!text && !attach.names.length)) return;
+  if (attach.uploading) { toast("Wait until the files are uploaded", true); return; }
+  const r = await api(`/api/projects/${state.pid}/sessions/${state.sid}/message`, { method: "POST", body: { text, files: attach.names } });
+  $("#chat-input").value = ""; clearAttachments(); queuedToast(r); loadSession(state.sid);
 });
-// Enter sends, Shift+Enter adds a line (not while an input method is composing).
-$("#chat-input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#chat-form").requestSubmit(); } };
+// Enter sends, Shift+Enter adds a line (not while an input method is composing). While the @ picker is open, the
+// arrow keys move in it, Enter or Tab links the file and Escape closes it.
+$("#chat-input").onkeydown = (e) => {
+  if (pickerKey(e)) return;
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#chat-form").requestSubmit(); }
+};
+
+// ----------------------------------------------------------------------------- chat files
+// Uploads form one pool per project (.loopsmith/sessions/files/, app/chat/files.py). A message links the files
+// attached to it; typing # links a file uploaded before, in this chat or another one.
+const attach = { names: [], uploading: 0, files: null, picker: { items: [], at: -1, active: 0 } };
+const fileUrl = (name) => `/api/projects/${state.pid}/chat-files/${encodeURIComponent(name)}`;
+const fmtSize = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+function fileLinks(files) {
+  if (!files || !files.length) return "";
+  return `<div class="file-chips">${files.map((f) => `<a class="file-chip" href="${fileUrl(f.name)}" title="Download ${esc(f.name)}">📎 <span>${esc(f.name)}</span>
+    <span class="subtle">${fmtSize(f.size || 0)}</span></a>`).join("")}</div>`;
+}
+function renderAttachments() {
+  const box = $("#chat-attach");
+  box.hidden = !attach.names.length && !attach.uploading;
+  box.innerHTML = attach.names.map((n) => `<span class="file-chip">📎 <span>${esc(n)}</span>
+    <button type="button" data-unlink="${esc(n)}" title="Don't link this file" aria-label="Remove ${esc(n)}">✕</button></span>`).join("")
+    + (attach.uploading ? `<span class="file-chip uploading">uploading ${attach.uploading} file(s)…</span>` : "");
+  $$("#chat-attach [data-unlink]").forEach((b) => b.onclick = () => {
+    attach.names = attach.names.filter((n) => n !== b.dataset.unlink); renderAttachments();
+  });
+}
+function clearAttachments() { attach.names = []; attach.files = null; renderAttachments(); closePicker(); }
+function linkFile(name) { if (!attach.names.includes(name)) attach.names.push(name); renderAttachments(); }
+async function uploadFiles(list) {
+  const pid = state.pid;
+  for (const f of list) {
+    attach.uploading++; renderAttachments();
+    try {
+      const r = await fetch(`/api/projects/${pid}/chat-files?name=${encodeURIComponent(f.name)}`, { method: "POST", body: f });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(`${f.name}: ${data.detail || `HTTP ${r.status}`}`);
+      attach.files = null;  // the @ picker reloads the list
+      if (state.pid === pid) linkFile(data.name);
+    } catch (e) { toast(e.message, true); } finally { attach.uploading--; renderAttachments(); }
+  }
+}
+$("#btn-chat-attach").onclick = () => $("#chat-file").click();
+$("#chat-file").onchange = (e) => { uploadFiles([...e.target.files]); e.target.value = ""; };
+$("#chat-form").addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) { e.preventDefault(); $("#chat-form").classList.add("dragover"); } });
+$("#chat-form").addEventListener("dragleave", (e) => { if (!$("#chat-form").contains(e.relatedTarget)) $("#chat-form").classList.remove("dragover"); });
+$("#chat-form").addEventListener("drop", (e) => {
+  $("#chat-form").classList.remove("dragover");
+  if (!e.dataTransfer?.files.length) return;
+  e.preventDefault(); uploadFiles([...e.dataTransfer.files]);
+});
+$("#chat-input").addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); uploadFiles(files); }
+});
+// The picker: the word before the caret starting with @ lists the agents, with # the uploaded files.
+function mentionAtCaret() {
+  const input = $("#chat-input");
+  const before = input.value.slice(0, input.selectionStart);
+  const m = before.match(/(?:^|\s)([@#])([^\s@#]*)$/);
+  return m ? { start: before.length - m[2].length - 1, mark: m[1], query: m[2] } : null;
+}
+function closePicker() { attach.picker.at = -1; $("#file-picker").hidden = true; }
+async function pickerItems(m) {
+  const q = m.query.toLowerCase();
+  if (m.mark === "@") {
+    return CHAT_AGENTS.filter((a) => a.name.startsWith(q))
+      .map((a) => ({ text: a.name, label: `@${a.name}`, side: a.hint, kind: "agent" }));
+  }
+  if (!attach.files) attach.files = await api(`/api/projects/${state.pid}/chat-files`).catch(() => []);
+  return attach.files.filter((f) => f.name.toLowerCase().includes(q)).slice(0, 10)
+    .map((f) => ({ text: f.name, label: `📎 ${f.name}`, side: fmtSize(f.size), kind: "file" }));
+}
+async function updatePicker() {
+  const m = mentionAtCaret();
+  if (!m || !state.pid) { closePicker(); return; }
+  const items = await pickerItems(m);
+  if (attach.picker.at !== m.start) attach.picker.active = 0;
+  Object.assign(attach.picker, { items, at: m.start, active: Math.min(attach.picker.active, Math.max(items.length - 1, 0)) });
+  const ul = $("#file-picker");
+  const empty = m.mark === "@" ? "No agent matches" : attach.files.length ? "No uploaded file matches" : "No files uploaded yet: use 📎 Attach";
+  ul.innerHTML = `<li class="pick-head">${m.mark === "@" ? "Talk to an agent" : "Link an uploaded file"}</li>`
+    + (items.length ? items.map((it, i) => `<li role="option" data-pick="${i}" class="${i === attach.picker.active ? "active" : ""}" aria-selected="${i === attach.picker.active}">
+      <span>${esc(it.label)}</span><span class="subtle">${esc(it.side)}</span></li>`).join("") : `<li class="pick-none">${empty}</li>`);
+  ul.hidden = false;
+  $$("#file-picker [data-pick]").forEach((li) => li.onmousedown = (e) => { e.preventDefault(); pickItem(+li.dataset.pick); });
+}
+function pickItem(i) {
+  const it = attach.picker.items[i];
+  const m = mentionAtCaret();
+  if (!it || !m) return;
+  const input = $("#chat-input");
+  const caret = input.selectionStart;
+  input.value = `${input.value.slice(0, m.start)}${m.mark}${it.text} ${input.value.slice(caret)}`;
+  const pos = m.start + it.text.length + 2;
+  input.setSelectionRange(pos, pos);
+  if (it.kind === "file") linkFile(it.text);
+  closePicker(); input.focus();
+}
+function pickerKey(e) {
+  if ($("#file-picker").hidden || e.isComposing) return false;
+  const n = attach.picker.items.length;
+  if (e.key === "Escape") { closePicker(); e.preventDefault(); return true; }
+  if (!n) return false;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    attach.picker.active = (attach.picker.active + (e.key === "ArrowDown" ? 1 : n - 1)) % n;
+    e.preventDefault(); updatePicker(); return true;
+  }
+  if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pickItem(attach.picker.active); return true; }
+  return false;
+}
+$("#chat-input").addEventListener("input", () => { updatePicker(); });
+$("#chat-input").addEventListener("click", () => { updatePicker(); });
+$("#chat-input").addEventListener("blur", () => setTimeout(closePicker, 150));
+$("#btn-new-chat").onclick = guard(() => newSession());
 $("#btn-chat-stop").onclick = guard(() => api(`/api/projects/${state.pid}/sessions/${state.sid}/stop`, { method: "POST" }));
 // Start implementation from a requirements chat: the loop is queued and its progress goes to a new chat.
 $("#btn-start-impl").onclick = guard(async () => {
-  if (!confirm("Start implementing the current user stories?\n\nThe build loop is queued and reports in a new Implementation chat.")) return;
+  if (!confirm("Start implementing the current user stories?\n\nThe build loop is queued and reports in a new chat (@reporter).")) return;
   const s = await api(`/api/projects/${state.pid}/implementation`, { method: "POST" });
   toast("Implementation started");
   state.sid = null; await loadSessions(); await loadSession(s.id); refreshProject();
