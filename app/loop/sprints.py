@@ -5,10 +5,11 @@ F0 builds the walking skeleton of the complete system from the contract (layout,
 run commands). Each feature F1..Fn then, on top of it, on branch loopsmith-ai/feature-<n>/<goal>:
   1. writes the acceptance checks for its own requirements (against the real architecture),
   2. the Scrum Master plans it into tickets (only direct dependencies linked),
-  3. a worker takes the next READY ticket (all dependencies DONE, priority A first) and builds it on the ticket's
-     branch loopsmith-ai/ticket-<n>/<title>. QA checks it right away (app/loop/ticket_qa.py); meanwhile no other
-     ticket of the feature is started. PASS: the ticket is DONE and its branch is merged into the feature. FAIL: QA's
-     findings are posted on the ticket and it goes back to the backlog with priority A. Then the next ticket,
+  3. a worker takes the next READY ticket (all dependencies DONE, priority A first) and builds it on the feature's
+     branch: one branch per feature, every ticket is a commit on it ("<ticket id>: <title>"). QA checks it right
+     away (app/loop/ticket_qa.py); meanwhile no other ticket of the feature is started. PASS: the ticket is DONE.
+     FAIL: QA's findings are posted on the ticket and it goes back to the backlog with priority A (so it is fixed
+     next, on top of its own work). Then the next ticket,
   4. once no ticket can be started, QA verifies the feature as a whole (its requirements and those of earlier
      features); what fails goes back to the tickets that built it (priority A) or becomes a bug, and the workers go
      on. At most SPRINT_MAX_ITERATIONS such rounds; what still fails is carried over or stops the loop,
@@ -88,14 +89,6 @@ def sprint_branch(sprint: dict) -> str:
     return sprint.get("branch") or branches.sprint_branch(number(sprint), sprint.get("goal", ""))
 
 
-def _ticket_branch(pid: str, tid: str) -> str:
-    """The ticket's branch, recorded on the ticket the first time it is worked on."""
-    def link(p):
-        t = tickets.get(p, tid)
-        return tickets.set_branch(p, tid, branches.ticket_branch(tid, t["title"]))["branch"] if t else ""
-    return _mutate(pid, link)
-
-
 def _plan(pid: str, stop_ev, feature: dict, label: str) -> str:
     """Feature planning (Scrum Master) when it has no tickets yet. Returns the feature branch, checked out."""
     sid = feature["id"]
@@ -111,13 +104,15 @@ def _plan(pid: str, stop_ev, feature: dict, label: str) -> str:
     return name
 
 
-def work_tickets(pid: str, stop_ev, sid: str, label: str, base: str) -> int:
+def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str, merge: bool = False) -> int:
     """Workers take the feature's tickets one by one until none can be started (dependencies not DONE, out of
-    retries, waiting for the user). Each is checked by QA before the next one starts. Returns how many ran."""
+    retries, waiting for the user), each on the feature's branch `branch` and checked by QA before the next one
+    starts. merge: the feature has ended, so a ticket that passes QA reaches development (see _work). Returns how
+    many ran."""
     _mutate(pid, lambda p: tickets.requeue_orphans(p, sid))  # a resumed run: nobody works on those any more
     n = 0
     while (t := _mutate(pid, lambda p: tickets.take(p, sid, WORKER))) is not None:
-        _work(pid, stop_ev, sid, t, label, base)
+        _work(pid, stop_ev, sid, t, label, branch, merge)
         n += 1
     p = store.load(pid)
     for task in p["plan"]["tasks"]:
@@ -131,33 +126,56 @@ def work_tickets(pid: str, stop_ev, sid: str, label: str, base: str) -> int:
     return n
 
 
-def _work(pid: str, stop_ev, sid: str, t: dict, label: str, base: str) -> None:
-    """One ticket: the worker builds it on the ticket's branch off `base`, QA checks it there. PASS: merged into
-    `base`, DONE. FAIL: back to the backlog with priority A, the branch keeps the work for the next run."""
-    name = build.enter(pid, _ticket_branch(pid, t["id"]), base)
+def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str, merge: bool = False) -> None:
+    """One ticket: the worker builds it on its feature's branch `branch` (one commit), QA checks it there. PASS:
+    DONE. FAIL: back to the backlog with priority A; the work stays on the branch for the next worker.
+    Inside the running feature `branch` is checked out already. Otherwise (hardening, a ticket handed over by the
+    user) it is opened off development, which brings it up to date, and left again afterwards; with merge (the
+    feature has ended) a ticket that passed QA is merged into development."""
+    ws = store.workspace(pid)
+    back = branches.current_branch(ws) or branches.DEV_BRANCH
+    if back != branch:
+        build.enter(pid, branch)
+    _adopt_ticket_branch(pid, t["id"], branch)
     res = _worker(pid, stop_ev, sid, t, label)
     cur = tickets.get(store.load(pid), t["id"]) or t
-    if cur["status"] != "review":  # not finished (retry, failed, waiting for the user): nothing to check
-        build.switch(pid, base)
+    passed = cur["status"] == "review" and \
+        _qa(pid, stop_ev, cur, (res.get("report") or {}).get("files_changed") or [])  # unfinished: nothing to check
+    if back == branch:
         return
-    _qa(pid, stop_ev, cur, (res.get("report") or {}).get("files_changed") or [], name, base)
+    if passed and merge:
+        build.leave(pid, branch)
+        store.emit(pid, "info", f"{t['id']} passed QA: merged {branch} into {branches.DEV_BRANCH}")
+    else:
+        build.switch(pid, back)
 
 
-def _qa(pid: str, stop_ev, t: dict, changed: list[str], name: str, base: str) -> bool:
-    """QA of a finished ticket, then merge (PASS) or back to the backlog (FAIL)."""
+def _adopt_ticket_branch(pid: str, tid: str, branch: str) -> None:
+    """Link the ticket to its feature's branch. A ticket from before (it had a branch of its own) brings the work
+    on that branch along: merged into the feature branch, which is checked out."""
+    old = (tickets.get(store.load(pid), tid) or {}).get("branch") or ""
+    ws = store.workspace(pid)
+    legacy = old != branch and branches.is_ticket(old) and branches.exists(ws, old)
+    if legacy and not branches.merged(ws, old, branch):
+        branches.finish(ws, old, branch)
+        build.remirror(pid, f"{tid}: work from {old} moved onto {branch}")
+    _mutate(pid, lambda p: tickets.set_branch(p, tid, branch))
+
+
+def _qa(pid: str, stop_ev, t: dict, changed: list[str]) -> bool:
+    """QA of a finished ticket: DONE (PASS) or back to the backlog (FAIL). Returns whether it passed."""
     tid = t["id"]
     _mutate(pid, lambda p: tickets.qa_start(p, tid))
     runner.phase(pid, "verifying", f"QA of {tid}: {t['title']}")
     passed, findings = ticket_qa.check(pid, stop_ev, tid, changed)
     qa_label = f"QA of {tid}"
     if passed:
-        build.leave(pid, name, base)
         _mutate(pid, lambda p: tickets.qa_pass(p, tid, qa_label))
-        store.git_commit(pid, f"{tid}: passed QA, merged into {base}")
-        store.emit(pid, "info", f"{tid} passed QA: merged {name} into {base}")
+        store.git_commit(pid, f"{tid}: passed QA")
+        store.emit(pid, "info", f"{tid} passed QA")
         return True
     t = _mutate(pid, lambda p: tickets.qa_fail(p, tid, findings, qa_label, config.TICKET_QA_MAX_FAILS))
-    build.switch(pid, base)
+    store.git_commit(pid, f"{tid}: failed QA")
     store.emit(pid, "warn", f"{tid} failed QA ({len(findings)} finding(s)): "
                + ("FAILED after too many QA failures" if t["status"] == "failed"
                   else "back to the backlog with priority A"))
@@ -170,7 +188,7 @@ def _instruction(p: dict, sid: str, t: dict) -> str:
     if t.get("reopens"):
         work += (f"\n\nTHIS TICKET FAILED QA {t['reopens']} TIME(S). QA's findings are its latest comments (kind "
                  f"\"finding\") in the thread: fix every one of them first, then finish. Your work so far is on "
-                 f"this branch.")
+                 f"this branch: change it with small edits, do not start over.")
     return task_instruction(p["plan"], feature, work, existing_code(p)) if feature else work
 
 
@@ -194,23 +212,21 @@ def _worker(pid: str, stop_ev, sid: str, t: dict, label: str) -> dict:
 
 
 def work_on(pid: str, stop_ev, tid: str) -> None:
-    """A worker builds one ticket the user handed over, outside the feature loop, on the ticket's branch; QA checks
-    it as usual. On PASS it is merged into its feature's branch while the feature is still open, else into
-    development (delivered with the next feature). The project keeps the status it had."""
+    """A worker builds one ticket the user handed over, outside the feature loop, on its feature's branch; QA checks
+    it as usual. While the feature is still open its work stays there; once the feature has ended a ticket that
+    passed QA is merged into development (delivered with the next feature). The project keeps the status it had."""
     p = store.load(pid)
     before = p["status"]
     t = tickets.get(p, tid)
     feature = next((s for s in (p.get("plan") or {}).get("sprints") or [] if t and s["id"] == t["sprint"]), None)
     if t is None or feature is None:
         raise RuntimeError(f"{tid} has no feature in the plan")
-    ws = store.workspace(pid)
-    open_ = feature["status"] == "active" and branches.exists(ws, sprint_branch(feature))
-    base = sprint_branch(feature) if open_ else branches.DEV_BRANCH
-    _work(pid, stop_ev, feature["id"], t, f"{tid} (given by you)", base)
+    open_ = feature["status"] == "active"
+    branch = sprint_branch(feature)
+    _work(pid, stop_ev, feature["id"], t, f"{tid} (given by you)", branch, merge=not open_)
     t = tickets.get(store.load(pid), tid) or t
     store.update(pid, status=before, phase_detail=f"{tid}: {t['status']} after the worker run and QA")
-    store.emit(pid, "info", f"{tid}: worker and QA finished, ticket is {t['status']}"
-               + (f"; merged {t.get('branch') or 'its branch'} into {base}" if t["status"] == "done" else ""))
+    store.emit(pid, "info", f"{tid}: worker and QA finished, ticket is {t['status']} (on {branch})")
 
 
 def _mutate(pid: str, fn):
@@ -244,11 +260,12 @@ def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[st
     return out
 
 
-def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = branches.DEV_BRANCH) -> bool:
+def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
     """Work the tickets, then verify the feature (this feature + earlier ones), until it passes or this run's
     round budget is spent. Then either stop the loop for the user (SPRINT_ON_FAIL=stop, the default; continuing
     gives the feature another budget) or carry the feature over. Returns whether the loop may go on."""
     budget = max(1, config.SPRINT_MAX_ITERATIONS)
+    branch = branch or sprint_branch(_feature(store.load(pid), sid))
     done_before = _feature(store.load(pid), sid).get("rounds") or 0
     for round_no in range(1, budget + 1):
         p = store.load(pid)
@@ -288,10 +305,11 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = branches.DEV_
 
 def harden_round(pid: str, stop_ev, results: list[dict], blocked: list[str], gates: dict) -> None:
     """One hardening round after the last feature: what fails goes back to the tickets of the last feature that
-    built it, or becomes a priority-A bug there; workers fix them on development, each checked by QA."""
+    built it, or becomes a priority-A bug there; workers fix them on that feature's branch, each checked by QA and
+    merged into development once it passed."""
     p = store.load(pid)
-    last = p["plan"]["sprints"][-1]["id"]
+    last = p["plan"]["sprints"][-1]
     label = f"Hardening iteration {p['iteration']}"
-    send_back(pid, stop_ev, last, results, blocked, gates, label)
+    send_back(pid, stop_ev, last["id"], results, blocked, gates, label)
     pipeline.to_development(pid)
-    work_tickets(pid, stop_ev, last, label, branches.DEV_BRANCH)
+    work_tickets(pid, stop_ev, last["id"], label, sprint_branch(last), merge=True)

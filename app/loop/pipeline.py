@@ -47,8 +47,8 @@ def start_build(pid: str, allow_session: str | None = None) -> None:
 
 def to_development(pid: str) -> None:
     """The loop works on development; anything committed on another branch first (plan, build, a stopped
-    iteration) is merged into it. A stopped ticket stays on its own branch (QA has not passed it); an unfinished
-    feature stays on its branch until it ends (app/workspace/branches.py)."""
+    iteration) is merged into it. An unfinished feature (and the tickets built on it) stays on its branch until it
+    ends (app/workspace/branches.py)."""
     store.git_commit(pid, "save before switching to development")
     branches.ensure_dev(store.workspace(pid))
     build.remirror(pid, "bookkeeping on development")

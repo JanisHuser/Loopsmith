@@ -23,10 +23,10 @@ Priority (`priority`): A, B (default) or C. READY tickets are taken by priority,
 
 - The Scrum Master writes a feature's tickets into the BACKLOG; a ticket is READY once all its dependencies are DONE.
   A worker never starts a ticket before that.
-- A worker takes the next READY leaf (ASSIGNED), works on it on the ticket's branch (IN_PROGRESS) and submits it
+- A worker takes the next READY leaf (ASSIGNED), works on it on the feature's branch (IN_PROGRESS) and submits it
   (REVIEW). A run that does not finish goes back to READY until it is out of retries (FAILED).
 - QA checks every submitted ticket right away (QA). While it does, no worker starts another ticket of that feature.
-  PASS -> DONE, and the ticket's branch is merged into the feature. FAIL -> QA's findings are posted as comments
+  PASS -> DONE (its commit stays on the feature's branch). FAIL -> QA's findings are posted as comments
   and the ticket goes back to the BACKLOG with priority A; its worker (or the next one) works on it again.
 - Once the feature's tickets are done, QA verifies the feature as a whole; what fails goes back to the done tickets
   that serve it (priority A) or, when no ticket owns it (a gate, a regression of an earlier feature), becomes a bug.
@@ -324,10 +324,9 @@ def set_priority(p: dict, tid: str, priority: str, by: str = "user") -> dict:
 
 
 def set_branch(p: dict, tid: str, branch: str) -> dict:
-    """Link the ticket to the git branch its work is done on (kept once set, so renaming the ticket does not move
-    its work to another branch)."""
+    """Link the ticket to the git branch its work is done on: its feature's branch."""
     t = _need(p, tid)
-    t["branch"] = t.get("branch") or branch
+    t["branch"] = branch
     return t
 
 
@@ -412,7 +411,7 @@ def waiting(p: dict, sid: str) -> list[dict]:
 
 def requeue_orphans(p: dict, sid: str) -> list[str]:
     """Tickets a stopped run left ASSIGNED or IN_PROGRESS have no worker any more, and tickets left in REVIEW or QA
-    have no QA verdict: back to the BACKLOG (built again; the ticket's branch keeps the work). Containers are left
+    have no QA verdict: back to the BACKLOG (built again; the feature's branch keeps the work). Containers are left
     to rollup."""
     out = []
     for t in for_sprint(p, sid):

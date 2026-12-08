@@ -428,7 +428,7 @@ function giveButton(p, t) {
     ${why ? "" : `<div class="wk-menu"><label class="small muted" for="tk-give-note">Instructions for the worker <span>(optional, posted as a comment)</span></label>
       <textarea id="tk-give-note" rows="4" placeholder="e.g. Keep the public API unchanged; add a test for the empty input."></textarea>
       <button class="btn primary" id="tk-give">Start the worker</button>
-      <p class="muted small">The worker builds this ticket now on its own branch. QA checks it right after: on a pass it is merged into its feature's branch (or development once the feature has ended); on a fail it goes back to the backlog with priority A and QA's findings as comments.</p></div>`}</details>`;
+      <p class="muted small">The worker builds this ticket now on its feature's branch. QA checks it right after: on a pass it is done (and reaches development with its feature, or right away once the feature has ended); on a fail it goes back to the backlog with priority A and QA's findings as comments.</p></div>`}</details>`;
 }
 
 function bindDrawer(dr, t) {

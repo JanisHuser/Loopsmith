@@ -48,7 +48,7 @@ def test_hardening_fixes_land_on_the_iteration_branch_and_merge_into_development
 def test_a_fix_on_a_ticket_goes_to_the_ticket_branch_off_the_sprint(project, fixes):
     ws = store.workspace(project)
     sprint = build.enter(project, branches.sprint_branch(1, "adding"))
-    ticket = branches.ticket_branch("TKT-1", "adds")
+    ticket = "loopsmith-ai/ticket-1/adds"
 
     def on_item(item, phase, res=None):
         if phase == "start":

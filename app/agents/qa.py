@@ -15,7 +15,7 @@ from .runtime import run_agent
 from .tools import ToolBox
 
 SYSTEM = """You are the ticket QA engineer of an autonomous software team. A worker just finished ONE ticket on its
-own branch. Decide whether the ticket is done before it is merged into its feature. You are read-only.
+feature's branch (its last commit). Decide whether the ticket is done. You are read-only.
 
 - Read the ticket with read_task and its thread with read_comments (the worker's report, earlier QA findings,
   remarks from the user). Then read the code the worker changed and run it or its tests where useful.

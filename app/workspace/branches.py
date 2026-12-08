@@ -3,18 +3,19 @@
 DEV_BRANCH is the local integration branch; it is the only branch that reaches the remote repository, and only
 when a feature ends (app/loop/delivery.py). Every other branch Loopsmith makes is named under PREFIX:
 
-  loopsmith-ai/feature-<n>/<goal>       a feature, off DEV_BRANCH; built and verified there, merged into DEV_BRANCH
-                                        when the feature ends (done or carried over)
-  loopsmith-ai/ticket-<n>/<title>       one ticket, off its feature branch; merged into the feature branch only once
-                                        QA passed the ticket
+  loopsmith-ai/feature-<n>/<goal>       a feature, off DEV_BRANCH: ONE branch per feature. Every ticket of the
+                                        feature is built on it as its own commit ("<ticket id>: <title>") and
+                                        checked by QA there; merged into DEV_BRANCH when the feature ends (done or
+                                        carried over)
   loopsmith-ai/iteration-<n>/fixes      fix work that belongs to no ticket (the hardening loop without features)
 
-Older projects have loopsmith-ai/sprint-<n>/<goal> branches; they are handled like feature branches.
+Older projects have loopsmith-ai/sprint-<n>/<goal> branches; they are handled like feature branches. They may also
+have loopsmith-ai/ticket-<n>/<title> branches (one per ticket, off the feature branch): a ticket's work on one is
+merged into its feature branch the next time the ticket is worked on (app/loop/sprints.py).
 
 Each branch remembers the branch it came from (git config branch.<name>.loopsmithBase). A run that was stopped
-part-way leaves a ticket's branch unmerged (QA has not passed it; the next worker continues on it) and folds an
-iteration back into development. An unfinished feature is never merged into development early; the next run picks
-it up again.
+part-way folds an iteration back into development. An unfinished feature is never merged into development early;
+the next run picks it up again.
 """
 import re
 import subprocess
@@ -40,12 +41,6 @@ def sprint_branch(n: int, goal: str = "") -> str:
     return f"{PREFIX}/feature-{n}/{_slug(goal) or 'feature'}"
 
 
-def ticket_branch(tid: str, title: str = "") -> str:
-    """loopsmith-ai/ticket-3/add-the-login-form for ticket TKT-3."""
-    key = re.sub(r"^tkt-", "", _slug(tid))
-    return f"{PREFIX}/ticket-{key}/{_slug(title) or 'work'}"
-
-
 def iteration_branch(n: int) -> str:
     return f"{PREFIX}/iteration-{n}/fixes"
 
@@ -56,6 +51,7 @@ def is_sprint(name: str) -> bool:
 
 
 def is_ticket(name: str) -> bool:
+    """A ticket's own branch (older projects; tickets are built on their feature's branch now)."""
     return name.startswith(f"{PREFIX}/ticket-")
 
 

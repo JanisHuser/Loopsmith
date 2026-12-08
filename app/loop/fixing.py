@@ -1,5 +1,5 @@
-"""Fix iterations: what failed verification becomes fix work for builder agents, each on its ticket's branch (in a
-sprint) or on iteration-<n> (hardening), merged back into the branch that is verified next. Checks a reviewer found
+"""Fix iterations: what failed verification becomes fix work for builder agents, each on the branch the caller gives
+it or on iteration-<n> (hardening), merged back into the branch that is verified next. Checks a reviewer found
 invalid go back to the Verifier."""
 import json
 

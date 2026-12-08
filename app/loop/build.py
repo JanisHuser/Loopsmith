@@ -54,8 +54,8 @@ def leave(pid: str, name: str, base: str = branches.DEV_BRANCH) -> bool:
 
 
 def switch(pid: str, name: str) -> None:
-    """Commit what is pending and check out branch `name` without merging the current one into it (a ticket QA has
-    not passed stays on its own branch)."""
+    """Commit what is pending and check out branch `name` without merging the current one into it (an open feature
+    stays on its own branch)."""
     store.git_commit(pid, f"save before switching to {name}")
     branches.switch(store.workspace(pid), name)
     remirror(pid, f"bookkeeping on {name}")

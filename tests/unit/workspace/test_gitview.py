@@ -19,7 +19,7 @@ def test_branches_list_development_then_sprints_tickets_iterations_newest_first(
         branches.finish(ws, branches.iteration_branch(n))
     for n in (0, 1):
         sprint = branches.start(ws, branches.sprint_branch(n, f"goal {n}"))
-        ticket = branches.start(ws, branches.ticket_branch(f"TKT-{n + 1}", "work"), sprint)
+        ticket = branches.start(ws, f"loopsmith-ai/ticket-{n + 1}/work", sprint)  # older projects
         branches.finish(ws, ticket)
         branches.finish(ws, sprint, "development")
     git(ws, "branch", "sprint-3")  # a project from before the loopsmith-ai/ names

@@ -5,6 +5,7 @@ from app.workspace import branches
 from ..gitrepo import commit, git, init
 
 IT1 = "loopsmith-ai/iteration-1/fixes"
+LEGACY_TICKET = "loopsmith-ai/ticket-1/form"  # older projects had a branch per ticket
 
 
 @pytest.fixture
@@ -15,13 +16,13 @@ def ws(tmp_path):
 
 
 def test_branch_names_carry_the_kind_number_and_a_short_description():
-    assert branches.ticket_branch("TKT-12", "Add the login form!") == "loopsmith-ai/ticket-12/add-the-login-form"
-    assert branches.ticket_branch("TKT-3", "") == "loopsmith-ai/ticket-3/work"
-    assert branches.sprint_branch(2, "Users can log in") == "loopsmith-ai/feature-2/users-can-log-in"
+    assert branches.sprint_branch(2, "Users can log in!") == "loopsmith-ai/feature-2/users-can-log-in"
+    assert branches.sprint_branch(3) == "loopsmith-ai/feature-3/feature"
     assert branches.iteration_branch(4) == "loopsmith-ai/iteration-4/fixes"
-    long = branches.ticket_branch("TKT-1", "x" * 30 + " " + "y" * 30)
-    assert long == "loopsmith-ai/ticket-1/" + "x" * 30 + "-" + "y" * 9
-    assert branches.is_sprint(branches.sprint_branch(1)) and not branches.is_sprint(long)
+    long = branches.sprint_branch(1, "x" * 30 + " " + "y" * 30)
+    assert long == "loopsmith-ai/feature-1/" + "x" * 30 + "-" + "y" * 9
+    assert branches.is_sprint(long) and not branches.is_sprint(IT1)
+    assert branches.is_ticket(LEGACY_TICKET) and not branches.is_ticket(long)  # no new ticket branches are made
 
 
 def test_ensure_dev_creates_development_at_head(ws):
@@ -104,7 +105,7 @@ def test_tickets_merge_into_their_sprint_and_the_sprint_reaches_development_only
     branches.ensure_dev(ws)
     dev = branches.head(ws)
     sprint = branches.start(ws, branches.sprint_branch(1, "login"))
-    ticket = branches.start(ws, branches.ticket_branch("TKT-1", "form"), sprint)
+    ticket = branches.start(ws, LEGACY_TICKET, sprint)
     commit(ws, {"form.py": "f\n"}, "builder:TKT-1")
     branches.finish(ws, ticket)  # back into the branch it came from
     assert branches.current_branch(ws) == sprint
@@ -118,11 +119,11 @@ def test_a_stopped_ticket_stays_on_its_branch_and_its_feature_stays_open(ws):
     branches.ensure_dev(ws)
     dev = branches.head(ws)
     sprint = branches.start(ws, branches.sprint_branch(1, "login"))
-    branches.start(ws, branches.ticket_branch("TKT-1", "form"), sprint)
+    branches.start(ws, LEGACY_TICKET, sprint)
     commit(ws, {"form.py": "f\n"}, "builder:TKT-1 (stopped)")
     branches.ensure_dev(ws)  # the next run of the loop
     assert branches.current_branch(ws) == "development" and branches.head(ws) == dev
-    ticket = branches.ticket_branch("TKT-1", "form")
+    ticket = LEGACY_TICKET
     assert "form.py" not in git(ws, "ls-tree", "--name-only", sprint)  # QA has not passed it: not merged
     assert "form.py" in git(ws, "ls-tree", "--name-only", ticket)
     # the feature resumes on its branch, and picks up what reached development meanwhile; the ticket continues
@@ -133,7 +134,7 @@ def test_a_stopped_ticket_stays_on_its_branch_and_its_feature_stays_open(ws):
 
 def test_switch_leaves_the_current_branch_unmerged(ws):
     branches.ensure_dev(ws)
-    branches.start(ws, branches.ticket_branch("TKT-2", "x"))
+    branches.start(ws, "loopsmith-ai/ticket-2/x")
     commit(ws, {"x.py": "x\n"}, "unverified")
     branches.switch(ws, "development")
     assert branches.current_branch(ws) == "development" and not (ws / "x.py").exists()

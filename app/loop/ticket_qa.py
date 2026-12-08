@@ -1,5 +1,4 @@
-"""QA of one ticket, right after its worker finished it, on the ticket's branch (before it is merged into the
-feature):
+"""QA of one ticket, right after its worker finished it, on the feature's branch (before the next ticket starts):
 
   1. verification (app/loop/verify.py) of the requirements this ticket completes (no other open ticket of the
      feature serves them) plus the ones that passed before (regressions), with the project's test and run gates;
