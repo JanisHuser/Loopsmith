@@ -68,3 +68,29 @@ def test_a_project_saved_with_sprints_loads_with_features(projects):
     q = store.load(p["id"])
     assert [x["id"] for x in q["plan"]["features"]] == ["F0"] and "sprints" not in q["plan"]
     assert q["plan"]["tasks"][0]["feature"] == "F0" and q["tickets"][0]["feature"] == "F0"
+
+
+def test_archiving_keeps_the_project_and_marks_it_in_the_list(projects):
+    p = store.create_project("calc", "")
+    assert store.list_projects()[0]["archived"] is False
+    store.set_archived(p["id"], True)
+    row = store.list_projects()[0]
+    assert row["archived"] is True and row["waiting"] == 0
+    assert store.load(p["id"])["name"] == "calc"
+    store.set_archived(p["id"], False)
+    assert store.list_projects()[0]["archived"] is False
+
+
+def test_deleting_a_project_removes_its_folder(projects):
+    keep = store.create_project("keep", "")
+    gone = store.create_project("gone", "")
+    store.delete_project(gone["id"])
+    assert not store.project_dir(gone["id"]).exists()
+    assert [r["id"] for r in store.list_projects()] == [keep["id"]]
+
+
+def test_deleting_a_missing_project_is_not_found(projects):
+    with pytest.raises(FileNotFoundError):
+        store.delete_project("nope-123456")
+    with pytest.raises(ValueError):
+        store.delete_project("../outside")

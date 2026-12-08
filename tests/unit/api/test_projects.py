@@ -44,3 +44,37 @@ def test_feature_routes_keep_their_old_sprint_urls(client, monkeypatch):
                 "/api/projects/x/features/F3/skip", "/api/projects/x/sprints/F4/skip"):
         assert c.post(url).status_code == 200
     assert calls == [("reopen", "F1"), ("reopen", "F2"), ("skip", "F3"), ("skip", "F4")]
+
+
+def test_archive_and_restore_a_project(client):
+    c, _ = client
+    pid = c.post("/api/projects", json={"name": "calc"}).json()["id"]
+    assert c.put(f"/api/projects/{pid}/archived", json={"archived": True}).json()["archived"] is True
+    assert c.get("/api/projects").json()[0]["archived"] is True
+    assert c.put(f"/api/projects/{pid}/archived", json={"archived": False}).json()["archived"] is False
+
+
+def test_delete_a_project(client):
+    c, _ = client
+    pid = c.post("/api/projects", json={"name": "calc"}).json()["id"]
+    assert c.delete(f"/api/projects/{pid}").status_code == 200
+    assert c.get(f"/api/projects/{pid}").status_code == 404
+    assert c.get("/api/projects").json() == []
+    assert c.delete(f"/api/projects/{pid}").status_code == 404
+
+
+def test_a_running_project_is_neither_archived_nor_deleted(client, monkeypatch):
+    c, _ = client
+    pid = c.post("/api/projects", json={"name": "calc"}).json()["id"]
+    monkeypatch.setattr(runner, "is_running", lambda p: True)
+    assert c.delete(f"/api/projects/{pid}").status_code == 400
+    assert c.put(f"/api/projects/{pid}/archived", json={"archived": True}).status_code == 400
+    assert c.get(f"/api/projects/{pid}").status_code == 200
+
+
+def test_a_project_with_a_busy_conversation_is_not_deleted(client, monkeypatch):
+    c, _ = client
+    pid = c.post("/api/projects", json={"name": "calc"}).json()["id"]
+    s = store.create_session(pid, "ask")
+    monkeypatch.setitem(api.chat._running, s["id"], object())
+    assert c.delete(f"/api/projects/{pid}").status_code == 400

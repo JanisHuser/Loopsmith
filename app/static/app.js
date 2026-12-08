@@ -77,13 +77,19 @@ const sameValue = (a, b) => typeof b === "boolean" ? a === b : String(a) === Str
 
 // --------------------------------------------------------------- sidebar
 async function loadProjects() {
-  const list = await api("/api/projects");
+  const all = await api("/api/projects");
+  const list = all.filter((p) => !p.archived), archived = all.filter((p) => p.archived);
+  $("#archived-box").hidden = !archived.length;
+  $("#archived-count").textContent = archived.length ? `(${archived.length})` : "";
+  $("#archived-list").innerHTML = archived.map((p) =>
+    `<li data-id="${esc(p.id)}" class="${p.id === state.pid ? "active" : ""}" title="${esc(p.name)}">${esc(p.name)}</li>`).join("");
+  $$("#archived-list li[data-id]").forEach((li) => li.onclick = () => openProject(li.dataset.id));
   $("#project-list").innerHTML = list.map((p) =>
     `<li data-id="${esc(p.id)}" class="${p.id === state.pid ? "active" : ""}" title="${esc(p.status)}">
        <span class="sdot ${statusTone(p.status)}"></span><span class="pname">${esc(p.name)}</span>
        <small class="project-meta ${p.waiting ? "wait" : ""}" title="${p.waiting ? `${p.waiting} thing(s) waiting for your input` : esc(p.status)}">${
          p.waiting ? p.waiting : statusTone(p.status) === "run" ? "Running" : p.status === "draft" ? "Draft" : p.total ? `${p.passed}/${p.total}` : esc(STATUS_LABEL[p.status] || p.status)}</small></li>`).join("")
-    || `<li class="muted small">No projects yet</li>`;
+    || `<li class="muted small">${archived.length ? "No active projects" : "No projects yet"}</li>`;
   $$("#project-list li[data-id]").forEach((li) => li.onclick = () => openProject(li.dataset.id));
 }
 
@@ -236,13 +242,39 @@ const STATUS_LABEL = { analysis: "Analysing code", building: "Building", plannin
 const statusTone = (s) => ["done"].includes(s) ? "ok" : ["needs_attention", "error"].includes(s) ? "bad"
   : s === "awaiting_approval" ? "wait" : ["analysis", "building", "planning", "testing", "verifying", "requirements"].includes(s) ? "run" : "idle";
 function renderControls(p) {
-  $("#btn-build").disabled = p.running || !p.requirements.length;
+  $("#btn-build").disabled = p.running || p.archived || !p.requirements.length;
+  $("#archived-banner").hidden = !p.archived;
+  $("#btn-archive").hidden = !!p.archived;
+  if (p.archived) $("#archived-box").open = true;
   $("#btn-build").textContent = p.status === "done" || p.iteration ? "▶ Continue loop" : "▶ Run loop";
   $("#btn-stop").hidden = !p.running;
   window.renderLoopStatus?.(p);
   const n = (p.stories || []).length || p.requirements.length;
   $("#req-count").hidden = !n; $("#req-count").textContent = n;
 }
+
+// Archive keeps everything and hides the project from the list; removing it wipes it from this machine.
+async function setArchived(archived) {
+  state.project = await api(`/api/projects/${state.pid}/archived`, { method: "PUT", body: { archived } });
+  renderControls(state.project);
+  await loadProjects();
+  toast(archived ? "Project archived" : "Project restored");
+}
+$("#btn-archive").onclick = guard(() => setArchived(true));
+$("#btn-restore").onclick = guard(() => setArchived(false));
+$("#btn-delete-project").onclick = guard(async () => {
+  const name = state.project.name;
+  const typed = prompt(`Delete "${name}" permanently?\n\nThe workspace, conversations, events and usage are removed from this machine. `
+    + `A GitHub repository is not touched. This cannot be undone.\n\nType the project name to confirm:`);
+  if (typed === null) return;
+  if (typed.trim() !== name) { toast("The name did not match; nothing was deleted", true); return; }
+  await api(`/api/projects/${encodeURIComponent(state.pid)}`, { method: "DELETE" });
+  Object.assign(state, { pid: null, project: null, sid: null, session: null });
+  showPage("empty");
+  syncHash();
+  await loadProjects();
+  toast(`Deleted ${name}`);
+});
 
 // --------------------------------------------------------------- tabs
 // Older tab names (and URLs) land on the tab that took their content over. The Work tab became the Features tab.

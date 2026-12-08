@@ -1,6 +1,6 @@
 """Projects: requirements, stories, concept, changes, tickets, clarifications, approvals and the loop."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -8,7 +8,7 @@ from ..conversations import chat, implementation
 from ..core import store, usage
 from ..loop import actions, analysis, changes, pipeline, runner
 from ..project import board, concept, requirements
-from ..workspace import screenshots
+from ..workspace import sandbox, screenshots
 from .deps import guard, project
 
 router = APIRouter()
@@ -40,6 +40,39 @@ def create(body: ProjectIn):
     if analysis.needed(p):  # existing code is analysed before any other work
         runner.launch(p["id"], analysis.job)
     return p
+
+
+def _ensure_idle(pid: str) -> None:
+    """Archiving or deleting a project while the loop or a chat works on it would leave a job writing into it."""
+    guard(store.load, pid)
+    if runner.is_running(pid):
+        raise HTTPException(400, "a job is running for this project; stop it first")
+    if any(s["busy"] for s in store.list_sessions(pid, set(chat._running))):
+        raise HTTPException(400, "a conversation is still answering; stop it first")
+
+
+class ArchiveIn(BaseModel):
+    archived: bool = True
+
+
+@router.put("/api/projects/{pid}/archived")
+def archive(pid: str, body: ArchiveIn):
+    if body.archived:
+        _ensure_idle(pid)
+    guard(store.set_archived, pid, body.archived)
+    return project(pid)
+
+
+@router.delete("/api/projects/{pid}")
+def delete(pid: str):
+    _ensure_idle(pid)
+    if sandbox.enabled():
+        try:
+            sandbox.reset(pid)  # the project's container goes with it
+        except Exception as e:  # docker errors vary; the project is deleted regardless
+            store.emit(pid, "error", f"could not remove the sandbox container: {e}")
+    guard(store.delete_project, pid)
+    return {"ok": True}
 
 
 @router.post("/api/projects/{pid}/analysis")

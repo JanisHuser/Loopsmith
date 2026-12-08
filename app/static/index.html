@@ -13,6 +13,8 @@
   <div class="side-sec grow">
     <div class="section-label">Projects</div>
     <ul id="project-list"></ul>
+    <details id="archived-box" class="archived-box" hidden><summary>Archived <span id="archived-count"></span></summary>
+      <ul id="archived-list"></ul></details>
   </div>
   <div class="side-sec">
     <div class="section-label">Workspace</div>
@@ -32,6 +34,8 @@
   </div>
 
   <section id="project" hidden>
+    <div class="archived-banner" id="archived-banner" hidden><span>This project is archived. Its data is kept; restore it to work on it again.</span>
+      <button class="btn" id="btn-restore">Restore</button></div>
     <nav class="tabs" id="tabs" aria-label="Project sections">
       <button data-tab="features" class="active">Features <span id="board-count" class="tab-count" hidden></span></button>
       <button data-tab="requirements">Requirements <span id="req-count" class="tab-count" hidden></span></button>
@@ -208,6 +212,11 @@
         <button class="btn primary" id="btn-save-guidance">Save</button></div>
       <div id="guidance-form"></div>
       <details class="disclosure"><summary>Effective structure rules</summary><pre id="guidance-rules" class="code"></pre></details>
+      <div class="section-divider"><div><h3>Project</h3>
+        <span class="subtle">Archiving hides the project from the list and keeps everything. Deleting removes the workspace,
+          chats, events and usage from this machine; a GitHub repository is not touched.</span></div>
+        <div class="title-actions"><button class="btn" id="btn-archive">Archive project</button>
+          <button class="btn danger" id="btn-delete-project">Delete project…</button></div></div>
     </div>
 
     <!-- QUALITY: gates, goals, findings, tools, then the requirement matrix and progress over the rounds -->

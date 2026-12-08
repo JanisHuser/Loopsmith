@@ -12,6 +12,7 @@ project's git repo under .loopsmith/ so it travels with the code on GitHub:
 """
 import json
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -224,16 +225,38 @@ def list_projects(running_sessions: set | frozenset = frozenset()) -> list[dict]
         if f.exists():
             p = json.loads(f.read_text())
             row = {k: p.get(k) for k in ("id", "name", "status", "iteration", "updated")}
+            row["archived"] = bool(p.get("archived"))
             reqs = p.get("requirements") or []
             row.update(total=len(reqs), passed=sum(1 for r in reqs if (r.get("result") or {}).get("passed")))
-            try:
-                sessions = list_sessions(p["id"], running_sessions)
-            except Exception:  # noqa: BLE001
-                sessions = []
-            row["waiting"] = sum(1 for s in sessions if s["status"] == "waiting") + \
-                (1 if p.get("status") == "needs_attention" else 0)
+            row["waiting"] = 0 if row["archived"] else _waiting(p, running_sessions)
             out.append(row)
     return out
+
+
+def _waiting(p: dict, running_sessions: set | frozenset) -> int:
+    """How many things wait for the user: open chats on their turn, plus a project that needs attention."""
+    try:
+        sessions = list_sessions(p["id"], running_sessions)
+    except (OSError, ValueError, KeyError):  # a broken session file must not hide the project
+        sessions = []
+    return sum(1 for s in sessions if s["status"] == "waiting") + (1 if p.get("status") == "needs_attention" else 0)
+
+
+def set_archived(pid: str, archived: bool) -> dict:
+    """Archived projects keep all their data but leave the project list until they are restored."""
+    p = update(pid, archived=archived)
+    emit(pid, "phase", "Project archived" if archived else "Project restored")
+    return p
+
+
+def delete_project(pid: str) -> None:
+    """Remove the project and everything Loopsmith keeps for it (workspace, events, usage). A remote repository
+    on GitHub is not touched."""
+    d = project_dir(pid)
+    if not (d / "project.json").exists():
+        raise FileNotFoundError(pid)
+    with _lock:
+        shutil.rmtree(d)
 
 
 # --------------------------------------------------------------------------- events

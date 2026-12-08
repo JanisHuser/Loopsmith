@@ -611,6 +611,18 @@ tr.gate-row:hover td { background: var(--panel2); }
 .project-meta.wait { min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px;
   display: inline-flex; align-items: center; justify-content: center;
   background: var(--warn); color: var(--side); font-size: 11.5px; font-weight: 700; }
+.archived-box { margin-top: 6px; }
+.archived-box summary { cursor: pointer; color: var(--muted); font-size: 11.5px; padding: 6px 9px; border-radius: 7px; list-style: none; }
+.archived-box summary::-webkit-details-marker { display: none; }
+.archived-box summary::before { content: "▸ "; }
+.archived-box[open] summary::before { content: "▾ "; }
+.archived-box summary:hover { background: var(--panel2); color: var(--text); }
+#archived-list { list-style: none; padding: 0; margin: 3px 0 0; display: flex; flex-direction: column; gap: 3px; }
+#archived-list li { padding: 7px 9px 7px 20px; border-radius: 7px; cursor: pointer; color: var(--muted); font-size: 12px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#archived-list li:hover, #archived-list li.active { background: var(--panel2); color: var(--text); }
+.archived-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; margin-bottom: 12px;
+  border-radius: 8px; background: var(--warn-bg); font-size: 13px; }
 .nav-item { background: none; border: 0; text-align: left; padding: 8px 9px; border-radius: 7px; color: var(--muted); width: 100%; font-size: 12.5px; }
 .nav-item:hover, .nav-item.active { background: var(--panel2); color: var(--text); }
 .sdot { width: 7px; height: 7px; background: var(--muted); animation: none; }
