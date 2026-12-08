@@ -145,6 +145,39 @@ def on_ticket(task, seq):
             tc("write_comment", text="Mock worker: read the thread; nothing to answer."), seq[-1]]
 
 
+def builder_reply(system, task, msgs, steps, prompt):
+    """The builder (workers and fixes): builds calc.py with a deliberate bug first, fixes it with a small edit."""
+    fixing = "fixer:" in json.dumps(msgs[-1:]) or "FAILS verification" in task or "FAILED QA" in task
+    buggy = not fixing
+    if "Write README" in task:
+        seq = [tc("ask_clarification", question="Should the README also explain installation?",
+                  assumption="No: it is a single standard-library script"),
+               tc("write_file", path="README.md",
+                  content="# calc\n\n    python3 calc.py add 2 3\n    python3 calc.py sub 7 2\n"),
+               tc("finish", summary="README written", tests_run=["cat README.md"], test_results="shows add and sub",
+                  known_limitations=["no installation section"])]
+    elif fixing and "FAILED QA" in task:  # QA sent the ticket back: update the one line, no rewrite
+        seq = [tc("edit_file", path="calc.py", old='else a + b)', new='else a - b)'),
+               tc("run_command", command="python3 calc.py sub 7 2"),
+               tc("finish", summary="calc.py subtraction fixed after QA", tests_run=["python3 calc.py sub 7 2"],
+                  test_results="prints 5", known_limitations=["integers only"], open_issues=["no floats yet"])]
+    else:
+        sub = "a + b" if buggy else "a - b"  # deliberate bug on the first build
+        write = (tc("write_file", path="calc.py", content=CALC.replace("{SUB}", sub)) if buggy else
+                 tc("edit_file", path="calc.py", old='else a + b)', new='else a - b)'))  # a fix: no rewrite
+        seq = [write,
+               tc("run_command", command="python3 calc.py add 2 3"),
+               tc("finish", summary="calc.py " + ("implemented" if buggy else "subtraction fixed"),
+                  tests_run=["python3 calc.py add 2 3"], test_results="prints 5",
+                  known_limitations=["integers only"], open_issues=[] if buggy else ["no floats yet"])]
+    if "interactive session" in system:
+        return reply("Done — nothing to change in mock mode.", prompt=prompt)
+    if str(msgs[-1].get("content") or "").startswith("error: refused"):  # calc.py exists: look, don't rewrite
+        return reply("", [tc("read_file", path="calc.py")], prompt)
+    seq = on_ticket(task, seq)
+    return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
+
+
 def tc(name, /, **args):
     return {"id": uuid.uuid4().hex[:10], "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
@@ -286,31 +319,6 @@ async def chat(req: Request):
         return reply("I wrote the concept and added **Show help**. Questions:\n1. Floats or integers only?\n"
                      "2. Any other operations? Say *ready* to hand over to the Realist.", prompt=prompt)
     if "senior software engineer" in system:
-        fixing = "fixer:" in json.dumps(msgs[-1:]) or "FAILS verification" in task or "FAILED QA" in task
-        buggy = not fixing
-        if "Write README" in task:
-            seq = [tc("ask_clarification", question="Should the README also explain installation?",
-                      assumption="No: it is a single standard-library script"),
-                   tc("write_file", path="README.md", content="# calc\n\n    python3 calc.py add 2 3\n    python3 calc.py sub 7 2\n"),
-                   tc("finish", summary="README written", tests_run=["cat README.md"], test_results="shows add and sub",
-                      known_limitations=["no installation section"])]
-        elif fixing and "FAILED QA" in task:  # QA sent the ticket back: update the one line, no rewrite
-            seq = [tc("edit_file", path="calc.py", old='else a + b)', new='else a - b)'),
-                   tc("run_command", command="python3 calc.py sub 7 2"),
-                   tc("finish", summary="calc.py subtraction fixed after QA", tests_run=["python3 calc.py sub 7 2"],
-                      test_results="prints 5", known_limitations=["integers only"], open_issues=["no floats yet"])]
-        else:
-            sub = "a + b" if buggy else "a - b"  # deliberate bug on the first build
-            write = (tc("write_file", path="calc.py", content=CALC.replace("{SUB}", sub)) if buggy else
-                     tc("edit_file", path="calc.py", old='else a + b)', new='else a - b)'))  # a fix: no rewrite
-            seq = [write,
-                   tc("run_command", command="python3 calc.py add 2 3"),
-                   tc("finish", summary="calc.py " + ("implemented" if buggy else "subtraction fixed"),
-                      tests_run=["python3 calc.py add 2 3"], test_results="prints 5",
-                      known_limitations=["integers only"], open_issues=[] if buggy else ["no floats yet"])]
-        if "interactive session" in system:
-            return reply("Done — nothing to change in mock mode.", prompt=prompt)
-        seq = on_ticket(task, seq)
-        return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
+        return builder_reply(system, task, msgs, steps, prompt)
     return implementation_reply(system, task, msgs, steps, prompt) or \
         reply("Mock LLM: I can answer, but I'm only a test double.", prompt=prompt)
