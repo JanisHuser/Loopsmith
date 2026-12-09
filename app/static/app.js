@@ -357,7 +357,7 @@ function stateKeys(list) {
 function setHtml(el, html) {
   if (!el || el._html === html) return false;
   const all = (sel) => [...el.querySelectorAll(sel)];
-  const SCROLLERS = "pre, .tk-desc, .scroll-x, .bl-body, .note-view, .wk-dbody, ol, ul";
+  const SCROLLERS = "pre, .tk-desc, .scroll-x, .bl-body, .note-view, .td-body, ol, ul";
   const top = el.scrollTop, scrolls = all(SCROLLERS).map((x) => [x.scrollTop, x.scrollLeft]);
   const details = all("details"), open = new Map(stateKeys(details).map((k, i) => [k, details[i].open]));
   const fields = all("input, textarea, select"), keys = stateKeys(fields);
@@ -1129,27 +1129,13 @@ document.addEventListener("click", (e) => {
 
 // --------------------------------------------------------------- files
 async function loadFiles() {
-  const files = await api(`/api/projects/${state.pid}/tree`);
-  const root = {};
-  files.forEach((f) => { let n = root; const parts = f.split("/"); parts.forEach((p, i) => { n = n[p] ||= (i === parts.length - 1 ? null : {}); }); });
-  const render = (node, path, depth) => Object.keys(node).sort((a, b) => (node[a] === null) - (node[b] === null) || a.localeCompare(b)).map((k) => {
-    const full = path ? `${path}/${k}` : k;
-    if (node[k] === null) return `<div class="tf ${full === state.file ? "active" : ""}" data-f="${esc(full)}" style="padding-left:${depth * 12 + 18}px">${esc(k)}</div>`;
-    const open = depth === 0 && !k.startsWith(".") || (state.file || "").startsWith(full + "/");
-    return `<details ${open ? "open" : ""}><summary style="padding-left:${depth * 12 + 4}px">${esc(k)}</summary>${render(node[k], full, depth + 1)}</details>`;
-  }).join("");
-  $("#file-tree").innerHTML = render(root, "", 0) || `<div class="muted small">No files yet.</div>`;
-  $$("#file-tree [data-f]").forEach((el) => el.onclick = guard(async () => {
-    const r = await api(`/api/projects/${state.pid}/file?path=${encodeURIComponent(el.dataset.f)}`);
-    window.showFile(r);
-    $$("#file-tree .tf").forEach((x) => x.classList.toggle("active", x === el));
-  }));
+  window.renderCodeTree(await api(`/api/projects/${state.pid}/tree`));
 }
 window.openFile = guard(async (path) => {
   if (state.tab !== "code") switchTab("code");
   const r = await api(`/api/projects/${state.pid}/file?path=${encodeURIComponent(path)}`);
+  await loadFiles();  // the tree may have a new file (a new note)
   window.showFile(r);
-  await loadFiles();
 });
 
 // --------------------------------------------------------------- usage
@@ -1209,10 +1195,9 @@ function renderUsage() {
 async function loadRepo() {
   const g = await api(`/api/projects/${state.pid}/git`);
   const r = g.repo;
-  $("#repo-info").innerHTML = r.url
-    ? `<a href="${esc(r.url.replace(/\.git$/, ""))}" target="_blank" rel="noopener">${esc(r.url.replace(/^https?:\/\/(www\.)?github\.com\//, "").replace(/\.git$/, ""))}</a>
-       · <span class="mono">${esc(r.branch)}</span>${r.base && r.base !== r.branch ? ` → <span class="mono">${esc(r.base)}</span>` : ""}`
-    : `Local repository`;
+  const slug = (r.url || "").replace(/^https?:\/\/(www\.)?github\.com\//, "").replace(/\.git$/, "");
+  $("#repo-info").innerHTML = `${r.url ? `<a href="${esc(r.url.replace(/\.git$/, ""))}" target="_blank" rel="noopener">${esc(slug)}</a>` : `<span>Local repository</span>`}
+    <span class="cx-pill" title="The project's working branch">${cxIcon("branch")}${esc(r.branch || "main")}</span>${r.base && r.base !== r.branch ? `<span>→</span><span class="cx-pill">${esc(r.base)}</span>` : ""}`;
   $("#auto-push").checked = !!r.auto_push;
   ["#btn-push", "#btn-pull", "#btn-pr"].forEach((s) => $(s).hidden = !r.url);
   $("#auto-push").closest("label").hidden = !r.url;

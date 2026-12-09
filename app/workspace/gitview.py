@@ -59,14 +59,16 @@ def _path(ws: Path, path: str) -> str:
 
 
 def log(ws: Path, ref: str, n: int = 200, path: str = "") -> list[dict]:
-    """Commits on `ref`, newest first; with `path` only those that touched that file (following renames)."""
-    fmt = _SEP.join(("%H", "%h", "%P", "%s", "%ar", "%D"))
+    """Commits on `ref`, newest first; with `path` only those that touched that file (following renames).
+    `t` is the commit time (unix seconds) for grouping by day."""
+    fmt = _SEP.join(("%H", "%h", "%P", "%s", "%ar", "%D", "%ct", "%an"))
     extra = ["--follow", "--", _path(ws, path)] if path else ["--"]
     out = _git(ws, "log", "--topo-order", f"-{max(1, min(n, 1000))}", f"--format={fmt}", resolve(ws, ref), *extra)
     rows = []
     for line in out.splitlines():
-        h, short, parents, subject, when, refs = (line.split(_SEP) + [""] * 6)[:6]
+        h, short, parents, subject, when, refs, stamp, who = (line.split(_SEP) + [""] * 8)[:8]
         rows.append({"hash": h, "short": short, "parents": parents.split(), "subject": subject, "when": when,
+                     "t": int(stamp) if stamp.isdigit() else 0, "author": who,
                      "refs": [r.strip().removeprefix("HEAD -> ") for r in refs.split(",") if r.strip()],
                      "merge": len(parents.split()) > 1})
     return rows

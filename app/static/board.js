@@ -9,15 +9,17 @@
 //   Task history  every status change of the tickets in view, newest first.
 // A summary bar (counts, progress, verdict) and a toolbar (search, feature, All/Open/Done, new ticket) sit on top.
 // A ticket whose dependencies are not done says "waiting for TKT-n": a worker never starts it before they are.
-// A ticket opens a detail panel with two tabs: Overview (description, criteria, requirements, sub-tasks, links and
-// the comment thread, which also holds the workers' finish reports and QA's findings) and Task history; Edit and More
-// (move, link) in the head.
+// A ticket opens a detail panel: a head with the ID, type, status, Give to worker and ⋯ (copy, relations), the title
+// and description editing in place, a property grid (priority and story pick from a menu) and a banner for what
+// matters now (failed QA, blocked, waiting); two tabs below: Overview (description, criteria, requirements,
+// sub-tasks, relations and the comment thread, newest first, which also holds the workers' finish reports and QA's
+// findings) and Task history; a comment box stays at the bottom.
 // Uses helpers from app.js ($, $$, esc, state, setHtml, api, guard, toast) and controls.js (clarifications).
 
 const stored = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
 const board = { feature: "", picked: false, pid: "", open: "", filter: "all", q: "", kids: new Set(), shut: new Set(),
   view: { backlog: "features" }[stored("board-view", "features")] || stored("board-view", "features"),  // older name
-  dtab: "overview", editing: "" };
+  dtab: "overview", editing: "", rel: "", focusTitle: "" };
 const COLUMNS = [[["backlog", "ready", "blocked"], "Ready", "ready"], [["assigned", "in_progress", "reopened"], "In progress", "in progress"],
   [["review", "qa"], "Review", "in review"], [["done", "failed", "cancelled"], "Done", "done"]];
 const TERMINAL = ["done", "failed", "cancelled"];
@@ -300,43 +302,106 @@ function renderFeatures(p, features, tickets) {
 }
 
 // ---- ticket detail panel
-// A QA finding (QA's comment, kind "finding") holds the whole fix instruction; the thread leads with a title and the
-// gist (reviewer evidence, or the failing check and the end of its output).
-function findingGist(f) {
-  const lines = String(f.text || "").split("\n").map((s) => s.trim()).filter(Boolean);
-  const title = f.key.startsWith("gate:") ? `The ${f.key.slice(5)} gate fails`
-    : /needs review/.test(lines[0] || "") ? `${f.key} needs review` : `${f.key} failed verification`;
-  const evidence = lines.find((l) => l.startsWith("Reviewer evidence:"));
-  const check = lines.findIndex((l) => /^Acceptance check .* exit \d+/.test(l));
-  let gist = lines[0] || "";
-  if (evidence && evidence.length > 20) gist = evidence.replace("Reviewer evidence:", "").trim();
-  else if (check >= 0) {
-    const out = [];
-    for (const l of lines.slice(check + 1)) { if (/^(Reviewer|WARNING|Re-run)/.test(l)) break; out.push(l); }
-    gist = `${lines[check].replace(/\. Output \(tail\):$/, "")}${out.length ? `: ${out.slice(-3).join(" ")}` : ""}`;
+// Head: ID, type, status, Give to worker, ⋯ (copy, relations); the title edits in place; a property grid (feature,
+// priority, people, story, branch); a banner for what matters now (failed QA, blocked, waiting). Overview: description
+// (click to edit), acceptance criteria, requirements, sub-tasks, relations and the comment thread, newest first;
+// a composer stays at the bottom. Task history is the second tab.
+
+const PRIO = { A: ["High", "bad"], B: ["Medium", "warn"], C: ["Low", ""] };
+const COMMENT_TAG = { report: ["Finish report", "report"], finding: ["QA fail", "fail"] };
+const ICO_COPY = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="5" width="9" height="9" rx="2"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg>`;
+const ICO_BRANCH = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="4" cy="3.5" r="1.5"/><circle cx="4" cy="12.5" r="1.5"/><circle cx="12" cy="5.5" r="1.5"/><path d="M4 5v6M12 7c0 3-4 2.5-6.5 4.5"/></svg>`;
+const cap1 = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+
+// A QA finding (QA's comment, kind "finding") holds the whole fix instruction. It reads as a headline, one line of
+// context and the log the failure left (app log, check output), when there is one.
+function parseFinding(text) {
+  const m = /^QA (?:\(([^)]*)\): FAIL\.|round (\d+): (\S+) FAILS\.)\n?([\s\S]*)$/.exec(text || "");
+  const label = m ? (m[1] || `round ${m[2]}`) : "";
+  const body = m ? m[4] : text || "";
+  const lines = body.split("\n").map((s) => s.trim()).filter(Boolean);
+  const run = body.match(/^run: FAIL: (.*)$/m), tests = body.match(/^tests: FAIL \((.*)\)$/m);
+  const check = body.match(/^Acceptance check `([^`]*)` exit (\d+)/m);
+  const req = body.match(/^Requirement (\S+) FAILS verification/m);
+  const evidence = body.match(/^Reviewer evidence: (.+)$/m);
+  let head = lines[0] || "QA failed", sub = "";
+  if (run) { head = cap1(run[1].replace(/ \(`[^`]*`\)$/, "")); sub = (run[1].match(/\(`([^`]*)`\)$/) || [])[1] ? `Ready check: ${run[1].match(/\(`([^`]*)`\)$/)[1]}` : ""; }
+  else if (tests) { head = "Unit tests fail"; sub = tests[1]; }
+  else if (req) {
+    const what = (body.match(new RegExp(`^\\s*${req[1].replace(/[^\w-]/g, "")} \\[\\w+\\] (.+)$`, "m")) || [])[1];
+    head = `${req[1]}${what ? ` · ${what}` : ""} fails verification`; sub = check ? `Check \`${check[1]}\` exited ${check[2]}` : "";
   }
-  return { title, gist: gist.length > 320 ? `${gist.slice(0, 317)}…` : gist };
+  else if (m && m[3]) head = m[3].startsWith("gate:") ? `The ${m[3].slice(5)} gate fails` : `${m[3]} fails verification`;
+  if (evidence && evidence[1].length > 20) sub = evidence[1];
+  if (!sub && lines.length > 1 && !run && !tests) sub = lines[1];
+  const cut = (s) => s.split(/\n(?=Reviewer |WARNING|Re-run |Find out why|Fix the code)/)[0].trim();
+  const logAt = body.search(/^(app log \(tail\)|smoke output):$/m);
+  let log = "";
+  if (run) log = cut(body.slice(Math.max(0, logAt))).replace(/^smoke output:\n\s*\n?app log \(tail\):/m, "app log (tail):");
+  else if (tests) log = cut(body.slice(body.indexOf(tests[0]) + tests[0].length));
+  else if (check) log = cut(body.slice(body.indexOf(check[0])).split("\n").slice(1).join("\n"));
+  return { label, head, sub: sub.length > 320 ? `${sub.slice(0, 317)}…` : sub, log: log.trim(), body };
 }
 
-const COMMENT_KIND = { report: "finish report", finding: "QA finding" };
+// Error lines stand out; an HTTP 4xx/5xx status at the end of an access-log line is marked on its own.
+const logHtml = (s) => esc(s).split("\n").map((l) => /error|fail|exception|traceback/i.test(l) ? `<span class="err">${l}</span>`
+  : /\b[45]\d\d(?: [A-Z][\w-]*)+\s*$/.test(l) ? l.replace(/\b([45]\d\d(?: [A-Z][\w-]*)+)\s*$/, `<span class="err">$1</span>`)
+    : /^(app log|smoke output|INFO:)/.test(l) ? `<span class="dim">${l}</span>` : l).join("\n");
+function logBlock(title, text, big) {
+  const n = text.split("\n").length;
+  return `<div class="td-log ${big ? "" : "short"}"><div class="td-log-h">${esc(title)}${n > 8 ? ` · ${n} lines` : ""}<span class="spacer"></span>
+      <button class="td-btn ghost sm" data-copy-log>Copy</button></div><pre>${logHtml(text)}</pre>
+    ${n > 8 ? `<details class="td-log-more"><summary></summary></details>` : ""}</div>`;
+}
 
-function commentBody(c) {
+// A worker's finish report: the summary, then "Files changed:", "Open issues:", … as short lists.
+function reportHtml(text) {
+  const parts = text.replace(/^Report: /, "").split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+  const stats = [];
+  const html = parts.map((x) => {
+    const [first, ...rest] = x.split("\n");
+    const tr = first.match(/^Test results: (.*)$/);
+    if (tr) {
+      const bad = /fail|error/i.test(tr[1]) && !/0 fail/i.test(tr[1]);
+      stats.push(`<span class="td-stat ${bad ? "warn" : ""}">${bad ? "" : "✓ "}Tests: ${esc(tr[1].slice(0, 60))}</span>`);
+      return `<p><b>Test results:</b> ${esc(tr[1])}</p>`;
+    }
+    if (/:$/.test(first) && rest.length && rest.every((l) => /^- /.test(l))) {
+      const items = rest.map((l) => l.slice(2));
+      if (/open issues/i.test(first)) stats.push(`<span class="td-stat warn">${items.length} open issue${items.length > 1 ? "s" : ""}</span>`);
+      if (/files changed/i.test(first)) stats.push(`<span class="td-stat plain">${items.length} file${items.length > 1 ? "s" : ""} changed</span>`);
+      return `<h5>${esc(first.slice(0, -1))}</h5><ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`;
+    }
+    return `<p>${esc(x)}</p>`;
+  }).join("");
+  return { html, stats: stats.join(""), long: text.length > 380 };
+}
+
+function commentHtml(c) {
+  const [name, ini, cls] = author(c.by);
+  const [tag, tone] = COMMENT_TAG[c.kind] || [];
+  let body;
   if (c.kind === "finding") {
-    const m = /^QA round (\d+): (\S+) FAILS\.\n?([\s\S]*)$/.exec(c.text);
-    const text = m ? m[3] : c.text;
-    const g = findingGist({ key: m ? m[2] : "QA", text });
-    return `<div class="wk-qa"><strong>${m ? `Round ${m[1]} · ` : ""}${esc(g.title)}</strong><p>${esc(g.gist)}</p>
-      <details><summary class="small">Full finding</summary><pre class="tk-desc">${esc(text)}</pre></details></div>`;
-  }
-  if (c.kind === "report") return `<div class="wk-report">${esc(c.text.replace(/^Report: /, ""))}</div>`;
-  return `<p>${esc(c.text)}</p>`;
+    const f = parseFinding(c.text);
+    body = `<div class="td-card fail"><div class="td-card-in"><div class="headline">${esc(f.head)}</div>${f.sub ? `<div class="sub">${esc(f.sub)}</div>` : ""}</div>
+      ${f.log ? logBlock("Log (tail)", f.log) : ""}
+      <details class="td-full"><summary>Full finding</summary><pre>${esc(f.body)}</pre></details></div>`;
+  } else if (c.kind === "report") {
+    const r = reportHtml(c.text);
+    body = `<div class="td-card"><div class="td-card-in">${r.stats ? `<div class="td-stats">${r.stats}</div>` : ""}
+      <div class="td-report-body ${r.long ? "clamp" : ""}">${r.html}</div>${r.long ? `<details class="td-more"><summary></summary></details>` : ""}</div></div>`;
+  } else body = `<p class="td-text">${esc(c.text)}</p>`;
+  const sub = c.kind === "finding" ? parseFinding(c.text).label : "";
+  return `<li id="td-c-${esc(c.id)}"><span class="td-ava lg ${cls}" title="${esc(c.by)}">${esc(ini)}</span><div class="td-tl-body">
+    <div class="who">${esc(name)} <span class="muted">· ${esc(when(c.t))}${sub ? ` · ${esc(sub)}` : ""}</span>${tag ? `<span class="td-tag ${tone}">${tag}</span>` : ""}</div>
+    ${body}</div></li>`;
 }
 
 function author(by) {
-  if (by === "user") return ["you", "YOU", "me"];
+  if (by === "user") return ["you", "YOU", "is-me"];
   const role = roleOf(by);
   const ini = role.split(/[-_ ]+/).filter(Boolean).map((x) => x[0]).join("").slice(0, 2).toUpperCase() || "?";
-  return [role, ini, role.startsWith("fixer") || role === "qa" ? "qa" : ""];
+  return [role, ini, role.startsWith("fixer") || role === "qa" ? "is-qa" : ""];
 }
 
 function reqCard(p, rid) {
@@ -353,49 +418,110 @@ function reqCard(p, rid) {
 // The ticket's feature's stories first, then the others (a bug may serve an earlier feature's story).
 function storyChoices(p, t) {
   const own = (p.plan?.features || []).find((x) => x.id === t.feature)?.stories || [];
-  const sts = [...(p.stories || [])].sort((a, b) => !own.includes(a.id) - !own.includes(b.id));
-  return sts.map((s) => `<option value="${esc(s.id)}" ${s.id === t.story ? "selected" : ""}>${esc(s.id)} · ${esc(s.title.slice(0, 60))}</option>`).join("");
+  return [...(p.stories || [])].sort((a, b) => !own.includes(a.id) - !own.includes(b.id));
+}
+
+// What matters right now, above the tabs: failed QA (with the latest finding), blocked, or waiting for others.
+function drawerBanner(p, t, busy) {
+  if (TERMINAL.includes(t.status) && t.status !== "failed") return "";
+  const all = p.tickets || [];
+  const findings = (t.comments || []).filter((c) => c.kind === "finding");
+  if (t.reopens || t.status === "failed") {
+    const last = findings.at(-1), f = last ? parseFinding(last.text) : null;
+    const n = t.reopens || findings.length;
+    const runs = `<div class="td-runs" title="QA runs on this ticket">${"<i></i>".repeat(Math.min(n, 12))}${busy ? `<i class="live"></i><span>Worker on it again</span>` : ""}</div>`;
+    return `<div class="td-banner bad" role="status"><span class="td-banner-icon">!</span><div class="grow">
+        <b>${t.status === "failed" ? `Gave up after failing QA ${n} time${n > 1 ? "s" : ""}` : `Failed QA ${n} time${n > 1 ? "s" : ""}`}${f ? ` — ${esc(f.head)}` : ""}</b>
+        ${f?.sub ? `<p>${esc(f.sub)}</p>` : ""}${runs}</div>
+      ${last ? `<button class="td-btn" data-jump="td-c-${esc(last.id)}">View finding</button>` : ""}</div>`;
+  }
+  const why = blockedWhy(t);
+  if (why) return `<div class="td-banner bad" role="status"><span class="td-banner-icon">!</span><div class="grow"><b>Blocked</b><p>${esc(why)}</p></div></div>`;
+  const waits = unmetOf(all, t);
+  if (waits.length) return `<div class="td-banner info" role="status"><span class="td-banner-icon">⏳</span><div class="grow"><b>Waiting for
+      ${waits.map((id) => `<a href="#" class="mono" data-tk-open="${esc(id)}">${esc(id)}</a>`).join(", ")}</b>
+      <p>A worker starts this ticket once its dependencies are done.</p></div></div>`;
+  return "";
+}
+
+function relationsHtml(p, t) {
+  const all = p.tickets || [];
+  const links = [
+    ...all.filter((x) => x.depends_on.includes(t.id)).map((x) => ["blocks", x.id, ""]),
+    ...(t.links || []).map((l) => [LINK_LABEL[l.type] || l.type, l.ticket, `${l.type}|${l.ticket}`]),
+    ...all.flatMap((x) => (x.links || []).filter((l) => l.ticket === t.id).map((l) => [LINK_BACK[l.type] || l.type, x.id, ""]))];
+  const ids = (list) => list.map((id) => `<a href="#" class="mono" data-tk-open="${esc(id)}">${esc(id)}</a>`).join(", ");
+  const r = board.rel;
+  const form = !r ? "" : `<div class="td-rel-form">
+      ${r === "link" ? `<select id="tk-link-type" aria-label="Link type">${Object.entries(LINK_LABEL).map(([k, v]) => `<option value="${k}">${cap1(v)}</option>`).join("")}</select>`
+        : `<span class="td-rel-label">${r === "parent" ? "Move under" : "Depends on"}</span>`}
+      <input id="tk-rel-input" value="${esc(r === "parent" ? t.parent || "" : r === "deps" ? (t.depends_on || []).join(", ") : "")}"
+        placeholder="${r === "parent" ? "TKT-n (empty: top level)" : r === "deps" ? "TKT-n, TKT-m (direct prerequisites only)" : "TKT-n"}" aria-label="Ticket IDs">
+      <button class="td-btn primary" id="tk-rel-save">${r === "link" ? "Link" : "Set"}</button><button class="td-btn ghost" data-rel-cancel>Cancel</button></div>`;
+  return `<div class="td-rel">
+      <button class="td-pill" data-rel="parent">↑ Parent <span class="muted">${t.parent ? esc(t.parent) : "top level"}</span></button>
+      <button class="td-pill" data-rel="deps">⇢ Depends on <span class="muted">${t.depends_on.length ? esc(t.depends_on.join(", ")) : "none"}</span></button>
+      <button class="td-pill" data-rel="link">＋ Link ticket</button></div>${form}
+    ${t.parent || t.depends_on.length || links.length ? `<ul class="tk-links">
+      ${t.parent ? `<li><span class="muted">sub-task of</span> ${ids([t.parent])} <span class="grow">${esc(all.find((x) => x.id === t.parent)?.title || "")}</span></li>` : ""}
+      ${t.depends_on.map((id) => { const x = all.find((y) => y.id === id); return `<li><span class="muted">blocked by</span> ${ids([id])}${x ? ` <span class="grow">${esc(x.title)}</span> ${pill(x)}` : ""}</li>`; }).join("")}
+      ${links.map(([label, id, key]) => { const x = all.find((y) => y.id === id);
+        return `<li><span class="muted">${esc(label)}</span> ${ids([id])}${x ? ` <span class="grow">${esc(x.title)}</span> ${pill(x)}` : ""}
+        ${key ? `<button class="td-x" data-unlink="${esc(key)}" title="Remove this link" aria-label="Remove this link">✕</button>` : ""}</li>`; }).join("")}</ul>` : ""}`;
 }
 
 function detailOverview(p, t) {
   const all = p.tickets || [];
   const desc = descOf(all, t.id);
   const verified = t.requirements.length && t.requirements.every((rid) => p.requirements.find((r) => r.id === rid)?.result?.passed);
-  const links = [
-    ...t.depends_on.map((id) => ["blocked by", id, ""]),
-    ...all.filter((x) => x.depends_on.includes(t.id)).map((x) => ["blocks", x.id, ""]),
-    ...(t.links || []).map((l) => [LINK_LABEL[l.type] || l.type, l.ticket, `${l.type}|${l.ticket}`]),
-    ...all.flatMap((x) => (x.links || []).filter((l) => l.ticket === t.id).map((l) => [LINK_BACK[l.type] || l.type, x.id, ""]))];
-  const section = (title, body, side = "") => `<section class="wk-section"><div class="wk-sectiontitle">${title}${side ? ` <span>${side}</span>` : ""}</div>${body}</section>`;
-  const edit = board.editing === t.id ? `<form class="wk-edit" id="tk-edit">
-      <label>Title<input name="title" value="${esc(t.title)}" required></label>
-      <label>Type<select name="type">${TICKET_TYPES.map((x) => `<option ${x === t.type ? "selected" : ""}>${x}</option>`).join("")}</select></label>
-      ${(p.stories || []).length ? `<label>User story<select name="story">${t.story ? "" : `<option value="">(none)</option>`}${storyChoices(p, t)}</select></label>` : ""}
-      <label>Description<textarea name="description" rows="5">${esc(t.description)}</textarea></label>
-      <label>Acceptance criteria <span class="muted">(one per line)</span><textarea name="acceptance" rows="3">${esc(t.acceptance.join("\n"))}</textarea></label>
-      <div class="row gap"><button type="submit" class="btn primary">Save</button><button type="button" class="btn" data-edit-cancel>Cancel</button></div></form>` : "";
-  return edit + (edit ? "" : section("Description", t.description ? `<p class="wk-text">${esc(t.description)}</p>` : `<p class="muted small">No description.</p>`)
-    + (t.acceptance.length ? section("Acceptance criteria", `<ul class="wk-criteria ${verified ? "ok" : ""}">${t.acceptance.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>`,
-      `${verified ? t.acceptance.length : 0} / ${t.acceptance.length} verified`) : ""))
-    + (t.requirements.length ? section(t.requirements.length > 1 ? "Requirements" : "Requirement", t.requirements.map((rid) => reqCard(p, rid)).join("")) : "")
-    + section("Sub-tasks", `${desc.length ? `<div class="tk-subtree">${subRows(all, t)}</div>` : `<p class="muted small">None: a worker builds this ticket itself.</p>`}
-        <details class="wk-add"><summary class="btn">＋ Add sub-task</summary><div class="row gap tk-form"><input id="tk-sub-title" placeholder="Sub-task title" aria-label="New sub-task title">
+  const sec = (title, body, side = "", id = "") => `<section class="td-sec"${id ? ` id="${id}"` : ""}><div class="td-sec-h">${title}<span class="spacer"></span>${side}</div>${body}</section>`;
+  const editing = board.editing === t.id;
+  const comments = (t.comments || []).slice().reverse();
+  return sec("Description", editing ? `<div class="td-desc-edit"><textarea id="tk-desc" rows="7" aria-label="Description">${esc(t.description)}</textarea>
+        <div class="td-inline-actions"><button class="td-btn primary" id="tk-desc-save">Save</button><button class="td-btn ghost" id="tk-desc-cancel">Cancel</button>
+        <span class="muted small">⌘↵ to save · Esc to cancel</span></div></div>`
+      : `<div class="td-prose td-editable" id="tk-desc-view" title="Click to edit" role="button" tabindex="0">${t.description ? esc(t.description).split(/\n{2,}/).map((x) => `<p>${x}</p>`).join("")
+        : `<p class="muted">No description. Click to add one.</p>`}</div>`)
+    + sec("Acceptance criteria", `<ul class="td-crit ${verified ? "ok" : ""}">${t.acceptance.map((a, i) => `<li><span>${esc(a)}</span><button class="td-x" data-crit-del="${i}" aria-label="Remove">✕</button></li>`).join("")}</ul>
+        ${t.acceptance.length ? "" : `<div class="td-empty">No criteria yet: QA has nothing explicit to check beyond the gates.</div>`}
+        <input class="td-crit-add" id="tk-crit" placeholder="＋ Add a criterion and press Enter" aria-label="New acceptance criterion">`,
+      t.acceptance.length ? `<span class="td-count">${verified ? t.acceptance.length : 0} / ${t.acceptance.length} verified</span>` : "")
+    + (t.requirements.length ? sec(t.requirements.length > 1 ? "Requirements" : "Requirement", t.requirements.map((rid) => reqCard(p, rid)).join("")) : "")
+    + sec("Sub-tasks", `${desc.length ? `<div class="tk-subtree">${subRows(all, t)}</div>` : `<div class="td-empty">None: a worker builds this ticket itself.</div>`}
+        <details class="td-sub-add"><summary class="td-btn ghost">＋ Add sub-task</summary><div class="td-sub-form"><input id="tk-sub-title" placeholder="Sub-task title" aria-label="New sub-task title">
           <select id="tk-sub-type" aria-label="Sub-task type">${TICKET_TYPES.map((x) => `<option>${x}</option>`).join("")}</select>
-          <button class="btn" id="tk-sub-add">Add</button></div></details>`,
-      desc.length ? `${desc.filter((c) => c.status === "done").length} / ${desc.length} completed` : "")
-    + (links.length ? section("Links", `<ul class="tk-links">${links.map(([label, id, key]) => { const x = all.find((y) => y.id === id);
-        return `<li><span class="muted">${esc(label)}</span> <a href="#" class="mono" data-tk-open="${esc(id)}">${esc(id)}</a>${x ? ` <span class="grow">${esc(x.title)}</span> ${pill(x)}` : ""}
-        ${key ? `<button class="ghost small" data-unlink="${esc(key)}" title="Remove this link" aria-label="Remove this link">✕</button>` : ""}</li>`; }).join("")}</ul>`) : "")
-    + section("Comments", `${(t.comments || []).map((c) => { const [name, ini, cls] = author(c.by);
-        return `<div class="wk-comment"><div class="wk-avatar ${cls}" title="${esc(c.by)}">${esc(ini)}</div><div class="grow"><div class="wk-cby">${esc(name)} <span>· ${esc(when(c.t))}${COMMENT_KIND[c.kind] ? ` · ${COMMENT_KIND[c.kind]}` : ""}</span></div>
-          ${commentBody(c)}</div></div>`; }).join("") || `<p class="muted small">No comments yet. Workers read the thread, answer here and post their finish report; QA posts what it finds.</p>`}
-        <textarea id="tk-comment" rows="2" placeholder="Add a comment… (the next agent on this ticket reads it)" aria-label="Comment"></textarea>
-        <button class="btn" id="tk-comment-add">Add comment</button>`, (t.comments || []).length || "");
+          <button class="td-btn primary" id="tk-sub-add">Add</button></div></details>`,
+      desc.length ? `<span class="td-count">${desc.filter((c) => c.status === "done").length} / ${desc.length} done</span>` : "")
+    + sec("Relations", relationsHtml(p, t), "", "td-relations")
+    + sec(`Comments ${comments.length ? `<span class="td-count">${comments.length}</span>` : ""}`,
+      comments.length ? `<ol class="td-tl">${comments.map(commentHtml).join("")}</ol>`
+        : `<div class="td-empty">No comments yet. Workers read the thread, answer here and post their finish report; QA posts what it finds.</div>`,
+      `<button class="td-btn ghost sm" data-jump-compose>＋ Add comment</button>`);
 }
 
 function detailHistory(t) {
-  return `<section class="wk-section"><div class="wk-sectiontitle">Task history <span>${t.history.length} changes</span></div>
+  return `<section class="td-sec"><div class="td-sec-h">Task history<span class="spacer"></span><span class="td-count">${t.history.length} changes</span></div>
     <div class="wk-activity">${t.history.slice().reverse().map((h) => historyItem(h)).join("")}</div></section>`;
+}
+
+function propsHtml(p, t) {
+  const st = storyOf(p, t), [pl, pt] = PRIO[t.priority || "B"] || PRIO.B;
+  const feat = (p.plan?.features || []).find((x) => x.id === t.feature);
+  const [an, ai, ac] = t.assignee ? author(t.assignee) : [];
+  const [rn, ri, rc] = author(t.created_by);
+  const stories = storyChoices(p, t);
+  return `<dl class="td-props">
+    <dt>Feature</dt><dd>${t.feature ? `<a href="#" class="td-prop-link" data-feature-open="${esc(t.feature)}" title="${esc(feat?.goal || "")}">${esc(t.feature)}${feat ? ` · ${esc(feat.goal.slice(0, 40))}` : ""}</a>` : `<span class="muted">Backlog</span>`}</dd>
+    <dt>Priority</dt><dd><details class="td-pop"><summary class="td-prop-btn"><span class="td-prio ${pt}">${esc(t.priority || "B")}</span>${pl}<span class="caret">▾</span></summary>
+      <div class="td-menu">${Object.entries(PRIO).map(([k, [l, tone]]) => `<button data-prio="${k}"><span class="td-prio ${tone}">${k}</span>${l}</button>`).join("")}</div></details></dd>
+    <dt>Assignee</dt><dd>${t.assignee ? `<span class="td-ava ${ac}">${esc(ai)}</span>${esc(an)}` : `<span class="muted">Nobody yet</span>`}</dd>
+    <dt>Reporter</dt><dd><span class="td-ava ${rc}">${esc(ri)}</span>${esc(rn)}</dd>
+    <dt>Story</dt><dd class="wide">${stories.length ? `<details class="td-pop"><summary class="td-prop-btn ${t.story ? "" : "muted"}">${t.story ? `<span class="mono">${esc(t.story)}</span> ${esc(st?.title || "")}` : "＋ Link a user story"}<span class="caret">▾</span></summary>
+      <div class="td-menu wide">${stories.map((s) => `<button data-story-set="${esc(s.id)}" class="${s.id === t.story ? "on" : ""}"><span class="mono">${esc(s.id)}</span> ${esc(s.title.slice(0, 70))}</button>`).join("")}
+        ${t.story ? `<hr><button data-story-open="${esc(t.story)}">Open ${esc(t.story)} →</button>` : ""}</div></details>` : `<span class="muted">No user stories yet</span>`}</dd>
+    ${t.branch ? `<dt>Branch</dt><dd class="wide"><button class="td-branch" data-copy-text="${esc(t.branch)}" title="${esc(t.branch)}: click to copy">${ICO_BRANCH}<span>${esc(t.branch.replace(/^loopsmith-ai\//, ""))}</span></button></dd>` : ""}
+    ${t.attempts || t.waiting_on ? `<dt>Worker</dt><dd class="wide muted">${[t.attempts ? `${t.attempts} attempt${t.attempts > 1 ? "s" : ""}` : "", t.waiting_on ? `waits for ${esc(t.waiting_on)}` : ""].filter(Boolean).join(" · ")}</dd>` : ""}
+  </dl>`;
 }
 
 function renderDrawer(p) {
@@ -406,52 +532,60 @@ function renderDrawer(p) {
   if (!t) { dr.classList.remove("open"); dr.setAttribute("aria-hidden", "true"); dr.inert = true; dr.dataset.tid = ""; return; }
   dr.classList.add("open"); dr.setAttribute("aria-hidden", "false"); dr.inert = false;
   const other = dr.dataset.tid !== t.id;  // another ticket starts at the top of the overview
+  if (!other && document.activeElement?.isContentEditable && dr.contains(document.activeElement)) return;  // title being edited
   dr.dataset.tid = t.id;
-  if (other) { dr._html = null; board.dtab = "overview"; if (board.editing !== t.id) board.editing = ""; }
+  if (other) { dr._html = null; board.dtab = "overview"; board.rel = ""; if (board.editing !== t.id) board.editing = ""; }
+  dr.setAttribute("aria-label", `Ticket ${t.id}`);
   const up = upOf(all, t);
-  const tabs = [["overview", "Overview"], ["history", "Task history"]];
-  const st = storyOf(p, t);
-  const meta = [`Feature ${esc(t.feature)}`, t.story ? `Story <a href="#" class="mono" data-story-open="${esc(t.story)}" title="${esc(st?.title || "")}">${esc(t.story)}</a>${st ? ` ${esc(st.title)}` : ""}` : "", `Priority ${esc(t.priority || "B")}`, `Created by ${esc(t.created_by)}`, t.assignee ? `Assigned to ${esc(t.assignee)}` : "",
-    t.reopens ? `<span class="wk-reopen">Failed QA ${t.reopens} time${t.reopens > 1 ? "s" : ""}</span>` : "",
-    TERMINAL.includes(t.status) ? "" : blockedWhy(t) ? `<span class="wk-wait bad">${esc(blockedWhy(t))}</span>`
-      : unmetOf(all, t).length ? `<span class="wk-wait">waiting for ${esc(unmetOf(all, t).join(", "))}</span>` : "",
-    t.attempts ? `${t.attempts} attempt(s)` : "", t.waiting_on ? `waits for ${esc(t.waiting_on)}` : "",
-    t.branch ? `Branch <code class="mono" title="The git branch this ticket's work is done on">${esc(t.branch)}</code>` : ""].filter(Boolean).join(" &nbsp;·&nbsp; ");
-  setHtml(dr, `<div class="wk-dhead">
-      <div class="wk-dtop"><span>${esc(t.id)}</span>${typeTag(t.type)}${pill(t)}<button class="wk-close" data-close aria-label="Close">×</button></div>
-      ${up.length ? `<div class="wk-crumbs">${up.map((a) => `<a href="#" class="mono" data-tk-open="${esc(a.id)}" title="${esc(a.title)}">${esc(a.id)}</a>`).join(" › ")} › ${esc(t.id)}</div>` : ""}
-      <h2>${esc(t.title)}</h2><div class="wk-dmeta">${meta}</div>
-      <div class="wk-dactions">${giveButton(p, t)}<button class="btn" data-edit>${board.editing === t.id ? "Editing…" : "Edit ticket"}</button>
-        <details class="wk-more"><summary class="btn">More ⌄</summary><div class="wk-menu">
-          <label class="small muted" for="tk-parent">Move under</label>
-          <div class="row gap"><input id="tk-parent" value="${esc(t.parent || "")}" placeholder="TKT-n (empty: top level)"><button class="btn" id="tk-parent-set">Move</button></div>
-          <label class="small muted" for="tk-deps">Depends on <span>(direct prerequisites only)</span></label>
-          <div class="row gap"><input id="tk-deps" value="${esc((t.depends_on || []).join(", "))}" placeholder="TKT-n, TKT-m"><button class="btn" id="tk-deps-set">Set</button></div>
-          <label class="small muted" for="tk-prio">Priority</label>
-          <div class="row gap"><select id="tk-prio">${["A", "B", "C"].map((x) => `<option ${x === (t.priority || "B") ? "selected" : ""}>${x}</option>`).join("")}</select><button class="btn" id="tk-prio-set">Set</button></div>
-          <label class="small muted" for="tk-link-to">Link to</label>
-          <div class="row gap"><select id="tk-link-type" aria-label="Link type">${Object.entries(LINK_LABEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
-            <input id="tk-link-to" placeholder="TKT-n"><button class="btn" id="tk-link-add">Link</button></div>
-          <button class="btn" data-copy>Copy ID</button></div></details></div></div>
-    <div class="wk-dtabs" role="tablist">${tabs.map(([k, v]) => `<button role="tab" data-dtab="${k}" class="${board.dtab === k ? "active" : ""}" aria-selected="${board.dtab === k}">${v}</button>`).join("")}</div>
-    <div class="wk-dbody">${board.dtab === "history" ? detailHistory(t) : detailOverview(p, t)}</div>`);
-  if (other) $(".wk-dbody", dr).scrollTop = 0;
+  const busy = ["assigned", "in_progress"].includes(t.status) && p.running;
+  const n = (t.comments || []).length;
+  setHtml(dr, `<header class="td-head">
+      <div class="td-bar">
+        <button class="td-id" data-copy-text="${esc(t.id)}" title="Copy ID">${esc(t.id)} ${ICO_COPY}</button>
+        <details class="td-pop"><summary class="td-chip t-${esc(t.type)}" title="Change type">${esc(t.type.toUpperCase())} <span class="caret">▾</span></summary>
+          <div class="td-menu">${TICKET_TYPES.map((x) => `<button data-type="${x}" class="${x === t.type ? "on" : ""}">${cap1(x)}</button>`).join("")}</div></details>
+        ${busy ? `<span class="td-chip run" title="A worker is building this ticket right now">Worker on it</span>` : pill(t)}
+        <span class="spacer"></span>
+        ${busy ? "" : giveButton(p, t)}
+        <details class="td-pop"><summary class="td-btn ghost icon" aria-label="More actions" title="More actions">⋯</summary>
+          <div class="td-menu right">
+            <button data-copy-text="${esc(t.id)}">Copy ID</button>
+            ${t.branch ? `<button data-copy-text="${esc(t.branch)}">Copy branch name</button>` : ""}
+            <hr><button data-rel="parent">Move under parent…</button><button data-rel="deps">Set dependencies…</button><button data-rel="link">Link ticket…</button></div></details>
+        <button class="td-btn ghost icon" data-close aria-label="Close" title="Close (Esc)">✕</button>
+      </div>
+      ${up.length ? `<div class="td-crumbs">${up.map((a) => `<a href="#" class="mono" data-tk-open="${esc(a.id)}" title="${esc(a.title)}">${esc(a.id)}</a>`).join(" › ")} › ${esc(t.id)}</div>` : ""}
+      <h2 class="td-title" contenteditable="true" spellcheck="false" role="textbox" aria-label="Title">${esc(t.title)}</h2>
+      ${propsHtml(p, t)}
+      ${drawerBanner(p, t, busy)}
+      <nav class="td-tabs" role="tablist">
+        <button role="tab" data-dtab="overview" class="${board.dtab === "overview" ? "active" : ""}" aria-selected="${board.dtab === "overview"}">Overview${n ? ` <span class="td-count">${n}</span>` : ""}</button>
+        <button role="tab" data-dtab="history" class="${board.dtab === "history" ? "active" : ""}" aria-selected="${board.dtab === "history"}">Task history</button></nav>
+    </header>
+    <div class="td-body">${board.dtab === "history" ? detailHistory(t) : detailOverview(p, t)}</div>
+    <div class="td-composer"><div class="td-composer-box">
+      <textarea id="tk-comment" rows="1" placeholder="Leave a note for the next agent on this ticket…" aria-label="Comment"></textarea>
+      <div class="td-composer-foot">The next agent reads this before starting<span class="spacer"></span><kbd>⌘ ↵</kbd>
+        <button class="td-btn primary" id="tk-comment-add">Comment</button></div></div></div>`);
+  if (other) $(".td-body", dr).scrollTop = 0;
   bindDrawer(dr, t);
+  if (board.focusTitle === t.id) {
+    board.focusTitle = "";
+    const h = $(".td-title", dr); h.focus(); getSelection().selectAllChildren(h);
+  }
 }
 
 // A worker builds the ticket now, outside the feature loop; the instructions become a comment it answers.
 function giveButton(p, t) {
-  const busy = ["assigned", "in_progress"].includes(t.status) && p.running;
-  if (busy) return `<span class="wk-pill run">Worker on it</span>`;
   const why = p.running ? "A job is running for this project: stop it first"
     : kidsOf(p.tickets || [], t.id).some((c) => c.status !== "cancelled") ? "Has sub-tasks: give those to the worker"
     : !(p.plan?.features || []).some((s) => s.id === t.feature) ? "Run the loop once to plan the project"
     : unmetOf(p.tickets || [], t).length ? `Depends on ${unmetOf(p.tickets || [], t).join(", ")}, not done yet`
     : (p.tickets || []).some((x) => x.feature === t.feature && x.id !== t.id && ["review", "qa"].includes(x.status)) ? "Another ticket of this feature waits for QA" : "";
-  return `<details class="wk-more wk-give"><summary class="btn primary${why ? " disabled" : ""}" ${why ? `title="${esc(why)}" aria-disabled="true"` : ""}>▶ Give to worker</summary>
-    ${why ? "" : `<div class="wk-menu"><label class="small muted" for="tk-give-note">Instructions for the worker <span>(optional, posted as a comment)</span></label>
+  return `<details class="td-pop wk-give"><summary class="td-btn primary${why ? " disabled" : ""}" ${why ? `title="${esc(why)}" aria-disabled="true"` : ""}>▶ Give to worker</summary>
+    ${why ? "" : `<div class="td-menu right form"><label class="small muted" for="tk-give-note">Instructions for the worker <span>(optional, posted as a comment)</span></label>
       <textarea id="tk-give-note" rows="4" placeholder="e.g. Keep the public API unchanged; add a test for the empty input."></textarea>
-      <button class="btn primary" id="tk-give">Start the worker</button>
+      <button class="td-btn primary" id="tk-give">Start the worker</button>
       <p class="muted small">The worker builds this ticket now on its feature's branch. QA checks it right after: on a pass it is done (and reaches development with its feature, or right away once the feature has ended); on a fail it goes back to the backlog with priority A and QA's findings as comments.</p></div>`}</details>`;
 }
 
@@ -460,51 +594,114 @@ function bindDrawer(dr, t) {
   const send = (path, body, method = "POST", after) => guard(async () => {
     state.project = await api(path, { method, body }); after?.(); renderBoard();
   })();
+  const edit = (body, after) => send(base, body, "PATCH", after);
   const on = (sel, fn) => { const el = $(sel, dr); if (el) el.onclick = fn; };
+  const closePops = () => $$(".td-pop[open]", dr).forEach((d) => { d.open = false; });
   on("[data-close]", () => { board.open = ""; board.editing = ""; renderBoard(); });
   // Not data-goto: the global handler in app.js reads that as a page name and would leave the project.
   $$("[data-tk-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); board.open = a.dataset.tkOpen; renderBoard(); });
   $$(".tk-sub[data-tid]", dr).forEach((el) => el.onclick = () => { board.open = el.dataset.tid; renderBoard(); });
-  $$("[data-dtab]", dr).forEach((b) => b.onclick = (e) => { e.preventDefault(); board.dtab = b.dataset.dtab; dr._html = null; renderDrawer(state.project); $(".wk-dbody", dr).scrollTop = 0; });
+  $$("[data-dtab]", dr).forEach((b) => b.onclick = (e) => { e.preventDefault(); board.dtab = b.dataset.dtab; dr._html = null; renderDrawer(state.project); $(".td-body", dr).scrollTop = 0; });
   $$(".wk-req[data-req]", dr).forEach((el) => el.onclick = () => window.openReq?.(el.dataset.req));
-  $$("[data-story-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); window.openReq?.(a.dataset.storyOpen); });
-  on("[data-edit]", () => { board.editing = board.editing === t.id ? "" : t.id; board.dtab = "overview"; renderDrawer(state.project); $("#tk-edit [name=title]", dr)?.focus(); });
-  on("[data-edit-cancel]", () => { board.editing = ""; renderDrawer(state.project); });
-  const form = $("#tk-edit", dr);
-  if (form) form.onsubmit = (e) => {
-    e.preventDefault();
-    const f = new FormData(form);
-    send(base, { title: f.get("title"), type: f.get("type"), description: f.get("description"), story: f.get("story") || null,
-      acceptance: String(f.get("acceptance")).split("\n").map((s) => s.trim()).filter(Boolean) }, "PATCH", () => { board.editing = ""; });
+  $$("[data-story-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); closePops(); window.openReq?.(a.dataset.storyOpen); });
+  $$("[data-feature-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); showFeature(a.dataset.featureOpen); });
+  $$("[data-copy-text]", dr).forEach((b) => b.onclick = () => { closePops(); copyText(b.dataset.copyText, `${b.dataset.copyText} copied`); });
+  $$("[data-copy-log]", dr).forEach((b) => b.onclick = () => copyText(b.closest(".td-log").querySelector("pre").innerText, "Log copied"));
+  // one popover at a time
+  $$(".td-pop", dr).forEach((d) => d.addEventListener("toggle", () => { if (d.open) $$(".td-pop[open]", dr).forEach((x) => { if (x !== d) x.open = false; }); }));
+  $$("[data-type]", dr).forEach((b) => b.onclick = () => { closePops(); if (b.dataset.type !== t.type) edit({ type: b.dataset.type }); });
+  $$("[data-prio]", dr).forEach((b) => b.onclick = () => { closePops(); if (b.dataset.prio !== (t.priority || "B")) send(`${base}/priority`, { priority: b.dataset.prio }, "PUT"); });
+  $$("[data-story-set]", dr).forEach((b) => b.onclick = () => { closePops(); if (b.dataset.storySet !== t.story) edit({ story: b.dataset.storySet }); });
+  // title: edits in place; Enter saves, Esc restores
+  const title = $(".td-title", dr);
+  title.onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); title.blur(); }
+    if (e.key === "Escape") { e.stopPropagation(); title.textContent = t.title; title.blur(); }
   };
+  title.onblur = () => {
+    const v = title.textContent.replace(/\s+/g, " ").trim();
+    if (!v) { title.textContent = t.title; return; }
+    if (v !== t.title) edit({ title: v }, () => toast("Title saved"));
+  };
+  // description
+  const openDesc = () => { board.editing = t.id; dr._html = null; renderDrawer(state.project); const ta = $("#tk-desc", dr); ta?.focus(); ta?.setSelectionRange(ta.value.length, ta.value.length); };
+  on("#tk-desc-view", openDesc);
+  const dv = $("#tk-desc-view", dr); if (dv) dv.onkeydown = (e) => { if (e.key === "Enter") openDesc(); };
+  const closeDesc = () => { board.editing = ""; renderDrawer(state.project); };
+  const saveDesc = () => { const v = $("#tk-desc", dr).value; if (v.trim() === t.description.trim()) closeDesc(); else edit({ description: v }, () => { board.editing = ""; }); };
+  on("#tk-desc-save", saveDesc);
+  on("#tk-desc-cancel", closeDesc);
+  const ta = $("#tk-desc", dr);
+  if (ta) ta.onkeydown = (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveDesc(); }
+    if (e.key === "Escape") { e.stopPropagation(); closeDesc(); }
+  };
+  // acceptance criteria
+  const crit = $("#tk-crit", dr);
+  if (crit) crit.onkeydown = (e) => {
+    if (e.key !== "Enter" || !crit.value.trim()) return;
+    e.preventDefault();
+    const v = crit.value.trim(); crit.value = "";
+    edit({ acceptance: [...t.acceptance, v] });
+  };
+  $$("[data-crit-del]", dr).forEach((b) => b.onclick = () => edit({ acceptance: t.acceptance.filter((_, i) => i !== +b.dataset.critDel) }));
+  // sub-tasks
   on("#tk-sub-add", () => {
-    const title = $("#tk-sub-title", dr).value.trim(); if (!title) return;
-    send(`/api/projects/${state.pid}/tickets`, { title, type: $("#tk-sub-type", dr).value, parent: t.id });
+    const v = $("#tk-sub-title", dr).value.trim(); if (!v) return;
+    send(`/api/projects/${state.pid}/tickets`, { title: v, type: $("#tk-sub-type", dr).value, parent: t.id });
     $("#tk-sub-title", dr).value = "";
   });
-  on("#tk-link-add", () => {
-    const to = $("#tk-link-to", dr).value.trim().toUpperCase(); if (!to) return;
-    send(`${base}/links`, { type: $("#tk-link-type", dr).value, ticket: to });
+  const st = $("#tk-sub-title", dr); if (st) st.onkeydown = (e) => { if (e.key === "Enter") $("#tk-sub-add", dr).click(); };
+  // relations
+  $$("[data-rel]", dr).forEach((b) => b.onclick = () => {
+    closePops(); board.dtab = "overview"; board.rel = b.dataset.rel; dr._html = null; renderDrawer(state.project);
+    $("#td-relations", dr)?.scrollIntoView({ behavior: "smooth", block: "center" }); $("#tk-rel-input", dr)?.focus();
   });
+  on("[data-rel-cancel]", () => { board.rel = ""; renderDrawer(state.project); });
+  const relSave = () => {
+    const v = $("#tk-rel-input", dr).value, r = board.rel;
+    const done = () => { board.rel = ""; };
+    if (r === "parent") send(`${base}/parent`, { parent: v.trim().toUpperCase() }, "PUT", done);
+    else if (r === "deps") send(`${base}/depends`, { depends_on: v.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean) }, "PUT", done);
+    else if (v.trim()) send(`${base}/links`, { type: $("#tk-link-type", dr).value, ticket: v.trim().toUpperCase() }, "POST", done);
+  };
+  on("#tk-rel-save", relSave);
+  const ri = $("#tk-rel-input", dr);
+  if (ri) ri.onkeydown = (e) => { if (e.key === "Enter") relSave(); if (e.key === "Escape") { e.stopPropagation(); board.rel = ""; renderDrawer(state.project); } };
   $$("[data-unlink]", dr).forEach((b) => b.onclick = () => {
     const [type, ticket] = b.dataset.unlink.split("|"); send(`${base}/links/remove`, { type, ticket });
   });
-  on("#tk-parent-set", () => send(`${base}/parent`, { parent: $("#tk-parent", dr).value.trim().toUpperCase() }, "PUT"));
-  on("#tk-deps-set", () => send(`${base}/depends`, { depends_on: $("#tk-deps", dr).value.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean) }, "PUT"));
-  on("#tk-prio-set", () => send(`${base}/priority`, { priority: $("#tk-prio", dr).value }, "PUT"));
-  on("[data-copy]", () => copyText(t.id, `${t.id} copied`));
+  // banner, comments, composer
+  $$("[data-jump]", dr).forEach((b) => b.onclick = () => {
+    board.dtab = "overview"; renderDrawer(state.project);
+    const el = document.getElementById(b.dataset.jump);
+    if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200); }
+  });
+  on("[data-jump-compose]", () => $("#tk-comment", dr).focus());
   const give = $(".wk-give > summary", dr);
   if (give?.getAttribute("aria-disabled")) give.onclick = (e) => { e.preventDefault(); toast(give.title); };
   on("#tk-give", () => send(`${base}/work`, { note: $("#tk-give-note", dr).value.trim() }, "POST", () => toast(`${t.id}: worker started`)));
-  on("#tk-comment-add", () => {
-    const text = $("#tk-comment", dr).value.trim(); if (!text) return;
-    $("#tk-comment", dr).value = "";
-    send(`${base}/comments`, { text });
-  });
+  const box = $("#tk-comment", dr);
+  const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 160)}px`; };
+  if (box.value) grow();
+  box.oninput = grow;
+  const post = () => {
+    const text = box.value.trim(); if (!text) return;
+    box.value = ""; box.style.height = "";
+    send(`${base}/comments`, { text }, "POST", () => toast("Comment added"));
+  };
+  on("#tk-comment-add", post);
+  box.onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); post(); } };
 }
 
+document.addEventListener("click", (e) => {  // a click outside a drawer popover closes it
+  if (!e.target.closest?.(".td-pop")) $$("#ticket-drawer .td-pop[open]").forEach((d) => { d.open = false; });
+});
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && board.open && !e.target.closest?.("input, textarea, select")) { board.open = ""; board.editing = ""; renderBoard(); }
+  if (e.key !== "Escape" || !board.open || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  const pop = $("#ticket-drawer .td-pop[open]");
+  if (pop) { pop.open = false; return; }
+  board.open = ""; board.editing = ""; renderBoard();
 });
 $$("#board-filter [data-filter]").forEach((b) => b.onclick = () => { board.filter = b.dataset.filter; renderBoard(); });
 $$("#board-views [data-view]").forEach((b) => b.onclick = () => { setView(b.dataset.view); renderBoard(); });
@@ -512,7 +709,7 @@ $("#board-search").oninput = (e) => { board.q = e.target.value; renderBoard(); }
 $("#board-new").onclick = guard(async () => {
   const title = prompt("Title of the new ticket"); if (!title?.trim()) return;
   state.project = await api(`/api/projects/${state.pid}/tickets`, { method: "POST", body: { title, feature: board.view === "board" ? board.feature : "" } });
-  board.open = state.project.tickets.at(-1)?.id || ""; board.editing = board.open;  // straight into the details
+  board.open = state.project.tickets.at(-1)?.id || ""; board.editing = board.open; board.focusTitle = board.open;  // straight into the details
   renderBoard();
 });
 function openTicket(feature, id) { board.open = id; showFeature(feature); }

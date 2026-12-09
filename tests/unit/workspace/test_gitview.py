@@ -40,6 +40,7 @@ def test_log_marks_merges_and_refs(ws):
     assert rows[0]["merge"] and "development" in rows[0]["refs"]
     fix = next(r for r in rows if r["subject"] == "fixer:R1")
     assert branches.iteration_branch(1) in fix["refs"] and not fix["merge"]
+    assert all(isinstance(r["t"], int) and r["t"] > 1_000_000_000 and r["author"] for r in rows)
 
 
 def test_commit_diff_has_status_counts_and_patch(ws):
