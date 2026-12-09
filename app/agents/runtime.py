@@ -142,6 +142,9 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
             call.setdefault("type", "function")
             name = call["function"]["name"]
             args = _parse_args(call["function"].get("arguments"))
+            if name == "finish" and not args.get("summary") and (reply["content"] or "").strip():
+                # Some models write the report as text and call finish({}); take the text instead of looping forever.
+                args = {k: v for k, v in args.items() if k != "__invalid__"} | {"summary": reply["content"].strip()}
             shown = {k: (v[:300] + "…" if isinstance(v, str) and len(v) > 300 else v) for k, v in args.items()}
             store.emit(pid, "tool", f"{name}({json.dumps(shown)})", role=role, tool=name, **tag)
             if "__invalid__" in args:

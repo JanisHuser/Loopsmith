@@ -69,3 +69,21 @@ def test_a_due_reminder_is_put_to_the_agent_after_its_step(monkeypatch, tmp_path
     res = runtime.loop("p", "builder:TKT-1", [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}],
                        tb, remind=lambda: notes.pop(0))
     assert res["ok"] and sent[1][-1] == {"role": "user", "content": "STATUS UPDATE DUE: write one"}
+
+
+def test_finish_without_a_summary_takes_the_reply_text(monkeypatch, tmp_path):
+    reply = call("finish") | {"content": "  Implemented the budget endpoints.  "}
+    scripted(monkeypatch, [reply])
+    tb = ToolBox(tmp_path, "builder", ["finish"])
+    res = runtime.loop("p", "builder:TKT-4", [{"role": "user", "content": "t"}], tb)
+    assert res == {"ok": True, "tool": "finish", "result": "Implemented the budget endpoints."}
+    assert tb.report["summary"] == "Implemented the budget endpoints."
+
+
+def test_finish_without_a_summary_or_text_is_still_refused(monkeypatch, tmp_path):
+    scripted(monkeypatch, [call("finish"), call("finish", '{"summary": "done"}')])
+    tb = ToolBox(tmp_path, "builder", ["finish"])
+    messages = [{"role": "user", "content": "t"}]
+    res = runtime.loop("p", "builder:TKT-4", messages, tb)
+    assert res["result"] == "done"
+    assert any(m["role"] == "tool" and "bad arguments for finish" in m["content"] for m in messages)
