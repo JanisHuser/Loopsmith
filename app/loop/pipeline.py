@@ -112,8 +112,14 @@ def run(pid: str, stop_ev) -> None:
     store.save(p)
     if store.load(pid)["plan"].get("features"):
         to_development(pid)
-        if not features.run(pid, stop_ev):  # architecture, then feature by feature; the loop below hardens
-            return  # a feature failed QA and waits for the user
+        features.start(pid)  # the features run as jobs of their own, side by side; the last one starts after_features
+        return
+    after_features(pid, stop_ev)
+
+
+def after_features(pid: str, stop_ev) -> None:
+    """Everything after the features (or the whole build without features): the remaining checks, the build of the
+    plan's tasks, then the hardening loop over the whole project."""
     acceptance.ensure_checks(pid, stop_ev)
     if not store.load(pid).get("built"):
         build.initial_build(pid, stop_ev)

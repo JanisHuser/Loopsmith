@@ -193,18 +193,36 @@ def reconcile(plan: dict, story_list: list[dict], ticket_list: list[dict]) -> bo
     return before != [(x["id"], x["stories"]) for x in plan["features"]]
 
 
+FINISHED = ("done", "carried")
+
+
 def scope(plan: dict, feature: dict) -> set[str]:
-    """Requirements verified in this feature: its own and those of every earlier feature (regressions)."""
-    out: set[str] = set()
+    """Requirements verified in this feature: its own and those of every finished feature (regressions). Features
+    still running beside it are not merged into it yet, so they are not its regression scope."""
+    out: set[str] = set(feature["requirements"])
     for s in plan["features"]:
-        out.update(s["requirements"])
-        if s["id"] == feature["id"]:
-            break
+        if s["status"] in FINISHED:
+            out.update(s["requirements"])
     return out
 
 
 def pending(plan: dict) -> list[dict]:
-    return [s for s in plan.get("features") or [] if s["status"] not in ("done", "carried")]
+    return [s for s in plan.get("features") or [] if s["status"] not in FINISHED]
+
+
+def ready(plan: dict, running: set[str] | frozenset[str] = frozenset()) -> list[dict]:
+    """Pending features that may start now, in plan order: not running yet, and every feature they build on
+    (`after`, and the architecture F0 for every other feature) finished."""
+    ids = {s["id"] for s in plan.get("features") or []}
+    finished = {s["id"] for s in plan.get("features") or [] if s["status"] in FINISHED}
+    out = []
+    for s in pending(plan):
+        needs = {a for a in s.get("after") or [] if a in ids}
+        if s["id"] != ARCH_ID and ARCH_ID in ids:
+            needs.add(ARCH_ID)
+        if s["id"] not in running and needs <= finished:
+            out.append(s)
+    return out
 
 
 def number(feature: dict) -> int:

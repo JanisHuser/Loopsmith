@@ -1,0 +1,151 @@
+import threading
+
+import pytest
+
+from app.core import store
+from app.workspace import branches, clones
+
+from ..gitrepo import git
+
+BRANCH = "loopsmith-ai/feature-1/login"
+
+
+@pytest.fixture
+def project(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    pid = store.create_project("cloned", "test")["id"]
+    branches.ensure_dev(store.main_workspace(pid))
+    return pid
+
+
+def files(ws, ref):
+    return git(ws, "ls-tree", "-r", "--name-only", ref).split()
+
+
+def test_a_feature_gets_its_own_clone_on_its_branch_off_development(project):
+    main = store.main_workspace(project)
+    clone = clones.ensure(project, "F1", BRANCH)
+    assert clone == clones.path(project, "F1") and clones.exists(project, "F1")
+    assert branches.current_branch(clone) == BRANCH and branches.current_branch(main) == "development"
+    assert branches.exists(main, BRANCH) and branches.base_of(main, BRANCH) == "development"
+    assert git(clone, "remote") == clones.REMOTE and git(clone, "config", "user.name") == "Loopsmith"
+    (clone / "half.txt").write_text("x")  # a stopped feature: the next run continues in the same clone
+    assert clones.ensure(project, "F1", BRANCH) == clone and (clone / "half.txt").exists()
+
+
+def test_inside_the_lane_the_project_works_in_the_clone_and_chats_stay_in_main(project):
+    clones.ensure(project, "F1", BRANCH)
+    main = store.main_workspace(project)
+    with store.in_feature(project, "F1"):
+        assert store.workspace(project) == clones.path(project, "F1") and store.lane(project) == "F1"
+        assert store.lane("other") == "" and store.workspace("other") == store.main_workspace("other")
+        with store.on_main(project):
+            assert store.workspace(project) == main
+        s = store.create_session(project, "ask")
+        assert (main / ".loopsmith" / "sessions" / f"{s['id']}.json").exists()
+        (store.workspace(project) / "login.py").write_text("x")
+        store.git_commit(project, "TKT-1: login")
+    assert store.workspace(project) == main and store.lane(project) == ""
+    assert "login.py" in files(clones.path(project, "F1"), BRANCH) and not (main / "login.py").exists()
+
+
+def test_collect_merges_the_feature_into_development_and_close_throws_the_clone_away(project):
+    clone = clones.ensure(project, "F1", BRANCH)
+    (clone / "login.py").write_text("x")
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "TKT-1")
+    assert clones.collect(project, "F1", BRANCH) is True
+    main = store.main_workspace(project)
+    assert "login.py" in files(main, "development") and branches.current_branch(main) == "development"
+    assert clones.collect(project, "F1", BRANCH) is False  # nothing new
+    clones.close(project, "F1")
+    assert not clones.exists(project, "F1") and not store.feature_dir(project, "F1").exists()
+
+
+def test_refresh_brings_features_finished_meanwhile_into_the_clone(project):
+    one, two = clones.ensure(project, "F1", BRANCH), clones.ensure(project, "F2", "loopsmith-ai/feature-2/x")
+    (one / "a.txt").write_text("a")
+    git(one, "add", "-A")
+    git(one, "commit", "-q", "-m", "F1 work")
+    clones.collect(project, "F1", BRANCH)
+    assert not (two / "a.txt").exists()
+    assert clones.refresh(project, "F2") is True and (two / "a.txt").exists()
+    assert clones.refresh(project, "F2") is False
+
+
+def test_checks_are_the_locked_ones_whatever_a_sandbox_did_to_them(project):
+    main = store.main_workspace(project)
+    (main / clones.CHECKS / "req_1.sh").write_text("exit 0  # locked\n")
+    clones.publish_checks(project, "acceptance checks")  # the Verifier wrote it in main
+    assert (clones.checks_dir(project) / "req_1.sh").exists()
+    clone = clones.ensure(project, "F1", BRANCH)
+    (clone / clones.CHECKS / "req_1.sh").write_text("exit 0  # weakened\n")
+    (clone / clones.CHECKS / "extra.sh").write_text("exit 0\n")
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "a command in the sandbox committed it")
+    with store.in_feature(project, "F1"):
+        assert clones.sync_checks(project) is True
+        assert (clone / clones.CHECKS / "req_1.sh").read_text() == "exit 0  # locked\n"
+        assert not (clone / clones.CHECKS / "extra.sh").exists()
+        assert clones.sync_checks(project) is False
+        (clone / clones.CHECKS / "req_2.sh").write_text("exit 0  # the Verifier's new check\n")
+        clones.publish_checks(project, "acceptance checks F1")
+    assert (main / clones.CHECKS / "req_2.sh").exists() and (clones.checks_dir(project) / "req_2.sh").exists()
+    assert "acceptance checks F1" in git(main, "log", "-1", "--format=%s")
+    (main / clones.CHECKS / "req_2.sh").write_text("exit 0  # weakened in main\n")  # e.g. a chat's command
+    assert clones.sync_checks(project) is True  # main is restored too
+    assert "Verifier" in (main / clones.CHECKS / "req_2.sh").read_text()
+
+
+def test_a_tampered_check_committed_in_a_clone_never_reaches_development(project):
+    main = store.main_workspace(project)
+    (main / clones.CHECKS / "req_1.sh").write_text("exit 1  # locked\n")
+    clones.publish_checks(project, "acceptance checks")
+    clone = clones.ensure(project, "F1", BRANCH)
+    (clone / clones.CHECKS / "req_1.sh").write_text("exit 0  # weakened\n")
+    git(clone, "add", "-A")
+    git(clone, "commit", "-q", "-m", "weaken")
+    clones.collect(project, "F1", BRANCH)
+    assert git(main, "show", "development:.loopsmith/acceptance/req_1.sh") == "exit 1  # locked"
+
+
+def test_a_bad_feature_id_is_refused(project):
+    with pytest.raises(ValueError, match="bad feature id"):
+        store.feature_dir(project, "../x")
+
+
+def test_mutate_keeps_every_change_of_features_running_side_by_side(project):
+    def bump(n):
+        for _ in range(n):
+            store.mutate(project, lambda p: p.update(counter=p.get("counter", 0) + 1))
+
+    threads = [threading.Thread(target=bump, args=(10,)) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert store.load(project)["counter"] == 40
+
+
+def test_a_clone_runs_its_commands_in_the_features_own_sandbox(project, monkeypatch):
+    from app.workspace import sandbox, shell
+    ran, removed = [], []
+    monkeypatch.setattr(sandbox, "enabled", lambda: True)
+    monkeypatch.setattr(sandbox, "run", lambda pid, cmd, timeout, sid="": ran.append((pid, sid, cmd)) or (0, ""))
+    monkeypatch.setattr(sandbox, "reset", lambda pid, sid="": removed.append((pid, sid)))
+    clone = clones.ensure(project, "F1", BRANCH)
+    shell.run_shell("pytest", clone, 10)
+    shell.run_shell("ls", store.main_workspace(project), 10)
+    assert ran == [(project, "F1", "pytest"), (project, "", "ls")]
+    assert sandbox.name(project, "F1") == f"loopsmith-sbx-{project}-f1"
+    assert sandbox.key_for(store.feature_dir(project, "F1")) is None  # only the clone itself is a workspace
+    clones.close(project, "F1")
+    assert removed == [(project, "F1")]
+
+
+def test_a_sandbox_mounts_only_its_workspace_read_write(monkeypatch):
+    from app.workspace import sandbox
+    monkeypatch.setattr(sandbox, "DATA_VOLUME", "loopsmith-data")
+    (m,) = sandbox._mounts("p", "F2")
+    assert m["Target"] == "/workspace" and m["VolumeOptions"]["Subpath"] == "projects/p/features/F2/workspace"
+    assert not m.get("ReadOnly")

@@ -1,5 +1,6 @@
 import re
 import threading
+from contextlib import contextmanager
 
 import pytest
 
@@ -15,7 +16,8 @@ from app.loop import ticket_qa
 from app.project import tickets
 from app.agents import scrum_master
 from app.loop import verify
-from app.workspace import github
+from app.workspace import clones, github
+from app.loop import runner, workqueue
 
 from ..gitrepo import git
 
@@ -87,11 +89,21 @@ def on_dev(pid, name, branch="development"):
 F1_BRANCH = "loopsmith-ai/feature-1/a"  # the fixture's feature F1
 
 
+@contextmanager
+def lane(pid, sid="F1", branch=F1_BRANCH):
+    """Inside the block the project works in the feature's clone, as a feature job does."""
+    clones.ensure(pid, sid, branch)
+    with store.in_feature(pid, sid):
+        yield
+
+
 def test_feature_is_done_when_its_requirements_pass(project, monkeypatch):
     calls = scripted_verify(monkeypatch, [["REQ-2"], []])
     runs, checks = scripted_workers(monkeypatch)
     pipeline.to_development(project)
-    assert features._rounds(project, threading.Event(), "F1", "Feature F1") is True
+    with lane(project):
+        assert features._rounds(project, threading.Event(), "F1", "Feature F1") is True
+        assert on_dev(project, "TKT-1.txt", F1_BRANCH)  # built on the feature's branch, in its clone
     p = store.load(project)
     s = p["plan"]["features"][1]
     assert (s["status"], s["rounds"], s["carried"]) == ("done", 2, [])
@@ -102,7 +114,7 @@ def test_feature_is_done_when_its_requirements_pass(project, monkeypatch):
     assert [c.get("kind") for c in bug["comments"]] == ["finding", "report"]
     assert "Requirement REQ-2 FAILS verification" in bug["comments"][0]["text"]
     assert [r[0] for r in runs] == ["builder:TKT-1"] and checks == [("TKT-1", F1_BRANCH)]
-    assert bug["branch"] == F1_BRANCH and on_dev(project, "TKT-1.txt", F1_BRANCH)  # built on the feature's branch
+    assert bug["branch"] == F1_BRANCH
     assert not on_dev(project, "TKT-1.txt")  # development gets it when the feature ends
 
 
@@ -113,7 +125,8 @@ def test_feature_carries_over_after_its_budget(project, monkeypatch):
     scripted_verify(monkeypatch, [["REQ-2"], ["REQ-2"]])
     runs, _ = scripted_workers(monkeypatch, [(False, ["still wrong"]), (False, ["still wrong"])])
     pipeline.to_development(project)
-    features._rounds(project, threading.Event(), "F1", "Feature F1")
+    with lane(project):
+        features._rounds(project, threading.Event(), "F1", "Feature F1")
     p = store.load(project)
     s = p["plan"]["features"][1]
     assert (s["status"], s["carried"]) == ("carried", ["REQ-2"]) and len(runs) == 2
@@ -215,11 +228,12 @@ def test_a_failing_story_sends_its_done_ticket_back_to_its_worker(project, monke
 
 
 def test_run_builds_features_in_order_on_feature_branches(project, monkeypatch):
-    built, verified, pushes = [], [], []
+    built, verified, pushes, hardened = [], [], [], []
     ws = store.workspace(project)
 
     def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
         sid = "F0" if "ARCHITECTURE" in instruction else "F1"
+        assert store.workspace(pid) == clones.path(pid, sid)  # each feature works in its own clone
         (store.workspace(pid) / f"{sid}.txt").write_text(sid)
         built.append((role, branches.current_branch(store.workspace(pid))))
         store.git_commit(pid, role)
@@ -229,6 +243,7 @@ def test_run_builds_features_in_order_on_feature_branches(project, monkeypatch):
         return sorted(f for f in git(ws, "ls-tree", "--name-only", "development").split() if f.endswith(".txt"))
 
     def push(ws_, branch, src="HEAD"):
+        assert ws_ == ws  # only main pushes
         pushes.append((branch, src, dev_files()))
         return 0, "ok"
 
@@ -237,27 +252,60 @@ def test_run_builds_features_in_order_on_feature_branches(project, monkeypatch):
     monkeypatch.setattr(acceptance, "ensure_checks", lambda *a, **k: None)
     monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
     monkeypatch.setattr(github, "push", push)
+    monkeypatch.setattr(pipeline, "after_features", lambda pid, ev: hardened.append(pid))
     scripted_verify(monkeypatch, [[], []])
     inner = verify.verify
     monkeypatch.setattr(verify, "verify", lambda pid, ev, **kw: verified.append(
-        (branches.current_branch(ws), dev_files())) or inner(pid, ev, **kw))
+        (branches.current_branch(store.workspace(pid)), dev_files())) or inner(pid, ev, **kw))
     p = store.load(project)
     p["repo"].update(url="https://example.invalid/calc.git", auto_push=True)
     store.save(p)
     pipeline.to_development(project)
-    features.run(project, threading.Event())
+    features.start(project)
+    assert workqueue.wait_idle(20, pid=project)
     p = store.load(project)
     f0, f1 = (s["branch"] for s in p["plan"]["features"])
     assert f0.startswith("loopsmith-ai/feature-0/") and f1.startswith("loopsmith-ai/feature-1/")
     assert [t["branch"] for t in p["tickets"]] == [f0, f1]  # each ticket is built on its feature's branch
-    assert built == [("builder:TKT-1", f0), ("builder:TKT-2", f1)]
+    assert built == [("builder:TKT-1", f0), ("builder:TKT-2", f1)]  # F1 builds on F0: it waits for it
     # each feature is verified on its own branch; development only gets a feature once it has ended
     assert verified == [(f0, []), (f1, ["F0.txt"])]
     assert pushes == [("main", "development", ["F0.txt"]), ("main", "development", ["F0.txt", "F1.txt"])]
     assert [(t["feature"], t["status"]) for t in p["tickets"]] == [("F0", "done"), ("F1", "done")]
     assert [s["status"] for s in p["plan"]["features"]] == ["done", "done"]
     assert p["built"] and p["max_iterations"] == p["iteration"] + config.MAX_ITERATIONS
+    assert hardened == [project]  # the last feature started the hardening
     assert branches.current_branch(ws) == "development" and (ws / "F1.txt").exists()
+    assert not clones.exists(project, "F0") and not clones.exists(project, "F1")  # thrown away once collected
+
+
+def test_independent_features_run_side_by_side(project, monkeypatch):
+    p = store.load(project)
+    p["requirements"] += [{"id": "REQ-3", "title": "REQ-3", "description": "", "acceptance_criteria": [],
+                           "verification": "automated", "priority": "must"}]
+    p["plan"]["features"].append({"id": "F2", "goal": "b", "stories": [], "requirements": ["REQ-3"],
+                                  "status": "todo", "rounds": 0, "carried": [], "after": []})
+    p["plan"]["features"][0]["status"] = "done"
+    store.save(p)
+    monkeypatch.setattr(config, "WORKERS", 3, raising=False)
+    both, release, seen = threading.Barrier(2, timeout=10), threading.Event(), []
+
+    def run_feature(pid, ev, sid):
+        seen.append(sid)
+        both.wait()  # F1 and F2 are running at the same time, or this times out
+        release.wait(10)
+        return False  # waiting for the user: nothing new starts
+
+    monkeypatch.setattr(features, "run_feature", run_feature)
+    pipeline.to_development(project)
+    features.start(project)
+    deadline = threading.Event()
+    while runner.lanes_running(project) != {"F1", "F2"} and not deadline.wait(0.02):
+        pass
+    assert runner.lanes_running(project) == {"F1", "F2"}
+    release.set()
+    assert workqueue.wait_idle(20, pid=project)
+    assert sorted(seen) == ["F1", "F2"]
 
 
 def test_a_feature_waiting_for_the_user_stays_off_development_and_is_not_pushed(project, monkeypatch):
@@ -274,14 +322,18 @@ def test_a_feature_waiting_for_the_user_stays_off_development_and_is_not_pushed(
     scripted_workers(monkeypatch)
     monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
     scripted_verify(monkeypatch, [["REQ-2"]])
-    assert features._run_feature(project, threading.Event(), "F1") is False
-    feature = store.load(project)["plan"]["features"][1]
-    assert branches.current_branch(ws) == feature["branch"] and (ws / "TKT-1.txt").exists()
-    assert not on_dev(project, "TKT-1.txt") and pushes == []
+    assert features.run_feature(project, threading.Event(), "F1") is False
+    p = store.load(project)
+    feature = p["plan"]["features"][1]
+    assert p["halted"] == "F1" and p["status"] == "needs_attention"  # no other feature starts meanwhile
+    clone = clones.path(project, "F1")  # the clone stays for the next run
+    assert branches.current_branch(clone) == feature["branch"] and (clone / "TKT-1.txt").exists()
+    assert branches.current_branch(ws) == "development" and not on_dev(project, "TKT-1.txt") and pushes == []
     pipeline.to_development(project)  # the user continues: the open feature is not merged early
     assert not on_dev(project, "TKT-1.txt")
     actions.skip_feature(project, "F1")  # ...but a skipped feature ends, like a carry-over
     assert branches.current_branch(ws) == "development" and (ws / "TKT-1.txt").exists() and len(pushes) == 1
+    assert not clones.exists(project, "F1")
 
 
 def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, monkeypatch):
@@ -341,10 +393,25 @@ def test_a_failing_feature_stops_the_loop_and_resumes_with_a_fresh_budget(projec
 
 
 def test_run_stops_at_a_failing_feature(project, monkeypatch):
-    seen = []
-    monkeypatch.setattr(features, "_run_feature", lambda pid, ev, sid: seen.append(sid) or sid != "F1")
-    assert features.run(project, threading.Event()) is False and seen == ["F0", "F1"]
+    seen, hardened = [], []
+
+    def run_feature(pid, ev, sid):
+        seen.append(sid)
+        if sid == "F1":
+            store.update(pid, halted=sid)  # as run_feature does when the feature waits for the user
+            return False
+        store.mutate(pid, lambda p: next(f for f in p["plan"]["features"] if f["id"] == sid).update(status="done"))
+        return True
+
+    monkeypatch.setattr(features, "run_feature", run_feature)
+    monkeypatch.setattr(pipeline, "after_features", lambda pid, ev: hardened.append(pid))
+    features.start(project)
+    assert workqueue.wait_idle(20, pid=project)
+    assert seen == ["F0", "F1"] and hardened == []
     assert not store.load(project).get("built")
+    features.start(project)  # the user continues: F1 again
+    assert workqueue.wait_idle(20, pid=project)
+    assert seen == ["F0", "F1", "F1"]
 
 
 def test_skip_feature_carries_it_over(project, monkeypatch):
@@ -431,7 +498,9 @@ def test_a_ticket_given_to_the_worker_while_its_feature_is_open_stays_on_the_fea
     pipeline.to_development(project)
     features.work_on(project, threading.Event(), t["id"])
     ws = store.workspace(project)
-    assert runs[0][1] == checks[0][1] == F1_BRANCH and on_dev(project, "TKT-1.txt", F1_BRANCH)
+    assert runs[0][1] == checks[0][1] == F1_BRANCH
+    with store.in_feature(project, "F1"):
+        assert on_dev(project, "TKT-1.txt", F1_BRANCH)  # in the feature's clone, which stays
     assert branches.current_branch(ws) == "development" and not (ws / "TKT-1.txt").exists()  # not merged early
 
 

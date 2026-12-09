@@ -15,7 +15,7 @@ def resolver(pid: str, stop_ev) -> branches.Resolver:
     def resolve(ws: Path, source: str, files: list[str]) -> None:
         runner.check(stop_ev)
         target = branches.current_branch(ws)
-        orch = store.load(pid).get("orch")
+        orch = None if store.lane(pid) else store.load(pid).get("orch")  # a lane's next step replaces its own
         runner.step(pid, "merge", f"Resolving merge conflicts: {source} into {target}")
         store.emit(pid, "info", f"Merging {source} into {target} conflicts in {', '.join(files)}: "
                                 f"the merge agent resolves them")

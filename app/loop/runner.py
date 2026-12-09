@@ -1,7 +1,8 @@
 """Run control: the background jobs of a project (the loop, a draft, a worker), stopping them, and the orchestrator
 state the UI shows (status, step, detail). Jobs are tasks in the work queue (workqueue.py): one per project at a
-time, picked up by a worker after any waiting chats. A merge that conflicts inside a job is handed to the merge agent
-(merging.py)."""
+time, picked up by a worker after any waiting chats, except feature jobs: each runs in a lane of its own (its feature's
+clone and sandbox), side by side, and reports its step in p["lanes"][<feature>] instead of the project's "orch". A
+merge that conflicts inside a job is handed to the merge agent (merging.py)."""
 import time
 import traceback
 
@@ -18,13 +19,18 @@ class Stopped(Exception):
     """Raised inside a job when the user stopped it."""
 
 
-def _job(pid: str) -> workqueue.Item | None:
-    return workqueue.find(pid, kind=workqueue.TASK)
+def _job(pid: str, lane: str | None = None) -> workqueue.Item | None:
+    return workqueue.find(pid, kind=workqueue.TASK, lane=lane)
 
 
-def is_running(pid: str) -> bool:
-    """A job of this project is queued or running."""
-    return _job(pid) is not None
+def is_running(pid: str, lane: str | None = None) -> bool:
+    """A job of this project (in that lane, when given) is queued or running."""
+    return _job(pid, lane) is not None
+
+
+def lanes_running(pid: str) -> set[str]:
+    """The lanes (features) with a job queued or running."""
+    return {i.lane for i in workqueue.find_all(pid, kind=workqueue.TASK) if i.lane}
 
 
 def is_queued(pid: str) -> bool:
@@ -40,8 +46,8 @@ def queue_note(pid: str) -> str:
 
 
 def stop(pid: str) -> None:
-    job = _job(pid)
-    if job:
+    """Stop every job of the project, in every lane."""
+    for job in workqueue.find_all(pid, kind=workqueue.TASK):
         workqueue.cancel(job)
 
 
@@ -69,10 +75,11 @@ def _finished(pid: str) -> None:
             store.emit(pid, "error", f"after the job: {e}")
 
 
-def launch(pid: str, target, *args) -> None:
-    """Queue target(pid, stop_event, *args); errors and stops end up in the project status."""
-    if is_running(pid):
-        raise RuntimeError("a job is already running for this project")
+def launch(pid: str, target, *args, lane: str = "", on_done=None) -> None:
+    """Queue target(pid, stop_event, *args); errors and stops end up in the project status. lane: the feature the job
+    builds, in its own clone; jobs of different lanes run side by side. on_done() runs after the job ended."""
+    if is_running(pid, lane) if lane else is_running(pid):
+        raise RuntimeError(f"a job is already running for {'feature ' + lane if lane else 'this project'}")
 
     def run(ev):
         from ..workspace import branches
@@ -81,28 +88,43 @@ def launch(pid: str, target, *args) -> None:
             with branches.resolving(merging.resolver(pid, ev)):  # merge conflicts go to the merge agent
                 target(pid, ev, *args)
         except Stopped:
-            store.update(pid, orch=None)
-            store.update(pid, status="stopped", phase_detail="stopped by user")
-            store.emit(pid, "phase", "Stopped by user")
+            _ended(pid, lane, "stopped", "stopped by user")
+            store.emit(pid, "phase", "Stopped by user" + (f" ({lane})" if lane else ""))
         except Exception as e:
-            store.update(pid, status="error", phase_detail=str(e), orch=None)
-            store.emit(pid, "error", f"{e}\n{traceback.format_exc()[-2000:]}")
-        if store.load(pid).get("orch"):
+            _ended(pid, lane, "error", str(e))
+            store.emit(pid, "error", f"{lane + ': ' if lane else ''}{e}\n{traceback.format_exc()[-2000:]}")
+        if lane:
+            store.mutate(pid, lambda p: (p.get("lanes") or {}).pop(lane, None))  # the lane's step is over
+        elif store.load(pid).get("orch"):
             store.update(pid, orch=None)  # not running: the UI shows the status instead
 
     def cancelled():
         store.emit(pid, "phase", "Stopped by user: the job left the queue before it started")
 
     # the listeners run once the job has left the queue, so is_running() is False for them
-    workqueue.submit(pid, workqueue.TASK, _label(target), run, on_cancel=cancelled,
-                     on_done=lambda: _finished(pid))
+    def done():
+        if on_done:
+            try:
+                on_done()
+            except Exception as e:  # the job's own outcome is already reported
+                store.emit(pid, "error", f"after {lane or 'the job'}: {e}")
+        _finished(pid)
+
+    label = _label(target) + (f" · {lane}" if lane else "")
+    workqueue.submit(pid, workqueue.TASK, label, run, on_cancel=cancelled, on_done=done, lane=lane)
+
+
+def _ended(pid: str, lane: str, status: str, detail: str) -> None:
+    """A job stopped or failed: the project shows it (a lane's end also shows on the project, the loop is over)."""
+    store.update(pid, orch=None, status=status, phase_detail=f"{lane}: {detail}" if lane else detail)
 
 
 def _label(target) -> str:
     name = getattr(target, "__name__", "job")
     mod = (getattr(target, "__module__", "") or "").rsplit(".", 1)[-1]
     return {"run": "the build loop", "draft": "drafting requirements", "refine": "the Realist",
-            "work_on": "a worker on one ticket"}.get(name, f"{mod}.{name}" if name != "<lambda>" else f"{mod} job")
+            "work_on": "a worker on one ticket", "run_feature_job": "a feature",
+            "after_features": "the hardening"}.get(name, f"{mod}.{name}" if name != "<lambda>" else f"{mod} job")
 
 
 def check(stop_ev) -> None:
@@ -112,11 +134,23 @@ def check(stop_ev) -> None:
 
 
 def step(pid: str, name: str, detail: str) -> None:
-    """The orchestrator's current step (what the UI shows as its state) and the human-readable detail."""
-    store.update(pid, orch={"step": name, "detail": detail, "since": round(time.time(), 1)}, phase_detail=detail)
+    """The orchestrator's current step (what the UI shows as its state) and the human-readable detail. Inside a
+    feature's lane it is that lane's step."""
+    now = {"step": name, "detail": detail, "since": round(time.time(), 1)}
+    if lane := store.lane(pid):
+        store.mutate(pid, lambda p: p.setdefault("lanes", {}).setdefault(lane, {}).update(now))
+        return
+    store.update(pid, orch=now, phase_detail=detail)
 
 
 def phase(pid: str, status: str, detail: str) -> None:
+    """The project's status; inside a feature's lane the lane's status (the project keeps building while other
+    features run)."""
+    if lane := store.lane(pid):
+        store.mutate(pid, lambda p: p.setdefault("lanes", {}).setdefault(lane, {}).update(status=status,
+                                                                                          detail=detail))
+        store.emit(pid, "phase", detail, status=status, feature=lane)
+        return
     store.update(pid, status=status, phase_detail=detail)
     store.emit(pid, "phase", detail, status=status)
 

@@ -1,73 +1,133 @@
-"""Feature-based build: F0 builds the skeleton of the whole system, then the features are built one at a time, in
-the order the plan gives (a feature comes after the features it needs).
+"""Feature-based build: F0 builds the skeleton of the whole system, then the features are built side by side, each
+as soon as the features it builds on (`after`) are finished, as many at once as the work queue has workers.
+
+Every feature runs as a job in a lane of its own (app/loop/workqueue.py), in a clone of its own with a sandbox of its
+own (app/workspace/clones.py): nothing it runs can touch another feature's files or the main checkout.
 
 F0 builds the walking skeleton of the complete system from the contract (layout, interfaces, wiring, test harness,
-run commands). Each feature F1..Fn then, on top of it, on branch loopsmith-ai/feature-<n>/<goal>:
-  1. writes the acceptance checks for its own requirements (against the real architecture),
+run commands). Each feature F1..Fn then, on top of it, on branch loopsmith-ai/feature-<n>/<goal> in its clone:
+  1. writes the acceptance checks for its own requirements (against the real architecture; they go to main at once),
   2. the Scrum Master plans it into tickets (only direct dependencies linked),
   3. a worker takes the next READY ticket (all dependencies DONE, priority A first) and builds it on the feature's
      branch: one branch per feature, every ticket is a commit on it ("<ticket id>: <title>"). QA checks it right
      away (app/loop/ticket_qa.py); meanwhile no other ticket of the feature is started. PASS: the ticket is DONE.
      FAIL: QA's findings are posted on the ticket and it goes back to the backlog with priority A (so it is fixed
      next, on top of its own work). Then the next ticket,
-  4. once no ticket can be started, QA verifies the feature as a whole (its requirements and those of earlier
-     features); what fails goes back to the tickets that built it (priority A) or becomes a bug, and the workers go
-     on. At most FEATURE_MAX_ITERATIONS such rounds; what still fails is carried over or stops the loop,
-  5. when it ends (done or carried over), is merged into development and delivered to the remote
-     (app/loop/delivery.py). Nothing else reaches the remote.
-After the last feature the whole-project loop runs as hardening: what fails there becomes priority-A bugs that the
-workers fix the same way. There is no separate fixer: every change is a worker's ticket, checked by QA.
+  4. once no ticket can be started, development (features finished meanwhile) is merged in and QA verifies the
+     feature as a whole (its requirements and those of finished features); what fails goes back to the tickets that
+     built it (priority A) or becomes a bug, and the workers go on. At most FEATURE_MAX_ITERATIONS such rounds; what
+     still fails is carried over or stops the feature for the user (no new feature starts until they continue),
+  5. when it ends (done or carried over), is collected into main, merged into development and delivered to the remote
+     (app/loop/delivery.py). Nothing else reaches the remote. Each finished feature starts the features waiting
+     for it (schedule()).
+After the last feature the whole-project loop runs as hardening (pipeline.after_features): what fails there becomes
+priority-A bugs that the workers fix the same way, in a clone of the last feature. There is no separate fixer: every
+change is a worker's ticket, checked by QA.
 
-The rules of the feature plan (normalize, assign_new, scope, ...) are in app/project/feature_plan.py; the ticket
-rules in app/project/tickets.py. This module drives the features (kept as plan["features"] in the data).
+The rules of the feature plan (normalize, assign_new, scope, ready, ...) are in app/project/feature_plan.py; the
+ticket rules in app/project/tickets.py. This module drives the features (kept as plan["features"] in the data).
 """
+import threading
+from functools import partial
+
 from ..agents import scrum_master
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
 from ..project import tickets
-from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, scope, summary,
+from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, ready, scope, summary,
                                    task_instruction)
-from ..workspace import branches
+from ..workspace import branches, clones
 from . import acceptance, build, delivery, fixing, pipeline, runner, ticket_qa, verify
 
-WORKER = "worker-1"
+_schedule_locks: dict[str, threading.Lock] = {}
+_guard = threading.Lock()
+
+
+def worker(sid: str) -> str:
+    """The worker name of a feature's lane."""
+    return f"worker-{sid}"
 
 
 def _save_feature(pid: str, sid: str, **fields) -> dict:
-    p = store.load(pid)
-    for s in p["plan"]["features"]:
-        if s["id"] == sid:
-            s.update(fields)
-    store.save(p)
-    return p
+    def change(p: dict) -> dict:
+        for s in p["plan"]["features"]:
+            if s["id"] == sid:
+                s.update(fields)
+        return p
+    return store.mutate(pid, change)
 
 
 def _feature(p: dict, sid: str) -> dict:
     return next(s for s in p["plan"]["features"] if s["id"] == sid)
 
 
-def run(pid: str, stop_ev) -> bool:
-    """Build every feature that is not finished yet, then hand over to the hardening loop. False when a feature
-    failed QA and the loop stopped for the user (FEATURE_ON_FAIL=stop)."""
-    p = store.load(pid)
-    before = len(p["plan"]["features"])
-    assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
-    if len(p["plan"]["features"]) > before:
-        store.save(p)
-    ran: set[str] = set()
-    while (todo := [x for x in pending(store.load(pid)["plan"]) if x["id"] not in ran]):  # re-read: changes may add
-        ran.add(todo[0]["id"])                                                          # features on the way
-        pipeline.between_iterations(pid, stop_ev, f"before feature {todo[0]['id']}")
-        if not _run_feature(pid, stop_ev, todo[0]["id"]):
-            return False
-    p = store.load(pid)
-    store.update(pid, built=True, max_iterations=p["iteration"] + config.MAX_ITERATIONS)
-    store.emit(pid, "feature", f"Features finished:\n{summary(p['plan'])}\nHardening: verifying the whole project")
-    return True
+def start(pid: str) -> None:
+    """Begin (or continue) the features: plan new stories into features, then schedule what may start. Called from
+    the loop job; the features run as jobs of their own once it ended."""
+    def prepare(p: dict) -> None:
+        assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
+        p.pop("halted", None)  # the user continued after a feature stopped for them
+    store.mutate(pid, prepare)
+    schedule(pid)
+
+
+def schedule(pid: str) -> list[str]:
+    """Launch a lane job for every feature that may start now; when none is pending or running any more, launch the
+    hardening. Nothing starts while a feature waits for the user. Returns the features launched."""
+    with _guard:
+        lock = _schedule_locks.setdefault(pid, threading.Lock())
+    with lock:
+        p = store.load(pid)
+        if p.get("halted"):
+            return []
+        running = runner.lanes_running(pid)
+        todo = ready(p["plan"], running)
+        for f in todo:
+            _launch(pid, f["id"])
+        running |= {f["id"] for f in todo}
+        if running:
+            store.update(pid, status="building", phase_detail=f"Features running: {', '.join(sorted(running))}")
+        elif not pending(p["plan"]) and not runner.is_running(pid):
+            store.update(pid, built=True, max_iterations=p["iteration"] + config.MAX_ITERATIONS)
+            store.emit(pid, "feature", f"Features finished:\n{summary(p['plan'])}\nHardening: verifying the whole "
+                                       f"project")
+            runner.launch(pid, pipeline.after_features)
+        return [f["id"] for f in todo]
+
+
+def _launch(pid: str, sid: str) -> None:
+    outcome: dict = {}
+
+    def run_feature_job(pid: str, stop_ev) -> None:
+        outcome["ok"] = run_feature(pid, stop_ev, sid)
+
+    def done() -> None:
+        if outcome.get("ok"):  # stopped, failed or waiting for the user: nothing new starts from here
+            schedule(pid)
+
+    runner.launch(pid, run_feature_job, lane=sid, on_done=done)
+
+
+def run_feature(pid: str, stop_ev, sid: str) -> bool:
+    """One feature, in its clone (made now, or the one a stopped run left). False when it failed QA and waits for
+    the user."""
+    feature = _feature(store.load(pid), sid)
+    branch = feature_branch(feature)
+    clones.ensure(pid, sid, branch)
+    _save_feature(pid, sid, branch=branch)
+    with store.in_feature(pid, sid):
+        build.remirror(pid, f"bookkeeping on {branch}")
+        ok = _run_feature(pid, stop_ev, sid)
+    if not ok:
+        label = f"Feature {sid}"
+        store.mutate(pid, lambda p: p.update(halted=sid, status="needs_attention",
+                                             phase_detail=(p.get("lanes") or {}).get(sid, {}).get("detail")
+                                             or f"{label} fails QA: waiting for you"))
+    return ok
 
 
 def _run_feature(pid: str, stop_ev, sid: str) -> bool:
-    """One feature. False when it failed QA and the loop stops for the user."""
+    """One feature, inside its lane (store.in_feature). False when it failed QA and waits for the user."""
     p = _save_feature(pid, sid, status="active")
     feature = _feature(p, sid)
     label = f"Feature {sid}: {feature['goal']}"
@@ -76,7 +136,7 @@ def _run_feature(pid: str, stop_ev, sid: str) -> bool:
         acceptance.ensure_checks(pid, stop_ev, only=set(feature["requirements"]))
     branch = _plan(pid, stop_ev, feature, label)
     if not _rounds(pid, stop_ev, sid, label, branch):
-        return False  # the feature branch stays open; the next run continues it
+        return False  # the clone and its branch stay; the next run continues there
     feature = _feature(store.load(pid), sid)
     delivery.end_feature(pid, branch, f"Feature {sid} {feature['status']}")
     store.emit(pid, "feature", f"{label}: {feature['status']}"
@@ -90,7 +150,8 @@ def feature_branch(feature: dict) -> str:
 
 
 def _plan(pid: str, stop_ev, feature: dict, label: str) -> str:
-    """Feature planning (Scrum Master) when it has no tickets yet. Returns the feature branch, checked out."""
+    """Feature planning (Scrum Master) when it has no tickets yet. Returns the feature branch (checked out in the
+    feature's clone)."""
     sid = feature["id"]
     p = store.load(pid)
     if not tickets.for_feature(p, sid):
@@ -99,82 +160,68 @@ def _plan(pid: str, stop_ev, feature: dict, label: str) -> str:
         scrum_master.plan_feature(pid, stop_ev, feature, runner.meter(p))
         if stop_ev.is_set():
             raise runner.Stopped()
-    name = build.enter(pid, feature_branch(feature))
-    _save_feature(pid, sid, branch=name)
-    return name
+    return feature_branch(feature)
 
 
-def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str, merge: bool = False) -> int:
+def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str) -> int:
     """Workers take the feature's tickets one by one until none can be started (dependencies not DONE, out of
-    retries, waiting for the user), each on the feature's branch `branch` and checked by QA before the next one
-    starts. merge: the feature has ended, so a ticket that passes QA reaches development (see _work). Returns how
-    many ran."""
-    _mutate(pid, lambda p: tickets.requeue_orphans(p, sid))  # a resumed run: nobody works on those any more
+    retries, waiting for the user), each on the feature's branch `branch` (checked out in the current workspace) and
+    checked by QA before the next one starts. Returns how many ran."""
+    store.mutate(pid, lambda p: tickets.requeue_orphans(p, sid))  # a resumed run: nobody works on those any more
     n = 0
-    while (t := _mutate(pid, lambda p: tickets.take(p, sid, WORKER))) is not None:
-        _work(pid, stop_ev, sid, t, label, branch, merge)
+    while (t := store.mutate(pid, lambda p: tickets.take(p, sid, worker(sid)))) is not None:
+        _work(pid, stop_ev, sid, t, label, branch)
         n += 1
-    p = store.load(pid)
-    for task in p["plan"]["tasks"]:
-        if task.get("feature") == sid and all(t["status"] == "done" for t in tickets.for_feature(p, sid)):
-            task["done"] = True
+
+    def tidy(p: dict) -> dict:
+        for task in p["plan"]["tasks"]:
+            if task.get("feature") == sid and all(t["status"] == "done" for t in tickets.for_feature(p, sid)):
+                task["done"] = True
+        return p
+    p = store.mutate(pid, tidy)
     if waiting := tickets.waiting(p, sid):
         store.emit(pid, "info", f"{label}: {len(waiting)} ticket(s) wait for their dependencies: "
                    + ", ".join(f"{t['id']} (after {', '.join(tickets.inherited_deps(p, t))})" for t in waiting))
-    store.save(p)
     store.git_commit(pid, f"feature {sid}: tickets worked")
     return n
 
 
-def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str, merge: bool = False) -> None:
+def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str) -> None:
     """One ticket: the worker builds it on its feature's branch `branch` (one commit), QA checks it there. PASS:
-    DONE. FAIL: back to the backlog with priority A; the work stays on the branch for the next worker.
-    Inside the running feature `branch` is checked out already. Otherwise (hardening, a ticket handed over by the
-    user) it is opened off development, which brings it up to date, and left again afterwards; with merge (the
-    feature has ended) a ticket that passed QA is merged into development."""
-    ws = store.workspace(pid)
-    back = branches.current_branch(ws) or branches.DEV_BRANCH
-    if back != branch:
-        build.enter(pid, branch)
+    DONE. FAIL: back to the backlog with priority A; the work stays on the branch for the next worker."""
     _adopt_ticket_branch(pid, t["id"], branch)
     res = _worker(pid, stop_ev, sid, t, label)
     cur = tickets.get(store.load(pid), t["id"]) or t
-    passed = cur["status"] == "review" and \
-        _qa(pid, stop_ev, cur, (res.get("report") or {}).get("files_changed") or [])  # unfinished: nothing to check
-    if back == branch:
-        return
-    if passed and merge:
-        build.leave(pid, branch)
-        store.emit(pid, "info", f"{t['id']} passed QA: merged {branch} into {branches.DEV_BRANCH}")
-    else:
-        build.switch(pid, back)
+    if cur["status"] == "review":  # unfinished: nothing to check
+        _qa(pid, stop_ev, cur, (res.get("report") or {}).get("files_changed") or [])
 
 
 def _adopt_ticket_branch(pid: str, tid: str, branch: str) -> None:
-    """Link the ticket to its feature's branch. A ticket from before (it had a branch of its own) brings the work
-    on that branch along: merged into the feature branch, which is checked out."""
+    """Link the ticket to its feature's branch. A ticket from before (it had a branch of its own, in main) brings
+    the work on that branch along: merged into the feature branch, which is checked out."""
     old = (tickets.get(store.load(pid), tid) or {}).get("branch") or ""
     ws = store.workspace(pid)
-    legacy = old != branch and branches.is_ticket(old) and branches.exists(ws, old)
-    if legacy and not branches.merged(ws, old, branch):
-        branches.finish(ws, old, branch)
+    ref = f"{clones.REMOTE}/{old}" if store.lane(pid) else old  # a clone sees main's branches as its remote's
+    legacy = old != branch and branches.is_ticket(old) and branches.ref_exists(ws, ref)
+    if legacy and not branches.merged(ws, ref, branch):
+        branches.merge(ws, ref, f"Merge {old} into {branch}")
         build.remirror(pid, f"{tid}: work from {old} moved onto {branch}")
-    _mutate(pid, lambda p: tickets.set_branch(p, tid, branch))
+    store.mutate(pid, lambda p: tickets.set_branch(p, tid, branch))
 
 
 def _qa(pid: str, stop_ev, t: dict, changed: list[str]) -> bool:
     """QA of a finished ticket: DONE (PASS) or back to the backlog (FAIL). Returns whether it passed."""
     tid = t["id"]
-    _mutate(pid, lambda p: tickets.qa_start(p, tid))
+    store.mutate(pid, lambda p: tickets.qa_start(p, tid))
     runner.phase(pid, "verifying", f"QA of {tid}: {t['title']}")
     passed, findings = ticket_qa.check(pid, stop_ev, tid, changed)
     qa_label = f"QA of {tid}"
     if passed:
-        _mutate(pid, lambda p: tickets.qa_pass(p, tid, qa_label))
+        store.mutate(pid, lambda p: tickets.qa_pass(p, tid, qa_label))
         store.git_commit(pid, f"{tid}: passed QA")
         store.emit(pid, "info", f"{tid} passed QA")
         return True
-    t = _mutate(pid, lambda p: tickets.qa_fail(p, tid, findings, qa_label, config.TICKET_QA_MAX_FAILS))
+    t = store.mutate(pid, lambda p: tickets.qa_fail(p, tid, findings, qa_label, config.TICKET_QA_MAX_FAILS))
     store.git_commit(pid, f"{tid}: failed QA")
     store.emit(pid, "warn", f"{tid} failed QA ({len(findings)} finding(s)): "
                + ("FAILED after too many QA failures" if t["status"] == "failed"
@@ -201,7 +248,7 @@ def _start(p: dict, tid: str, role: str) -> dict:
 
 def _worker(pid: str, stop_ev, sid: str, t: dict, label: str) -> dict:
     role = f"builder:{t['id']}"
-    _mutate(pid, lambda p: _start(p, t["id"], role))
+    store.mutate(pid, lambda p: _start(p, t["id"], role))
     runner.phase(pid, "building", f"{label} · {t['id']}: {t['title']}")
     p = store.load(pid)
     cur = tickets.get(p, t["id"]) or t
@@ -212,36 +259,36 @@ def _worker(pid: str, stop_ev, sid: str, t: dict, label: str) -> dict:
     if (tickets.get(store.load(pid), t["id"]) or {}).get("waiting_on"):
         return res  # the worker asked the user; the ticket stays BLOCKED until the answer
     if res.get("ok"):
-        _mutate(pid, lambda p: tickets.submit(p, t["id"], role, res.get("report")))
+        store.mutate(pid, lambda p: tickets.submit(p, t["id"], role, res.get("report")))
     else:
-        _mutate(pid, lambda p: tickets.retry(p, t["id"], role, res["result"][:200], config.TASK_MAX_RETRIES))
+        store.mutate(pid, lambda p: tickets.retry(p, t["id"], role, res["result"][:200], config.TASK_MAX_RETRIES))
     return res
 
 
 def work_on(pid: str, stop_ev, tid: str) -> None:
-    """A worker builds one ticket the user handed over, outside the feature loop, on its feature's branch; QA checks
-    it as usual. While the feature is still open its work stays there; once the feature has ended a ticket that
-    passed QA is merged into development (delivered with the next feature). The project keeps the status it had."""
+    """A worker builds one ticket the user handed over, outside the feature loop, in its feature's clone (its lane);
+    QA checks it as usual. While the feature is still open its work stays on the feature's branch; once the feature
+    has ended, the clone is collected into development (delivered with the next feature) and thrown away. The project
+    keeps the status it had."""
     p = store.load(pid)
     before = p["status"]
     t = tickets.get(p, tid)
     feature = next((s for s in (p.get("plan") or {}).get("features") or [] if t and s["id"] == t["feature"]), None)
     if t is None or feature is None:
         raise RuntimeError(f"{tid} has no feature in the plan")
-    open_ = feature["status"] == "active"
+    sid, open_ = feature["id"], feature["status"] == "active"
     branch = feature_branch(feature)
-    _work(pid, stop_ev, feature["id"], t, f"{tid} (given by you)", branch, merge=not open_)
+    clones.ensure(pid, sid, branch)
+    with store.in_feature(pid, sid):
+        if not open_:
+            store.git_commit(pid, f"save before {tid}")
+            clones.refresh(pid, sid)  # an ended feature's branch: bring development in first
+        _work(pid, stop_ev, sid, t, f"{tid} (given by you)", branch)
+        if not open_:
+            delivery.end_feature(pid, branch, f"{tid} (given by you)")
     t = tickets.get(store.load(pid), tid) or t
     store.update(pid, status=before, phase_detail=f"{tid}: {t['status']} after the worker run and QA")
     store.emit(pid, "info", f"{tid}: worker and QA finished, ticket is {t['status']} (on {branch})")
-
-
-def _mutate(pid: str, fn):
-    """Load, change and save the project in one step; returns what fn returned."""
-    p = store.load(pid)
-    out = fn(p)
-    store.save(p)
-    return out
 
 
 def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[str], gates: dict,
@@ -260,8 +307,8 @@ def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[st
     failures = {r["id"]: fixing.fix_instruction(reqs[r["id"]], r, False) for r in failing if r not in disputed}
     failures.update({f"gate:{k}": fixing.gate_instruction(k, gates, False, p) for k in blocked})
     requirements = {r["id"]: [r["id"]] for r in failing}
-    out = tickets.feature_findings(p, sid, failures, requirements, label, config.TICKET_QA_MAX_FAILS)
-    store.save(p)
+    out = store.mutate(pid, lambda p: tickets.feature_findings(p, sid, failures, requirements, label,
+                                                                config.TICKET_QA_MAX_FAILS))
     if out:
         store.emit(pid, "warn", f"{label}: sent back to the workers with priority A: {', '.join(out)}")
     return out
@@ -279,6 +326,9 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
         pipeline.between_iterations(pid, stop_ev, f"before round {round_no} of feature {sid}",
                                     only=scope(p["plan"], _feature(p, sid)))
         work_tickets(pid, stop_ev, sid, label, branch)
+        if store.lane(pid):  # verified on top of the features finished meanwhile
+            clones.refresh(pid, sid)
+            build.remirror(pid, f"bookkeeping after merging {branches.DEV_BRANCH}")
         p = store.load(pid)
         rounds = done_before + round_no
         results, gates = verify.verify(pid, stop_ev, scope=scope(p["plan"], _feature(p, sid)), smoke_blocks=False,
@@ -290,7 +340,7 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
                    f"met" + (f" · failing gates: {', '.join(blocked)}" if blocked else ""),
                    passed=n_pass, total=len(results), gates=blocked, feature=sid)
         if not failing and not blocked:
-            _mutate(pid, lambda p: tickets.close_feature(p, sid))
+            store.mutate(pid, lambda p: tickets.close_feature(p, sid))
             _save_feature(pid, sid, status="done", rounds=rounds, carried=[])
             return True
         send_back(pid, stop_ev, sid, results, blocked, gates, f"{sid} QA round {rounds}")
@@ -298,25 +348,35 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
         if round_no == budget:
             _save_feature(pid, sid, rounds=rounds)
             if config.FEATURE_ON_FAIL == "carry_over":
-                _mutate(pid, lambda p, failed=what: carry_over(p, sid, "out of QA rounds", failed))
+                store.mutate(pid, partial(carry_over, sid=sid, why="out of QA rounds", failing=what))
                 return True
             runner.phase(pid, "needs_attention",
                          f"Feature {sid} fails QA after {rounds} round(s): {', '.join(what)}. Add guidance or fix "
                          f"the stories, then continue (another {budget} rounds), or skip the feature.")
             store.git_commit(pid, f"feature {sid}: fails QA, waiting for you")
             return False
-        store.update(pid, iteration=p["iteration"] + 1)
+        store.mutate(pid, lambda p: p.update(iteration=p["iteration"] + 1))
         _save_feature(pid, sid, rounds=rounds)
     return False
 
 
 def harden_round(pid: str, stop_ev, results: list[dict], blocked: list[str], gates: dict) -> None:
     """One hardening round after the last feature: what fails goes back to the tickets of the last feature that
-    built it, or becomes a priority-A bug there; workers fix them on that feature's branch, each checked by QA and
-    merged into development once it passed."""
+    built it, or becomes a priority-A bug there; workers fix them in a clone of that feature's branch (development
+    merged in first), each checked by QA, and the clone is collected into development afterwards."""
     p = store.load(pid)
     last = p["plan"]["features"][-1]
+    sid, branch = last["id"], feature_branch(last)
     label = f"Hardening iteration {p['iteration']}"
-    send_back(pid, stop_ev, last["id"], results, blocked, gates, label)
+    send_back(pid, stop_ev, sid, results, blocked, gates, label)
     pipeline.to_development(pid)
-    work_tickets(pid, stop_ev, last["id"], label, feature_branch(last), merge=True)
+    clones.ensure(pid, sid, branch)
+    with store.in_feature(pid, sid):
+        store.git_commit(pid, f"save before {label}")
+        clones.refresh(pid, sid)
+        work_tickets(pid, stop_ev, sid, label, branch)
+        store.git_commit(pid, f"{label}: tickets worked")
+        clones.collect(pid, sid, branch)  # delivered when the hardening ends (pipeline.harden)
+    clones.close(pid, sid)
+    build.remirror(pid, f"{label}: bookkeeping")
+    store.mutate(pid, lambda p: (p.get("lanes") or {}).pop(sid, None))

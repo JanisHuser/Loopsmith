@@ -3,7 +3,7 @@ approval point, re-run the DevOps agent, skip or reopen a feature, hand a ticket
 from ..agents.briefs import existing_code
 from ..core import store
 from ..project import board, clarify, lifecycle, feature_plan, tickets
-from ..workspace import branches
+from ..workspace import branches, clones
 from . import analysis, delivery, discovery, environment, pipeline, runner, features
 
 
@@ -92,7 +92,10 @@ def skip_feature(pid: str, sid: str) -> dict:
     store.save(p)
     store.git_commit(pid, f"feature {sid} skipped")
     branch = features.feature_branch(feature)
-    if branches.exists(store.workspace(pid), branch):  # what it built goes on, like a carry-over
+    if clones.exists(pid, sid):  # what it built goes on, like a carry-over
+        with store.in_feature(pid, sid):
+            delivery.end_feature(pid, branch, f"Feature {sid} skipped")
+    elif branches.exists(store.workspace(pid), branch):
         delivery.end_feature(pid, branch, f"Feature {sid} skipped")
     store.emit(pid, "feature", f"Feature {sid} skipped by you: the loop continues with the next feature", feature=sid)
     return store.load(pid)
@@ -141,8 +144,9 @@ def replan(pid: str) -> None:
 def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
     """Start a worker on one ticket now, outside the feature loop (features.work_on); QA checks it afterwards.
     `note`: the user's instructions, posted as a comment the worker reads and answers."""
-    if runner.is_running(pid):
-        raise RuntimeError("a job is already running for this project: stop it first")
+    feature = (tickets.get(store.load(pid), tid) or {}).get("feature", "")
+    if runner.is_running(pid, feature):
+        raise RuntimeError(f"{feature} is being built right now: stop it first")
 
     def go(p: dict) -> None:
         t = tickets.get(p, tid)
@@ -152,8 +156,9 @@ def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
             raise ValueError(f"{tid} has no feature in the plan: run the loop once to plan the project")
         if note.strip():
             tickets.comment(p, tid, "user", note)
-        tickets.hand_over(p, tid, "worker-1")
+        tickets.hand_over(p, tid, features.worker(t["feature"]))
     out = board.commit_edit(pid, f"{tid} given to the worker", go)
     store.emit(pid, "info", f"{tid} given to the worker by you" + (f": {note.strip()[:300]}" if note.strip() else ""))
-    runner.launch(pid, features.work_on, tid)
+    feature = (tickets.get(store.load(pid), tid) or {}).get("feature", "")
+    runner.launch(pid, features.work_on, tid, lane=feature)
     return out

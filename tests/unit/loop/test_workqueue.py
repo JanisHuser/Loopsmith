@@ -7,8 +7,9 @@ from app.loop import runner, workqueue
 from app.loop.workqueue import CHAT, TASK, Item
 
 
-def item(pid, kind, n, state="queued", writes=True):
-    return Item(pid, kind, f"{kind}-{n}", lambda ev: None, writes, id=f"Q-{n}", state=state, queued=float(n))
+def item(pid, kind, n, state="queued", writes=True, lane=""):
+    return Item(pid, kind, f"{kind}-{n}", lambda ev: None, writes, id=f"Q-{n}", state=state, queued=float(n),
+                lane=lane)
 
 
 def test_chats_go_before_tasks_then_first_come_first_served():
@@ -32,6 +33,16 @@ def test_a_project_runs_one_task_and_writing_chats_wait_for_it():
     # and a task waits while a writing chat of its project runs
     assert workqueue.pick([item("a", CHAT, 6, "running"), item("a", TASK, 7)], 5) is None
     assert workqueue.pick([item("a", CHAT, 6, "running", writes=False), item("a", TASK, 7)], 5).label == "task-7"
+
+
+def test_features_of_one_project_run_side_by_side_in_their_lanes():
+    f1 = item("a", TASK, 1, "running", lane="F1")
+    assert workqueue.pick([f1, item("a", TASK, 2, lane="F2")], 5).label == "task-2"  # another feature
+    assert workqueue.pick([f1, item("a", TASK, 3, lane="F1")], 5) is None  # the same feature waits
+    assert workqueue.pick([f1, item("a", TASK, 4)], 5) is None  # a job without a lane waits for every lane
+    assert workqueue.pick([item("a", TASK, 4, "running"), item("a", TASK, 5, lane="F2")], 5) is None
+    assert workqueue.pick([f1, item("a", CHAT, 6)], 5) is None  # writing chats still wait for the project's tasks
+    assert workqueue.pick([f1, item("a", TASK, 7, lane="F2")], 2) is None  # one worker stays free for chats
 
 
 def test_all_workers_busy_picks_nothing():
@@ -93,6 +104,32 @@ def test_runner_jobs_are_queue_tasks(project, monkeypatch):
     assert any(e["kind"] == "phase" and "left the queue" in e["text"] for e in events)
     gate.set()
     assert workqueue.wait_idle(pid=project)
+
+
+def test_runner_lanes(project, monkeypatch):
+    monkeypatch.setattr(config, "WORKERS", 1, raising=False)
+    gate, done = threading.Event(), []
+    workqueue.submit(project, CHAT, "a chat", lambda ev: gate.wait(5))  # keeps both jobs queued
+    runner.launch(project, lambda pid, ev: None, lane="F1", on_done=lambda: done.append("F1"))
+    runner.launch(project, lambda pid, ev: None, lane="F2")
+    assert runner.lanes_running(project) == {"F1", "F2"} and runner.is_running(project, "F1")
+    with pytest.raises(RuntimeError, match="feature F1"):
+        runner.launch(project, lambda pid, ev: None, lane="F1")
+    with pytest.raises(RuntimeError, match="this project"):
+        runner.launch(project, lambda pid, ev: None)
+    runner.stop(project)  # stops every lane
+    assert not runner.is_running(project) and done == ["F1"]
+    gate.set()
+    assert workqueue.wait_idle(pid=project)
+
+
+def test_a_lane_reports_its_own_step(project):
+    with store.in_feature(project, "F1"):
+        runner.step(project, "worker", "Worker: TKT-1")
+        runner.phase(project, "verifying", "QA of TKT-1")
+    p = store.load(project)
+    assert p["lanes"]["F1"]["step"] == "worker" and p["lanes"]["F1"]["status"] == "verifying"
+    assert not p.get("orch") and p["status"] == "draft"  # the project's own status is untouched
 
 
 def test_on_done_runs_before_the_item_leaves_the_queue(project):

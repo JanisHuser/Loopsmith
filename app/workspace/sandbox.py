@@ -1,8 +1,12 @@
 """Per-project sandbox containers.
 
-Each project gets a long-lived container `loopsmith-sbx-<project>` that sees ONLY that project's workspace (mounted
-at /workspace). Agent commands, setup commands and acceptance checks run inside it with `docker exec`. The sandbox
-has no Docker socket, no Loopsmith settings/secrets and no other projects. Installed packages persist until reset.
+Each project gets a long-lived container `loopsmith-sbx-<project>` that sees ONLY that project's main workspace
+(mounted at /workspace), and every feature being built gets one of its own, `loopsmith-sbx-<project>-<feature>`, that
+sees ONLY the feature's clone (app/workspace/clones.py). Agent commands, setup commands and acceptance checks run in
+the sandbox of the workspace they run in, with `docker exec`. A sandbox has no Docker socket, no Loopsmith
+settings/secrets, no other project and no other feature. Installed packages persist until reset; a feature's sandbox
+is removed with its clone. The workspace is mounted read-write, .loopsmith/ included: the locked checks are restored
+from outside every sandbox before they run (clones.sync_checks), so the app may use .loopsmith/ at runtime.
 
 Each sandbox also runs a virtual desktop (DISPLAY=:99, VNC on the container's 127.0.0.1:5900, see sandbox/desktop.sh).
 The web UI shows it live through noVNC (Demo tab); VNC traffic goes through `docker exec socat`, so no port is
@@ -16,7 +20,6 @@ import threading
 from pathlib import Path
 
 from ..core import config
-from ..core.config import DATA_DIR
 
 DATA_VOLUME = os.environ.get("LOOPSMITH_DATA_VOLUME", "")
 DATA_HOST_PATH = os.environ.get("LOOPSMITH_DATA_HOST_PATH", "")
@@ -60,17 +63,29 @@ def info() -> dict:
     return out
 
 
-def name(pid: str) -> str:
-    return f"loopsmith-sbx-{pid}"[:63]
+def name(pid: str, sid: str = "") -> str:
+    return (f"loopsmith-sbx-{pid}-{sid.lower()}" if sid else f"loopsmith-sbx-{pid}")[:63]
+
+
+def key_for(cwd: Path) -> tuple[str, str] | None:
+    """(project id, feature id) of the workspace cwd is in: feature '' for the main workspace; None outside one."""
+    from ..core import store
+    try:
+        rel = Path(cwd).resolve().relative_to(Path(store.PROJECTS_DIR).resolve())
+    except ValueError:
+        return None
+    parts = rel.parts
+    if len(parts) >= 2 and parts[1] == "workspace":
+        return parts[0], ""
+    if len(parts) >= 4 and parts[1] == "features" and parts[3] == "workspace":
+        return parts[0], parts[2]
+    return None
 
 
 def pid_for(cwd: Path) -> str | None:
-    """Project id if cwd is a project workspace, else None."""
-    try:
-        rel = Path(cwd).resolve().relative_to((DATA_DIR / "projects").resolve())
-    except ValueError:
-        return None
-    return rel.parts[0] if len(rel.parts) >= 2 and rel.parts[1] == "workspace" else None
+    """Project id if cwd is a project workspace (main or a feature's clone), else None."""
+    key = key_for(cwd)
+    return key[0] if key else None
 
 
 def _from_registry(image: str) -> bool:
@@ -107,29 +122,33 @@ def ensure_image():
             raise SandboxError(f"could not build sandbox image: {e}") from e
 
 
-def _mounts(pid: str) -> list[dict]:
-    """The workspace read-write, plus .loopsmith/ (acceptance tests, spec, sessions) READ-ONLY on top of it, so no
-    shell command run by an agent can edit or delete the locked checks. Loopsmith writes there from outside."""
-    ws, ls = f"projects/{pid}/workspace", f"projects/{pid}/workspace/.loopsmith"
+MOUNTS = "v3"  # one read-write mount of the workspace (v2 had .loopsmith/ read-only on top)
+
+
+def subpath(pid: str, sid: str = "") -> str:
+    """The workspace's path inside Loopsmith's data."""
+    return f"projects/{pid}/features/{sid}/workspace" if sid else f"projects/{pid}/workspace"
+
+
+def _mounts(pid: str, sid: str = "") -> list[dict]:
+    """Only the workspace (main, or the feature's clone), read-write."""
+    ws = subpath(pid, sid)
     if DATA_VOLUME:
-        return [{"Type": "volume", "Source": DATA_VOLUME, "Target": "/workspace", "VolumeOptions": {"Subpath": ws}},
-                {"Type": "volume", "Source": DATA_VOLUME, "Target": "/workspace/.loopsmith", "ReadOnly": True,
-                 "VolumeOptions": {"Subpath": ls}}]
-    root = Path(DATA_HOST_PATH)
-    return [{"Type": "bind", "Source": str(root / ws), "Target": "/workspace"},
-            {"Type": "bind", "Source": str(root / ls), "Target": "/workspace/.loopsmith", "ReadOnly": True}]
+        return [{"Type": "volume", "Source": DATA_VOLUME, "Target": "/workspace", "VolumeOptions": {"Subpath": ws}}]
+    return [{"Type": "bind", "Source": str(Path(DATA_HOST_PATH) / ws), "Target": "/workspace"}]
 
 
-def ensure(pid: str):
-    """Return a running sandbox container for the project, creating it if needed."""
+def ensure(pid: str, sid: str = ""):
+    """Return a running sandbox container for the project's main workspace (or feature sid's clone), creating it if
+    needed."""
     import docker
     client = _docker()
     created = False
     with _lock:
         try:
-            c = client.containers.get(name(pid))
-            # created before .loopsmith was read-only, or before the virtual desktop: recreate
-            if c.labels.get("loopsmith.mounts") != "v2" or c.labels.get("loopsmith.desktop") != "1" \
+            c = client.containers.get(name(pid, sid))
+            # created with an older mount layout, or before the virtual desktop: recreate
+            if c.labels.get("loopsmith.mounts") != MOUNTS or c.labels.get("loopsmith.desktop") != "1" \
                     or c.labels.get("loopsmith.image", config.SANDBOX_IMAGE) != config.SANDBOX_IMAGE:
                 c.remove(force=True)
                 raise docker.errors.NotFound("outdated sandbox")
@@ -138,10 +157,10 @@ def ensure(pid: str):
             ensure_image()
             mem = config.SANDBOX_MEMORY
             c = client.containers.create(
-                config.SANDBOX_IMAGE, name=name(pid), working_dir="/workspace",  # image CMD starts the desktop
-                labels={LABEL: pid, "loopsmith.mounts": "v2", "loopsmith.desktop": "1",
+                config.SANDBOX_IMAGE, name=name(pid, sid), working_dir="/workspace",  # image CMD starts the desktop
+                labels={LABEL: pid, "loopsmith.feature": sid, "loopsmith.mounts": MOUNTS, "loopsmith.desktop": "1",
                         "loopsmith.image": config.SANDBOX_IMAGE}, init=True,
-                mounts=_mounts(pid), hostname="sandbox", shm_size="256m",
+                mounts=_mounts(pid, sid), hostname="sandbox", shm_size="256m",
                 mem_limit=mem or None, nano_cpus=int(float(config.SANDBOX_CPUS) * 1e9) if config.SANDBOX_CPUS else None,
                 environment={"CI": "1", "TERM": "dumb", "HOME": "/root", "DISPLAY": DISPLAY})
         if c.status != "running":
@@ -168,8 +187,8 @@ def _apply_env_script(pid: str, c) -> None:
                                 f"{out[-1500:]}")
 
 
-def run(pid: str, cmd: str, timeout: int) -> tuple[int, str]:
-    c = ensure(pid)
+def run(pid: str, cmd: str, timeout: int, sid: str = "") -> tuple[int, str]:
+    c = ensure(pid, sid)
     res = c.exec_run(["timeout", "-k", "5", str(int(timeout)), "bash", "-lc", cmd], workdir="/workspace",
                      environment={"CI": "1", "TERM": "dumb", "DISPLAY": DISPLAY})
     out = (res.output or b"").decode("utf-8", "replace")
@@ -203,13 +222,24 @@ def stop(pid: str):
         pass
 
 
-def reset(pid: str):
+def reset(pid: str, sid: str = ""):
     """Throw the container away (installed packages, caches). Project files are untouched."""
     import docker
     try:
-        _docker().containers.get(name(pid)).remove(force=True)
+        _docker().containers.get(name(pid, sid)).remove(force=True)
     except docker.errors.NotFound:
         pass
+
+
+def remove_feature(pid: str, sid: str) -> None:
+    """A feature's clone is gone: so is its sandbox. Quiet when sandboxes are off or Docker is unreachable."""
+    if not enabled():
+        return
+    try:
+        reset(pid, sid)
+    except Exception as e:  # a leftover container is recreated or removed with the next reset
+        from ..core import store
+        store.emit(pid, "warn", f"could not remove the sandbox of {sid}: {e}")
 
 
 def _running(pid: str):

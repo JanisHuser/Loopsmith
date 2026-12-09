@@ -8,7 +8,7 @@ from ..agents import reviewer
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
 from ..project import clarify
-from ..workspace import phases, quality, screenshots
+from ..workspace import clones, phases, quality, screenshots
 from ..workspace.shell import run_shell
 from . import acceptance, report, runner
 from .report import GATES
@@ -24,6 +24,7 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     ws = store.workspace(pid)
     g = guidance.effective(p)
     runner.phase(pid, "verifying", f"Iteration {p['iteration']}: verifying {len(reqs)} requirements")
+    clones.sync_checks(pid)  # in a feature's clone: the locked checks, whatever a command did to them
     acceptance.run_setup(pid)
     quality.write_configs(store.lsdir(pid), g)
     checks = _run_checks(pid, stop_ev, p, reqs)
@@ -43,13 +44,13 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
         runner.step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
         result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info)
         results.append({"id": req["id"], **result})
-    p = store.load(pid)
-    p["gates"] = gates
-    p["history"].append({"iteration": p["iteration"], "label": label or f"it {p['iteration']}",
-                         "passed": [r["id"] for r in results if r["passed"]],
-                         "failed": [r["id"] for r in results if not r["passed"]],
-                         "gates": {k: (gates[k] or {}).get("passed") for k in GATES}})
-    store.save(p)
+    def record(p: dict) -> None:
+        p["gates"] = gates
+        p["history"].append({"iteration": p["iteration"], "label": label or f"it {p['iteration']}",
+                             "passed": [r["id"] for r in results if r["passed"]],
+                             "failed": [r["id"] for r in results if not r["passed"]],
+                             "gates": {k: (gates[k] or {}).get("passed") for k in GATES}})
+    store.mutate(pid, record)
     report.write_report(pid)
     return results, gates
 

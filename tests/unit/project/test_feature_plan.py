@@ -52,13 +52,31 @@ def test_assign_new_requirements_get_a_final_feature():
     assert feature_plan.assign_new(p, [*REQS, "REQ-5"]) == []
 
 
-def test_scope_covers_this_and_earlier_features():
+def test_scope_covers_this_and_finished_features():
     p = plan(features=[{"id": "F1", "goal": "a", "requirements": ["REQ-1"]},
                       {"id": "F2", "goal": "b", "requirements": ["REQ-2", "REQ-3", "REQ-4"]}])
     feature_plan.normalize(p, REQS)
     assert feature_plan.scope(p, p["features"][0]) == set()
     assert feature_plan.scope(p, p["features"][1]) == {"REQ-1"}
+    assert feature_plan.scope(p, p["features"][2]) == {"REQ-2", "REQ-3", "REQ-4"}  # F1 runs beside it, not merged
+    p["features"][1]["status"] = "done"
     assert feature_plan.scope(p, p["features"][2]) == set(REQS)
+    p["features"][1]["status"] = "carried"
+    assert feature_plan.scope(p, p["features"][2]) == set(REQS)
+
+
+def test_ready_features_wait_for_f0_and_what_they_build_on():
+    p = plan(features=[{"id": "F1", "goal": "a", "requirements": ["REQ-1"]},
+                      {"id": "F2", "goal": "b", "requirements": ["REQ-2"]},
+                      {"id": "F3", "goal": "c", "requirements": ["REQ-3", "REQ-4"], "after": ["F1"]}])
+    feature_plan.normalize(p, REQS)
+    def ids(xs): return [x["id"] for x in xs]
+    assert ids(feature_plan.ready(p)) == ["F0"]  # the architecture alone first
+    p["features"][0]["status"] = "done"
+    assert ids(feature_plan.ready(p)) == ["F1", "F2"]  # side by side
+    assert ids(feature_plan.ready(p, {"F1"})) == ["F2"]  # F1 runs already
+    p["features"][1]["status"] = "done"
+    assert ids(feature_plan.ready(p, {"F2"})) == ["F3"]
 
 
 def test_task_instructions_differ_for_architecture_and_features():

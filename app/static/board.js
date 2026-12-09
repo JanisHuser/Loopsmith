@@ -250,6 +250,10 @@ function featureSection(p, x, tickets) {
   const pts = sts.reduce((a, st) => a + (st.complexity || 0), 0);
   const [cls, label] = FEATURE_STATE[x.status] || FEATURE_STATE.todo;
   const shut = board.shut.has(x.id) || (x.status === "done" && !board.shut.has(`open:${x.id}`));
+  const lane = p.running && (p.lanes || {})[x.id];  // being built right now, in its own clone and sandbox
+  const laneLine = lane ? `<div class="bl-lane"><span class="loop-dot"></span><span class="grow">${esc(lane.detail || lane.step || "working")}</span>
+      <span class="muted small mono" title="This feature's own sandbox">sandbox ${esc(x.id.toLowerCase())}</span>
+      ${x.branch ? `<span class="muted small mono">${ICO_BRANCH} ${esc(x.branch)}</span>` : ""}</div>` : "";
   // Without stories (older plans, the architecture) the feature's own tickets / requirements are the rows.
   const loose = topOnly(mine).filter((t) => !sts.some((st) => t.story === st.id || (!t.story && t.requirements.some((r) => st.requirements.includes(r)))));
   const body = sts.map((st) => storyRow(p, st, mine)).join("")
@@ -263,7 +267,7 @@ function featureSection(p, x, tickets) {
       ${x.status === "carried" || x.status === "done" ? `<button class="ghost small" data-reopen="${esc(x.id)}" title="Make it the active feature again: its open tickets are built and QA-checked before the next feature">Reopen</button>` : ""}
       <button class="ghost small" data-board="${esc(x.id)}">Board →</button></div>
     ${mine.length ? `<div class="progress"><div style="width:${Math.round(done / mine.length * 100)}%"></div></div>` : ""}
-    ${shut ? "" : `<div class="bl-body">${body}</div>`}</section>`;
+    ${laneLine}${shut ? "" : `<div class="bl-body">${body}</div>`}</section>`;
 }
 
 function renderFeatures(p, features, tickets) {
@@ -282,7 +286,7 @@ function renderFeatures(p, features, tickets) {
       || `<p class="muted small">Empty: every story is planned.</p>`}</div></section>`;
   const head = (t) => `<h4 class="bl-group">${t}</h4>`;
   setHtml($("#board"), `<div class="backlog">
-    ${active.length ? head("Active feature") + active.map((x) => featureSection(p, x, tickets)).join("") : ""}
+    ${active.length ? head(active.length === 1 ? "Active feature" : `Active features · built side by side`) + active.map((x) => featureSection(p, x, tickets)).join("") : ""}
     ${upcoming.length ? head("Upcoming features") + upcoming.map((x) => featureSection(p, x, tickets)).join("") : ""}
     ${head("Product backlog")}${backlog}
     ${finished.length ? head("Completed features") + finished.map((x) => featureSection(p, x, tickets)).join("") : ""}</div>`);

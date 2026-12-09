@@ -18,8 +18,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          lifecycle, notes (docs/notes/*.md), mockups (docs/mockups/*.html + .json markups), board,
                          feature_plan (the feature plan's rules)
-  workspace/             the project's repo and sandbox, no LLM: shell (run_shell), sandbox, branches (one per
-                         feature), commits (messages), gitview, github, structure (rules), phases (Test: run_tests +
+  workspace/             the project's repo and sandboxes, no LLM: shell (run_shell), sandbox (one per workspace:
+                         main and each feature's clone), clones (a clone per feature; main is the hub; the locked
+                         checks' authoritative copy), branches (one per feature), commits (messages), gitview, github, structure (rules), phases (Test: run_tests +
                          coverage; Run: start → ready → smoke → stop), quality (analysis, goals, locked configs,
                          baseline), screenshots, longrun
   agents/                every LLM agent: its system prompt, its tools and one run function; no run control
@@ -28,8 +29,10 @@ app/                   FastAPI backend, one package per layer, one module per co
                          designer, chat (the agents a chat addresses with @name, sticky until another is named; ask_user
                          puts questions to the user as a card)
   loop/                  orchestration only: workqueue (one queue for chat turns and loop tasks, workers, chats
-                         first), runner (jobs as queue tasks, stop, status), pipeline (the loop), planning,
-                         acceptance, build, verify (gates), fixing, report, features (runs them), discovery, environment,
+                         first; a feature's job runs in its own lane), runner (jobs as queue tasks, stop, status,
+                         per-lane step), pipeline (the loop), planning,
+                         acceptance, build, verify (gates), fixing, report, features (schedules them side by
+                         side), discovery, environment,
                          changes (queued edits), actions (user decisions), delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)
   chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,
@@ -52,7 +55,11 @@ docs/                  design specs
   decides when it runs, what is saved, and raises `runner.Stopped`.
 - Background work goes through the work queue (`loop/workqueue.py`): loop jobs via `runner.launch`, chat turns via
   `chat/sessions.py`. Never start a thread for LLM work yourself. Chats are picked before tasks; a chat that writes
-  to the project waits while the project's task runs, read-only chats run beside it.
+  to the project waits while the project's task runs, read-only chats run beside it. Feature jobs run in lanes
+  (`runner.launch(..., lane=sid)`), side by side.
+- Inside a feature's job, `store.workspace(pid)` is the feature's clone (`store.in_feature`); chats, delivery and the
+  Code tab use `store.main_workspace(pid)`. Features run in parallel: change project.json with `store.mutate`, never
+  load → change → save.
 - Settings are declared once in `config.FIELDS` (guidance ones in `guidance_defaults.GUIDANCE_FIELDS`); the
   Settings page renders them automatically. Types: str, int, float, secret, text, bool, select.
 - Everything an agent writes into a project goes through `ToolBox`; `.loopsmith/` stays locked for the builder.

@@ -36,7 +36,8 @@ flowchart LR
 - 🔒 **Tamper-proof checks**: acceptance tests are written before the code and locked, so the builder can't game them.
 - 🧑‍⚖️ **Independent reviewer** judges every requirement, catching stubs and hard-coded answers.
 - 🧱 **Four kinds of guidance** (structure, test, quality, run) enforced as gates on every round.
-- 📦 **One sandbox per project**: commands run in their own container with a live desktop you can watch.
+- 📦 **One sandbox per feature**: every feature is built in its own git clone and container, side by side with the
+  others, with a live desktop you can watch.
 - 🎨 **Mockups**: a designer agent draws UI screens; you mark changes right on the preview.
 - 🖥️ **Runs on your GPU**: download, size-check and start GGUF models from the browser.
 - 🐙 **Everything in git**: spec, plan, checks and reports live in the repo; every agent step is a commit.
@@ -223,8 +224,12 @@ If you clone a repo Loopsmith has worked on before, it picks up the existing req
 
 ### Sandboxes and the live desktop
 
-Each project gets its own long-lived container (`loopsmith-sbx-<project>`) that sees only that project's
-workspace. Agent commands, setup commands and acceptance checks run there; `.loopsmith/` is mounted read-only.
+Each project gets its own long-lived container (`loopsmith-sbx-<project>`) that sees only that project's main
+workspace, and every feature being built gets one of its own (`loopsmith-sbx-<project>-<feature>`) that sees only the
+feature's clone. Features whose prerequisites are finished are built side by side, as many as there are queue workers;
+each clone is collected into `development` when its feature ends and then thrown away. Agent commands, setup commands
+and acceptance checks run in the sandbox of the workspace they belong to. Workspaces are mounted read-write; the
+locked checks are kept outside every sandbox and restored before they run.
 The sandbox runs a virtual desktop with a window manager, Chromium and xterm, shown live on **Demo** through noVNC.
 VNC traffic goes through Loopsmith and `docker exec`, so no port is opened.
 

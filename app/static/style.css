@@ -509,6 +509,10 @@ tr.gate-row:hover td { background: var(--panel2); }
 .bl-head { display: flex; gap: 10px; align-items: center; padding: 8px 12px; background: var(--panel2); cursor: pointer; flex-wrap: wrap; }
 .bl-feature.backlog .bl-head { cursor: default; }
 .bl-head .caret { width: 12px; color: var(--muted); }
+.bl-lane { display: flex; gap: 10px; align-items: center; padding: 6px 12px; background: var(--run-bg); color: var(--accent);
+  border-top: 1px solid var(--run-line); font-size: 13px; flex-wrap: wrap; }
+.bl-lane .loop-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: dotpulse 1.6s ease-in-out infinite; }
+.bl-lane svg { vertical-align: -2px; }
 .bl-feature .progress { margin: 0; border-radius: 0; height: 4px; }
 .bl-body { padding: 4px 8px 8px; }
 .bl-story { border-bottom: 1px solid var(--border); padding: 4px 0; } .bl-story:last-child { border-bottom: none; }

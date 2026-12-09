@@ -56,19 +56,20 @@ PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
         "tasks": [{"title": "Implement calc.py", "details": "add + sub + validation", "requirements": ["REQ-1", "REQ-2", "REQ-3"]},
                   {"title": "Write README", "details": "usage", "requirements": ["REQ-4"]}]}
 
-# Feature mode ("BUILD FEATURE BY FEATURE" in the planning prompt): skeleton first, then two features, F2 after F1.
+# Feature mode ("BUILD FEATURE BY FEATURE" in the planning prompt): skeleton first, then F1 and F3 side by side (each
+# in its own clone and sandbox), F2 after F1.
 FEATURE_PLAN = {**PLAN,
                 "features": [{"id": "F0", "goal": "Architecture: calc.py CLI entry point", "stories": []},
                              {"id": "F1", "goal": "Add and subtract", "stories": ["US-1"]},
-                             {"id": "F2", "goal": "Input validation and docs", "stories": ["US-2", "US-3"],
-                              "after": ["F1"]}],
+                             {"id": "F2", "goal": "Input validation", "stories": ["US-2"], "after": ["F1"]},
+                             {"id": "F3", "goal": "Documentation", "stories": ["US-3"]}],
                 "tasks": [{"title": "Create calc.py skeleton", "details": "argument parsing", "requirements": [],
                            "feature": "F0"},
                           {"title": "Implement calc.py add and sub", "details": "", "requirements": ["REQ-1", "REQ-2"],
                            "feature": "F1"},
                           {"title": "Implement calc.py validation", "details": "", "requirements": ["REQ-3"],
                            "feature": "F2"},
-                          {"title": "Write README", "details": "usage", "requirements": ["REQ-4"], "feature": "F2"}]}
+                          {"title": "Write README", "details": "usage", "requirements": ["REQ-4"], "feature": "F3"}]}
 
 # Existing code ("GROUNDWORK" in the planning prompt): F0 prepares the existing code instead of laying out a skeleton.
 EXISTING_PLAN = {**FEATURE_PLAN,

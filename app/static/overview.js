@@ -39,8 +39,8 @@ const FEAT_LABEL = { done: "done", active: "active", todo: "planned", carried: "
 function featuresHtml(p) {
   const fs = p.plan?.features || [];
   if (!fs.length) return "";
-  const active = fs.find((x) => x.status === "active"), todo = fs.filter((x) => x.status === "todo");
-  const sub = [active && `${active.id} active`, todo.length && `${ovPlural(todo.length, "feature")} planned`,
+  const active = fs.filter((x) => x.status === "active"), todo = fs.filter((x) => x.status === "todo");
+  const sub = [active.length && `${active.map((x) => x.id).join(", ")} active`, todo.length && `${ovPlural(todo.length, "feature")} planned`,
     fs.filter((x) => x.status === "done").length && `${fs.filter((x) => x.status === "done").length} done`].filter(Boolean).join(" · ");
   return `<div class="ov-card-head"><h2>Features</h2><span class="ov-sub">${esc(sub)}</span></div>
     <ol class="ov-track">${fs.map((x) => {

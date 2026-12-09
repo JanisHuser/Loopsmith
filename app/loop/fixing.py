@@ -2,11 +2,24 @@
 it or on iteration-<n> (hardening), merged back into the branch that is verified next. Checks a reviewer found
 invalid go back to the Verifier."""
 import json
+import re
 
 from ..agents.briefs import req_brief
 from ..core import store
 from ..workspace import branches, phases, quality
+from ..workspace.shell import PROTECTED
 from . import acceptance, build, runner
+
+_PROTECTED_WRITE = re.compile(r"(Read-only file system|Permission denied|PermissionError)[^\n]*" + re.escape(PROTECTED))
+PROTECTED_HINT = (f"ROOT CAUSE: the code writes into `{PROTECTED}/`, which is mounted read-only wherever the app and "
+                  f"tests run (it holds Loopsmith's locked checks). This is not an environment limitation to work "
+                  f"around: move that data (files, directories, caches) to a path outside `{PROTECTED}/`, such as "
+                  f"the app's own data directory.")
+
+
+def protected_hint(*texts: str) -> list[str]:
+    """Lines to add when a failure shows the code writing into the read-only .loopsmith/ directory."""
+    return ["", PROTECTED_HINT] if any(_PROTECTED_WRITE.search(t or "") for t in texts) else []
 
 
 def fix_instruction(req: dict, r: dict, stalled: bool) -> str:
@@ -16,6 +29,7 @@ def fix_instruction(req: dict, r: dict, stalled: bool) -> str:
     if chk:
         parts += ["", f"Acceptance check `{req['check']['command']}` exit {chk['exit']}. Output (tail):",
                   chk["output"][-3000:]]
+        parts += protected_hint(chk["output"])
     v = r.get("verdict")
     if v:
         parts += ["", f"Reviewer evidence: {v.get('evidence', '')}",
@@ -51,7 +65,7 @@ def gate_instruction(kind: str, gates: dict, stalled: bool, p: dict) -> str:
                 "lint, move files to where the structure rules want them. Never add suppression comments. Run "
                 "`ruff format` / `prettier --write` for format findings. Keep all tests passing; call run_quality "
                 "and run_tests before you finish.")
-    parts = [head, "", body, "", tail]
+    parts = [head, "", body, *(protected_hint(body) if kind in ("tests", "run") else []), "", tail]
     if stalled:
         parts += ["", "WARNING: previous attempts did not improve the results. Step back and find the root cause."]
     return "\n".join(parts)

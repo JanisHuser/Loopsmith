@@ -78,7 +78,7 @@ def test_edit_ticket(project):
 
 def test_give_to_worker_hands_the_ticket_over_and_starts_a_job(project, monkeypatch):
     started = []
-    monkeypatch.setattr(runner, "launch", lambda pid, fn, *a: started.append((pid, fn, a)))
+    monkeypatch.setattr(runner, "launch", lambda pid, fn, *a, lane="": started.append((pid, fn, a, lane)))
     activate(project, "F1")
     board.add_ticket(project, "parent")
     board.add_ticket(project, "leaf", parent="TKT-1")
@@ -86,15 +86,15 @@ def test_give_to_worker_hands_the_ticket_over_and_starts_a_job(project, monkeypa
         actions.give_to_worker(project, "TKT-1")
     p = actions.give_to_worker(project, "TKT-2", "  use Decimal ")
     t = tickets.get(p, "TKT-2")
-    assert (t["status"], t["assignee"], t["comments"][-1]["text"]) == ("assigned", "worker-1", "use Decimal")
-    assert started == [(project, features.work_on, ("TKT-2",))]
-    monkeypatch.setattr(runner, "is_running", lambda pid: True)
-    with pytest.raises(RuntimeError, match="already running"):
+    assert (t["status"], t["assignee"], t["comments"][-1]["text"]) == ("assigned", "worker-F1", "use Decimal")
+    assert started == [(project, features.work_on, ("TKT-2",), "F1")]  # in its feature's lane
+    monkeypatch.setattr(runner, "is_running", lambda pid, lane=None: lane == "F1")
+    with pytest.raises(RuntimeError, match="F1 is being built right now"):
         actions.give_to_worker(project, "TKT-2")
 
 
 def test_give_to_worker_needs_a_ticket_in_a_planned_feature(project, monkeypatch):
-    monkeypatch.setattr(runner, "launch", lambda *a: pytest.fail("must not start"))
+    monkeypatch.setattr(runner, "launch", lambda *a, **k: pytest.fail("must not start"))
     with pytest.raises(ValueError, match="unknown ticket TKT-9"):
         actions.give_to_worker(project, "TKT-9")
     p = store.load(project)

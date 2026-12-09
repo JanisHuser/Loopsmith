@@ -53,8 +53,8 @@ function pipelineState(p, sessions) {
 function featureSub(plan) {
   const sp = plan?.features; if (!sp) return "";
   const finished = sp.filter((s) => s.status === "done" || s.status === "carried").length;
-  const cur = sp.find((s) => s.status === "active");
-  return cur ? `feature ${cur.id} (${finished}/${sp.length})` : `${finished}/${sp.length} features`;
+  const cur = sp.filter((s) => s.status === "active").map((s) => s.id);
+  return cur.length ? `feature${cur.length > 1 ? "s" : ""} ${cur.join(", ")} (${finished}/${sp.length})` : `${finished}/${sp.length} features`;
 }
 
 function renderPipeline(p, sessions) {
@@ -103,9 +103,9 @@ function renderNextStep(p, ps, sessions) {
     text = `${reqs.length - open.length} of ${reqs.length} met. ${open.map((r) => esc(r.id)).join(", ")} ${open.length === 1 ? "was" : "were"} added or changed after the last run.`;
     actions = btn("Continue loop", "build") + btn(`Open ${esc(open[0].id)}`, `req:${open[0].id}`, "ghost");
   } else if (p.status === "needs_attention" && (p.plan?.features || []).some((x) => x.status === "active")) {
-    const sp = p.plan.features.find((x) => x.status === "active");
+    const sp = p.plan.features.find((x) => x.id === p.halted) || p.plan.features.find((x) => x.status === "active");
     title = `Feature ${esc(sp.id)} fails QA`;
-    text = `${esc(p.phase_detail || "")} The next feature only starts once this one passes, unless you skip it.`;
+    text = `${esc(p.phase_detail || "")} No new feature starts until this one passes, unless you skip it; features already running finish.`;
     actions = btn("Keep building", "build") + btn(`Skip feature ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn("Open board", "board", "ghost");
   } else if (p.status === "needs_attention" && !failing.length) {
     title = "Requirements met, but gates still failing";

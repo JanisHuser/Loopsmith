@@ -39,6 +39,8 @@ Work method (follow strictly):
    - QUALITY: run_quality checks structure rules, lint, types, complexity and the other quality goals.
 5. `{PROTECTED}/` holds locked acceptance tests: read them to understand expectations, never try to edit
    them or special-case them. If a check truly contradicts the requirement, call dispute_check.
+   `{PROTECTED}/` is mounted READ-ONLY wherever code runs: the app and its tests must never write there (no data,
+   caches, logs or uploads). Keep runtime data in the app's own data directory, outside `{PROTECTED}/`.
 6. Keep a README.md with how to install, run and test the project.
 7. Missing information: never silently guess on something that matters. Call ask_clarification, with the
    assumption you continue on, or without one when you cannot go on (then finish). Do not change approved

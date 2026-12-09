@@ -5,7 +5,8 @@
 
 Picking order: chats before tasks, then first come, first served. An item starts only when it does not clash with
 work already running on the same project:
-  - a project runs one task at a time (the loop owns the repo while it works);
+  - a project runs one task at a time (the loop owns the repo while it works), except tasks in different lanes: a
+    lane is one feature, built in its own clone and sandbox (app/workspace/clones.py), so features run side by side;
   - a chat that writes to the project (requirements, build, mockup) does not run beside the project's task, or the
     two would overwrite each other's work; it waits, and goes first as soon as the task ends. Chats that only read
     (ask, implementation) run beside it.
@@ -36,6 +37,7 @@ class Item:
     on_cancel: Callable[[], None] | None = None  # called when the item is stopped before it started
     on_done: Callable[[], None] | None = None  # called after the item ran or was cancelled, once it left the queue
     id: str = ""
+    lane: str = ""  # a task's feature: tasks of one project in different lanes run side by side
     state: str = "queued"  # queued | running | finishing (ended; its on_done runs, then it leaves the queue)
     queued: float = field(default_factory=time.time)
     started: float | None = None
@@ -54,11 +56,11 @@ def workers() -> int:
 
 def submit(pid: str, kind: str, label: str, run: Callable[[threading.Event], None], *, writes: bool = True,
            session: str | None = None, on_cancel: Callable[[], None] | None = None,
-           on_done: Callable[[], None] | None = None) -> Item:
+           on_done: Callable[[], None] | None = None, lane: str = "") -> Item:
     """Queue an item; a worker runs it when its turn comes."""
     if kind not in _PRIORITY:
         raise ValueError(f"unknown kind {kind!r}")
-    item = Item(pid, kind, label, run, writes, session, on_cancel, on_done, id=f"Q-{next(_ids)}")
+    item = Item(pid, kind, label, run, writes, session, on_cancel, on_done, id=f"Q-{next(_ids)}", lane=lane)
     with _cv:
         _items.append(item)
         _start_workers()
@@ -82,12 +84,20 @@ def cancel(item: Item) -> None:
         _finish(item)
 
 
-def find(pid: str | None = None, kind: str | None = None, session: str | None = None) -> Item | None:
+def find(pid: str | None = None, kind: str | None = None, session: str | None = None,
+         lane: str | None = None) -> Item | None:
     """The first queued or running item matching every given field."""
+    found = find_all(pid, kind, session, lane)
+    return found[0] if found else None
+
+
+def find_all(pid: str | None = None, kind: str | None = None, session: str | None = None,
+             lane: str | None = None) -> list[Item]:
+    """Every queued or running item matching every given field, in arrival order."""
     with _cv:
-        return next((i for i in _items if i.state != "finishing" and (pid is None or i.pid == pid)
-                     and (kind is None or i.kind == kind)
-                     and (session is None or i.session == session)), None)
+        return [i for i in _items if i.state != "finishing" and (pid is None or i.pid == pid)
+                and (kind is None or i.kind == kind) and (session is None or i.session == session)
+                and (lane is None or i.lane == lane)]
 
 
 def snapshot(pid: str | None = None) -> list[dict]:
@@ -132,7 +142,7 @@ def _order(i: Item) -> tuple:
 def _row(i: Item, n: int, running: list[Item]) -> dict:
     blocker = next((r for r in running if _clash(i, r)), None) if i.state == "queued" else None
     return {"id": i.id, "pid": i.pid, "kind": i.kind, "label": i.label, "session": i.session, "state": i.state,
-            "queued": round(i.queued, 1), "started": i.started and round(i.started, 1), "position": n,
+            "lane": i.lane, "queued": round(i.queued, 1), "started": i.started and round(i.started, 1), "position": n,
             "waits_for": blocker.label if blocker else ""}
 
 
@@ -141,7 +151,7 @@ def _clash(a: Item, b: Item) -> bool:
     if a.pid != b.pid or a is b:
         return False
     if a.kind == TASK and b.kind == TASK:
-        return True
+        return not (a.lane and b.lane and a.lane != b.lane)
     return (a.kind == TASK and b.kind == CHAT and b.writes) or (a.kind == CHAT and a.writes and b.kind == TASK)
 
 

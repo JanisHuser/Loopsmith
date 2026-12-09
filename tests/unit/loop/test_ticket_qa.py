@@ -22,6 +22,7 @@ def project(monkeypatch, tmp_path):
                              {"id": "F2", "goal": "b", "requirements": ["REQ-2", "REQ-3"]}]}
     feature_plan.normalize(p["plan"], REQS)
     p["requirements"][0]["result"] = {"passed": True}  # F1 is done
+    p["plan"]["features"][1]["status"] = "done"  # finished features are F2's regression scope
     a = tickets.add(p, "F2", "api", requirements=["REQ-2"])
     tickets.add(p, "F2", "ui", requirements=["REQ-2"])
     tickets.add(p, "F2", "errors", requirements=["REQ-3"])
@@ -71,6 +72,8 @@ def test_a_failing_test_gate_is_a_finding(project, monkeypatch):
 def test_a_groundwork_ticket_does_not_complete_a_later_features_requirements(project):
     p = store.load(project)
     p["plan"]["features"].insert(0, {"id": "F0", "goal": "skeleton", "requirements": [], "status": "todo"})
+    for f in p["plan"]["features"]:
+        f["status"] = "todo"  # while F0 builds, no other feature has finished
     t = tickets.add(p, "F0", "models", requirements=["REQ-2", "REQ-3"])
     assert ticket_qa.completes(p, t) == set()
     assert ticket_qa.scope_for(p, t) == set()  # nothing passed before F0 either

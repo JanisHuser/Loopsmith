@@ -19,6 +19,12 @@ function orchState(p) {
     const secs = Math.max(0, Date.now() / 1000 - (p.orch.since || Date.now() / 1000));
     return { label: s[0], cls: "run", detail: p.orch.detail, since: secs < 60 ? `${Math.round(secs)}s` : dur(secs) };
   }
+  const lanes = Object.entries(p.lanes || {});
+  if (p.running && lanes.length) {  // features built side by side, each in its own clone and sandbox
+    const one = ([sid, l]) => `${sid}: ${(ORCH_STEPS[l.step] || [l.detail || "working"])[0]}`;
+    return { label: lanes.length === 1 ? `Building ${lanes[0][0]}` : `Building ${lanes.length} features`,
+      cls: "run", detail: lanes.map(one).join(" · ") };
+  }
   if (p.running) return { label: "Working", cls: "run", detail: p.phase_detail || "" };
   if (p.status === "awaiting_approval") return { label: "Waiting for your approval", cls: "wait", detail: p.approval?.title || "" };
   if ((p.clarifications || []).some((c) => c.status === "open")) return { label: "Waiting for your answers", cls: "wait", detail: "an agent asked a question" };

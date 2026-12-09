@@ -18,8 +18,11 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+from typing import TypeVar
 
 from . import config
 from ..workspace import branches, github
@@ -44,8 +47,56 @@ def project_dir(pid: str) -> Path:
     return d
 
 
-def workspace(pid: str) -> Path:
+# The feature the current job works on, (pid, feature id): its code lives in a clone of its own
+# (app/workspace/clones.py), so workspace() of that project points there. Queue workers start without one.
+_lane: ContextVar[tuple[str, str] | None] = ContextVar("loopsmith_lane", default=None)
+T = TypeVar("T")
+
+
+def main_workspace(pid: str) -> Path:
+    """Loopsmith's own checkout of the project: on development, the hub every feature clone fetches from and is
+    collected into, and the only one that pushes to the project's remote. Chats live here."""
     return project_dir(pid) / "workspace"
+
+
+def feature_dir(pid: str, sid: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
+        raise ValueError("bad feature id")
+    return project_dir(pid) / "features" / sid
+
+
+def workspace(pid: str) -> Path:
+    """The checkout the current job works in: its feature's clone inside store.in_feature(), else the main one."""
+    lane_ = _lane.get()
+    if lane_ and lane_[0] == pid:
+        return feature_dir(pid, lane_[1]) / "workspace"
+    return main_workspace(pid)
+
+
+def lane(pid: str) -> str:
+    """The feature the current job works on for this project, '' on the main checkout."""
+    lane_ = _lane.get()
+    return lane_[1] if lane_ and lane_[0] == pid else ""
+
+
+@contextmanager
+def in_feature(pid: str, sid: str) -> Iterator[None]:
+    """Inside the block, workspace(pid) is the feature's clone."""
+    token = _lane.set((pid, sid))
+    try:
+        yield
+    finally:
+        _lane.reset(token)
+
+
+@contextmanager
+def on_main(pid: str) -> Iterator[None]:
+    """Inside the block, workspace(pid) is the main checkout again (the Verifier's locked checks live there)."""
+    token = _lane.set(None)
+    try:
+        yield
+    finally:
+        _lane.reset(token)
 
 
 def lsdir(pid: str) -> Path:
@@ -223,6 +274,16 @@ def update(pid: str, **fields) -> dict:
         return p
 
 
+def mutate(pid: str, fn: Callable[[dict], T]) -> T:
+    """Load, change and save the project as one step, so features running side by side never overwrite each
+    other's changes. Returns what fn returned."""
+    with _lock:
+        p = load(pid)
+        out = fn(p)
+        save(p)
+        return out
+
+
 WAITING = ("waiting", "blocked")  # chat statuses that wait for the user
 
 
@@ -355,7 +416,7 @@ def git_log(pid: str, n: int = 30) -> list[dict]:
 def _sfile(pid: str, sid: str) -> Path:
     if not re.fullmatch(r"[a-z0-9-]+", sid):
         raise ValueError("bad session id")
-    return lsdir(pid) / "sessions" / f"{sid}.json"
+    return main_workspace(pid) / LS / "sessions" / f"{sid}.json"
 
 
 def create_session(pid: str, mode: str, title: str = "") -> dict:
@@ -395,7 +456,7 @@ def session_status(s: dict, busy: str | None = None) -> str:
 def list_sessions(pid: str, busy: Mapping[str, str] | None = None) -> list[dict]:
     """`busy`: chats with a turn in the work queue, session id -> 'queued' | 'running'."""
     busy = busy or {}
-    d = lsdir(pid) / "sessions"
+    d = main_workspace(pid) / LS / "sessions"
     d.mkdir(parents=True, exist_ok=True)
     out = []
     for f in sorted(d.glob("*.json"), reverse=True):

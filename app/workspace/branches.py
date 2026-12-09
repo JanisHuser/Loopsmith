@@ -32,7 +32,7 @@ from pathlib import Path
 
 DEV_BRANCH = "development"
 PREFIX = "loopsmith-ai"
-_BASE_KEY = "loopsmithBase"
+BASE_KEY = "loopsmithBase"
 # Loopsmith's bookkeeping mirror: rewritten from the project state (outside the repo) on every save
 # (app/core/store.py), so a merge conflict in these is settled by writing them again.
 REGENERATED = frozenset(f".loopsmith/{n}" for n in (
@@ -108,6 +108,11 @@ def exists(ws: Path, branch: str) -> bool:
     return _git(ws, "rev-parse", "-q", "--verify", f"refs/heads/{branch}").returncode == 0
 
 
+def ref_exists(ws: Path, ref: str) -> bool:
+    """A branch, remote-tracking branch or any other ref by that name exists."""
+    return bool(ref) and _git(ws, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}").returncode == 0
+
+
 def merged(ws: Path, branch: str, into: str) -> bool:
     """Everything on `branch` is already on `into`."""
     return _git(ws, "merge-base", "--is-ancestor", branch, into).returncode == 0
@@ -120,7 +125,7 @@ def published(ws: Path) -> str:
 
 def base_of(ws: Path, branch: str) -> str:
     """The branch `branch` was started from ("" when Loopsmith did not start it)."""
-    return _git(ws, "config", "--get", f"branch.{branch}.{_BASE_KEY}").stdout.strip()
+    return _git(ws, "config", "--get", f"branch.{branch}.{BASE_KEY}").stdout.strip()
 
 
 def _side(ws: Path, path: str, stage: int) -> bytes | None:
@@ -219,6 +224,11 @@ def _merge(ws: Path, source: str, message: str) -> None:
     _ok(ws, "commit", "-q", "--no-edit", "-m", message)
 
 
+def merge(ws: Path, source: str, message: str) -> None:
+    """Merge `source` (a branch or ref) into the checked-out branch; conflicts are settled as for every merge."""
+    _merge(ws, source, message)
+
+
 def ready_to_commit(ws: Path) -> bool:
     """False while a resolver works on a merge's conflicts here (commit nothing meanwhile: the merge commit takes
     the changes along). A merge left half-done by a crash is aborted, so its conflict markers are never committed."""
@@ -270,7 +280,7 @@ def start(ws: Path, name: str, base: str = DEV_BRANCH) -> str:
             _merge(ws, base, f"Merge {base} into {name}")
     else:
         _ok(ws, "checkout", "-q", "-B", name)
-    _ok(ws, "config", f"branch.{name}.{_BASE_KEY}", base)
+    _ok(ws, "config", f"branch.{name}.{BASE_KEY}", base)
     return name
 
 

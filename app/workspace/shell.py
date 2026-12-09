@@ -13,10 +13,10 @@ PROTECTED = ".loopsmith"  # acceptance tests + checks live here; the builder may
 def run_shell(cmd: str, cwd: Path, timeout: int) -> tuple[int, str]:
     """Runs in the project's sandbox container when sandboxes are on, otherwise locally."""
     from . import sandbox
-    pid = sandbox.pid_for(cwd)
-    if pid and sandbox.enabled():
+    key = sandbox.key_for(cwd)
+    if key and sandbox.enabled():
         try:
-            return sandbox.run(pid, cmd, timeout)
+            return sandbox.run(key[0], cmd, timeout, key[1])
         except Exception as e:
             return 125, f"sandbox error: {e}"
     proc = subprocess.Popen(cmd, shell=True, executable=shutil.which("bash"), cwd=cwd, stdout=subprocess.PIPE,
