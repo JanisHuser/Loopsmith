@@ -90,8 +90,38 @@ def _percent(v: object) -> float | None:
         return None
 
 
+# Prints the pids that listen on TCP port argv[1] (Linux /proc; the sandbox image has no fuser/lsof/ss).
+HOLDERS_PY = r"""
+import os, sys
+port, inodes = int(sys.argv[1]), set()
+for name in ("/proc/net/tcp", "/proc/net/tcp6"):
+    try:
+        rows = open(name).read().splitlines()[1:]
+    except OSError:
+        continue
+    for row in rows:
+        f = row.split()
+        if len(f) > 9 and f[3] == "0A" and int(f[1].rsplit(":", 1)[1], 16) == port:
+            inodes.add("socket:[" + f[9] + "]")
+for pid in os.listdir("/proc"):
+    if not pid.isdigit() or int(pid) == os.getpid():
+        continue
+    try:
+        fds = os.listdir("/proc/" + pid + "/fd")
+    except OSError:
+        continue
+    for fd in fds:
+        try:
+            if os.readlink("/proc/" + pid + "/fd/" + fd) in inodes:
+                print(pid)
+                break
+        except OSError:
+            pass
+"""
+
 RUN_SCRIPT = r"""
 START={start}; READY={ready}; SMOKE={smoke}; RT={rt}; ST={st}; LOG={log}; AFTER={after}
+PORTS={ports}; FREE={free}; HOLDERS={holders}
 stage() {{ echo "{mark}STAGE $1 $2"; }}
 finish() {{
   if [ -n "$PID" ]; then
@@ -102,7 +132,17 @@ finish() {{
 }}
 trap finish EXIT
 PID=
+busy() {{ (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }}
 if [ -n "$START" ]; then
+  for port in $PORTS; do
+    busy "$port" || continue
+    if [ "$FREE" = 1 ]; then
+      for k in $(python3 -c "$HOLDERS" "$port" 2>/dev/null); do kill -KILL "$k" 2>/dev/null; done
+      for i in 1 2 3 4 5; do busy "$port" || break; sleep 1; done
+    fi
+    if busy "$port"; then echo "{mark}BUSY $port"; stage port 1; exit 6; fi
+    echo "{mark}FREED $port"
+  done
   if command -v setsid >/dev/null 2>&1; then setsid bash -c "$START" >"$LOG" 2>&1 </dev/null &
   else bash -c "$START" >"$LOG" 2>&1 </dev/null & fi
   PID=$!
@@ -129,11 +169,29 @@ stage ok 0
 """
 
 
+_PORT = re.compile(r"(?:--port[= ]|\s-p\s*|\bPORT=|(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):)(\d{2,5})\b")
+
+
+def ports(run: dict) -> list[int]:
+    """The TCP ports the run commands name (--port 8000, -p 3000, PORT=5000, localhost:8000/...)."""
+    found = (int(m) for k in ("start", "ready", "smoke") for m in _PORT.findall(run.get(k) or ""))
+    return list(dict.fromkeys(n for n in found if 0 < n < 65536))
+
+
+def _sandboxed(ws: Path) -> bool:
+    from . import sandbox
+    return bool(sandbox.pid_for(ws) and sandbox.enabled())
+
+
 def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: int = 60,
-            after_ready: str = "") -> dict:
+            after_ready: str = "", free_ports: bool | None = None) -> dict:
     """start (background) -> wait for ready -> smoke -> always stop. Returns where it got and the logs.
     `after_ready` is a shell snippet run once the started app is ready (e.g. a screenshot); its output comes back
-    as `after_ready` in the result. It never changes whether the run passed."""
+    as `after_ready` in the result. It never changes whether the run passed.
+    Before the start, a port the run commands name must be free: a server left running by an earlier command would
+    otherwise answer instead of the app, or make it exit with "address already in use". free_ports (default: when
+    the commands run in the project's sandbox, where every process is the project's) stops whatever holds it;
+    otherwise the run fails at stage "port" and says so."""
     run = run or {}
     start, ready, smoke = (run.get(k, "").strip() for k in ("start", "ready", "smoke"))
     if not start and not smoke:
@@ -141,7 +199,10 @@ def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: 
                 "detail": "no run.start or run.smoke command in the plan"}
     script = RUN_SCRIPT.format(start=shlex.quote(start), ready=shlex.quote(ready), smoke=shlex.quote(smoke),
                                rt=int(ready_timeout), st=int(smoke_timeout), log=shlex.quote(_tmp() + ".log"),
-                               after=shlex.quote(after_ready if start else ""), mark=MARK)
+                               after=shlex.quote(after_ready if start else ""), mark=MARK,
+                               ports=shlex.quote(" ".join(map(str, ports(run)))),
+                               free=int(_sandboxed(ws) if free_ports is None else free_ports),
+                               holders=shlex.quote(HOLDERS_PY))
     code, out = run_shell(script, ws, ready_timeout + smoke_timeout + (90 if after_ready else 30))
     extra = ""
     if f"{MARK}AFTER\n" in out:
@@ -152,16 +213,27 @@ def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: 
     main, _, log = out.partition(f"{MARK}LOG")
     smoke_out = main.split(f"{MARK}SMOKE", 1)[1] if f"{MARK}SMOKE" in main else ""
     smoke_out = re.sub(rf"{MARK}STAGE .*\n?", "", smoke_out).strip()
+    busy = next(iter(re.findall(rf"{MARK}BUSY (\d+)", out)), "")
+    freed = [int(x) for x in re.findall(rf"{MARK}FREED (\d+)", out)]
     last = stages[-1] if stages else ("start", str(code))
     passed = code == 0 and last[0] == "ok"
     failed_at = "ok" if passed else last[0] if last[1] != "0" else "start"
     detail = {"ok": "started, ready, smoke passed" if start else "smoke passed",
               "start": f"the app exited during start-up (exit {last[1]})",
               "ready": f"not ready within {ready_timeout}s (`{ready or 'process alive'}`)",
-              "smoke": f"smoke command failed (exit {last[1]})"}.get(failed_at, f"run failed (exit {code})")
+              "smoke": f"smoke command failed (exit {last[1]})",
+              "port": f"port {busy} was already in use before the app started (another process holds it, e.g. a "
+                      f"server an earlier command left running): stop that process, then run again"
+              }.get(failed_at, f"run failed (exit {code})")
+    log = log.strip()
+    if freed:
+        held = ", ".join(map(str, freed))
+        log = f"[port(s) {held} were held by a leftover process; it was stopped before the start]\n{log}"
     res = {"skipped": False, "passed": passed, "stage": failed_at, "detail": detail, "exit": code,
-           "output": smoke_out[-4000:], "log": log.strip()[-6000:],
+           "output": smoke_out[-4000:], "log": log[-6000:],
            "commands": {"start": start, "ready": ready, "smoke": smoke}}
+    if freed:
+        res["freed_ports"] = freed
     if after_ready:
         res["after_ready"] = extra
     return res

@@ -4,6 +4,8 @@ Workers (a ticket) are builder runs; so are the fix runs of the build mode witho
 run and quality-check its work with the same phases the verify loop uses, dispute an acceptance check it believes
 is wrong, and ask the user for clarification. app/loop/build.py commits each run and handles the disputes.
 """
+import re
+
 from ..core import config, guidance, store
 from ..project import clarify, mockups, notes
 from ..workspace import phases, quality, structure
@@ -52,7 +54,7 @@ Work method (follow strictly):
    a few lines on how. Compiling is not done: done means the relevant tests and checks pass."""
 
 TOOLS = ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
-         "run_quality", "dispute_check", "ask_clarification", "finish"]
+         "set_run_commands", "run_quality", "dispute_check", "ask_clarification", "finish"]
 
 
 def phase_tool_hooks(pid: str) -> dict:
@@ -80,6 +82,39 @@ def phase_tool_hooks(pid: str) -> dict:
         return quality.summary(res, 40) + "\n(coverage is measured in verification rounds, not here)"
 
     return {"run_tests": run_tests, "run_app": run_app, "run_quality": run_quality}
+
+
+RUN_KEYS = ("start", "ready", "smoke")
+NO_OP = re.compile(r"^\s*(true|:|exit\s+0|echo\b[^;&|]*|sleep\s+\S+)\s*;?\s*$")
+
+
+def run_commands_hook(pid: str, role: str, run_app):
+    """set_run_commands: a worker corrects the plan's run commands (the Architect may have guessed a probe the app
+    does not serve). It cannot drop a command or swap it for a no-op, so the run gate cannot be switched off."""
+    def set_run_commands(reason: str, start: str | None = None, ready: str | None = None,
+                         smoke: str | None = None) -> str:
+        given = {k: str(v).strip() for k, v in zip(RUN_KEYS, (start, ready, smoke), strict=True) if v is not None}
+        if not str(reason).strip():
+            return "error: say why the current command is wrong (reason)"
+        if not given:
+            return "error: give the command(s) to change: start, ready and/or smoke"
+        p = store.load(pid)
+        old = {k: str(((p.get("plan") or {}).get("run") or {}).get(k) or "") for k in RUN_KEYS}
+        for k, v in given.items():
+            if old[k] and not v:
+                return f"error: the {k} command cannot be removed, only corrected"
+            if v and NO_OP.match(v):
+                return f"error: `{v}` checks nothing; give a {k} command that exercises the app"
+        new = {**old, **given}
+        if new == old:
+            return "the run commands are unchanged\n\n" + run_app()
+        p["plan"]["run"] = new
+        store.save(p)
+        changed = ", ".join(f"{k}: `{old[k]}` -> `{new[k]}`" for k in given if new[k] != old[k])
+        store.emit(pid, "info", f"{role} changed the run commands ({changed}): {reason}")
+        return f"run commands changed ({changed})\n\n" + run_app()
+
+    return set_run_commands
 
 
 def path_checker(pid: str):
@@ -121,9 +156,12 @@ def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None)
         names[-1:-1] = task_tools.NAMES
         clock = task_tools.StatusClock(config.WORKER_STATUS_MINUTES)
         ticket_hooks = task_tools.hooks(pid, role, ref[1], clock)
+    phases_hooks = phase_tool_hooks(pid)
     tb = ToolBox(store.workspace(pid), "builder", names,
                  hooks={"dispute_check": dispute_check, "ask_clarification": ask_clarification,
-                        **ticket_hooks, **phase_tool_hooks(pid)}, path_check=path_checker(pid))
+                        **ticket_hooks, **phases_hooks,
+                        "set_run_commands": run_commands_hook(pid, role, phases_hooks["run_app"])},
+                 path_check=path_checker(pid))
     tb.remind = clock.reminder(ref[1]) if clock is not None and ref is not None else None
     return tb, disputes
 

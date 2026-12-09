@@ -192,9 +192,16 @@ def _instruction(p: dict, sid: str, t: dict) -> str:
     return task_instruction(p["plan"], feature, work, existing_code(p)) if feature else work
 
 
+def _start(p: dict, tid: str, role: str) -> dict:
+    """IN PROGRESS. The first start records how the gates stood (QA holds the ticket only to the gates it owes)."""
+    t = tickets.set_status(p, tid, "in_progress", role)
+    t.setdefault("gate_baseline", ticket_qa.gate_baseline(p))
+    return t
+
+
 def _worker(pid: str, stop_ev, sid: str, t: dict, label: str) -> dict:
     role = f"builder:{t['id']}"
-    _mutate(pid, lambda p: tickets.set_status(p, t["id"], "in_progress", role))
+    _mutate(pid, lambda p: _start(p, t["id"], role))
     runner.phase(pid, "building", f"{label} · {t['id']}: {t['title']}")
     p = store.load(pid)
     cur = tickets.get(p, t["id"]) or t

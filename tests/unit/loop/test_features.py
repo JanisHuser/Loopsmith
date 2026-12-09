@@ -153,6 +153,27 @@ def test_a_ticket_failing_qa_goes_back_with_priority_a_and_is_fixed_on_the_featu
     assert branches.current_branch(ws) == feature and not on_dev(project, "TKT-2.txt")
 
 
+def test_a_ticket_keeps_the_gates_it_found_on_its_first_start(project, monkeypatch):
+    p = store.load(project)
+    p["gates"] = {"tests": {"passed": True, "skipped": False}, "run": {"passed": False, "skipped": False}}
+    tickets.add(p, "F1", "first", "story", requirements=["REQ-1"])
+    store.save(p)
+    pipeline.to_development(project)
+    feature = build.enter(project, F1_BRANCH)
+
+    def check(pid, stop_ev, tid, changed):
+        p = store.load(pid)
+        p["gates"]["run"]["passed"] = True  # a later round changes the gates: the baseline stays
+        store.save(p)
+        return (bool(tickets.get(p, tid).get("reopens")), ["again"])
+
+    scripted_workers(monkeypatch)
+    monkeypatch.setattr(ticket_qa, "check", check)
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", feature)
+    t = store.load(project)["tickets"][0]
+    assert t["reopens"] == 1 and t["gate_baseline"] == {"tests": True, "run": False}
+
+
 def test_a_ticket_from_before_brings_its_own_branch_onto_the_feature_branch(project, monkeypatch):
     p = store.load(project)
     t = tickets.add(p, "F1", "first", "story", requirements=["REQ-1"])

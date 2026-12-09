@@ -68,6 +68,60 @@ def test_a_failing_test_gate_is_a_finding(project, monkeypatch):
     assert not passed and findings[0].startswith("The project's own unit tests FAIL verification")
 
 
+def test_a_groundwork_ticket_does_not_complete_a_later_features_requirements(project):
+    p = store.load(project)
+    p["plan"]["features"].insert(0, {"id": "F0", "goal": "skeleton", "requirements": [], "status": "todo"})
+    t = tickets.add(p, "F0", "models", requirements=["REQ-2", "REQ-3"])
+    assert ticket_qa.completes(p, t) == set()
+    assert ticket_qa.scope_for(p, t) == set()  # nothing passed before F0 either
+
+
+RUN_FAILS = {"run": {"passed": False, "skipped": False, "stage": "ready", "detail": "not ready", "output": "",
+                     "log": "GET /health 404"}}
+
+
+def started_with(project, tid, gates):
+    p = store.load(project)
+    p["gates"] = gates
+    tickets.get(p, tid)["gate_baseline"] = ticket_qa.gate_baseline(p)
+    store.save(p)
+
+
+def test_owed_gates():
+    assert ticket_qa.owed_gates({}) == {"tests"}  # nothing ran yet: own tests yes, whether the app runs no
+    assert ticket_qa.owed_gates({"gate_baseline": {"tests": True, "run": True}}) == {"tests", "run"}
+    assert ticket_qa.owed_gates({"gate_baseline": {"tests": False, "run": False}}) == set()
+    assert ticket_qa.owed_gates({"key": "gate:run", "gate_baseline": {"tests": False, "run": False}}) == {"run"}
+
+
+def test_a_run_gate_that_failed_before_the_ticket_does_not_fail_it(project, monkeypatch):
+    started_with(project, "TKT-3", RUN_FAILS)
+    fake_verify(monkeypatch, gates=RUN_FAILS)
+    infos = []
+    monkeypatch.setattr(qa, "review_ticket", lambda pid, tid, changed, info, **k: infos.append(info) or
+                        {"passed": True})
+    assert ticket_qa.check(project, threading.Event(), "TKT-3", []) == (True, [])
+    assert "Failing gate(s) run: not this ticket's to fix" in infos[0]
+
+
+def test_a_ticket_that_breaks_a_passing_run_gate_fails(project, monkeypatch):
+    started_with(project, "TKT-3", {"run": {**RUN_FAILS["run"], "passed": True}})
+    fake_verify(monkeypatch, gates=RUN_FAILS)
+    monkeypatch.setattr(qa, "review_ticket", lambda *a, **k: pytest.fail("not needed"))
+    passed, findings = ticket_qa.check(project, threading.Event(), "TKT-3", [])
+    assert not passed and findings[0].startswith("The app FAILS verification in the run phase")
+
+
+def test_the_run_gate_bug_is_held_to_the_run_gate(project, monkeypatch):
+    p = store.load(project)
+    bug = tickets.file_bug(p, "F2", "gate:run", "the run gate fails QA", "run fails", [], "F2 QA round 1")
+    store.save(p)
+    started_with(project, bug["id"], RUN_FAILS)
+    fake_verify(monkeypatch, gates=RUN_FAILS)
+    passed, findings = ticket_qa.check(project, threading.Event(), bug["id"], [])
+    assert not passed and findings[0].startswith("The app FAILS verification in the run phase")
+
+
 def test_when_everything_passes_the_qa_agent_decides(project, monkeypatch):
     fake_verify(monkeypatch)
     verdicts = [{"passed": False, "evidence": "no error message", "fix_instructions": "print to stderr",

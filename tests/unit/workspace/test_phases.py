@@ -1,5 +1,8 @@
+import os
 import socket
 import sys
+
+import pytest
 
 from app.workspace import phases
 
@@ -61,6 +64,62 @@ def test_run_app_reports_a_crash_at_start(tmp_path):
 def test_run_app_reports_not_ready(tmp_path):
     r = phases.run_app(tmp_path, {"start": "sleep 30", "ready": "false"}, ready_timeout=2)
     assert not r["passed"] and r["stage"] == "ready"
+
+
+def test_ports_named_by_the_run_commands():
+    assert phases.ports({"start": "uvicorn app:app --host 0.0.0.0 --port 8000",
+                         "ready": "curl -sf http://localhost:8000/health", "smoke": "PORT=3000 npm start; "
+                         "curl 127.0.0.1:5001/x"}) == [8000, 3000, 5001]
+    assert phases.ports({"start": "python3 -m http.server -p 9000", "smoke": "ls"}) == [9000]
+    assert phases.ports({"start": "./app"}) == []
+
+
+def leftover_server(tmp_path, port):
+    import subprocess
+    return subprocess.Popen([PY, "-m", "http.server", str(port), "--bind", "127.0.0.1"], cwd=tmp_path,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def wait_open(port):
+    import time
+    for _ in range(50):
+        if port_open(port):
+            return
+        time.sleep(0.1)
+    raise AssertionError("server did not start")
+
+
+def test_a_port_held_by_another_process_fails_at_stage_port(tmp_path):
+    port = free_port()
+    other = leftover_server(tmp_path, port)
+    try:
+        wait_open(port)
+        r = phases.run_app(tmp_path, {"start": f"{PY} -m http.server --bind 127.0.0.1 {port}",
+                                      "ready": f"curl -sf http://127.0.0.1:{port}/"}, ready_timeout=5,
+                           free_ports=False)
+        assert not r["passed"] and r["stage"] == "port"
+        assert f"port {port} was already in use before the app started" in r["detail"]
+        assert other.poll() is None  # outside the sandbox nothing is killed
+    finally:
+        other.kill()
+        other.wait()
+
+
+@pytest.mark.skipif(not os.path.exists("/proc/net/tcp"), reason="needs Linux /proc (the sandbox)")
+def test_in_the_sandbox_a_leftover_server_is_stopped_first(tmp_path):
+    port = free_port()
+    other = leftover_server(tmp_path, port)
+    try:
+        wait_open(port)
+        (tmp_path / "index.html").write_text("hi")
+        r = phases.run_app(tmp_path, {"start": f"{PY} -m http.server --bind 127.0.0.1 {port}",
+                                      "smoke": f"curl -sf http://127.0.0.1:{port}/index.html"}, ready_timeout=10,
+                           free_ports=True)
+        assert r["passed"], r
+        assert r["freed_ports"] == [port] and other.wait(5) is not None
+    finally:
+        other.kill()
+        other.wait()
 
 
 def test_parse_coverage_formats():

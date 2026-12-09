@@ -64,6 +64,14 @@ DEFS = {
                    "RUN: start the app in the background, wait until it is ready, run the smoke command and always "
                    "stop it. Returns where it failed (start/ready/smoke) plus the app log. Separate from testing.",
                    {}, []),
+    "set_run_commands": _fn("set_run_commands",
+                            "Correct the plan's run commands (what run_app and the run gate use) when they are "
+                            "wrong for the app, e.g. the ready probe asks for a URL the app does not serve, or the "
+                            "port does not match. Give only the commands to change. Not for hiding a broken app: a "
+                            "command cannot be removed or replaced by a no-op. Runs run_app right away.",
+                            {"reason": {"type": "string", "description": "why the current command is wrong"},
+                             "start": {"type": "string"}, "ready": {"type": "string"}, "smoke": {"type": "string"}},
+                            ["reason"]),
     "run_quality": _fn("run_quality",
                        "Static analysis against the quality goals and structure rules: lint, format, types, "
                        "complexity, function/file length, duplication, security, secrets, suppressions.", {}, []),
