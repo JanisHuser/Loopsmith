@@ -205,6 +205,22 @@ def builder_reply(system, task, msgs, steps, prompt):
     return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
 
 
+def merger_reply(task, msgs, prompt):
+    """The merge engineer: read each conflicted file, keep both sides (a union merge), drop the markers, finish."""
+    files = re.findall(r"^- (\S+)$", task, re.M)
+    done = {json.loads(m["function"]["arguments"])["path"] for a in msgs if a["role"] == "assistant"
+            for m in a.get("tool_calls") or [] if m["function"]["name"] == "write_file"}
+    todo = [f for f in files if f not in done]
+    if not todo:
+        return reply("", [tc("finish", summary="Mock merge: kept both sides in " + ", ".join(files))], prompt)
+    last = msgs[-1]
+    if last["role"] == "tool" and "|" in (last.get("content") or ""):
+        lines = [ln.split("| ", 1)[1] if "| " in ln else "" for ln in last["content"].splitlines()]
+        kept = [ln for ln in lines if not re.match(r"^(<{7}|={7}|>{7})( |$)", ln)]
+        return reply("", [tc("write_file", path=todo[0], content="\n".join(kept) + "\n")], prompt)
+    return reply("", [tc("read_file", path=todo[0])], prompt)
+
+
 def tc(name, /, **args):
     return {"id": uuid.uuid4().hex[:10], "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
@@ -279,6 +295,8 @@ async def chat(req: Request):
     rid = (re.search(r"(REQ-\d+)", task.split("=== YOUR TASK ===")[-1].split("REQUIREMENT UNDER REVIEW:")[-1]
                      .split("Write the acceptance check for this requirement:")[-1]) or [None, "REQ-1"])[1]
 
+    if "You are the merge engineer" in system:
+        return merger_reply(task, msgs, prompt)
     if "You are the codebase analyst" in system:
         seq = [tc("list_files", path=".", depth=3), tc("read_file", path="README.md"),
                tc("save_analysis", content=ANALYSIS), tc("finish", summary="codebase analysed")]

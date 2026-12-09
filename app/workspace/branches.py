@@ -16,9 +16,18 @@ merged into its feature branch the next time the ticket is worked on (app/loop/f
 Each branch remembers the branch it came from (git config branch.<name>.loopsmithBase). A run that was stopped
 part-way folds an iteration back into development. An unfinished feature is never merged into development early;
 the next run picks it up again.
+
+A merge that conflicts is settled in this order: the bookkeeping mirror (REGENERATED) takes either side, a chat
+(.loopsmith/sessions/) keeps the side that was saved last, and what is left goes to the resolver the caller set with
+resolving() (the loop's merge agent, app/loop/merging.py). With no resolver, or when it leaves conflicts behind, the
+merge is aborted.
 """
+import json
 import re
 import subprocess
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 DEV_BRANCH = "development"
@@ -29,6 +38,24 @@ _BASE_KEY = "loopsmithBase"
 REGENERATED = frozenset(f".loopsmith/{n}" for n in (
     "requirements.json", "REQUIREMENTS.md", "tickets.json", "DECISIONS.md", "CONCEPT.md", "plan.json", "CONTRACT.md",
     "guidance.json"))
+SESSIONS = ".loopsmith/sessions/"  # chats: a conflict keeps the side saved last (its "updated" time)
+MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.M)
+
+# (workspace, source branch, conflicted files): edits the files in place until no conflict is left in them; raises
+# when it cannot. The merge is aborted when it raises or leaves a conflict marker behind.
+Resolver = Callable[[Path, str, list[str]], None]
+_resolver: ContextVar[Resolver | None] = ContextVar("merge_resolver", default=None)
+_resolving: set[Path] = set()  # workspaces whose merge conflicts a resolver is working on right now
+
+
+@contextmanager
+def resolving(fn: Resolver) -> Iterator[None]:
+    """Merges inside the block hand conflicts that are left after the automatic rules to fn."""
+    token = _resolver.set(fn)
+    try:
+        yield
+    finally:
+        _resolver.reset(token)
 
 
 def _slug(text: str, limit: int = 40) -> str:
@@ -96,20 +123,110 @@ def base_of(ws: Path, branch: str) -> str:
     return _git(ws, "config", "--get", f"branch.{branch}.{_BASE_KEY}").stdout.strip()
 
 
+def _side(ws: Path, path: str, stage: int) -> bytes | None:
+    """One side of a conflicted file: stage 2 is the checked-out branch, 3 the branch being merged in (None when
+    that side deleted it)."""
+    r = subprocess.run(["git", "show", f":{stage}:{path}"], cwd=ws, capture_output=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def _updated(data: bytes) -> float:
+    try:
+        return float(json.loads(data).get("updated") or 0)
+    except (ValueError, TypeError, AttributeError):
+        return 0.0
+
+
+def latest(ours: bytes | None, theirs: bytes | None) -> bytes | None:
+    """The chat saved last (its "updated" time; the incoming side on a tie). A side that deleted it loses to one
+    that still has it."""
+    if ours is None or theirs is None:
+        return ours if theirs is None else theirs
+    return ours if _updated(ours) > _updated(theirs) else theirs
+
+
+def _take(ws: Path, path: str, data: bytes | None) -> None:
+    if data is None:
+        _ok(ws, "rm", "-q", "--cached", "--ignore-unmatch", "--", path)
+        (ws / path).unlink(missing_ok=True)
+        return
+    (ws / path).parent.mkdir(parents=True, exist_ok=True)
+    (ws / path).write_bytes(data)
+    _ok(ws, "add", "--", path)
+
+
+def _settle(ws: Path, conflicted: list[str]) -> list[str]:
+    """Settle the conflicts Loopsmith knows how to: the bookkeeping mirror takes the incoming side (the caller writes
+    it again), a chat keeps the side saved last. Returns the files still in conflict."""
+    rest = []
+    for f in conflicted:
+        if f in REGENERATED:
+            theirs = _side(ws, f, 3)
+            _take(ws, f, theirs if theirs is not None else _side(ws, f, 2))
+        elif f.startswith(SESSIONS):
+            ours, theirs = _side(ws, f, 2), _side(ws, f, 3)
+            _take(ws, f, latest(ours, theirs) if f.endswith(".json") else (theirs if theirs is not None else ours))
+        else:
+            rest.append(f)
+    return rest
+
+
+def unresolved(ws: Path, files: list[str]) -> list[str]:
+    """Those of `files` that still hold a conflict marker."""
+    out = []
+    for f in files:
+        p = ws / f
+        try:
+            if p.exists() and MARKER.search(p.read_text(errors="replace")):
+                out.append(f)
+        except OSError:
+            out.append(f)
+    return out
+
+
 def _merge(ws: Path, source: str, message: str) -> None:
-    """Merge `source` into the checked-out branch. Conflicts only in REGENERATED files are settled with either side
-    (the caller writes the mirror again from the project state); any other conflict aborts the merge."""
+    """Merge `source` into the checked-out branch. Conflicts are settled as the module docstring says; when any is
+    left the merge is aborted and RuntimeError (or the resolver's own error) raised."""
     r = _git(ws, "merge", "--no-ff", "-m", message, source)
     if r.returncode == 0:
         return
     conflicted = _git(ws, "diff", "--name-only", "--diff-filter=U").stdout.split()
-    if conflicted and all(f in REGENERATED for f in conflicted):
-        _ok(ws, "checkout", "--theirs", "--", *conflicted)
-        _ok(ws, "add", "--", *conflicted)
-        _ok(ws, "commit", "-q", "--no-edit", "-m", message)
-        return
-    _git(ws, "merge", "--abort")
-    raise RuntimeError(f"merging {source} into {current_branch(ws)} failed: {(r.stdout + r.stderr)[-400:]}")
+    if not conflicted:  # not a content conflict (e.g. local changes in the way)
+        _git(ws, "merge", "--abort")
+        raise RuntimeError(f"merging {source} into {current_branch(ws)} failed: {(r.stdout + r.stderr)[-400:]}")
+    rest = _settle(ws, conflicted)
+    resolver = _resolver.get()
+    if rest and resolver:
+        _resolving.add(ws.resolve())
+        try:
+            resolver(ws, source, rest)
+        except Exception:
+            _git(ws, "merge", "--abort")
+            raise
+        finally:
+            _resolving.discard(ws.resolve())
+        left = unresolved(ws, rest)
+        if not left:
+            _ok(ws, "add", "-A", "--", *rest)
+            rest = _git(ws, "diff", "--name-only", "--diff-filter=U").stdout.split()
+        else:
+            rest = left
+    if rest:
+        target = current_branch(ws)
+        _git(ws, "merge", "--abort")
+        raise RuntimeError(f"merging {source} into {target} failed: conflicts left in {', '.join(rest)}; "
+                           f"{(r.stdout + r.stderr)[-300:]}")
+    _ok(ws, "commit", "-q", "--no-edit", "-m", message)
+
+
+def ready_to_commit(ws: Path) -> bool:
+    """False while a resolver works on a merge's conflicts here (commit nothing meanwhile: the merge commit takes
+    the changes along). A merge left half-done by a crash is aborted, so its conflict markers are never committed."""
+    if ws.resolve() in _resolving:
+        return False
+    if (ws / ".git" / "MERGE_HEAD").exists():
+        _git(ws, "merge", "--abort")
+    return True
 
 
 def ensure_dev(ws: Path) -> None:

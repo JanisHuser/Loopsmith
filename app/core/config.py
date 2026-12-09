@@ -250,7 +250,8 @@ def reset(key: str) -> None:
 ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_REQUIREMENTS",
              "thinker": "MODEL_REQUIREMENTS", "realist": "MODEL_REQUIREMENTS",
              "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "devops": "MODEL_BUILDER",
-             "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER", "chat-build": "MODEL_BUILDER",
+             "merger": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
+             "chat-build": "MODEL_BUILDER",
              "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW", "qa": "MODEL_REVIEW",
              "chat-ask": "MODEL_ASK"}
 ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),

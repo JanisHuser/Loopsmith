@@ -321,10 +321,13 @@ def _truncate(s: str, limit: int | None = None) -> str:
 
 
 class ToolBox:
-    """mode: 'builder' (cannot touch .loopsmith), 'verifier' (writes only in .loopsmith), 'reviewer' (read-only)."""
+    """mode: 'builder' (cannot touch .loopsmith), 'verifier' (writes only in .loopsmith), 'reviewer' (read-only).
+    writable: when given, the only files (workspace-relative) it may write, whatever the mode (the merge agent)."""
 
-    def __init__(self, root: Path, mode: str, names: list[str], hooks: dict | None = None, path_check=None):
+    def __init__(self, root: Path, mode: str, names: list[str], hooks: dict | None = None, path_check=None,
+                 writable: set[str] | None = None):
         self.root = root.resolve()
+        self.writable = writable
         self.mode = mode
         self.names = names
         self.hooks = hooks or {}
@@ -348,6 +351,10 @@ class ToolBox:
 
     def _check_write(self, full: Path):
         rel = self._rel(full).replace("\\", "/")
+        if self.writable is not None:
+            if rel not in self.writable:
+                raise PermissionError(f"not allowed: {rel}. You may only write: {', '.join(sorted(self.writable))}")
+            return
         in_protected = rel == PROTECTED or rel.startswith(PROTECTED + "/")
         if self.mode == "builder" and in_protected:
             raise PermissionError(f"{rel} is a locked acceptance file. If a check is wrong, use dispute_check.")

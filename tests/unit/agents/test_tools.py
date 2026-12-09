@@ -101,3 +101,11 @@ def test_small_existing_files_may_still_be_written_whole_but_not_ten_lines(tmp_p
     (tmp_path / "cfg.py").write_text("x = 1\n" * REWRITE_MIN_LINES)
     out = box(tmp_path).execute("write_file", {"path": "cfg.py", "content": "x = 2\n"})[0]
     assert out.startswith("error: refused, cfg.py already exists")
+
+
+def test_writable_limits_writes_to_the_listed_files_in_any_mode(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    tb = ToolBox(tmp_path, "merger", ["write_file", "edit_file"], writable={"a.py"})
+    assert tb.execute("edit_file", {"path": "a.py", "old": "1", "new": "2"})[0] == "edited a.py"
+    out, _ = tb.execute("write_file", {"path": "b.py", "content": "y\n"})
+    assert out.startswith("error: not allowed: b.py") and "a.py" in out and not (tmp_path / "b.py").exists()

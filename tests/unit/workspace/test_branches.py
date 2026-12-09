@@ -1,3 +1,6 @@
+import json
+import subprocess
+
 import pytest
 
 from app.workspace import branches
@@ -167,3 +170,96 @@ def test_a_conflict_in_the_code_aborts_the_merge(ws):
     with pytest.raises(RuntimeError, match="failed"):
         branches.finish(ws, feature, "development")
     assert not git(ws, "status", "--porcelain") and (ws / "app.py").read_text() == "x = 3\n"
+
+
+def _session(updated: float, text: str) -> str:
+    return json.dumps({"id": "s1", "updated": updated, "messages": [{"role": "user", "content": text}]})
+
+
+def _diverged(ws, ours: dict, theirs: dict) -> str:
+    """A feature branch with `theirs`, development moved on with `ours`; returns the feature's name."""
+    branches.ensure_dev(ws)
+    feature = branches.start(ws, branches.feature_branch(1))
+    commit(ws, theirs, "feature work")
+    git(ws, "checkout", "-q", "development")
+    commit(ws, ours, "development work")
+    return feature
+
+
+@pytest.mark.parametrize("ours_t, theirs_t, kept", [(200.0, 100.0, "ours"), (100.0, 200.0, "theirs")])
+def test_a_conflicting_chat_keeps_the_side_saved_last(ws, ours_t, theirs_t, kept):
+    path = ".loopsmith/sessions/20261208-185739-3ce3.json"
+    commit(ws, {path: _session(1.0, "start")}, "chat")
+    feature = _diverged(ws, {path: _session(ours_t, "ours")}, {path: _session(theirs_t, "theirs"), "s.py": "s\n"})
+    assert branches.finish(ws, feature, "development")
+    assert f'"{kept}"' in (ws / path).read_text()
+    assert (ws / "s.py").exists() and not git(ws, "status", "--porcelain")
+
+
+def test_latest_prefers_a_chat_that_still_exists_and_the_incoming_side_on_a_tie():
+    a, b = _session(5.0, "a").encode(), _session(5.0, "b").encode()
+    assert branches.latest(a, b) == b
+    assert branches.latest(None, a) == a and branches.latest(a, None) == a
+    assert branches.latest(b"not json", a) == a
+
+
+def test_a_code_conflict_goes_to_the_resolver_and_the_merge_is_committed(ws):
+    feature = _diverged(ws, {"app.py": "x = 3\n"}, {"app.py": "x = 2\n"})
+    seen = {}
+
+    def resolve(path, source, files):
+        seen.update(source=source, files=files, text=(path / "app.py").read_text())
+        (path / "app.py").write_text("x = 2 + 3\n")
+        assert not branches.ready_to_commit(path)  # nothing else commits while it works
+
+    with branches.resolving(resolve):
+        assert branches.finish(ws, feature, "development")
+    assert seen["source"] == feature and seen["files"] == ["app.py"] and "<<<<<<<" in seen["text"]
+    assert (ws / "app.py").read_text() == "x = 2 + 3\n"
+    assert not git(ws, "status", "--porcelain") and branches.merged(ws, feature, "development")
+    assert branches.ready_to_commit(ws)
+
+
+def test_the_resolver_only_sees_what_the_automatic_rules_leave(ws):
+    chat = ".loopsmith/sessions/a.json"
+    commit(ws, {chat: _session(1.0, "x")}, "chat")
+    feature = _diverged(ws, {"app.py": "x = 3\n", chat: _session(3.0, "ours")},
+                        {"app.py": "x = 2\n", chat: _session(2.0, "theirs")})
+    seen = []
+
+    def resolve(path, source, files):
+        seen.extend(files)
+        (path / "app.py").write_text("x = 5\n")
+
+    with branches.resolving(resolve):
+        branches.finish(ws, feature, "development")
+    assert seen == ["app.py"] and '"ours"' in (ws / chat).read_text()
+
+
+def test_markers_left_by_the_resolver_abort_the_merge(ws):
+    feature = _diverged(ws, {"app.py": "x = 3\n"}, {"app.py": "x = 2\n"})
+    with branches.resolving(lambda path, source, files: None), \
+            pytest.raises(RuntimeError, match=r"conflicts left in app\.py"):
+        branches.finish(ws, feature, "development")
+    assert not git(ws, "status", "--porcelain") and (ws / "app.py").read_text() == "x = 3\n"
+
+
+def test_a_failing_resolver_aborts_the_merge_and_its_error_surfaces(ws):
+    feature = _diverged(ws, {"app.py": "x = 3\n"}, {"app.py": "x = 2\n"})
+
+    def resolve(path, source, files):
+        raise ValueError("stopped")
+
+    with branches.resolving(resolve), pytest.raises(ValueError, match="stopped"):
+        branches.finish(ws, feature, "development")
+    assert not git(ws, "status", "--porcelain") and branches.ready_to_commit(ws)
+
+
+def test_a_merge_left_half_done_is_aborted_before_the_next_commit(ws):
+    feature = _diverged(ws, {"app.py": "x = 3\n"}, {"app.py": "x = 2\n"})
+    before = git(ws, "rev-parse", "HEAD")
+    subprocess.run(["git", "merge", feature], cwd=ws, capture_output=True)  # conflicts, as a crash would leave it
+    assert (ws / ".git" / "MERGE_HEAD").exists()
+    assert branches.ready_to_commit(ws)
+    assert not (ws / ".git" / "MERGE_HEAD").exists() and git(ws, "rev-parse", "HEAD") == before
+    assert (ws / "app.py").read_text() == "x = 3\n"

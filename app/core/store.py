@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from . import config
-from ..workspace import github
+from ..workspace import branches, github
 from ..project import feature_plan, stories, tickets
 from .config import PROJECTS_DIR
 
@@ -334,11 +334,13 @@ def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
 def git_commit(pid: str, message: str) -> None:
     """Commit everything in the workspace on the checked-out branch (local only: the remote gets finished features,
     app/loop/delivery.py). The first line of `message` is the subject, the rest the body
-    (app/workspace/commits.py)."""
+    (app/workspace/commits.py). Nothing is committed while a merge is in progress."""
     ws = workspace(pid)
     first, _, rest = message.strip().partition("\n")
     args = ["-m", first[:200]] + (["-m", rest.strip()[:4000]] if rest.strip() else [])
     with _lock:
+        if not branches.ready_to_commit(ws):  # the merge agent is resolving conflicts: the merge commit takes this
+            return
         subprocess.run(["git", "add", "-A"], cwd=ws, capture_output=True)
         subprocess.run(["git", "commit", "-q", *args], cwd=ws, capture_output=True, text=True)
 

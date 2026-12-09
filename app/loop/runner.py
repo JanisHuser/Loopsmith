@@ -1,6 +1,7 @@
 """Run control: the background jobs of a project (the loop, a draft, a worker), stopping them, and the orchestrator
 state the UI shows (status, step, detail). Jobs are tasks in the work queue (workqueue.py): one per project at a
-time, picked up by a worker after any waiting chats."""
+time, picked up by a worker after any waiting chats. A merge that conflicts inside a job is handed to the merge agent
+(merging.py)."""
 import time
 import traceback
 
@@ -74,8 +75,11 @@ def launch(pid: str, target, *args) -> None:
         raise RuntimeError("a job is already running for this project")
 
     def run(ev):
+        from ..workspace import branches
+        from . import merging  # it imports this module
         try:
-            target(pid, ev, *args)
+            with branches.resolving(merging.resolver(pid, ev)):  # merge conflicts go to the merge agent
+                target(pid, ev, *args)
         except Stopped:
             store.update(pid, orch=None)
             store.update(pid, status="stopped", phase_detail="stopped by user")
