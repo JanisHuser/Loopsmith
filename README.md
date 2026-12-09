@@ -230,6 +230,14 @@ feature's clone. Features whose prerequisites are finished are built side by sid
 each clone is collected into `development` when its feature ends and then thrown away. Agent commands, setup commands
 and acceptance checks run in the sandbox of the workspace they belong to. Workspaces are mounted read-write; the
 locked checks are kept outside every sandbox and restored before they run.
+
+Sandboxes are created with Terraform (`SANDBOX_PROVIDER`, `docker` for now; `TERRAFORM_BIN`), or with the Docker SDK
+when no terraform binary is installed. The DevOps agent records what a project needs as three Ansible playbooks in
+its repo: `ansible/base.yml` (OS packages, runtimes), `dev.yml` (build, test and lint tools) and `prod.yml` (only
+what the app needs to run). Feature, chat and test sandboxes get base + dev; the run gate runs in a separate
+`…-prod` sandbox with base + prod. The first sandbox of each kind applies the playbooks and is saved as the
+project's provisioned image (`loopsmith-env/<project>:<dev|prod>-<hash>`); later sandboxes start from it in seconds
+until a playbook changes. **Code → Sandbox → Rebuild image** drops the cached images.
 The sandbox runs a virtual desktop with a window manager, Chromium and xterm, shown live on **Demo** through noVNC.
 VNC traffic goes through Loopsmith and `docker exec`, so no port is opened.
 

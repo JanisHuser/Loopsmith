@@ -86,3 +86,153 @@ def test_build_failure_is_reported(images):
     with pytest.raises(sandbox.SandboxError, match="build broke"):
         sandbox.ensure_image()
     assert sandbox.IMAGE_STATE["status"] == "error"
+
+
+# ---- creating sandboxes: Terraform or the Docker SDK, playbooks, the provisioned image ------------------------------
+
+class FakeContainer:
+    def __init__(self, name, labels, image, home):
+        self.name, self.labels, self.image, self.status, self.home = name, labels, image, "created", home
+        self.removed, self.ran = False, []
+
+    def start(self):
+        self.status = "running"
+
+    def remove(self, force=False):
+        self.removed = True
+        self.home.pop(self.name, None)
+
+    def exec_run(self, cmd, **_):
+        self.ran.append(cmd)
+        return type("R", (), {"exit_code": 0, "output": b""})()
+
+
+class FakeContainers:
+    def __init__(self):
+        self.by_name = {}
+
+    def get(self, name):
+        import docker
+        if name not in self.by_name:
+            raise docker.errors.NotFound(name)
+        return self.by_name[name]
+
+    def create(self, image, name, labels, **_):
+        self.by_name[name] = FakeContainer(name, labels, image, self.by_name)
+
+    def list(self, all=False, filters=None):
+        return list(self.by_name.values())
+
+
+class FakeProvider:
+    def __init__(self, containers, exec_code=0):
+        self.containers, self.exec_code = containers, exec_code
+        self.images, self.execs, self.removed = set(), [], []
+
+    def exec(self, name, argv, workdir=None, env=None, timeout=None):
+        self.execs.append((name, argv[-1]))
+        return self.exec_code, "ok"
+
+    def snapshot(self, name, tag):
+        self.images.add(tag)
+        return "sha256:x"
+
+    def image_exists(self, tag):
+        return tag in self.images
+
+    def remove_image(self, tag):
+        self.removed.append(tag)
+        self.images.discard(tag)
+
+    def list_images(self, prefix):
+        return sorted(t for t in self.images if t.startswith(prefix))
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    """A project with playbooks; Docker and the provider are fakes, terraform is not installed."""
+    from app.core import store
+    from app.workspace import playbooks, provision
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path)
+    ws = tmp_path / "p1" / "workspace"
+    for k in ("base", "dev"):
+        playbooks.playbook_paths(ws)[k].parent.mkdir(parents=True, exist_ok=True)
+        playbooks.playbook_paths(ws)[k].write_text(f"- hosts: localhost\n  connection: local\n# {k}\n")
+    containers = FakeContainers()
+    fake = FakeProvider(containers)
+    monkeypatch.setattr(sandbox, "_docker", lambda: type("C", (), {"containers": containers})())
+    monkeypatch.setattr(sandbox, "ensure_image", lambda: None)
+    monkeypatch.setattr(provision, "get", lambda name=None: fake)
+    monkeypatch.setattr(sandbox, "uses_terraform", lambda: False)
+    monkeypatch.setattr(sandbox, "DATA_HOST_PATH", "/data")
+    monkeypatch.setattr(store, "emit", lambda *a, **k: None)
+    return ws, containers, fake
+
+
+def test_the_first_sandbox_applies_the_playbooks_and_caches_the_image(box):
+    _ws, _containers, fake = box
+    c = sandbox.ensure("p1")
+    tag = c.labels["loopsmith.env"]
+    assert tag.startswith("loopsmith-env/p1:dev-") and c.image == sandbox.config.SANDBOX_IMAGE
+    assert fake.execs == [("loopsmith-sbx-p1", sandbox.playbooks.apply_command(("base", "dev")))]
+    assert fake.images == {tag} and c.status == "running"
+    sandbox.reset("p1")
+    c2 = sandbox.ensure("p1")  # a new container starts from the cached image, no Ansible run
+    assert c2.image == tag and len(fake.execs) == 1
+
+
+def test_changed_playbooks_replace_the_sandbox_and_prune_the_old_image(box):
+    ws, _containers, fake = box
+    old = sandbox.ensure("p1")
+    (ws / "ansible" / "dev.yml").write_text("- hosts: localhost\n  connection: local\n# more\n")
+    new = sandbox.ensure("p1")
+    assert old.removed and new is not old and new.labels["loopsmith.env"] != old.labels["loopsmith.env"]
+    assert fake.images == {new.labels["loopsmith.env"]} and old.labels["loopsmith.env"] in fake.removed
+
+
+def test_failed_playbooks_are_not_cached(box):
+    _ws, _containers, fake = box
+    fake.exec_code = 2
+    c = sandbox.ensure("p1")
+    assert c.status == "running" and fake.images == set()
+
+
+def test_the_prod_profile_has_its_own_sandbox_once_prod_yml_exists(box):
+    ws, _containers, fake = box
+    with sandbox.profile("prod"):
+        assert sandbox.ensure("p1").name == "loopsmith-sbx-p1"  # no prod.yml: the dev sandbox stands in
+    (ws / "ansible" / "prod.yml").write_text("- hosts: localhost\n  connection: local\n# prod\n")
+    with sandbox.profile("prod"):
+        c = sandbox.ensure("p1")
+    assert c.name == "loopsmith-sbx-p1-prod" and c.labels["loopsmith.env"].startswith("loopsmith-env/p1:prod-")
+    assert fake.execs[-1] == (c.name, sandbox.playbooks.apply_command(("base", "prod")))
+    with pytest.raises(ValueError), sandbox.profile("staging"):
+        pass
+
+
+def test_with_terraform_the_sandbox_is_applied_and_destroyed_through_its_state(box, monkeypatch):
+    _ws, containers, _fake = box
+    calls = []
+
+    def apply(provider, spec, root):
+        calls.append(("apply", spec.name, spec.image))
+        (root / spec.name).mkdir(parents=True, exist_ok=True)
+        (root / spec.name / sandbox.tf.CONFIG_FILE).write_text("{}")
+        containers.create(spec.image, spec.name, spec.labels)
+
+    monkeypatch.setattr(sandbox, "uses_terraform", lambda: True)
+    monkeypatch.setattr(sandbox.tf, "apply", apply)
+    monkeypatch.setattr(sandbox.tf, "destroy", lambda name, root: calls.append(("destroy", name)))
+    sandbox.ensure("p1", "F1")
+    assert calls == [("apply", "loopsmith-sbx-p1-f1", sandbox.config.SANDBOX_IMAGE)]
+    s = sandbox.spec("p1", "F1", "dev", "img", "tag")
+    assert s.mounts == [{"type": "bind", "source": "/data/projects/p1/features/F1/workspace", "target": "/workspace"}]
+    sandbox.reset("p1", "F1")
+    assert ("destroy", "loopsmith-sbx-p1-f1") in calls
+
+
+def test_reset_with_images_drops_the_provisioned_images(box):
+    _ws, _containers, fake = box
+    tag = sandbox.ensure("p1").labels["loopsmith.env"]
+    sandbox.reset("p1", images=True)
+    assert tag in fake.removed and fake.images == set()

@@ -2,19 +2,18 @@
 playbooks in the project repo (ansible/base.yml, dev.yml, prod.yml). Feature sandboxes are provisioned with
 base+dev, the run gate's sandbox with base+prod (apply_command)."""
 import re
-import shlex
 from collections.abc import Callable
 from pathlib import Path
 
 from ..core import store
+from ..workspace.playbooks import KINDS, PLAYBOOK_DIR, apply_command, playbook_paths
 from ..workspace.shell import run_shell
 from .briefs import commands
 from .runtime import run_agent
 from .tools import DEFS, ToolBox, _fn
 
 SCRIPT = "sandbox/setup.sh"  # under .loopsmith/: the old single setup script, still honoured until playbooks exist
-PLAYBOOK_DIR = "ansible"
-KINDS = ("base", "dev", "prod")
+__all__ = ["KINDS", "PLAYBOOK_DIR", "apply_command", "playbook_paths", "set_up", "write_playbook_hook"]
 CHECK_TIMEOUT = 120
 
 SYSTEM = """You are the DevOps engineer of the team. The project's commands, tests and app run in its own Linux
@@ -45,20 +44,6 @@ DEFS.setdefault("write_playbook", _fn(
     {"kind": {"type": "string", "enum": list(KINDS), "description": "base, dev or prod"},
      "content": {"type": "string", "description": "the whole playbook (YAML)"}},
     ["kind", "content"]))
-
-
-def playbook_paths(ws: Path) -> dict[str, Path]:
-    """The project's playbooks by kind (they may not exist yet)."""
-    return {k: ws / PLAYBOOK_DIR / f"{k}.yml" for k in KINDS}
-
-
-def apply_command(kinds: list[str] | tuple[str, ...]) -> str:
-    """The bash command (run from the repo root) that applies the given playbooks in order, e.g. base+dev."""
-    bad = [k for k in kinds if k not in KINDS]
-    if bad or not kinds:
-        raise ValueError(f"unknown playbook kind(s): {', '.join(bad) or '(none)'}; use {', '.join(KINDS)}")
-    books = " ".join(shlex.quote(f"{PLAYBOOK_DIR}/{k}.yml") for k in kinds)
-    return f"ANSIBLE_NOCOLOR=1 ansible-playbook -i localhost, -c local {books}"
 
 
 _LOCAL = re.compile(r"^\s*-?\s*hosts:\s*['\"]?localhost['\"]?\s*$", re.M)

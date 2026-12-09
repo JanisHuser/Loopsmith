@@ -609,7 +609,10 @@ async function loadSandbox() {
   $("#sandbox-bar").innerHTML = s.sandboxed
     ? `<div class="row gap"><span class="badge ${running ? "pass" : ""}">${esc(s.state)}</span><span class="spacer"></span>
          ${running ? `<button class="ghost" data-sbx="stop">Stop</button>` : `<button class="ghost" data-sbx="start">Start</button>`}
-         <button class="ghost" data-sbx="reset" title="Remove the container (installed packages, caches). Project files stay.">Reset</button></div>
+         <button class="ghost" data-sbx="reset" title="Remove the containers (installed packages, caches). Project files stay.">Reset</button>
+         <button class="ghost" data-sbx="rebuild" title="Reset, and drop the provisioned images so the playbooks run again">Rebuild image</button></div>
+       ${(s.sandboxes || []).length ? `<div class="small muted">${s.sandboxes.map((b) => `<div class="mono">${esc(b.name)} · ${esc(b.state)}${b.env ? ` · ${esc(b.env)}` : " · base image"}</div>`).join("")}</div>` : ""}
+       ${s.provisioner ? `<div class="small muted">created with ${esc(s.provisioner)}; cached images: ${(s.images || []).length ? s.images.map((t) => `<span class="mono">${esc(t)}</span>`).join(", ") : "none yet"}</div>` : ""}
        <div class="env-row small"><b>Environment</b>
          ${state.project?.environment ? `<span class="badge ${state.project.environment.status === "ready" ? "pass" : "fail"}">${esc(state.project.environment.status)}</span>
            <span class="muted" title="${esc(state.project.environment.summary || "")}">set up by the DevOps agent${state.project.environment.script ? ` · <span class="mono">${esc(state.project.environment.script)}</span>` : ""}</span>`
@@ -623,7 +626,8 @@ async function loadSandbox() {
       await api(`/api/projects/${state.pid}/environment`, { method: "POST" });
       toast("The DevOps agent is setting up the sandbox"); return refreshProject();
     }
-    if (b.dataset.sbx === "reset" && !confirm("Reset the sandbox? Caches and anything installed by hand are removed; project files stay, and the DevOps agent's environment script is re-applied to the new container.")) return;
+    if (b.dataset.sbx === "reset" && !confirm("Reset the sandboxes? Caches and anything installed by hand are removed; project files stay, and new containers start from the provisioned image.")) return;
+    if (b.dataset.sbx === "rebuild" && !confirm("Rebuild the sandbox image? The containers and the cached images are removed; the next start applies the Ansible playbooks again.")) return;
     await api(`/api/projects/${state.pid}/sandbox/${b.dataset.sbx}`, { method: "POST" }); loadSandbox();
   }));
 }

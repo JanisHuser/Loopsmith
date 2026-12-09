@@ -20,9 +20,11 @@ app/                   FastAPI backend, one package per layer, one module per co
                          feature_plan (the feature plan's rules)
   workspace/             the project's repo and sandboxes, no LLM: shell (run_shell), sandbox (one per workspace:
                          main and each feature's clone), clones (a clone per feature; main is the hub; the locked
-                         checks' authoritative copy), branches (one per feature), commits (messages), gitview, github, structure (rules), phases (Test: run_tests +
-                         coverage; Run: start → ready → smoke → stop), quality (analysis, goals, locked configs,
-                         baseline), screenshots, longrun
+                         checks' authoritative copy), provision (Terraform behind pluggable providers, Docker first),
+                         playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
+                         (one per feature), commits (messages), gitview, github, structure (rules), phases (Test:
+                         run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
+                         locked configs, baseline), screenshots, longrun
   agents/                every LLM agent: its system prompt, its tools and one run function; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,

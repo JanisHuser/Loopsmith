@@ -28,6 +28,8 @@ def sandbox_action(pid: str, action: str):
         raise HTTPException(400, "stop the build loop first")
     if action == "reset":
         guard(sandbox.reset, pid)
+    elif action == "rebuild":  # also drop the provisioned images: the playbooks run again on the next start
+        guard(sandbox.reset, pid, "", True)
     elif action == "stop":
         guard(sandbox.stop, pid)
     elif action == "start":

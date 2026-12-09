@@ -8,7 +8,7 @@ from ..agents import reviewer
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
 from ..project import clarify
-from ..workspace import clones, phases, quality, screenshots
+from ..workspace import clones, phases, quality, sandbox, screenshots
 from ..workspace.shell import run_shell
 from . import acceptance, report, runner
 from .report import GATES
@@ -85,11 +85,13 @@ def _static(pid: str, p: dict, tests: dict) -> dict:
 
 
 def _run_app(pid: str, stop_ev, p: dict, g: dict, smoke_blocks: bool) -> dict:
-    """RUN: start -> ready -> smoke -> stop, with a screenshot when the app has a UI."""
+    """RUN: start -> ready -> smoke -> stop, with a screenshot when the app has a UI. It runs in the workspace's
+    prod sandbox (the project's base + prod playbooks), so prod.yml is exercised; the dev one while there is none."""
     runner.check(stop_ev)
     runner.step(pid, "run_app", f"Iteration {p['iteration']}: start → ready → smoke → stop")
-    run, shot = screenshots.run_app(pid, store.workspace(pid), p["plan"].get("run"), g["RUN_READY_TIMEOUT"],
-                                    g["RUN_SMOKE_TIMEOUT"])
+    with sandbox.profile("prod"):
+        run, shot = screenshots.run_app(pid, store.workspace(pid), p["plan"].get("run"), g["RUN_READY_TIMEOUT"],
+                                        g["RUN_SMOKE_TIMEOUT"])
     note = run.pop("screenshot_note", "")
     if not smoke_blocks:
         run = smoke_not_blocking(run)

@@ -12,14 +12,28 @@ Each sandbox also runs a virtual desktop (DISPLAY=:99, VNC on the container's 12
 The web UI shows it live through noVNC (Demo tab); VNC traffic goes through `docker exec socat`, so no port is
 published and the network setup does not matter.
 
+Profiles: every workspace has a `dev` sandbox (commands, tests, chats; the project's playbooks base + dev) and, once
+the project has ansible/prod.yml, a `prod` one for the run gate (base + prod, `loopsmith-sbx-…-prod`, inside
+`with profile("prod")`). A sandbox is created with Terraform (app/workspace/provision/, the SANDBOX_PROVIDER), or with
+the Docker SDK when no terraform binary is installed. Its first start applies the profile's playbooks and saves the
+result as the project's provisioned image (playbooks.env_tag); every later sandbox of that profile starts from it. A
+project without playbooks still runs the old .loopsmith/sandbox/setup.sh.
+
 Storage: in Docker, Loopsmith's data lives on a named volume (LOOPSMITH_DATA_VOLUME) and the sandbox mounts the
 project's sub-path of it. Running Loopsmith natively, set LOOPSMITH_DATA_HOST_PATH to bind-mount instead.
 """
 import os
+import shutil
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from ..core import config
+from . import playbooks, provision
+from .provision import SandboxError
+from .provision import terraform as tf
 
 DATA_VOLUME = os.environ.get("LOOPSMITH_DATA_VOLUME", "")
 DATA_HOST_PATH = os.environ.get("LOOPSMITH_DATA_HOST_PATH", "")
@@ -28,13 +42,12 @@ LABEL = "loopsmith.project"
 DISPLAY = ":99"
 
 _client = None
-_lock = threading.Lock()
+_locks: dict[str, threading.Lock] = {}
+_guard = threading.Lock()
+_profile: ContextVar[str] = ContextVar("sandbox_profile", default="dev")
+PROVISION_TIMEOUT = 1800
 _image_lock = threading.Lock()
 IMAGE_STATE = {"status": "unknown", "error": ""}
-
-
-class SandboxError(Exception):
-    pass
 
 
 def _docker():
@@ -63,8 +76,42 @@ def info() -> dict:
     return out
 
 
-def name(pid: str, sid: str = "") -> str:
-    return (f"loopsmith-sbx-{pid}-{sid.lower()}" if sid else f"loopsmith-sbx-{pid}")[:63]
+def name(pid: str, sid: str = "", prof: str = "dev") -> str:
+    base = f"loopsmith-sbx-{pid}-{sid.lower()}" if sid else f"loopsmith-sbx-{pid}"
+    return base[:58] + ("-prod" if prof == "prod" else "")
+
+
+@contextmanager
+def profile(prof: str) -> Iterator[None]:
+    """Commands inside the block run in the workspace's sandbox of that profile ("prod": the run gate)."""
+    if prof not in playbooks.PROFILES:
+        raise ValueError(f"unknown sandbox profile {prof!r}")
+    token = _profile.set(prof)
+    try:
+        yield
+    finally:
+        _profile.reset(token)
+
+
+def workspace_dir(pid: str, sid: str = "") -> Path:
+    from ..core import store
+    return Path(store.PROJECTS_DIR) / pid / ("features/" + sid + "/workspace" if sid else "workspace")
+
+
+def effective_profile(pid: str, sid: str = "", prof: str | None = None) -> str:
+    """The profile a command gets: prod only once the project has ansible/prod.yml, else dev stands in."""
+    prof = prof or _profile.get()
+    return prof if prof == "dev" or playbooks.has_profile(workspace_dir(pid, sid), prof) else "dev"
+
+
+def state_root(pid: str) -> Path:
+    """Where the project's sandboxes keep their Terraform state."""
+    from ..core import store
+    return Path(store.PROJECTS_DIR) / pid / "infra"
+
+
+def uses_terraform() -> bool:
+    return shutil.which(str(config.TERRAFORM_BIN)) is not None
 
 
 def key_for(cwd: Path) -> tuple[str, str] | None:
@@ -130,51 +177,124 @@ def subpath(pid: str, sid: str = "") -> str:
     return f"projects/{pid}/features/{sid}/workspace" if sid else f"projects/{pid}/workspace"
 
 
-def _mounts(pid: str, sid: str = "") -> list[dict]:
+def _mounts(pid: str, sid: str = "") -> list[provision.Mount]:
     """Only the workspace (main, or the feature's clone), read-write."""
     ws = subpath(pid, sid)
     if DATA_VOLUME:
-        return [{"Type": "volume", "Source": DATA_VOLUME, "Target": "/workspace", "VolumeOptions": {"Subpath": ws}}]
-    return [{"Type": "bind", "Source": str(Path(DATA_HOST_PATH) / ws), "Target": "/workspace"}]
+        return [{"type": "volume", "source": DATA_VOLUME, "target": "/workspace", "subpath": ws}]
+    return [{"type": "bind", "source": str(Path(DATA_HOST_PATH) / ws), "target": "/workspace"}]
 
 
-def ensure(pid: str, sid: str = ""):
-    """Return a running sandbox container for the project's main workspace (or feature sid's clone), creating it if
-    needed."""
+def _labels(pid: str, sid: str, env_tag: str) -> dict[str, str]:
+    return {LABEL: pid, "loopsmith.feature": sid, "loopsmith.mounts": MOUNTS, "loopsmith.desktop": "1",
+            "loopsmith.image": config.SANDBOX_IMAGE, "loopsmith.env": env_tag}
+
+
+def spec(pid: str, sid: str, prof: str, image: str, env_tag: str) -> provision.SandboxSpec:
+    """What the sandbox of this workspace and profile is (the image CMD starts the desktop)."""
+    return provision.SandboxSpec(
+        name=name(pid, sid, prof), image=image, mounts=_mounts(pid, sid), labels=_labels(pid, sid, env_tag),
+        env={"CI": "1", "TERM": "dumb", "HOME": "/root", "DISPLAY": DISPLAY}, hostname="sandbox", shm_size="256m",
+        memory=config.SANDBOX_MEMORY or None, cpus=float(config.SANDBOX_CPUS) if config.SANDBOX_CPUS else None)
+
+
+def _lock_for(key: str) -> threading.Lock:
+    with _guard:
+        return _locks.setdefault(key, threading.Lock())
+
+
+def _current(c, env_tag: str) -> bool:
+    """The container matches what it should be now (mount layout, desktop, base image, provisioned playbooks)."""
+    want = _labels("", "", env_tag)
+    return all(c.labels.get(k, want[k] if k == "loopsmith.image" else "") == want[k]
+               for k in ("loopsmith.mounts", "loopsmith.desktop", "loopsmith.image", "loopsmith.env"))
+
+
+def _create(s: provision.SandboxSpec, pid: str) -> None:
+    """Create the sandbox: with Terraform when it is installed, else with the Docker SDK."""
+    if uses_terraform():
+        tf.apply(provision.get(), s, state_root(pid))
+        return
+    m = s.mounts[0]
+    mount: dict[str, object] = {"Type": m["type"], "Source": m["source"], "Target": m["target"]}
+    if m.get("subpath"):
+        mount["VolumeOptions"] = {"Subpath": m["subpath"]}
+    _docker().containers.create(
+        s.image, name=s.name, working_dir=s.working_dir, labels=s.labels, init=s.init, mounts=[mount],
+        hostname=s.hostname, shm_size=s.shm_size, mem_limit=s.memory,
+        nano_cpus=int(s.cpus * 1e9) if s.cpus else None, environment=s.env)
+
+
+def _destroy(sandbox_name: str, pid: str) -> None:
+    """Remove a sandbox however it was made (its Terraform state, or the bare container)."""
     import docker
+    if (state_root(pid) / sandbox_name / tf.CONFIG_FILE).exists() and uses_terraform():
+        tf.destroy(sandbox_name, state_root(pid))
+        return
+    try:
+        _docker().containers.get(sandbox_name).remove(force=True)
+    except docker.errors.NotFound:
+        pass
+    tf_dir = state_root(pid) / sandbox_name
+    if tf_dir.exists():
+        shutil.rmtree(tf_dir, ignore_errors=True)
+
+
+def ensure(pid: str, sid: str = "", prof: str | None = None):
+    """Return the running sandbox container of the project's main workspace (or feature sid's clone) for the
+    profile (default: the current one), creating and provisioning it if needed."""
+    import docker
+    prof = effective_profile(pid, sid, prof)
+    sandbox_name = name(pid, sid, prof)
+    env_tag = playbooks.env_tag(pid, prof, workspace_dir(pid, sid), config.SANDBOX_IMAGE)
     client = _docker()
-    created = False
-    with _lock:
+    with _lock_for(sandbox_name):
         try:
-            c = client.containers.get(name(pid, sid))
-            # created with an older mount layout, or before the virtual desktop: recreate
-            if c.labels.get("loopsmith.mounts") != MOUNTS or c.labels.get("loopsmith.desktop") != "1" \
-                    or c.labels.get("loopsmith.image", config.SANDBOX_IMAGE) != config.SANDBOX_IMAGE:
-                c.remove(force=True)
-                raise docker.errors.NotFound("outdated sandbox")
+            c = client.containers.get(sandbox_name)
         except docker.errors.NotFound:
-            created = True
+            c = None
+        if c is not None and not _current(c, env_tag):  # older layout, or the playbooks changed: a new one
+            _destroy(sandbox_name, pid)
+            c = None
+        if c is None:
             ensure_image()
-            mem = config.SANDBOX_MEMORY
-            c = client.containers.create(
-                config.SANDBOX_IMAGE, name=name(pid, sid), working_dir="/workspace",  # image CMD starts the desktop
-                labels={LABEL: pid, "loopsmith.feature": sid, "loopsmith.mounts": MOUNTS, "loopsmith.desktop": "1",
-                        "loopsmith.image": config.SANDBOX_IMAGE}, init=True,
-                mounts=_mounts(pid, sid), hostname="sandbox", shm_size="256m",
-                mem_limit=mem or None, nano_cpus=int(float(config.SANDBOX_CPUS) * 1e9) if config.SANDBOX_CPUS else None,
-                environment={"CI": "1", "TERM": "dumb", "HOME": "/root", "DISPLAY": DISPLAY})
-        if c.status != "running":
+            cached = bool(env_tag) and provision.get().image_exists(env_tag)
+            _create(spec(pid, sid, prof, env_tag if cached else config.SANDBOX_IMAGE, env_tag), pid)
+            c = client.containers.get(sandbox_name)
+            if c.status != "running":
+                c.start()
+            if env_tag and not cached:
+                _provision(pid, sid, prof, sandbox_name, env_tag)
+            elif not env_tag:
+                _apply_env_script(pid, c)
+        elif c.status != "running":
             c.start()
-        if created:
-            _apply_env_script(pid, c)
         return c
+
+
+def _provision(pid: str, sid: str, prof: str, sandbox_name: str, env_tag: str) -> None:
+    """Apply the profile's playbooks in a fresh sandbox and save it as the project's provisioned image."""
+    from ..core import store
+    kinds = playbooks.kinds_for(workspace_dir(pid, sid), prof)
+    p = provision.get()
+    code, out = p.exec(sandbox_name, ["bash", "-lc", playbooks.apply_command(kinds)], workdir="/workspace",
+                       env={"CI": "1", "TERM": "dumb"}, timeout=PROVISION_TIMEOUT)
+    if code != 0:
+        store.emit(pid, "warn", f"sandbox {sandbox_name}: the playbooks ({'+'.join(kinds)}) failed (exit {code}); "
+                                f"not cached:\n{out[-1500:]}")
+        return
+    p.snapshot(sandbox_name, env_tag)
+    for old in p.list_images(playbooks.image_prefix(pid, prof)):
+        if old != env_tag:
+            p.remove_image(old)
+    store.emit(pid, "info", f"sandbox {sandbox_name}: provisioned with {'+'.join(kinds)}, cached as {env_tag}")
 
 
 ENV_SCRIPT = "/workspace/.loopsmith/sandbox/setup.sh"
 
 
 def env_script_command() -> list[str]:
-    """Runs the DevOps agent's setup script if the project has one (a fresh container has none of its installs)."""
+    """Runs the DevOps agent's old setup script if the project has one and no playbooks yet."""
     return ["bash", "-lc", f"[ ! -f {ENV_SCRIPT} ] || timeout -k 5 1800 bash {ENV_SCRIPT}"]
 
 
@@ -205,13 +325,25 @@ def status(pid: str) -> dict:
     if not enabled():
         return {**base, "state": "off"}
     try:
+        extra = _inventory(pid)
         c = _docker().containers.get(name(pid))
-        return {**base, "state": c.status, "created": c.attrs.get("Created", ""),
+        return {**base, **extra, "state": c.status, "created": c.attrs.get("Created", ""),
                 "desktop": c.status == "running" and c.labels.get("loopsmith.desktop") == "1"}
     except docker.errors.NotFound:
-        return {**base, "state": "not created (starts with the first command)"}
+        return {**base, **extra, "state": "not created (starts with the first command)"}
     except Exception as e:  # noqa: BLE001
         return {**base, "state": f"error: {e}"}
+
+
+def _inventory(pid: str) -> dict:
+    """All of the project's sandboxes (main, features, prod) and its provisioned images."""
+    boxes = [{"name": c.name, "state": c.status, "feature": c.labels.get("loopsmith.feature", ""),
+              "env": c.labels.get("loopsmith.env", ""), "terraform": (state_root(pid) / c.name).is_dir()}
+             for c in _docker().containers.list(all=True, filters={"label": f"{LABEL}={pid}"})]
+    p = provision.get()
+    images = [t for prof in playbooks.PROFILES for t in p.list_images(playbooks.image_prefix(pid, prof))]
+    return {"sandboxes": sorted(boxes, key=lambda b: b["name"]), "images": images,
+            "provisioner": "terraform" if uses_terraform() else "docker"}
 
 
 def stop(pid: str):
@@ -222,13 +354,17 @@ def stop(pid: str):
         pass
 
 
-def reset(pid: str, sid: str = ""):
-    """Throw the container away (installed packages, caches). Project files are untouched."""
-    import docker
-    try:
-        _docker().containers.get(name(pid, sid)).remove(force=True)
-    except docker.errors.NotFound:
-        pass
+def reset(pid: str, sid: str = "", images: bool = False):
+    """Throw the workspace's sandboxes away (dev and prod: installed packages, caches). Project files are untouched.
+    images: also drop the project's provisioned images, so the playbooks run again."""
+    for prof in playbooks.PROFILES:
+        with _lock_for(name(pid, sid, prof)):
+            _destroy(name(pid, sid, prof), pid)
+    if images:
+        p = provision.get()
+        for prof in playbooks.PROFILES:
+            for tag in p.list_images(playbooks.image_prefix(pid, prof)):
+                p.remove_image(tag)
 
 
 def remove_feature(pid: str, sid: str) -> None:

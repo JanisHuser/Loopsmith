@@ -147,5 +147,5 @@ def test_a_sandbox_mounts_only_its_workspace_read_write(monkeypatch):
     from app.workspace import sandbox
     monkeypatch.setattr(sandbox, "DATA_VOLUME", "loopsmith-data")
     (m,) = sandbox._mounts("p", "F2")
-    assert m["Target"] == "/workspace" and m["VolumeOptions"]["Subpath"] == "projects/p/features/F2/workspace"
-    assert not m.get("ReadOnly")
+    assert m["target"] == "/workspace" and m["subpath"] == "projects/p/features/F2/workspace"
+    assert not m.get("read_only")
