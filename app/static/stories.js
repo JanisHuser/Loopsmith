@@ -6,29 +6,44 @@ const CONCEPT_FIELDS = [["problem", "Problem"], ["goals", "Goals & expected outc
 const SCORE_LABEL = { business_value: "business value", user_impact: "user impact", complexity: "complexity", risk: "risk", clarity: "clarity" };
 const concept = { editing: false };
 
+// The concept beside the stories, one card each: the problem, the Realist's concerns (they conflict with a decision or
+// with each other), the open questions, then the settled decisions and the rest of the concept folded away.
+const nonEmpty = (v) => Array.isArray(v) ? v.length : !!v;
+const cptCard = (cls, title, count, body) => `<section class="ov-card cpt-card ${cls}">
+    <div class="ov-card-head"><h2>${title}</h2>${count ? `<span class="cpt-count">${count}</span>` : ""}</div>${body}</section>`;
+const cptFold = (title, items) => `<details class="ov-card cpt-fold"><summary>${title}</summary>${listHtml(items)}</details>`;
+
 function renderConcept() {
   const p = state.project; if (!p) return;
-  const c = p.concept || {};
-  const empty = !CONCEPT_FIELDS.some(([k]) => (Array.isArray(c[k]) ? c[k].length : c[k]));
-  $("#concept-sum").textContent = empty ? "not written yet" : (c.open_questions?.length ? `${c.open_questions.length} open question(s)` : "no open questions");
+  const c = p.concept || {}, concerns = p.concerns || [], qs = c.open_questions || [];
+  const empty = !CONCEPT_FIELDS.some(([k]) => nonEmpty(c[k]));
+  const rest = [["goals", "Goals"], ["functionality", "Proposed functionality"], ["constraints", "Known constraints"]].filter(([k]) => nonEmpty(c[k]));
+  $("#concept-sum").textContent = empty ? "not written yet" : (qs.length ? `${qs.length} open question(s)` : "no open questions");
   if (concept.editing) return;
-  $("#concept").innerHTML = (empty ? `<p class="muted small">Start a chat with @thinker or press ✨ Draft.</p>` :
-    CONCEPT_FIELDS.map(([k, label]) => {
-      const v = c[k];
-      if (!v || (Array.isArray(v) && !v.length)) return "";
-      return `<div class="cpt"><b>${label}</b>${Array.isArray(v) ? `<ul>${v.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p>${esc(v)}</p>`}${
-        k === "open_questions" ? `<button class="btn small" data-discuss>Answer in chat</button>` : ""}</div>`;
-    }).join("")) + `<div class="row gap"><button id="concept-edit" class="ghost">Edit</button></div>`;
+  const html = (empty ? cptCard("", "Product concept", 0, `<p class="cpt-text muted">Not written yet. Start a chat with @thinker or draft it from the description.</p>`)
+    : cptCard("", "Problem", 0, `<p class="cpt-text">${esc(c.problem || "Not described yet.")}</p>`))
+    + (concerns.length ? cptCard("bad", "Concerns to resolve", concerns.length,
+      `${concerns.map((x) => `<div class="cpt-concern">${esc(x)}</div>`).join("")}<a href="#" class="cpt-link" data-resolve>Resolve with @thinker</a>`) : "")
+    + (qs.length ? cptCard("warn", "Open questions", qs.length,
+      `<ol class="cpt-list">${qs.map((x) => `<li>${esc(x)}</li>`).join("")}</ol><button class="hbtn dark small" data-discuss>Answer in chat</button>`) : "")
+    + (nonEmpty(c.decisions) ? cptFold(`Approved decisions (${c.decisions.length} settled)`, c.decisions) : "")
+    + (rest.length ? `<details class="ov-card cpt-fold"><summary>Goals, functionality and constraints</summary>${
+      rest.map(([k, label]) => `<h3 class="cpt-sub">${label}</h3>${listHtml(c[k])}`).join("")}</details>` : "")
+    + `<button id="concept-edit" class="hbtn small cpt-edit">Edit concept</button>`;
+  if (!setHtml($("#concept"), html)) return;
   $("#concept-edit").onclick = () => { concept.editing = true; renderConceptEdit(); };
   const discuss = $("#concept [data-discuss]");
   if (discuss) discuss.onclick = guard(() => window.discussOpenQuestions());
+  const resolve = $("#concept [data-resolve]");
+  if (resolve) resolve.onclick = guard(async (e) => { e.preventDefault(); await window.discussOpenQuestions("Let's resolve the Realist's concerns."); });
 }
 
 function renderConceptEdit() {
   const c = state.project.concept || {};
-  $("#concept").innerHTML = CONCEPT_FIELDS.map(([k, label]) => `<label>${label}${k === "problem" ? "" : ' <span class="muted">(one per line)</span>'}
+  $("#concept")._html = null;
+  $("#concept").innerHTML = `<section class="ov-card cpt-card">` + CONCEPT_FIELDS.map(([k, label]) => `<label>${label}${k === "problem" ? "" : ' <span class="muted">(one per line)</span>'}
       <textarea data-c="${k}" rows="${k === "problem" ? 3 : 4}">${esc(Array.isArray(c[k]) ? c[k].join("\n") : c[k] || "")}</textarea></label>`).join("") +
-    `<div class="row gap"><button id="concept-save" class="primary">Save</button><button id="concept-cancel" class="ghost">Cancel</button></div>`;
+    `<div class="title-actions"><button id="concept-save" class="hbtn primary small">Save</button><button id="concept-cancel" class="hbtn small">Cancel</button></div></section>`;
   $("#concept-cancel").onclick = () => { concept.editing = false; renderConcept(); };
   $("#concept-save").onclick = guard(async () => {
     const body = {};

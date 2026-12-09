@@ -74,8 +74,8 @@ function renderNextStep(p, ps, sessions) {
   const openQs = p.concept?.open_questions?.length || 0;
   if (openQs && !["needs_attention", "error"].includes(p.status)) {
     tone = "attention";
-    title = `${openQs} discovery question${openQs === 1 ? "" : "s"} remain${openQs === 1 ? "s" : ""} open`;
-    text = p.running ? "Answer them in a chat with @thinker. The loop keeps running." : "Answer them in a chat with @thinker before you run the loop.";
+    title = `${openQs} discovery question${openQs === 1 ? " needs" : "s need"} your answer`;
+    text = p.running ? "The loop keeps running; @thinker uses your answers in the next draft." : "Answer them in a chat with @thinker before you run the loop.";
     actions = btn("Answer in chat", "questions");
   } else if (p.running) {
     tone = "ok"; title = "Nothing needs you right now";
@@ -91,48 +91,50 @@ function renderNextStep(p, ps, sessions) {
     actions = btn("Open chat", `chat:${waitingChat.id}`);
   } else if (!reqs.length) {
     title = "Describe what to build";
-    text = "In a chat, @thinker interviews you and writes user stories; ✨ Draft writes them from the description.";
-    actions = btn("+ Chat with @thinker", "newchat") + btn("✨ Draft from description", "draft", "ghost");
+    text = "In a chat, @thinker interviews you and writes user stories; Draft writes them from the description.";
+    actions = btn("Chat with @thinker", "newchat") + btn("Draft from description", "draft", "ghost");
   } else if (p.status === "done" && reqs.every((r) => r.result?.passed)) {
     title = "All requirements verified ✓";
     text = `${reqs.length} of ${reqs.length} met. Add or change requirements to continue.`;
-    actions = btn("Open files", "files", "") + btn("+ Requirement", "add", "ghost");
+    actions = btn("Open files", "files", "") + btn("Add story", "add", "ghost");
   } else if (p.status === "done") {
     const open = reqs.filter((r) => !r.result?.passed);
     title = `${open.length} requirement${open.length === 1 ? "" : "s"} not verified yet`;
     text = `${reqs.length - open.length} of ${reqs.length} met. ${open.map((r) => esc(r.id)).join(", ")} ${open.length === 1 ? "was" : "were"} added or changed after the last run.`;
-    actions = btn("▶ Continue loop", "build") + btn(`Open ${esc(open[0].id)}`, `req:${open[0].id}`, "ghost");
+    actions = btn("Continue loop", "build") + btn(`Open ${esc(open[0].id)}`, `req:${open[0].id}`, "ghost");
   } else if (p.status === "needs_attention" && (p.plan?.features || []).some((x) => x.status === "active")) {
     const sp = p.plan.features.find((x) => x.status === "active");
     title = `Feature ${esc(sp.id)} fails QA`;
     text = `${esc(p.phase_detail || "")} The next feature only starts once this one passes, unless you skip it.`;
-    actions = btn("▶ Keep building", "build") + btn(`Skip feature ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn("Open board", "board", "ghost");
+    actions = btn("Keep building", "build") + btn(`Skip feature ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn("Open board", "board", "ghost");
   } else if (p.status === "needs_attention" && !failing.length) {
     title = "Requirements met, but gates still failing";
     text = `${esc(p.phase_detail || "")} Open the Quality tab for the findings, or relax the gate in the project's Guidance tab.`;
-    actions = btn("Open quality", "quality") + btn("▶ Continue loop", "build", "ghost");
+    actions = btn("Open quality", "quality") + btn("Continue loop", "build", "ghost");
   } else if (p.status === "needs_attention") {
     title = `${failing.length} requirement${failing.length === 1 ? "" : "s"} still failing`;
     text = `After ${p.iteration} iterations. Each one shows its test output and reviewer notes.`;
-    actions = btn("▶ Continue loop", "build") + (failing[0] ? btn(`Open ${failing[0].id}`, `req:${failing[0].id}`, "ghost") : "");
+    actions = btn("Continue loop", "build") + (failing[0] ? btn(`Open ${failing[0].id}`, `req:${failing[0].id}`, "ghost") : "");
   } else if (p.status === "error") {
-    title = "The loop hit an error"; text = esc(p.phase_detail || ""); actions = btn("▶ Retry", "build");
+    title = "The loop hit an error"; text = esc(p.phase_detail || ""); actions = btn("Retry", "build");
   } else if (p.plan && p.plan_reqs && reqs.filter((r) => !p.plan_reqs.includes(r.id)).length * 2 >= reqs.length) {
     title = "Requirements changed a lot since planning";
     text = "Over half of the requirements are newer than the plan. Start over if the architecture no longer fits.";
-    actions = btn("▶ Continue loop", "build") + btn("Start over with new plan", "replan", "ghost");
+    actions = btn("Continue loop", "build") + btn("Start over with new plan", "replan", "ghost");
   } else if (p.status === "stopped" || p.iteration || p.plan) {
-    title = "Paused"; text = esc(p.phase_detail || "Continue where it stopped."); actions = btn("▶ Continue loop", "build");
+    title = "Paused"; text = esc(p.phase_detail || "Continue where it stopped."); actions = btn("Continue loop", "build");
   } else {
     title = "Review the requirements, then build";
     text = `${reqs.length} requirements. Make every acceptance criterion concrete and checkable, then run the loop.`;
-    actions = btn("▶ Run loop", "build") + btn("Refine in a chat", "chat", "ghost");
+    actions = btn("Run loop", "build") + btn("Refine in a chat", "chat", "ghost");
   }
   if (waitingChat || ["needs_attention", "error"].includes(p.status)) tone = "attention";
   if (tone === "ok") { setHtml($("#next-step"), ""); return; }  // running and nothing waits for you: no banner
-  setHtml($("#next-step"), `<div class="banner ${tone}"><div class="banner-copy">
-      <div class="banner-label">${tone === "attention" ? "Needs your attention" : "Next step"}</div>
-      <strong>${title}</strong><p>${text}</p></div>${actions ? `<div class="title-actions">${actions}</div>` : ""}</div>`);
+  const icon = tone === "attention"
+    ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg>`
+    : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`;
+  setHtml($("#next-step"), `<div class="banner ${tone}" role="${tone === "attention" ? "alert" : "status"}">${icon}<div class="banner-copy">
+      <strong>${title}${/[\w)]$/.test(title) ? "." : ""}</strong> <span>${text}</span></div>${actions ? `<div class="title-actions">${actions}</div>` : ""}</div>`);
   $$("#next-step [data-next]").forEach((b) => b.onclick = () => {
     const a = b.dataset.next;
     if (a === "build") $("#btn-build").click();

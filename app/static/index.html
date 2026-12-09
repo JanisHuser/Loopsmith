@@ -8,19 +8,19 @@
 </head>
 <body>
 <aside id="sidebar">
-  <div class="brand"><span>⟲</span>Loopsmith</div>
-  <button class="primary wide" id="btn-new">＋ New project</button>
+  <div class="brand"><span class="brand-mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></span>Loopsmith</div>
   <div class="side-sec grow">
-    <div class="section-label">Projects</div>
+    <div class="section-head"><span class="section-label">Projects</span>
+      <button class="icon-btn" id="btn-new" aria-label="New project" title="New project"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
     <ul id="project-list"></ul>
     <details id="archived-box" class="archived-box" hidden><summary>Archived <span id="archived-count"></span></summary>
       <ul id="archived-list"></ul></details>
   </div>
   <div class="side-sec">
     <div class="section-label">Workspace</div>
-    <button class="nav-item" id="nav-models">⬇ Models</button>
-    <button class="nav-item" id="nav-settings">⚙ Settings</button>
-    <button class="nav-item" id="nav-debug">⚑ Debug</button>
+    <button class="nav-item" id="nav-models">Models</button>
+    <button class="nav-item" id="nav-settings">Settings</button>
+    <button class="nav-item" id="nav-debug">Debug</button>
   </div>
   <div id="health" class="health"></div>
 </aside>
@@ -36,77 +36,88 @@
   <section id="project" hidden>
     <div class="archived-banner" id="archived-banner" hidden><span>This project is archived. Its data is kept; restore it to work on it again.</span>
       <button class="btn" id="btn-restore">Restore</button></div>
+    <!-- The project's head on every tab: name, description, what the loop does right now and its controls. -->
+    <header class="proj-header">
+      <div class="proj-title"><h1 id="proj-name"></h1><p id="proj-desc"></p></div>
+      <div class="proj-actions"><span id="loop-status" class="loop-pill"></span>
+        <button id="btn-stop" class="hbtn">Stop</button><button id="btn-build" class="hbtn primary">Run loop</button></div>
+    </header>
     <nav class="tabs" id="tabs" aria-label="Project sections">
-      <button data-tab="features" class="active">Features <span id="board-count" class="tab-count" hidden></span></button>
+      <button data-tab="features" class="active">Overview <span id="board-count" class="tab-count" hidden></span></button>
       <button data-tab="requirements">Requirements <span id="req-count" class="tab-count" hidden></span></button>
       <button data-tab="chat">Chat <span id="chat-waiting" class="tab-count wait" hidden></span></button>
       <button data-tab="guidance">Guidance</button>
       <button data-tab="quality">Quality</button>
       <button data-tab="code">Code</button>
-      <button data-tab="demo">Demo</button>
-      <button data-tab="usage">Usage</button>
+      <details class="tab-more" id="tab-more"><summary>More <span id="tab-more-cur"></span></summary>
+        <div class="tab-menu"><button data-tab="demo">Demo</button><button data-tab="usage">Usage</button></div></details>
     </nav>
 
-    <!-- FEATURES: what needs you, the loop controls, the features with their stories and tickets (also as a board and
-         as a task history) and the activity log. Replaces the Work tab (#/p/<id>/work still lands here). -->
+    <!-- OVERVIEW (the tab id stays "features"; #/p/<id>/work and /overview land here): what needs you, the numbers,
+         the features in order, the board with its scope and the readable activity beside it. -->
     <div class="tab" id="tab-features">
-      <div class="panel-title"><div><h2>Features</h2></div>
-        <div class="title-actions"><span class="subtle" id="loop-status"></span>
-          <button id="btn-stop" class="btn danger">■ Stop</button><button id="btn-build" class="btn primary">▶ Run loop</button></div></div>
       <div id="next-step"></div>
       <div id="board-questions"></div>
-      <nav class="wk-views" id="board-views" role="tablist" aria-label="Feature views">
-        <button data-view="features" role="tab">Features</button><button data-view="board" role="tab">Board</button><button data-view="history" role="tab">Task history</button></nav>
-      <div id="board-summary"></div>
-      <div class="wk-toolbar">
-        <div class="wk-filters"><input id="board-search" class="wk-search" type="search" placeholder="⌕  Search tickets" aria-label="Search tickets">
-          <span id="board-bar"></span>
-          <div class="wk-seg" id="board-filter" role="group" aria-label="Filter tickets">
-            <button data-filter="all" class="active">All</button><button data-filter="open">Open</button><button data-filter="done">Done</button></div></div>
-        <button class="btn" id="board-new" title="A new top-level ticket in the chosen feature (else the active one)">＋ New ticket</button>
+      <section id="ov-stats" class="ov-stats" aria-label="Progress"></section>
+      <section id="ov-features" class="ov-card ov-features" aria-label="Features"></section>
+      <div class="ov-split">
+        <section class="ov-board" aria-label="Board">
+          <div class="ov-toolbar">
+            <h2 id="board-title">Board</h2>
+            <span id="board-bar"></span>
+            <input id="board-search" class="ov-search" type="search" placeholder="Search tickets" aria-label="Search tickets">
+            <span class="ov-links" id="board-views"><a href="#" data-view="features">Stories by feature</a><a href="#" data-view="history">Task history</a></span>
+            <button class="hbtn small" id="board-new" title="A new top-level ticket in the chosen feature (else the active one)">New ticket</button>
+          </div>
+          <div id="board"></div>
+        </section>
+        <aside class="ov-card ov-activity" aria-label="Activity">
+          <div class="ov-card-head"><h2>Activity</h2>
+            <label class="ov-check"><input type="checkbox" id="log-hide-chat" checked> Hide chat</label></div>
+          <ol id="ov-events" class="ov-events"></ol>
+          <a href="#" id="log-open" class="ov-foot-link">Open full log (raw tool calls)</a>
+        </aside>
       </div>
-      <div id="board"></div>
       <aside id="ticket-drawer" class="td" aria-label="Ticket" aria-hidden="true" inert></aside>
-      <details class="disclosure" id="log-box"><summary>Activity log</summary>
-        <div id="pipe-activity" class="activity muted">Idle.</div>
-        <label class="inline small"><input type="checkbox" id="log-hide-chat" checked> hide chat events</label>
+      <dialog id="log-dlg" class="log-dlg" aria-label="Full log">
+        <div class="ov-card-head"><h2>Full log</h2><span id="pipe-activity" class="activity muted">Idle.</span>
+          <button class="hbtn small" id="log-close">Close</button></div>
         <div id="log"></div>
-      </details>
+      </dialog>
     </div>
 
-    <!-- REQUIREMENTS: user stories and their requirements (list + detail), the concept, change requests -->
+    <!-- REQUIREMENTS: user stories with their requirements (filter by status), and beside them the product concept
+         (problem, concerns, open questions, decisions) or the story / requirement that is open. -->
     <div class="tab" id="tab-requirements" hidden>
-      <div class="requirements-toolbar">
-        <div><div class="panel-title flat"><div><h2>Requirements</h2></div></div>
-          <div class="requirement-summary" id="reqs-summary"></div></div>
+      <div class="rq-head">
+        <div class="rq-title"><h2>Requirements</h2><p id="reqs-summary"></p></div>
         <div class="title-actions">
-          <button id="btn-draft" class="btn" title="Thinker writes the product concept (if missing), then the Realist drafts user stories">✨ Draft</button>
-          <button id="btn-refine" class="btn" title="Realist reviews, completes and scores the current user stories">Refine</button>
-          <button class="btn primary" id="btn-add-story">＋ Add story</button></div>
+          <button id="btn-change" class="hbtn" aria-expanded="false" aria-controls="change-box">Request a change</button>
+          <button id="btn-draft" class="hbtn" title="Thinker writes the product concept (if missing), then the Realist drafts user stories">Draft</button>
+          <button id="btn-refine" class="hbtn" title="Realist reviews, completes and scores the current user stories">Refine with @realist</button>
+          <button class="hbtn primary" id="btn-add-story">Add story</button></div>
       </div>
       <form id="req-new-form" class="add-row" hidden>
         <input id="req-new-title" placeholder="New user story — e.g. Plot several functions at once" autocomplete="off">
-        <button class="btn primary">Add</button><button type="button" class="btn" id="req-new-cancel">Cancel</button></form>
-      <div class="req-layout" id="req-layout">
-        <div class="surface requirement-list"><ul id="req-list"></ul></div>
-        <section class="surface req-detail" id="req-detail" hidden>
-          <button class="btn small req-close" id="req-close" title="Close">✕</button>
-          <div id="req-pane" class="note-pane"></div></section>
-      </div>
-      <div class="split-2">
-        <section class="surface pad-box change">
-          <h3>Request a change</h3>
-          <p class="subtle" id="changes-hint"></p>
-          <form id="change-form">
-            <textarea id="change-text" rows="3" placeholder="Describe what you'd like to change… e.g. Also support sin, cos and tan"></textarea>
-            <div class="change-actions"><button class="btn primary">Queue change</button></div>
-          </form>
-          <ul id="changes" class="changes"></ul>
-        </section>
-        <details class="surface pad-box concept" id="concept-box">
-          <summary><h3>Product concept</h3><span class="subtle">Thinker · <span id="concept-sum"></span></span></summary>
-          <div id="concept"></div>
-        </details>
+        <button class="hbtn primary">Add</button><button type="button" class="hbtn" id="req-new-cancel">Cancel</button></form>
+      <div id="req-filter" class="rq-chips" role="group" aria-label="Filter by status"></div>
+      <div class="rq-layout" id="req-layout">
+        <section class="rq-stories" aria-label="Stories"><div id="req-list"></div></section>
+        <aside class="rq-side" aria-label="Product concept">
+          <section class="ov-card change" id="change-box" hidden>
+            <div class="ov-card-head"><h2>Request a change</h2></div>
+            <p class="subtle" id="changes-hint"></p>
+            <form id="change-form">
+              <textarea id="change-text" rows="3" placeholder="Describe what you'd like to change… e.g. Also support sin, cos and tan"></textarea>
+              <div class="change-actions"><button class="hbtn primary small">Queue change</button></div>
+            </form>
+            <ul id="changes" class="changes"></ul>
+          </section>
+          <section class="ov-card req-detail" id="req-detail" hidden>
+            <button class="hbtn small req-close" id="req-close" title="Back to the concept">Close</button>
+            <div id="req-pane" class="note-pane"></div></section>
+          <div id="concept-box"><span id="concept-sum" hidden></span><div id="concept"></div></div>
+        </aside>
       </div>
     </div>
 
@@ -554,6 +565,7 @@
 <script src="/static/code.js"></script>
 <script src="/static/gitbrowser.js"></script>
 <script src="/static/board.js"></script>
+<script src="/static/overview.js"></script>
 <script src="/static/stories.js"></script>
 <script src="/static/lifecycle.js"></script>
 <script src="/static/controls.js"></script>

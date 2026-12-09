@@ -178,9 +178,9 @@ async function loadHealth() {
   if (!h) return;
   const dot = (ok) => `<span class="dot" style="background:${ok ? "var(--ok)" : "var(--bad)"}"></span>`;
   $("#health").innerHTML =
-    `<div title="${esc(h.llm.error || h.llm.base_url)}">${dot(h.llm.ok)}<strong>LLM ${h.llm.ok ? "connected" : "unreachable"}</strong></div>
-     <div class="health-sub mono">${esc(h.llm.model)}</div>` +
-    `<div>${dot(h.github.ok)}<strong>GitHub</strong> · ${h.github.configured ? esc(h.github.login || "error") : "no token"}</div>`;
+    `<div class="health-row" title="${esc(h.llm.ok ? `LLM connected · ${h.llm.base_url}` : `LLM unreachable: ${h.llm.error || h.llm.base_url}`)}">${dot(h.llm.ok)}
+       <strong>LLM</strong><span class="hv mono">${esc(h.llm.ok ? h.llm.model : "unreachable")}</span></div>` +
+    `<div class="health-row" title="GitHub">${dot(h.github.ok)}<strong>GitHub</strong><span class="hv">${h.github.configured ? esc(h.github.login || "error") : "no token"}</span></div>`;
   state.health = h;
 }
 
@@ -215,6 +215,7 @@ async function openProject(pid) {
   Object.assign(rq, { cur: null, editing: false, dirty: false });
   Object.assign(state, { usage: null, usageAt: 0 });
   $("#log").innerHTML = "";
+  window.resetActivity?.();
   showPage("project");
   state.sessions = await api(`/api/projects/${pid}/sessions`).catch(() => []);
   updateChatBadge();
@@ -248,11 +249,14 @@ const STATUS_LABEL = { analysis: "Analysing code", building: "Building", plannin
 const statusTone = (s) => ["done"].includes(s) ? "ok" : ["needs_attention", "error"].includes(s) ? "bad"
   : s === "awaiting_approval" ? "wait" : ["analysis", "building", "planning", "testing", "verifying", "requirements"].includes(s) ? "run" : "idle";
 function renderControls(p) {
+  $("#proj-name").textContent = p.name;
+  $("#proj-desc").textContent = p.description || "";
+  $("#proj-desc").hidden = !p.description;
   $("#btn-build").disabled = p.running || p.archived || !p.requirements.length;
   $("#archived-banner").hidden = !p.archived;
   $("#btn-archive").hidden = !!p.archived;
   if (p.archived) $("#archived-box").open = true;
-  $("#btn-build").textContent = p.status === "done" || p.iteration ? "▶ Continue loop" : "▶ Run loop";
+  $("#btn-build").textContent = p.status === "done" || p.iteration ? "Continue loop" : "Run loop";
   $("#btn-stop").hidden = !p.running;
   window.renderLoopStatus?.(p);
   const n = (p.stories || []).length || p.requirements.length;
@@ -292,6 +296,10 @@ function switchTab(tab) {
   if (state.tab === "demo" && tab !== "demo") window.closeDemo?.();
   state.tab = tab;
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  const more = $(`#tab-more [data-tab="${tab}"]`);  // Demo and Usage sit under More
+  $("#tab-more").classList.toggle("active", !!more);
+  $("#tab-more-cur").textContent = more ? `· ${more.textContent}` : "";
+  $("#tab-more").open = false;
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
   ({ history: renderHistory, features: () => { window.renderBoard?.(); renderLoop(); }, requirements: renderReqs, chat: () => { loadSessions(); window.loadMockupList?.(); },
      code: () => { loadFiles(); loadRepo(); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
@@ -338,8 +346,9 @@ function reqLine(r) {
 }
 const REQ_ST = { pass: ["Verified", "done"], fail: ["Failing", "fail"], working: ["Working", "working"], "": ["Not verified", "draft"] };
 
-// Requirements = list + detail, the same pattern as Knowledge. Edits save automatically.
-const rq = { cur: null, editing: false, timer: null, dirty: false };
+// Requirements = story cards (each with its requirements) + the concept beside them; a row opens its detail there.
+// Edits save automatically.
+const rq = { cur: null, editing: false, timer: null, dirty: false, filter: "all" };
 function setHtmlKeepScroll(el, html) {
   const top = el.scrollTop;
   el.innerHTML = html;
@@ -390,56 +399,80 @@ function storyStatus(st, reqs, working) {
   if (mine.length && mine.every((r) => r.result?.passed)) return "pass";
   return mine.some((r) => r.result && !r.result.passed) ? "fail" : "";
 }
-const STATE_PILL = { pass: ["pass", "Verified"], fail: ["fail", "Failing"], working: ["active", "In progress"], "": ["", "Pending"] };
-function reqRow(id, title, st, note, cls, extra = "") {
-  const [pc, pl] = STATE_PILL[st];
-  return `<li data-id="${esc(id)}" class="requirement ${cls} ${st} ${id === rq.cur ? "active" : ""}" tabindex="0">
-    <span class="requirement-check ${st || "pending"}">${ICON[st]}</span>
-    <div><div class="requirement-name"><span class="requirement-id">${esc(id)}</span>${esc(title)}${extra}</div>
-      <div class="requirement-note">${note}</div></div><span class="state ${pc}">${pl}</span></li>`;
+// A requirement's status in the list: verified, failing, being checked now, or not verified (with or without a test).
+function reqState(r, working) {
+  if (r.id === working) return "working";
+  const st = reqStatus(r);
+  return st || (r.check?.command || r.verification === "review" ? "open" : "untested");
 }
-function reqItem(r, working, nested) {
-  const st = r.id === working ? "working" : reqStatus(r);
-  return reqRow(r.id, r.title, st, r.id === working ? "working…" : esc(reqLine(r)), `req-item ${nested ? "nested" : ""}`,
-    r.kind === "non_functional" ? ` <span class="nfr">NFR</span>` : "");
+const RQ_PILL = { pass: "Verified", fail: "Failing", working: "In review", open: "Not verified", untested: "No test yet" };
+const RQ_FILTERS = [["all", "All", () => true], ["pass", "Verified", (s) => s === "pass"], ["fail", "Failing", (s) => s === "fail"],
+  ["working", "In review", (s) => s === "working"], ["pending", "Not verified", (s) => s === "open" || s === "untested"]];
+
+function reqRowHtml(r, working, storyId) {
+  const st = reqState(r, working), also = (r.stories || []).filter((x) => x !== storyId);
+  return `<li><a href="#" data-id="${esc(r.id)}" class="rq-row ${r.id === rq.cur ? "active" : ""}" title="${esc(reqLine(r))}">
+    <span class="rq-dot ${st}"></span><span class="rq-id">${esc(r.id)}</span>
+    <span class="rq-name">${esc(r.title)}${also.length ? ` <span class="rq-also">also in ${esc(also.join(", "))}</span>` : ""}${
+      r.kind === "non_functional" ? `<span class="nfr">NFR</span>` : ""}</span>
+    <span class="rq-pill ${st}">${RQ_PILL[st]}</span></a></li>`;
 }
+
+function storyCard(id, title, summary, rows, open) {
+  return `<div class="rq-story">
+    <div class="rq-story-head">${open ? `<a href="#" data-id="${esc(id)}" class="rq-story-link ${id === rq.cur ? "active" : ""}">` : "<span class=\"rq-story-link\">"}
+      <span class="rq-sid">${esc(id)}</span><strong>${esc(title)}</strong>${open ? "</a>" : "</span>"}
+      <span class="rq-story-sum">${summary}</span></div>
+    <ul>${rows}</ul></div>`;
+}
+
 function renderReqs() {
   const p = state.project, reqs = p.requirements, sts = p.stories || [], working = workingReq();
-  const passed = reqs.filter((r) => r.result?.passed).length, failing = reqs.filter((r) => r.result && !r.result.passed).length;
-  const pending = reqs.length - passed - failing;
-  $("#reqs-summary").textContent = reqs.length || sts.length ? `${sts.length} stories · ${reqs.length} requirements · ${passed} verified`
-    + `${failing ? ` · ${failing} failing` : ""}${pending ? ` · ${pending} pending` : ""}` : "";
+  $("#reqs-summary").textContent = reqs.length || sts.length ? `${sts.length} stor${sts.length === 1 ? "y" : "ies"} · ${reqs.length} requirement${reqs.length === 1 ? "" : "s"}` : "No user stories yet";
+  $("#btn-draft").hidden = !!sts.length;  // drafting writes stories from the description: only useful before there are any
   const ids = [...sts.map((x) => x.id), ...reqs.map((r) => r.id)];
-  if (rq.cur && !ids.includes(rq.cur)) rq.cur = null;  // the list stays full width until a row is opened
+  if (rq.cur && !ids.includes(rq.cur)) rq.cur = null;
+  const state_ = Object.fromEntries(reqs.map((r) => [r.id, reqState(r, working)]));
+  const counts = Object.fromEntries(RQ_FILTERS.map(([k, , f]) => [k, reqs.filter((r) => f(state_[r.id])).length]));
+  if (rq.filter !== "all" && !counts[rq.filter]) rq.filter = "all";
+  setHtml($("#req-filter"), reqs.length ? RQ_FILTERS.filter(([k]) => k === "all" || counts[k]).map(([k, label]) =>
+    `<button class="rq-chip c-${k} ${rq.filter === k ? "on" : ""}" data-filter="${k}" aria-pressed="${rq.filter === k}">${label} ${counts[k]}</button>`).join("") : "");
+  const keep = RQ_FILTERS.find(([k]) => k === rq.filter)[2];
   const byId = Object.fromEntries(reqs.map((r) => [r.id, r]));
   const loose = reqs.filter((r) => !(r.stories || []).length);
-  const html = sts.map((st) => {
-    const s = storyStatus(st, reqs, working);
-    const done = st.requirements.filter((id) => byId[id]?.result?.passed).length;
-    return reqRow(st.id, st.title, s, `${st.requirements.length} requirement${st.requirements.length === 1 ? "" : "s"} · ${done} verified`
-      + `${st.ready === false ? ` · <span class="bad-text">needs clarification</span>` : ""}`, "story-item")
-      + st.requirements.map((id) => byId[id] ? reqItem(byId[id], working, true) : "").join("");
-  }).join("") + (loose.length ? `<li class="grp muted small">Not part of a story</li>` + loose.map((r) => reqItem(r, working, false)).join("") : "");
-  setHtmlKeepScroll($("#req-list"), html || `<li class="requirement empty muted small">No user stories yet.</li>`);
-  $("#req-detail").hidden = !rq.cur;
-  $("#req-layout").classList.toggle("has-detail", !!rq.cur);
-  $$("#req-list li[data-id]").forEach((li) => li.onclick = guard(async () => {
-    await flushReq(); await window.flushStories?.(); rq.cur = li.dataset.id; rq.editing = false; renderReqs();
+  const cards = sts.map((st) => {
+    const mine = st.requirements.map((id) => byId[id]).filter(Boolean);
+    const shown = mine.filter((r) => keep(state_[r.id]));
+    if (rq.filter !== "all" && !shown.length) return "";
+    const done = mine.filter((r) => r.result?.passed).length, failing = mine.filter((r) => r.result && !r.result.passed).length;
+    const sum = `${done} of ${mine.length} verified${failing ? ` · ${failing} failing` : ""}${st.ready === false ? ` · <span class="bad-text">needs clarification</span>` : ""}`;
+    return storyCard(st.id, st.title, sum, shown.map((r) => reqRowHtml(r, working, st.id)).join("")
+      || `<li class="rq-none">No requirements yet. Open the story to add one.</li>`, true);
+  }).join("");
+  const looseShown = loose.filter((r) => keep(state_[r.id]));
+  const crossCut = looseShown.length ? storyCard("No story", "Cross-cutting",
+    `${loose.filter((r) => r.result?.passed).length} of ${loose.length} verified`, looseShown.map((r) => reqRowHtml(r, working, "")).join(""), false) : "";
+  setHtml($("#req-list"), cards + crossCut || (sts.length || reqs.length ? `<p class="ov-empty">No requirements match this filter.</p>`
+    : `<div class="ov-card rq-empty"><strong>No user stories yet.</strong><p>Describe the product in a chat with @thinker, add a story yourself, or draft stories from the project description.</p>
+      <div class="title-actions"><button class="hbtn primary" data-go-chat>Chat with @thinker</button><button class="hbtn" data-go-draft>Draft from description</button></div></div>`));
+  $$("#req-filter [data-filter]").forEach((b) => b.onclick = () => { rq.filter = b.dataset.filter; renderReqs(); });
+  $$("#req-list [data-id]").forEach((a) => a.onclick = guard(async (e) => {
+    e.preventDefault();
+    await flushReq(); await window.flushStories?.(); rq.cur = a.dataset.id; rq.editing = false; renderReqs();
   }));
-  if (!rq.editing) renderReqPane();
+  const chat = $("#req-list [data-go-chat]"); if (chat) chat.onclick = () => newSession("requirements");
+  const draft = $("#req-list [data-go-draft]"); if (draft) draft.onclick = () => $("#btn-draft").click();
+  $("#req-detail").hidden = !rq.cur;
+  $("#concept-box").hidden = !!rq.cur;
+  $("#req-layout").classList.toggle("has-detail", !!rq.cur);
+  if (!rq.editing && rq.cur) renderReqPane();
 }
 function renderReqPane() {
   const p = state.project;
   const story = (p.stories || []).find((x) => x.id === rq.cur);
   if (story && window.renderStoryPane) return window.renderStoryPane(story);
   const r = p.requirements.find((x) => x.id === rq.cur);
-  if (!r) {
-    $("#req-pane").innerHTML = `<div class="note-empty muted">No user stories yet.<br><br>
-      <button class="primary" data-go-chat>+ Chat with @thinker</button><br><br>
-      or ＋ Add story, or ✨ Draft from the description.</div>`;
-    $("#req-pane [data-go-chat]").onclick = () => newSession("requirements");
-    return;
-  }
+  if (!r) return;
   const working = workingReq() === r.id, st = working ? "working" : reqStatus(r);
   const [stLabel, stCls] = REQ_ST[st];
   const res = r.result || {}, chk = res.check, v = res.verdict;
@@ -503,7 +536,7 @@ function renderReqPane() {
     r[el.dataset.f] = el.dataset.f === "acceptance_criteria" ? el.value.split("\n").map((s) => s.trim()).filter(Boolean) : el.value;
     rq.dirty = true; $("#req-saved").textContent = "editing…";
     clearTimeout(rq.timer); rq.timer = setTimeout(flushReq, 1200);
-    if (el.dataset.f === "title") { const li = $(`#req-list li[data-id="${CSS.escape(r.id)}"] .ttl`); if (li) li.innerHTML = `<span class="rid">${esc(r.id)}</span> ${esc(el.value)}`; }
+    if (el.dataset.f === "title") $$(`#req-list [data-id="${CSS.escape(r.id)}"] .rq-name`).forEach((x) => { x.firstChild.textContent = el.value; });
   });
 }
 async function flushReq() {
@@ -539,7 +572,14 @@ function openReq(id) {
   rq.cur = id; rq.editing = false; renderReqs();
   $("#req-detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
+// Request a change: a card at the top of the concept column; it stays open while changes are queued.
+function toggleChangeBox(open = $("#change-box").hidden) {
+  $("#change-box").hidden = !open;
+  $("#btn-change").setAttribute("aria-expanded", open);
+  if (open) $("#change-text").focus();
+}
 $("#req-close").onclick = guard(async () => { await flushReq(); await window.flushStories?.(); rq.cur = null; rq.editing = false; renderReqs(); });
+$("#btn-change").onclick = () => toggleChangeBox();
 $("#btn-add-story").onclick = () => { $("#req-new-form").hidden = false; $("#req-new-title").focus(); };
 $("#req-new-cancel").onclick = () => { $("#req-new-form").hidden = true; $("#req-new-title").value = ""; };
 window.openReq = openReq;
@@ -714,6 +754,7 @@ async function pollEvents() {
     if (state.tab === "chat") loadSessions();
     if (events.some((e) => e.kind === "chat_done")) loadProjects();
   }
+  window.addActivity?.(events);
   const log = $("#log");
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   log.insertAdjacentHTML("beforeend", events.map(renderEvent).join(""));
@@ -723,7 +764,7 @@ async function pollEvents() {
   if (state.sid && events.some((e) => e.session === state.sid)) loadSession(state.sid);
   if (events.some((e) => e.kind === "mockup" || e.kind === "chat_done")) window.mockupEvents?.(events);
 }
-$("#log-hide-chat").onchange = () => { $("#log").innerHTML = ""; state.offset = 0; pollEvents(); };
+$("#log-hide-chat").onchange = () => { $("#log").innerHTML = ""; window.resetActivity?.(); state.offset = 0; pollEvents(); };
 $("#btn-replan").onclick = guard(async () => {
   if (!confirm("Start over with a new plan?\n\nThe plan, contract and ALL acceptance tests are thrown away and regenerated on the next run. Your code stays.")) return;
   state.project = await api(`/api/projects/${state.pid}/replan`, { method: "POST" }); renderLoop(); renderReqs();
@@ -972,13 +1013,13 @@ async function newSession(mode = "requirements") {
 window.newSession = newSession;
 // Open questions are answered in a Requirements chat: the latest open one, or a new one. The Thinker sees
 // the concept's open questions in its context; the composer gets a starter line the user can send or change.
-async function discussOpenQuestions() {
+async function discussOpenQuestions(opening = "Let's go through the open questions.") {
   if (state.tab !== "chat") switchTab("chat");
   const sessions = await api(`/api/projects/${state.pid}/sessions`);
   const open = sessions.filter((s) => s.mode === "requirements" && s.status !== "done").sort((a, b) => b.updated - a.updated)[0];
   if (open) { state.sid = null; await loadSessions(); await loadSession(open.id); } else await newSession("requirements");
   const input = $("#chat-input");
-  if (!input.value.trim()) input.value = "Let's go through the open questions.";
+  if (!input.value.trim()) input.value = opening;
   input.focus();
 }
 window.discussOpenQuestions = discussOpenQuestions;

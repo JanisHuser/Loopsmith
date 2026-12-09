@@ -27,12 +27,15 @@ function orchState(p) {
   return { label, cls, detail: p.phase_detail || (cls === "idle" ? "Start the loop when the stories are ready." : "") };
 }
 
-// One line next to the loop buttons: what the orchestrator does right now, or why it is not running.
+// A pill next to the loop buttons in the project head: what the orchestrator does right now (with the iteration and
+// how long the step has run), or why it is not running.
 function renderLoopStatus(p) {
   const o = orchState(p), el = $("#loop-status");
-  el.className = `subtle loop-status ${o.cls}`;
-  el.textContent = `${o.cls === "run" ? "● " : ""}${o.label}${o.detail ? ` · ${o.detail}` : ""}${o.since ? ` · ${o.since}` : ""}`;
-  el.title = o.detail || "";
+  const it = p.running && p.iteration ? `iteration ${p.iteration}` : "";
+  const text = [o.label, o.detail, it, o.since].filter(Boolean).join(" · ");
+  el.className = `loop-pill ${o.cls}`;
+  setHtml(el, `<span class="loop-dot"></span><span class="loop-text">${esc(text)}</span>`);
+  el.title = text;
 }
 
 // Questions from agents: blocking ones, and assumptions an agent continued on (the answer may correct them).
