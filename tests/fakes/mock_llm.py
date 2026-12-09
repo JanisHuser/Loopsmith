@@ -332,8 +332,12 @@ async def chat(req: Request):
         plan = features if "BUILD FEATURE BY FEATURE" in system else PLAN
         return reply(json.dumps(plan), prompt=prompt)
     if "You are the DevOps engineer" in system:
+        book = ("- hosts: localhost\n  connection: local\n  gather_facts: false\n  tasks:\n"
+                "    - name: {}\n      ansible.builtin.command: python3 --version\n      changed_when: false\n")
         seq = [tc("run_command", command="python3 --version"),
-               tc("write_env_script", content="#!/bin/bash\nset -e\npython3 --version\n"),
+               tc("write_playbook", kind="base", content=book.format("python3 is there")),
+               tc("write_playbook", kind="dev", content=book.format("pytest needs nothing extra")),
+               tc("write_playbook", kind="prod", content=book.format("the CLI runs on python3 alone")),
                tc("finish", summary="python3 is already installed; nothing else needed for a stdlib CLI")]
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
     if (planned := _team_reply(system, task, msgs, steps, prompt)) is not None:

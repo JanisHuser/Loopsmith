@@ -35,23 +35,34 @@ def test_fingerprint_follows_the_plan():
     assert environment.fingerprint(a) != environment.fingerprint({**a, "setup_command": "pip install y"})
 
 
-def test_configure_writes_the_script_and_records_it(project, monkeypatch):
+BOOK = "- hosts: localhost\n  connection: local\n  tasks: []\n"
+
+
+@pytest.fixture
+def checked(monkeypatch):
+    monkeypatch.setattr(devops, "run_shell", lambda cmd, cwd, timeout: (0, "ok"))  # no ansible in unit tests
+
+
+def test_configure_writes_the_playbooks_and_records_them(project, monkeypatch, checked):
     monkeypatch.setenv("SANDBOX_ENV_AGENT", "always")
     seen = {}
 
     def agent(pid, role, system, task, tb, **kw):
         seen.update(role=role, task=task, tools=[s["function"]["name"] for s in tb.schemas], mode=tb.mode)
-        tb.execute("write_env_script", {"content": "apt-get update && apt-get install -y graphviz"})
+        for kind in devops.KINDS:
+            tb.execute("write_playbook", {"kind": kind, "content": BOOK})
         return {"ok": True, "result": "installed graphviz"}
 
     monkeypatch.setattr(devops, "run_agent", agent)
     assert environment.needed(store.load(project))
     env = environment.configure(project, threading.Event())
-    script = (store.lsdir(project) / "sandbox" / "setup.sh").read_text()
-    assert script.startswith("#!/bin/bash\nset -e\napt-get update")  # a shebang is added when missing
-    assert (env["status"], env["script"]) == ("ready", ".loopsmith/sandbox/setup.sh")
+    books = ["ansible/base.yml", "ansible/dev.yml", "ansible/prod.yml"]
+    assert (store.workspace(project) / "ansible" / "prod.yml").read_text() == BOOK
+    assert (env["status"], env["playbooks"]) == ("ready", books)
+    assert store.load(project)["environment"]["playbooks"] == books
     assert seen["role"] == "devops" and "Setup command: pip install flask" in seen["task"]
     assert "write_file" not in seen["tools"] and "run_command" in seen["tools"]  # no project code
+    assert "write_env_script" not in seen["tools"]
     assert not environment.needed(store.load(project))  # same plan: no second run
     p = store.load(project)
     p["plan"]["setup_command"] = "pip install flask numpy"
@@ -59,11 +70,52 @@ def test_configure_writes_the_script_and_records_it(project, monkeypatch):
     assert environment.needed(store.load(project))  # the plan changed: look again
 
 
-def test_no_script_means_failed(project, monkeypatch):
+def test_missing_playbooks_mean_failed(project, monkeypatch, checked):
+    monkeypatch.setenv("SANDBOX_ENV_AGENT", "always")
+
+    def agent(pid, role, system, task, tb, **kw):
+        tb.execute("write_playbook", {"kind": "base", "content": BOOK})
+        return {"ok": True, "result": "done"}
+
+    monkeypatch.setattr(devops, "run_agent", agent)
+    env = environment.configure(project, threading.Event())
+    assert env["status"] == "failed" and env["summary"].startswith("missing playbook(s): ansible/dev.yml")
+
+
+def test_no_playbooks_mean_failed(project, monkeypatch):
     monkeypatch.setenv("SANDBOX_ENV_AGENT", "always")
     monkeypatch.setattr(devops, "run_agent", lambda *a, **k: {"ok": True, "result": "done"})
     env = environment.configure(project, threading.Event())
-    assert env["status"] == "failed" and env["summary"].startswith("the DevOps agent wrote no environment script")
+    assert env["status"] == "failed" and env["summary"].startswith("the DevOps agent wrote no playbooks")
+
+
+def test_fingerprint_follows_the_playbooks(tmp_path):
+    plan = {"stack": "py"}
+    paths = devops.playbook_paths(tmp_path)
+    paths["base"].parent.mkdir()
+    paths["base"].write_text(BOOK)
+    before = environment.fingerprint(plan, tmp_path)
+    assert before != environment.fingerprint(plan)
+    paths["base"].write_text(BOOK.replace("[]", "[{name: x, ansible.builtin.ping: {}}]"))
+    assert environment.fingerprint(plan, tmp_path) != before
+
+
+def test_old_setup_script_counts_until_there_are_playbooks(tmp_path):
+    plan = {"stack": "py"}
+    old = tmp_path / ".loopsmith" / "sandbox" / "setup.sh"
+    old.parent.mkdir(parents=True)
+    old.write_text("#!/bin/bash\napt-get install -y graphviz\n")
+    first = environment.fingerprint(plan, tmp_path)
+    assert first != environment.fingerprint(plan)
+    old.write_text("#!/bin/bash\napt-get install -y jq\n")
+    second = environment.fingerprint(plan, tmp_path)
+    assert second != first  # the script still counts
+    devops.playbook_paths(tmp_path)["base"].parent.mkdir()
+    devops.playbook_paths(tmp_path)["base"].write_text(BOOK)
+    third = environment.fingerprint(plan, tmp_path)
+    old.write_text("#!/bin/bash\napt-get install -y curl\n")
+    assert environment.fingerprint(plan, tmp_path) == third != second  # playbooks win once they exist
+    assert environment.playbooks(tmp_path) == ["ansible/base.yml"]
 
 
 def test_reconfigure_needs_the_agent_and_a_plan(project, monkeypatch):
