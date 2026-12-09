@@ -95,10 +95,12 @@ async function loadProjects() {
 
 // --------------------------------------------------------------- routing
 // Every view has a URL, so reload, back/forward and bookmarks work:
-//   #/p/<project>/<tab>[/<session or mockup>]   #/models/<host|ollama>   #/settings   #/setup   #/
+//   #/p/<project>/<tab>[/<session>]   #/p/<project>/mockups/<mockup> (the studio over the chat)   #/models/<host|ollama>   #/settings   #/setup   #/
 function currentHash() {
   if (state.page === "project" && state.pid) {
-    const sub = state.tab === "chat" ? state.sid : state.tab === "mockups" ? window.mockupName?.() : null;
+    const studio = window.mockupName?.();
+    if (studio) return `#/p/${encodeURIComponent(state.pid)}/mockups/${encodeURIComponent(studio)}`;
+    const sub = state.tab === "chat" ? state.sid : null;
     return `#/p/${encodeURIComponent(state.pid)}/${state.tab}` + (sub ? `/${encodeURIComponent(sub)}` : "");
   }
   if (state.page === "models") return `#/models/${typeof ms !== "undefined" ? ms.tab : "host"}`;
@@ -122,8 +124,11 @@ async function applyRoute(hash) {
   const parts = (hash || "").replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   state.routing = true;
   try {
+    if (parts[0] !== "p" && window.mockupName?.()) await window.openMockup?.(null);  // the studio is a project view
     if (parts[0] === "p" && parts[1]) {
       let [, pid, tab = "features", sid] = parts;
+      const studio = tab === "mockups" ? sid || null : null;  // a mockup opens in the studio over the chat
+      if (tab === "mockups") sid = null;
       tab = TAB_ALIAS[tab] || tab;  // old URLs
       if (pid !== state.pid || state.page !== "project") {
         state.tab = tab;
@@ -131,9 +136,9 @@ async function applyRoute(hash) {
       } else if (tab !== state.tab) switchTab(tab);
       if (tab === "chat") {
         if (sid && sid !== state.sid) await loadSession(sid).catch(() => toast("Chat session not found", true));
-        if (!sid && state.sid) { state.sid = null; state.session = null; loadSessions(); }
+        if (!sid && !studio && state.sid) { state.sid = null; state.session = null; loadSessions(); }
       }
-      if (tab === "mockups") window.openMockup?.(sid || null);
+      if (studio || window.mockupName?.()) await window.openMockup?.(studio);
     } else if (parts[0] === "models") {
       showPage("models");
       if (parts[1] && window.switchModelTab) window.switchModelTab(parts[1]);
@@ -280,7 +285,7 @@ $("#btn-delete-project").onclick = guard(async () => {
 
 // --------------------------------------------------------------- tabs
 // Older tab names (and URLs) land on the tab that took their content over. The Work tab became the Features tab.
-const TAB_ALIAS = { work: "features", overview: "features", loop: "features", board: "features", sprints: "features", reqs: "requirements", conversations: "chat",
+const TAB_ALIAS = { work: "features", overview: "features", loop: "features", board: "features", sprints: "features", reqs: "requirements", conversations: "chat", mockups: "chat",
   knowledge: "code", files: "code", repo: "code", desktop: "demo", app: "demo" };
 function switchTab(tab) {
   tab = TAB_ALIAS[tab] || tab;
@@ -288,9 +293,8 @@ function switchTab(tab) {
   state.tab = tab;
   $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
-  ({ history: renderHistory, features: () => { window.renderBoard?.(); renderLoop(); }, requirements: renderReqs, chat: loadSessions,
+  ({ history: renderHistory, features: () => { window.renderBoard?.(); renderLoop(); }, requirements: renderReqs, chat: () => { loadSessions(); window.loadMockupList?.(); },
      code: () => { loadFiles(); loadRepo(); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
-     mockups: () => window.loadMockups?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
      quality: () => { window.loadQuality?.(); renderLoop(); } }[tab] || (() => {}))();
   syncHash();
@@ -817,7 +821,10 @@ async function loadSession(sid) {
   $("#btn-send").title = held ? `Your message is sent ${held}` : "";
   $("#btn-chat-stop").hidden = !s.busy;
   $("#btn-chat-stop").textContent = s.status === "queued" ? "Remove from queue" : "Stop";
-  $("#chat-input").placeholder = blocked ? "Answer the questions above (or skip them); a message here goes along with your answers." : "Message the team… (@ an agent, # a file)";
+  $("#chat-input").placeholder = blocked ? "Answer the questions above (or skip them); a message here goes along with your answers."
+    : s.mode === "mockup" && !s.messages.length ? "Describe the screen for @designer: what it is for, who uses it, what is on it…"
+    : "Message the team… (@ an agent, # a file)";
+  window.showChatMockup?.(s);
   if (changed) { loadSessions(); syncHash(); } else $$("#session-list li").forEach((li) => li.classList.toggle("active", li.dataset.id === sid));
   if (!s.busy && s.mode === "requirements") refreshProject();
 }
@@ -862,7 +869,7 @@ function turnHtml(turn, results, busy) {
 const ACT_LABEL = {
   update_concept: "Updated the concept", upsert_story: "Saved a story", upsert_requirement: "Saved a requirement",
   read_file: "Read a file", list_files: "Listed files", search: "Searched the code", write_file: "Wrote a file",
-  edit_file: "Edited a file", run_command: "Ran a command",
+  edit_file: "Edited a file", run_command: "Ran a command", save_mockup: "Saved a mockup", read_mockup: "Read a mockup",
 };
 // The one-line hint after a call's name: the path, pattern or title it worked on, else the fields it set.
 function callArg(raw) {

@@ -1,75 +1,141 @@
-// Mockups tab: the designer agent's screens (docs/mockups/*.html) with the user's markups drawn on the preview.
-// A markup is a box or a pin in fractions of the page size, a comment, and the elements it covers (read from the
-// preview's DOM, so a text-only model knows what was marked). Uses helpers from app.js ($, $$, esc, api, guard,
-// toast, state, md, switchTab, syncHash, loadSession, ST_LABEL).
+// Mockups in the chat: the designer agent's screens (docs/mockups/*.html) are listed under the chats, a designer chat
+// shows its screen at the top, and the studio, an overlay over the whole app (or the whole screen), is where the user
+// marks what should change. A markup is a box or a pin in fractions of the page size, a comment, and the elements it
+// covers (read from the preview's DOM, so a text-only model knows what was marked). Uses helpers from app.js ($, $$,
+// esc, api, guard, toast, state, md, switchTab, syncHash, loadSession, newSession, queuedToast, ST_LABEL).
 
-const mk = { pid: null, list: [], name: null, cur: null, html: null, tool: "box", sel: null, sid: null, newSid: null,
-  creating: false, saveTimer: null, pollTimer: null, seq: 0, session: null };
+const mk = { pid: null, list: [], name: null, cur: null, html: null, tool: "box", sel: null, sid: null, open: false,
+  saveTimer: null, pollTimer: null, seq: 0, session: null, versions: [], comparing: false, shownName: null };
 
-window.mockupName = () => mk.name;
+// The screen open in the studio, for the URL: #/p/<pid>/mockups/<name>
+window.mockupName = () => (mk.open ? mk.name : null);
 
 function resetForProject() {
   if (mk.pid === state.pid) return;
-  Object.assign(mk, { pid: state.pid, list: [], name: null, cur: null, html: null, sel: null, sid: null, newSid: null,
-    creating: false, session: null });
+  if (mk.open) hideStudio();
+  Object.assign(mk, { pid: state.pid, list: [], name: null, cur: null, html: null, sel: null, sid: null, session: null,
+    versions: [], comparing: false, shownName: null });
 }
 
-async function loadMockups() {
+// The screens listed under the chats.
+async function loadMockupList() {
   if (!state.pid) return;
   resetForProject();
   const seq = ++mk.seq;
   const list = await api(`/api/projects/${state.pid}/mockups`);
   if (seq !== mk.seq) return;
   mk.list = list;
-  if (mk.name && !list.some((m) => m.name === mk.name)) mk.name = null;
-  if (!mk.name && !mk.newSid && !mk.creating && list.length) mk.name = list[0].name;
   renderMockupList();
-  if (mk.name) await loadMockup(); else { renderStage(); renderDesigner(); }
-  syncHash();
 }
-window.loadMockups = guard(loadMockups);
+window.loadMockupList = guard(loadMockupList);
 
-// From the URL: #/p/<pid>/mockups/<name>
-window.openMockup = guard(async (name) => {
-  resetForProject();
-  if (name) { mk.name = name; mk.creating = false; }
-  await loadMockups();
-});
+const countsHtml = (m) => `${m.review ? `<span class="st waiting">${m.review} to check</span> ` : ""}${m.open
+  ? `<span class="st">${m.open} open</span>` : m.review ? "" : `<span class="st done">no open markups</span>`}`;
 
-function updateMockupBadge() {
+function renderMockupList() {
   const n = mk.list.reduce((a, m) => a + m.open + (m.review || 0), 0);
   $("#mockup-open").hidden = !n; $("#mockup-open").textContent = n;
   $("#mockup-open").title = `${n} markup(s) open or waiting for your check`;
-}
-
-function renderMockupList() {
-  updateMockupBadge();
-  const drawing = mk.newSid && !mk.name ? `<li class="chat-thread active"><span class="ttl">New screen…</span><small>designer is drawing</small></li>` : "";
-  $("#mockup-list").innerHTML = drawing + mk.list.map((m) => `<li class="chat-thread ${m.name === mk.name ? "active" : ""}" data-mockup="${esc(m.name)}">
-      <span class="ttl">${esc(m.title)}</span><small>${m.review ? `<span class="st waiting">${m.review} to check</span> ` : ""}${m.open ? `<span class="st">${m.open} open</span>` : m.review ? "" : `<span class="st done">no open markups</span>`}
-      ${m.stories.length ? esc(m.stories.join(", ")) : ""}</small></li>`).join("")
-    || `<li class="chat-thread hint" data-new-mockup>Describe a screen to start</li>`;
-  $$("#mockup-list [data-mockup]").forEach((li) => li.onclick = guard(async () => {
-    await flushMarkups();
-    Object.assign(mk, { name: li.dataset.mockup, creating: false, newSid: null, sel: null });
-    renderMockupList(); await loadMockup(); syncHash();
-  }));
+  const active = mk.open ? mk.name : state.session?.mockup;
+  $("#mockup-list").innerHTML = mk.list.map((m) => `<li class="chat-thread mk-thread ${m.name === active ? "active" : ""}" data-mockup="${esc(m.name)}"
+      title="Open “${esc(m.title)}” to mark it up"><span class="ttl">${esc(m.title)}</span><small>${countsHtml(m)}</small></li>`).join("")
+    || `<li class="chat-thread hint" data-new-mockup>Describe a screen and @designer draws it</li>`;
+  $$("#mockup-list [data-mockup]").forEach((li) => li.onclick = () => window.openMockup(li.dataset.mockup));
   $$("#mockup-list [data-new-mockup]").forEach((li) => li.onclick = startNewMockup);
 }
 
-function renderStage() {
-  const has = !!(mk.name && mk.cur);
-  $("#mockup-new").hidden = !mk.creating;
-  $("#mockup-view").hidden = mk.creating || !has;
-  $("#mockup-empty").hidden = mk.creating || has;
-  if (!mk.creating && !has) {
-    $("#mockup-empty").innerHTML = mk.newSid
-      ? `<div class="typing">The designer is drawing the screen… it appears here as soon as it is saved.</div>`
-      : `No mockups yet. Press <b>＋ New mockup</b> and describe a screen: the designer agent draws it as an HTML page.
-         Then drag boxes over anything that should change, write what you want, and send the markups back to the designer.`;
-  }
-  $("#mockup-form").hidden = !has && !mk.newSid;
+// A preview that runs nothing: scripts and inline handlers are taken out (the saved file keeps them).
+function cleanHtml(html) {
+  const doc = new DOMParser().parseFromString(html || "", "text/html");  // parsing runs no scripts
+  doc.querySelectorAll("script").forEach((s) => s.remove());
+  doc.querySelectorAll("*").forEach((el) => [...el.attributes].forEach((a) => {
+    if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
+  }));
+  return (doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : "") + doc.documentElement.outerHTML;
 }
+
+// ---------------------------------------------------------------- the screen at the top of a designer chat
+async function renderChatMockup(s) {
+  const box = $("#chat-mockup");
+  if (!s || (!s.mockup && s.mode !== "mockup")) { box.hidden = true; box.dataset.key = ""; return; }
+  if (!s.mockup) {  // a new designer chat: the screen shows up here once it is saved
+    box.dataset.key = "";
+    box.innerHTML = `<div class="cm-hint">${s.busy ? "@designer is drawing the screen… it shows up here once it is saved."
+      : "Describe a screen below: what it is for, who uses it, what is on it. @designer draws it as an HTML page you can mark up."}</div>`;
+    box.hidden = false;
+    return;
+  }
+  if (!mk.list.some((m) => m.name === s.mockup)) await loadMockupList();
+  const row = mk.list.find((m) => m.name === s.mockup);
+  if (state.sid !== s.id) return;
+  if (!row) { box.hidden = true; return; }
+  const key = `${row.name}@${row.updated}`;
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.innerHTML = `<button type="button" class="cm-thumb" data-open-mockup title="Open full screen to mark it up">
+        <iframe sandbox="" tabindex="-1" aria-hidden="true" title=""></iframe></button>
+      <div class="cm-info"><div class="cm-title">${esc(row.title)}</div><div class="cm-meta"></div>
+        <div class="cm-path subtle mono">${esc(row.path)}</div></div>
+      <div class="cm-actions"><button type="button" class="btn primary small" data-open-mockup>✎ Mark up</button></div>`;
+    $$("[data-open-mockup]", box).forEach((b) => b.onclick = () => window.openMockup(row.name));
+    const cur = await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(row.name)}`).catch(() => null);
+    if (cur && box.dataset.key === key) $("iframe", box).srcdoc = cleanHtml(cur.html);
+  }
+  $(".cm-meta", box).innerHTML = countsHtml(row);
+  box.hidden = false;
+  $$("#mockup-list [data-mockup]").forEach((li) => li.classList.toggle("active", !mk.open && li.dataset.mockup === s.mockup));
+}
+window.showChatMockup = (s) => renderChatMockup(s).catch(() => {});
+
+// ---------------------------------------------------------------- the studio: open, close, full screen
+window.openMockup = guard(async (name) => {
+  if (!name) return closeStudio();
+  resetForProject();
+  if (state.tab !== "chat") switchTab("chat");
+  await flushMarkups();
+  if (mk.name !== name) Object.assign(mk, { name, cur: null, sel: null, sid: null, session: null, comparing: false });
+  mk.open = true;
+  $("#mockup-studio").hidden = false;
+  document.body.classList.add("studio-open");
+  renderMockupList(); renderDesigner();
+  await loadMockup();
+  syncHash();
+});
+function hideStudio() {
+  mk.open = false;
+  clearTimeout(mk.pollTimer);
+  $("#mockup-studio").hidden = true;
+  document.body.classList.remove("studio-open");
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+async function closeStudio() {
+  if (!mk.open) return;
+  hideStudio();
+  syncHash();
+  await flushMarkups();
+  await loadMockupList();
+  if (state.session) await renderChatMockup(state.session);
+}
+$("#btn-mockup-close").onclick = guard(closeStudio);
+$("#btn-mockup-fs").onclick = guard(async () => {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else await $("#mockup-studio").requestFullscreen();
+});
+document.addEventListener("fullscreenchange", () => {
+  const on = document.fullscreenElement === $("#mockup-studio");
+  $("#btn-mockup-fs").classList.toggle("on", on);
+  $("#btn-mockup-fs").title = on ? "Leave full screen (F)" : "Fill the whole screen (F)";
+});
+// Keys while the studio is open: Esc closes it (or leaves a comment box), B / P / L pick the tool, F full screen.
+document.addEventListener("keydown", (e) => {
+  if (!mk.open || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+  const typing = /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement?.tagName || "");
+  if (e.key === "Escape") { e.preventDefault(); if (typing) document.activeElement.blur(); else guard(closeStudio)(); return; }
+  if (typing) return;
+  const tool = { b: "box", p: "pin", l: "none" }[e.key.toLowerCase()];
+  if (tool) { e.preventDefault(); setTool(tool); }
+  if (e.key.toLowerCase() === "f") { e.preventDefault(); $("#btn-mockup-fs").click(); }
+});
 
 async function loadMockup() {
   const name = mk.name;
@@ -81,8 +147,7 @@ async function loadMockup() {
   mk.sid = cur.session || (mk.sid && mk.session?.mockup === name ? mk.sid : null);
   $("#mockup-title").textContent = cur.title;
   $("#mockup-path").textContent = cur.path;
-  renderStage();
-  if (cur.html !== mk.html) {
+  if (cur.html !== mk.html || mk.shownName !== name) {
     const replaced = mk.html !== null && mk.shownName === name;  // a new version of the screen being looked at
     mk.html = cur.html; mk.shownName = name; mk.comparing = false;
     showInFrame(cur.html);  // sized and marked on load
@@ -95,15 +160,8 @@ async function loadMockup() {
 const frame = () => $("#mockup-frame");
 // The frame is sandboxed without scripts (it shares the app's origin so markups can read its layout), so a screen's
 // scripts and inline handlers could never run; they are taken out before showing it instead of letting the browser
-// log "Blocked script execution" for each one. The saved file keeps them.
-function showInFrame(html) {
-  const doc = new DOMParser().parseFromString(html || "", "text/html");  // parsing runs no scripts
-  doc.querySelectorAll("script").forEach((s) => s.remove());
-  doc.querySelectorAll("*").forEach((el) => [...el.attributes].forEach((a) => {
-    if (/^on/i.test(a.name) || /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
-  }));
-  frame().srcdoc = (doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : "") + doc.documentElement.outerHTML;
-}
+// log "Blocked script execution" for each one.
+function showInFrame(html) { frame().srcdoc = cleanHtml(html); }
 // The frame is as tall as the screen's content (at least the visible canvas), so the canvas scrolls it as a whole
 // and the overlay on top of it covers the full page.
 function sizeFrame() {
@@ -116,7 +174,7 @@ function sizeFrame() {
   renderMarks();
 }
 frame().addEventListener("load", sizeFrame);
-new ResizeObserver(() => { if (!$("#mockup-view").hidden) sizeFrame(); }).observe($("#mockup-canvas"));
+new ResizeObserver(() => { if (mk.open) sizeFrame(); }).observe($("#mockup-canvas"));
 
 const markPct = (v) => `${(v * 100).toFixed(2)}%`;
 function visibleMarks() {
@@ -253,11 +311,12 @@ $("#mockup-overlay").addEventListener("mousedown", (e) => {
   window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
 });
 
-$$("[data-mtool]").forEach((b) => b.onclick = () => {
-  mk.tool = b.dataset.mtool;
-  $$("[data-mtool]").forEach((x) => x.classList.toggle("on", x === b));
-  $("#mockup-overlay").className = `mockup-overlay tool-${mk.tool}`;
-});
+function setTool(tool) {
+  mk.tool = tool;
+  $$("[data-mtool]").forEach((x) => x.classList.toggle("on", x.dataset.mtool === tool));
+  $("#mockup-overlay").className = `mockup-overlay tool-${tool}`;
+}
+$$("[data-mtool]").forEach((b) => b.onclick = () => setTool(b.dataset.mtool));
 $("#mockup-show-done").onchange = renderMarks;
 
 function scheduleSave() {
@@ -313,7 +372,7 @@ $("#btn-mockup-compare").onclick = guard(async () => {
 });
 
 // ---------------------------------------------------------------- designer chat
-function designerSid() { return mk.sid || mk.newSid; }
+function designerSid() { return mk.sid; }
 async function loadDesigner() {
   const sid = designerSid();
   if (!sid) return renderDesigner();
@@ -323,18 +382,22 @@ async function loadDesigner() {
   if (mk.session?.busy) mk.pollTimer = setTimeout(guard(pollDesigner), 1500);
 }
 async function pollDesigner() {
-  if (state.tab !== "mockups") return;
+  if (!mk.open) return;
   const wasBusy = mk.session?.busy;
   await loadDesigner();
   const s = mk.session;
   if (!s || s.busy || !wasBusy) return;
-  // The designer finished a turn: pick up the saved screen and resolved markups.
-  if (mk.newSid && s.mockup) Object.assign(mk, { name: s.mockup, sid: mk.newSid, newSid: null });
-  await loadMockups();
+  await loadMockup();  // the designer finished a turn: pick up the new version and the resolved markups
+  await loadMockupList();
 }
 window.mockupEvents = (events) => {
-  if (state.tab !== "mockups") return;
-  if (events.some((e) => e.kind === "mockup") && !mk.session?.busy) loadMockups().catch(() => {});
+  if (state.tab !== "chat" && !mk.open) return;
+  if (!events.some((e) => e.kind === "mockup" || e.kind === "chat_done")) return;
+  (async () => {
+    await loadMockupList();
+    if (state.session) await renderChatMockup(state.session);
+    if (mk.open && !mk.session?.busy) await loadMockup();
+  })().catch(() => {});
 };
 
 function renderDesigner() {
@@ -358,45 +421,32 @@ function renderDesigner() {
 
 $("#mockup-open-chat").onclick = guard(async (e) => {
   e.preventDefault();
-  switchTab("chat"); await loadSession(designerSid());
+  const sid = designerSid();
+  await closeStudio();
+  if (sid) await loadSession(sid);
 });
 $("#btn-mockup-stop").onclick = guard(() => api(`/api/projects/${state.pid}/sessions/${designerSid()}/stop`, { method: "POST" }));
 
 $("#mockup-form").onsubmit = guard(async (e) => {
   e.preventDefault();
   const text = $("#mockup-input").value.trim();
-  if (!mk.cur) {  // still drawing a new screen: talk to that chat
-    if (!text || !mk.newSid) return;
-    queuedToast(await api(`/api/projects/${state.pid}/sessions/${mk.newSid}/message`, { method: "POST", body: { text } }));
-  } else {
-    await flushMarkups();
-    const r = await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(mk.cur.name)}/revise`, { method: "POST", body: { text } });
-    mk.sid = r.session; queuedToast(r);
-  }
+  if (!mk.cur) return;
+  await flushMarkups();
+  const r = await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(mk.cur.name)}/revise`, { method: "POST", body: { text } });
+  mk.sid = r.session; queuedToast(r);
   $("#mockup-input").value = "";
   await loadDesigner();
 });
 $("#mockup-input").onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#mockup-form").requestSubmit(); } };
 
 // ---------------------------------------------------------------- new / build / delete
-function startNewMockup() {
-  flushMarkups().catch(() => {});
-  Object.assign(mk, { creating: true, name: null, cur: null, html: null, sid: null, newSid: null, session: null, sel: null });
-  renderMockupList(); renderStage(); renderDesigner(); syncHash();
-  $("#mockup-new-text").focus();
-}
-$("#btn-new-mockup").onclick = startNewMockup;
-$("#mockup-new-form").onsubmit = guard(async (e) => {
-  e.preventDefault();
-  const text = $("#mockup-new-text").value.trim();
-  if (!text) return toast("Describe the screen first", true);
-  const r = await api(`/api/projects/${state.pid}/mockups/new`, { method: "POST", body: { text } });
-  $("#mockup-new-text").value = ""; queuedToast(r);
-  Object.assign(mk, { creating: false, newSid: r.session });
-  renderMockupList(); renderStage();
-  await loadDesigner();
+// A new screen is a new chat with @designer: the user describes it there, and the chat is bound to the screen
+// the designer saves first (app/chat/sessions.py).
+const startNewMockup = guard(async () => {
+  await closeStudio();
+  await newSession("mockup");
 });
-$("#mockup-new-text").onkeydown = (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#mockup-new-form").requestSubmit(); } };
+$("#btn-new-mockup").onclick = startNewMockup;
 
 $("#btn-mockup-build").onclick = guard(async () => {
   if (!mk.cur) return;
@@ -408,6 +458,6 @@ $("#btn-mockup-delete").onclick = guard(async () => {
   if (!mk.cur || !confirm(`Delete the mockup "${mk.cur.title}"? (It stays in git history.)`)) return;
   clearTimeout(mk.saveTimer); mk.saveTimer = null;
   await api(`/api/projects/${state.pid}/mockups/${encodeURIComponent(mk.cur.name)}`, { method: "DELETE" });
-  Object.assign(mk, { name: null, cur: null, html: null, sid: null, session: null });
-  await loadMockups();
+  Object.assign(mk, { name: null, cur: null, html: null, sid: null, session: null, shownName: null });
+  await closeStudio();
 });

@@ -1461,21 +1461,42 @@ a.cx-tk:hover { text-decoration: none; filter: brightness(.95); }
 .wk-give > summary.disabled { opacity: .5; cursor: not-allowed; }
 .wk-give textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 
-/* mockups: screens, markups and designer on the left · the preview fills the rest of the window */
-#project:has(> #tab-mockups:not([hidden])) { max-width: none; height: 100%; padding-bottom: 12px; }
-#tab-mockups:not([hidden]) { display: flex; flex-direction: column; padding-bottom: 0; }
-.mockup-layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 12px; flex: 1; min-height: 480px; }
-.mockup-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.mockup-list { padding: 12px 14px; overflow-y: auto; flex: 0 1 auto; max-height: 30%; }
-.mockup-list h3 { margin: 0 0 8px; font-size: 12.5px; }
-.mockup-stage { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
-.mockup-stage #mockup-view { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.mockup-stage #mockup-view[hidden] { display: none; }
-.mockup-stage .conversation-head { flex-wrap: wrap; }
-.mockup-stage .seg button { padding: 4px 9px; font-size: 11px; }
-.mockup-new { padding: 18px; }
-.mockup-new h3 { margin: 0 0 4px; }
-.mockup-new textarea { margin-top: 8px; background: var(--code); }
+/* mockups live in the chat: the screens under the chats, a strip with the screen at the top of a designer chat, and the
+   studio, an overlay over the whole app (or the whole screen) to mark the screen up */
+.mk-side { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.mk-side .chat-sidebar-head { margin-bottom: 6px; }
+.mk-side h3 { display: flex; align-items: center; gap: 6px; }
+#tab-chat .chat-thread.mk-thread { flex-direction: column; align-items: stretch; gap: 1px; }
+.chat-mockup { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel2); }
+.chat-mockup .cm-hint { color: var(--muted); font-size: 12px; }
+.cm-thumb { position: relative; flex: none; width: 160px; height: 100px; padding: 0; overflow: hidden; border-radius: 8px;
+  background: #fff; border: 1px solid var(--border); cursor: zoom-in; }
+.cm-thumb:hover { border-color: var(--accent); box-shadow: 0 0 0 3px var(--run-bg); }
+.cm-thumb iframe { position: absolute; left: 0; top: 0; width: 1280px; height: 800px; border: 0; transform: scale(.125);
+  transform-origin: 0 0; pointer-events: none; }
+.cm-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.cm-title { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-path { font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mockup-studio { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--bg); }
+.mockup-studio:fullscreen { width: 100vw; height: 100vh; }
+body.studio-open { overflow: hidden; }
+body.studio-open #toast { z-index: 50; }
+.ms-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px 14px; background: var(--panel);
+  border-bottom: 1px solid var(--border); }
+.ms-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; max-width: 40%; }
+.ms-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-name .mono { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-bar .seg button { padding: 4px 9px; font-size: 11px; }
+.ms-bar .spacer { flex: 1; }
+#btn-mockup-fs.on { border-color: var(--accent); color: var(--accent); }
+.ms-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; flex: 1; min-height: 0; }
+.ms-side { display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--panel); border-left: 1px solid var(--border); }
+.mockup-studio .mockup-version { background: var(--panel); }
+@media (max-width: 900px) {
+  .ms-body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 42%; }
+  .ms-side { border-left: 0; border-top: 1px solid var(--border); }
+  .ms-name { max-width: 100%; flex-basis: 100%; }
+}
 /* the canvas scrolls; the page wrapper is as tall as the screen, so markups cover all of it and scroll with it */
 .mockup-canvas { flex: 1; min-height: 0; overflow: auto; background: var(--panel2); }
 .mockup-page { position: relative; }
@@ -1495,7 +1516,6 @@ a.cx-tk:hover { text-decoration: none; filter: brightness(.95); }
 .mark-no { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px;
   border-radius: 10px; background: #e5484d; color: #fff; font: 700 11px/1 Inter, system-ui, sans-serif; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
 .done .mark-no { background: #3aa76d; }
-.mockup-notes { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .mockup-marks { padding: 12px; border-bottom: 1px solid var(--border); max-height: 50%; overflow-y: auto; flex-shrink: 0; }
 .marks { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .markup { border: 1px solid var(--border); border-radius: 8px; padding: 7px; }
@@ -1512,14 +1532,6 @@ a.cx-tk:hover { text-decoration: none; filter: brightness(.95); }
 .messages.compact .message.user .message-body { max-height: 140px; overflow: auto; }
 #mockup-form.composer { padding: 10px 12px; border-top: 1px solid var(--border); }
 #mockup-form textarea { min-height: 44px; }
-@media (max-width: 1100px) {
-  #project:has(> #tab-mockups:not([hidden])) { height: auto; }
-  .mockup-layout { grid-template-columns: 1fr; }
-  .mockup-stage { order: -1; height: 80vh; }
-  .mockup-list { max-height: 200px; }
-  .mockup-notes { min-height: 420px; }
-}
-#mockup-view .conversation-head .grow { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mockup-version { display: flex; align-items: center; gap: 10px; padding: 6px 16px; border-bottom: 1px solid var(--border);
   color: var(--muted); font-size: 11.5px; }
 .mockup-version:empty { display: none; }

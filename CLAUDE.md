@@ -97,7 +97,8 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081
 - Open http://localhost:8090, create a local project, draft requirements, run the loop. The mock builds a
   calculator with a deliberate bug and a deliberately broken check, so the fix and dispute paths both run.
 - After UI changes, check the page in the browser (Settings → Development guidance; project tabs Work, Requirements,
-  Chat (answer a question card), Mockups (draw a box, send markups), Guidance, Quality incl. the requirement matrix, Code, Demo, Usage; Workspace → Debug) and the browser console for errors.
+  Chat (answer a question card; open a screen under Mockups in the chat sidebar, draw a box in the
+  full-screen studio, send markups), Guidance, Quality incl. the requirement matrix, Code, Demo, Usage; Workspace → Debug) and the browser console for errors.
 - Project notes are markdown files in the project's `docs/notes/` (`app/project/notes.py`); there is no separate knowledge store.
 - Stop the servers afterwards.
 
