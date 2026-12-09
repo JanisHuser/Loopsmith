@@ -9,6 +9,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         tigervnc-standalone-server fluxbox xterm scrot socat chromium fonts-dejavu-core fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir pytest
+# Ansible applies the DevOps agent's per-project playbooks (ansible/base.yml + dev.yml or prod.yml, app/agents/devops.py).
+# python3-apt lets ansible's apt module work (it re-runs itself under the system python that has the apt bindings).
+RUN apt-get update && apt-get install -y --no-install-recommends python3-apt \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir ansible-core==2.18.1
 # Static analysis + coverage for the quality gate (see app/workspace/quality.py). Versions pinned for reproducible gates.
 RUN pip install --no-cache-dir ruff==0.8.4 mypy==1.14.1 pytest-cov==6.0.0 \
     && npm install -g --no-fund --no-audit eslint@9.17.0 prettier@3.4.2 typescript@5.7.2 c8@10.1.3 jscpd@4.0.5 \
