@@ -776,6 +776,7 @@ $("#btn-replan").onclick = guard(async () => {
 // another one is named. A chat's mode is the agent that answers now.
 let CHAT_AGENTS = [
   { name: "thinker", mode: "requirements", hint: "shapes the idea into a product concept and user stories" },
+  { name: "realist", mode: "realist", hint: "challenges the user stories and requirements and resolves concerns with you" },
   { name: "analyst", mode: "ask", hint: "answers questions about the code, plan and status; changes nothing" },
   { name: "builder", mode: "build", hint: "changes and runs the code in the sandbox" },
   { name: "designer", mode: "mockup", hint: "draws UI mockups and revises them from your markups" },
@@ -911,6 +912,7 @@ const ACT_LABEL = {
   update_concept: "Updated the concept", upsert_story: "Saved a story", upsert_requirement: "Saved a requirement",
   read_file: "Read a file", list_files: "Listed files", search: "Searched the code", write_file: "Wrote a file",
   edit_file: "Edited a file", run_command: "Ran a command", save_mockup: "Saved a mockup", read_mockup: "Read a mockup",
+  resolve_concern: "Resolved a concern", raise_concern: "Raised a concern", rescore_stories: "Started the rescoring",
 };
 // The one-line hint after a call's name: the path, pattern or title it worked on, else the fields it set.
 function callArg(raw) {

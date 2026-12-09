@@ -248,6 +248,7 @@ def reset(key: str) -> None:
 
 
 ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_REQUIREMENTS",
+             "chat-realist": "MODEL_REQUIREMENTS",
              "thinker": "MODEL_REQUIREMENTS", "realist": "MODEL_REQUIREMENTS",
              "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "devops": "MODEL_BUILDER",
              "merger": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",

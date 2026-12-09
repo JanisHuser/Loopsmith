@@ -37,7 +37,8 @@ from ..loop import changes, runner, workqueue
 from ..workspace import history
 from . import files as attachments, implementation, questions
 
-MODES = ("requirements", "ask", "build", implementation.MODE, "mockup")
+MODES = ("requirements", "realist", "ask", "build", implementation.MODE, "mockup")
+REQ_MODES = ("requirements", "realist")  # they edit stories and requirements: change requests while the loop runs
 READ_ONLY = ("ask", implementation.MODE)  # these run beside the project's loop task
 WAIT = {"busy": "after the current answer", "question": "with your answers to the questions"}
 
@@ -85,7 +86,7 @@ def send(pid: str, sid: str, text: str, files: list[str] | None = None) -> dict:
         reason = "busy" if state else "question" if s.get("question") else None
         if target and not reason:
             s["mode"] = target
-        if s["mode"] == "requirements" and runner.is_running(pid) and not state:
+        if s["mode"] in REQ_MODES and runner.is_running(pid) and not state:
             return _to_change_queue(pid, s, text, attached)
         if reason:
             entry = {"id": uuid.uuid4().hex[:8], "text": text, "created": round(time.time(), 1), "reason": reason}
@@ -189,7 +190,7 @@ def drain(pid: str, sid: str) -> bool:
             return False  # an open card takes the waiting messages along with its answers
         queue, s["queue"] = s["queue"], []
         _hand_over(s, queue)
-        if s["mode"] == "requirements" and runner.is_running(pid):
+        if s["mode"] in REQ_MODES and runner.is_running(pid):
             for q in queue:  # written while it answered, and the loop is still running: change requests
                 _to_change_queue(pid, s, q["text"], q.get("files"))
             return False

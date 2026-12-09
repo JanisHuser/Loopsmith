@@ -202,6 +202,22 @@ DEFS.update({
                                 {"note": {"type": "string",
                                           "description": "what the user agreed, e.g. open questions they accept"}},
                                 []),
+    "resolve_concern": _fn("resolve_concern",
+                           "Mark one of the Realist's concerns as resolved: it is removed and the resolution is added "
+                           "to the concept's decisions. Call it only with the user's decision.",
+                           {"number": {"type": "integer", "description": "the concern's number (from 1)"},
+                            "resolution": {"type": "string", "description": "what the user decided"}},
+                           ["number", "resolution"]),
+    "raise_concern": _fn("raise_concern",
+                         "Add a concern: a risky, unrealistic, ambiguous or conflicting part of the stories, "
+                         "requirements or concept that the user must decide on.",
+                         {"concern": {"type": "string", "description": "the concern, in one or two sentences"}},
+                         ["concern"]),
+    "rescore_stories": _fn("rescore_stories",
+                           "Run the Realist over the whole concept again: it rewrites and rescores every user story "
+                           "and requirement and replaces the concerns. Call it only when the user agreed.",
+                           {"note": {"type": "string", "description": "what the user agreed, briefly"}},
+                           []),
     "start_implementation": _fn("start_implementation",
                                 "Start building: the build loop runs in the background and posts its progress to a "
                                 "new Implementation chat. Call it only when the user asked to start.",

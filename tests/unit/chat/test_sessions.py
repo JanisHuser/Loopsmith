@@ -47,6 +47,80 @@ def test_no_handover_while_a_job_runs(project, monkeypatch):
     assert chat_agent.req_hooks(project)["hand_over_to_realist"]().startswith("error: a job is already running")
 
 
+def test_thinker_sees_the_realists_concerns(project):
+    store.update(project, concerns=["Integer-only input may surprise users", "No limit on input size"])
+    ctx = chat_agent.context(store.load(project))
+    assert "REALIST'S CONCERNS:\n1. Integer-only input may surprise users\n2. No limit on input size" in ctx
+    names = [s["function"]["name"] for s in chat_agent.toolbox(project, "requirements").schemas]
+    assert "resolve_concern" in names and "resolve_concern" in chat_agent.REQ_CHAT
+
+
+def test_resolve_concern_records_the_decision_and_removes_it(project):
+    store.update(project, concerns=["Integer-only input may surprise users", "No limit on input size"],
+                 concept=normalize_concept({"problem": "add numbers"}))
+    out = chat_agent.req_hooks(project)["resolve_concern"](number=1, resolution="Floats print a clear error")
+    p = store.load(project)
+    assert p["concerns"] == ["No limit on input size"]
+    assert p["concept"]["decisions"][-1].startswith("Floats print a clear error")
+    assert "Integer-only input may surprise users" in p["concept"]["decisions"][-1]
+    assert p["decisions"][-1]["by"] == "thinker" and "Concern resolved" in p["decisions"][-1]["text"]
+    assert "Concerns left: 1" in out and "1. No limit on input size" in out
+
+
+def test_resolve_concern_rejects_bad_input(project):
+    store.update(project, concerns=["c"])
+    resolve = chat_agent.req_hooks(project)["resolve_concern"]
+    assert resolve(number=2, resolution="x").startswith("error: no concern 2")
+    assert resolve(number="abc", resolution="x").startswith("error: no concern")
+    assert resolve(number=1, resolution=" ").startswith("error: give the resolution")
+    assert store.load(project)["concerns"] == ["c"]
+
+
+def test_realist_is_a_chat_agent(project):
+    assert chat_agent.addressed("@realist is US-2 testable?") == "realist" and "realist" in chat.MODES
+    assert "you are @realist" in chat_agent.system("realist") and "@thinker (" in chat_agent.system("realist")
+    # the batch Realist's prompt marker: the mock model and the chat must not mix them up
+    assert "You are the Realist" not in chat_agent.system("realist")
+    names = {s["function"]["name"] for s in chat_agent.toolbox(project, "realist").schemas}
+    assert {"list_requirements", "upsert_story", "upsert_requirement", "raise_concern", "resolve_concern",
+            "rescore_stories", "ask_user"} <= names
+    assert not names & {"update_concept", "hand_over_to_realist", "write_file", "run_command"}
+
+
+def test_realist_raises_and_resolves_concerns(project):
+    hooks = chat_agent.req_hooks(project, by="realist")
+    assert hooks["raise_concern"](concern="  Division by zero   is not covered ") == "raised as concern 1"
+    assert hooks["raise_concern"](concern="Division by zero is not covered") == "already listed as concern 1"
+    assert hooks["raise_concern"](concern=" ").startswith("error")
+    assert store.load(project)["concerns"] == ["Division by zero is not covered"]
+    hooks["resolve_concern"](number=1, resolution="Print an error and exit 2")
+    p = store.load(project)
+    assert p["concerns"] == [] and p["decisions"][-1]["by"] == "realist"
+
+
+def test_rescore_stories_runs_the_realist(project, monkeypatch):
+    started = []
+    monkeypatch.setattr(actions, "refine_requirements", lambda pid: started.append(pid))
+    turn = {"needs_input": True}
+    rescore = chat_agent.req_hooks(project, turn, by="realist")["rescore_stories"]
+    assert rescore().startswith("error: there is no product concept") and started == []
+    store.update(project, concept=normalize_concept({"problem": "add numbers"}))
+    assert rescore(note="user agreed").startswith("Started.") and started == [project]
+    p = store.load(project)
+    assert p["decisions"][-1]["by"] == "realist" and "user agreed" in p["decisions"][-1]["text"]
+    assert turn["needs_input"] is False
+
+
+def test_a_realist_message_while_the_loop_runs_becomes_a_change_request(project, turns, monkeypatch):
+    from app.loop import changes
+    started, _ = turns
+    monkeypatch.setattr(runner, "is_running", lambda pid: True)
+    s = store.create_session(project, "ask")
+    r = chat.send(project, s["id"], "@realist split US-1")
+    assert r["reason"] == "change" and [c["text"] for c in changes.pending(project)] == ["@realist split US-1"]
+    assert started == []
+
+
 def test_upsert_story_creates_a_linked_requirement_and_updates(project):
     hooks = chat_agent.req_hooks(project)
     out = hooks["upsert_story"](title="Plot", as_a="student", i_want="to plot f(x)", so_that="I see the curve",

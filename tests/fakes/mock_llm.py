@@ -277,6 +277,14 @@ def _team_reply(system, task, msgs, steps, prompt):
         seq = [tc("read_task"), tc("read_comments"),
                tc("submit_verdict", passed=True, evidence="Done-when notes hold; the worker's report matches.")]
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
+    if "critical requirements review" in system:  # @realist in a chat
+        if re.search(r"concern", task, re.I) and steps == 0:
+            return reply("", [tc("resolve_concern", number=1,
+                                 resolution="Keep integer-only input; a float prints a clear error")], prompt)
+        seq = [tc("list_requirements"), tc("raise_concern", concern="Division by zero is not covered by any story")]
+        if steps < len(seq) and not re.search(r"concern", task, re.I):
+            return reply("", [seq[steps]], prompt)
+        return reply(f"Done: {msgs[-1].get('content') or ''}", prompt=prompt)
     return None
 
 
@@ -358,6 +366,11 @@ async def chat(req: Request):
             last = msgs[-1].get("content") or ""
             return reply("Handed over: the Realist is writing the user stories now." if last.startswith("Handed over")
                          else f"I could not hand over yet: {last}", prompt=prompt)
+        if re.search(r"Realist's concerns", task, re.I):  # "Resolve with @thinker" on the Requirements tab
+            if steps == 0:
+                return reply("", [tc("resolve_concern", number=1,
+                                     resolution="Keep integer-only input; a float prints a clear error")], prompt)
+            return reply(f"Done: {msgs[-1].get('content') or ''}", prompt=prompt)
         if task.startswith(("My answers:", "I'd rather not answer")):  # the question card came back
             return reply("Thanks, noted. Say *ready* to hand the concept over to the Realist.", prompt=prompt)
         if steps == 0:
