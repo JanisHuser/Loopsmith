@@ -9,6 +9,7 @@ import json
 import uuid
 
 from ..core import config, llm, store
+from ..workspace import leases
 from .tools import ToolBox
 
 NUDGE = ("You did not call a tool. Continue working by calling a tool. "
@@ -111,7 +112,17 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
          terminal: str = "finish", meter: dict | None = None, on_step=None, tag: dict | None = None,
          lean: bool = False, remind=None) -> dict:
     """Mutates `messages` in place. Returns {'ok', 'tool', 'result'}. remind(): called after every step; text it
-    returns is put to the agent as a user message (e.g. a status update that is due)."""
+    returns is put to the agent as a user message (e.g. a status update that is due). The run is a sandbox holder:
+    its first command requests the sandbox of its workspace, which it keeps until the run ends
+    (app/workspace/leases.py)."""
+    with leases.acting_as(pid, role, should_stop):
+        return _loop(pid, role, messages, tools, mode=mode, model=model, max_steps=max_steps, should_stop=should_stop,
+                     terminal=terminal, meter=meter, on_step=on_step, tag=tag, lean=lean, remind=remind)
+
+
+def _loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str, model: str | None,
+          max_steps: int | None, should_stop, terminal: str, meter: dict | None, on_step, tag: dict | None,
+          lean: bool, remind) -> dict:
     tag = tag or {}
     meter = {"pid": pid, "role": role, **(meter or {})}
     nudges = 0

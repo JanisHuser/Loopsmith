@@ -51,6 +51,15 @@ def stop(pid: str) -> None:
         workqueue.cancel(job)
 
 
+def stop_lane(pid: str, lane: str) -> bool:
+    """Stop the job of one feature's lane (the others go on). False when none runs."""
+    job = _job(pid, lane)
+    if job is None or not lane:
+        return False
+    workqueue.cancel(job)
+    return True
+
+
 def wait(pid: str, timeout: float = 5.0) -> bool:
     """Block until the project's job finished (tests)."""
     end = time.time() + timeout

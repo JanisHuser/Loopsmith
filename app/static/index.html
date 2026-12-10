@@ -50,7 +50,7 @@
       <button data-tab="quality">Quality</button>
       <button data-tab="code">Code</button>
       <details class="tab-more" id="tab-more"><summary>More <span id="tab-more-cur"></span></summary>
-        <div class="tab-menu"><button data-tab="demo">Demo</button><button data-tab="usage">Usage</button></div></details>
+        <div class="tab-menu"><button data-tab="demo">Sandboxes</button><button data-tab="usage">Usage</button></div></details>
     </nav>
 
     <!-- OVERVIEW (the tab id stays "features"; #/p/<id>/work and /overview land here): what needs you, the numbers,
@@ -325,18 +325,22 @@
 
     <!-- DEMO: the app running on the sandbox desktop, live (noVNC) -->
     <div class="tab" id="tab-demo" hidden>
-      <div class="panel-title"><div><h2>Demo</h2></div>
-        <div class="title-actions" id="demo-controls" hidden><span id="demo-status" class="state"></span>
-          <button class="btn" id="app-edit" title="Start command and URL">⚙</button>
-          <button class="btn" id="app-stop" hidden>■ Stop app</button>
-          <button class="btn primary" id="app-start">▶ Start app</button></div></div>
-      <div id="app-cfg" class="surface pad-box app-cfg" hidden>
-        <label>Start command<input id="app-cmd" class="mono" spellcheck="false"></label>
-        <label>Open in the sandbox browser (empty = none)<input id="app-url" class="mono" spellcheck="false" placeholder="http://localhost:8000/"></label>
-        <div class="muted small" id="app-default"></div>
+      <div class="panel-title"><div><h2>Sandboxes</h2>
+        <p class="muted">Each feature is built and tested in a sandbox of its own; agents request one with their first command and give it back when they are done. Yours is separate, so you can demo while the loop runs.</p></div>
+        <div class="title-actions"><a href="#" class="btn" data-goto="settings">Sandbox settings</a></div></div>
+      <div class="sbx-layout">
+        <div class="sbx-list" id="sbx-list"></div>
+        <div class="sbx-main">
+          <div class="surface sbx-view">
+            <div class="sbx-view-head"><span class="mono" id="sbx-host"></span><span class="sbx-mode" id="sbx-mode"></span><span class="muted small" id="sbx-status"></span></div>
+            <div class="demo-screen" id="demo-screen"></div>
+          </div>
+          <div class="demo-foot"><span class="muted small">The live connection closes when you leave this tab.</span>
+            <a id="demo-open" target="_blank" rel="noopener" hidden>Open desktop in a new tab ↗</a></div>
+          <div class="surface pad-box sbx-panel" id="sbx-panel"></div>
+        </div>
       </div>
-      <div class="surface demo-screen" id="demo-screen"></div>
-      <div class="demo-foot"><a id="demo-open" target="_blank" rel="noopener" hidden>Open in a new tab ↗</a></div>
+      <div class="surface pad-box sbx-policy" id="sbx-policy"></div>
     </div>
 
     <!-- USAGE -->

@@ -1,0 +1,154 @@
+"""The Sandboxes page: every sandbox of the project and who uses it, the user's demo, and stopping one feature.
+
+  your demo        the user's own checkout and sandbox (app/workspace/demo.py): the app runs there while the loop works
+  main workspace   the project's own sandbox (chats, hardening, the loop's own commands)
+  F<n>             a feature's sandbox on its clone, while the feature is built or its clone is kept
+  run gate         a workspace's prod sandbox (QA's run gate), once it exists or is in use
+Who uses a sandbox comes from the leases agents take (app/workspace/leases.py).
+"""
+import time
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from ..core import config, store
+from ..loop import runner
+from ..workspace import clones, demo, leases, sandbox
+from .deps import guard
+from .sandbox import app_config
+
+router = APIRouter()
+
+
+def _containers(pid: str) -> dict[str, str]:
+    """Container name -> state, of the project's sandboxes ({} when sandboxes are off or Docker is unreachable)."""
+    if not sandbox.enabled():
+        return {}
+    try:
+        return {b["name"]: b["state"] for b in sandbox.status(pid).get("sandboxes") or []}
+    except Exception:  # Docker unreachable: the page still shows the leases
+        return {}
+
+
+def _doing(row: dict, lane: dict | None) -> str:
+    """One line: what the sandbox is used for right now, or what happened last."""
+    if row["waiting"] and not row["holders"]:
+        return f"{row['waiting'][0]} waits for a free sandbox"
+    if lane and lane.get("detail"):
+        return lane["detail"]
+    if row["holders"]:
+        last = row["history"][0]["cmd"] if row["history"] else ""
+        return f"{row['holders'][0]['label']}: {last}" if last else f"{row['holders'][0]['label']} holds it"
+    if row["history"]:
+        h = row["history"][0]
+        return f"Last: {h['cmd']}" + (f" (exit {h['exit']})" if h["exit"] is not None else "")
+    return "Not used yet"
+
+
+def sandboxes(pid: str) -> dict:
+    p = store.load(pid)
+    running = runner.is_running(pid)
+    lanes = (p.get("lanes") or {}) if running else {}
+    features = {f["id"]: f for f in (p.get("plan") or {}).get("features") or []}
+    states = _containers(pid)
+    leased = {r["name"]: r for r in leases.snapshot(pid)}
+    rows: list[dict] = []
+
+    def add(box: str, prof: str, kind: str, title: str, tag: str) -> None:
+        name = sandbox.name(pid, box, prof)
+        lease = leased.get(name) or {"holders": [], "waiting": [], "history": [], "last_used": 0}
+        lane = lanes.get(box) if kind == "feature" else None
+        state = states.get(name) or ("off" if not sandbox.enabled() else "not created")
+        row = {"key": f"{box or 'main'}:{prof}", "box": box, "profile": prof, "name": name, "kind": kind,
+               "title": title, "tag": tag, "state": state, "holders": lease["holders"], "waiting": lease["waiting"],
+               "history": lease["history"], "lane": lane, "branch": (features.get(box) or {}).get("branch", ""),
+               "desktop": sandbox.enabled() and state == "running", "stoppable": bool(lane),
+               "copyable": kind == "main" or (kind == "feature" and clones.exists(pid, box))}
+        row["doing"] = _doing(row, lane)
+        rows.append(row)
+
+    add(sandbox.DEMO, "dev", "demo", "Your demo", "YOU")
+    add("", "dev", "main", "Main workspace", "MAIN")
+    for sid, f in features.items():
+        name = sandbox.name(pid, sid, "dev")
+        if sid in lanes or clones.exists(pid, sid) or name in states or name in leased:
+            add(sid, "dev", "feature", f"{sid} · {f.get('goal', '')}", sid)
+    for name, r in sorted({**{n: None for n in states}, **leased}.items()):
+        if name.endswith("-prod") and not any(x["name"] == name for x in rows):
+            box = (r or {}).get("box") or next((b for b in ["", *features] if sandbox.name(pid, b, "prod") == name),
+                                               "")
+            add(box, "prod", "gate", f"Run gate · {box or 'main'}", "GATE")
+    return {"enabled": sandbox.enabled(), "problem": sandbox.info().get("problem", ""), "limit": leases.limit(),
+            "in_use": leases.in_use(), "running": running, "demo": p.get("demo") or {}, "demo_ready": demo.ready(pid),
+            "app": {**app_config(p), "running": sandbox.app_running(pid, sandbox.DEMO)}, "boxes": rows,
+            "now": round(time.time(), 1), "cpus": config.SANDBOX_CPUS, "memory": config.SANDBOX_MEMORY}
+
+
+@router.get("/api/projects/{pid}/sandboxes")
+def sandboxes_page(pid: str):
+    guard(store.load, pid)
+    return sandboxes(pid)
+
+
+class CopyIn(BaseModel):
+    source: str = demo.MAIN  # "main" (latest verified) or a feature id (its work in progress)
+
+
+@router.post("/api/projects/{pid}/sandboxes/demo/copy")
+def demo_copy(pid: str, body: CopyIn):
+    """Put the latest verified code, or a feature's work in progress, into the user's demo checkout."""
+    guard(store.load, pid)
+    was = sandbox.app_running(pid, sandbox.DEMO)
+    if was:
+        sandbox.app_stop(pid, sandbox.DEMO)  # the files change under it
+    now = guard(demo.prepare, pid, body.source)
+    what = "the latest verified code" if body.source == demo.MAIN else f"{body.source}'s work in progress"
+    store.emit(pid, "info", f"Your demo now runs {what} ({now['commit']}: {now['subject'][:80]})"
+                            + (": start the app again" if was else ""))
+    return sandboxes(pid)
+
+
+class AppIn(BaseModel):
+    command: str = ""
+    url: str = ""
+
+
+@router.post("/api/projects/{pid}/sandboxes/demo/app/start")
+def demo_app_start(pid: str, body: AppIn):
+    """Start the app in the user's demo sandbox; the loop may go on meanwhile (its workers use sandboxes of their
+    own). The demo gets the latest verified code first if it has none yet."""
+    p = guard(store.load, pid)
+    if not sandbox.enabled():
+        raise HTTPException(400, "the demo needs per-project sandboxes (Settings → Sandbox)")
+    cfg = app_config(p)
+    command, url = body.command.strip() or cfg["command"], body.url.strip() or cfg["url"]
+    if not command:
+        raise HTTPException(400, "no start command: the plan has no run.start / run.smoke yet, enter one")
+    if not demo.ready(pid):
+        guard(demo.prepare, pid, demo.MAIN)
+    try:
+        sandbox.app_start(pid, command, url, cfg["ready"] if url == cfg["url"] else "", box=sandbox.DEMO)
+    except sandbox.SandboxError as e:
+        raise HTTPException(409, str(e)) from e
+    store.emit(pid, "info", f"App started in your demo sandbox: {command}")
+    return sandboxes(pid)
+
+
+@router.post("/api/projects/{pid}/sandboxes/demo/app/stop")
+def demo_app_stop(pid: str):
+    guard(store.load, pid)
+    sandbox.app_stop(pid, sandbox.DEMO)
+    return sandboxes(pid)
+
+
+@router.post("/api/projects/{pid}/sandboxes/lanes/{sid}/stop")
+def lane_stop(pid: str, sid: str):
+    """Stop the worker building one feature; the other features go on, and nothing new starts until the user
+    continues the loop."""
+    guard(store.load, pid)
+    if not runner.stop_lane(pid, sid):
+        raise HTTPException(400, f"nothing is building {sid} right now")
+    store.update(pid, halted=sid)
+    store.emit(pid, "phase", f"{sid} stopped by you: the other features go on, nothing new starts until you "
+                             f"continue the loop", feature=sid)
+    return sandboxes(pid)

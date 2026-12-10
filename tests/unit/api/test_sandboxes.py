@@ -1,0 +1,67 @@
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api import sandbox as sandbox_api
+from app.api import sandboxes as api
+from app.core import store
+from app.workspace import branches, clones, leases, sandbox
+
+from ..gitrepo import git
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path / "projects", raising=False)
+    leases._boxes.clear()
+    app = FastAPI()
+    app.include_router(api.router)
+    app.include_router(sandbox_api.router)
+    pid = store.create_project("calc", "a calculator")["id"]
+    main = store.main_workspace(pid)
+    branches.ensure_dev(main)
+    (main / "calc.py").write_text("print(1)\n")
+    git(main, "add", "-A")
+    git(main, "commit", "-qm", "calculator")
+    yield TestClient(app), pid
+    leases._boxes.clear()
+
+
+def test_the_page_lists_your_demo_the_main_workspace_and_the_features_with_a_sandbox(client):
+    c, pid = client
+    features = [{"id": "F1", "goal": "Add", "status": "active"}, {"id": "F2", "goal": "Later", "status": "planned"}]
+    store.mutate(pid, lambda p: p.update(plan={"contract": "", "features": features}))
+    clones.ensure(pid, "F1", "loopsmith-ai/feature-1/add")
+    with leases.acting_as(pid, "builder"), leases.use(sandbox.name(pid, "F1"), pid, "F1", "dev", "pytest -q"):
+        d = c.get(f"/api/projects/{pid}/sandboxes").json()
+    keys = [b["key"] for b in d["boxes"]]
+    assert keys == ["demo:dev", "main:dev", "F1:dev"]  # F2 has no clone or sandbox yet
+    f1 = d["boxes"][2]
+    assert f1["holders"][0]["label"] == "builder" and f1["doing"] == "builder: pytest -q" and f1["copyable"]
+    clones.close(pid, "F1")  # the feature ended: its sandbox is gone from the page
+    assert [b["key"] for b in c.get(f"/api/projects/{pid}/sandboxes").json()["boxes"]] == ["demo:dev", "main:dev"]
+    assert d["enabled"] is False and d["in_use"] == 1 and not d["demo_ready"]
+
+
+def test_copy_into_my_demo_puts_a_features_work_in_progress_into_the_demo(client):
+    c, pid = client
+    clone = clones.ensure(pid, "F1", "loopsmith-ai/feature-1/add")
+    (clone / "calc.py").write_text("print(2)\n")
+    git(clone, "commit", "-qam", "wip")
+    d = c.post(f"/api/projects/{pid}/sandboxes/demo/copy", json={"source": "F1"}).json()
+    assert d["demo"]["source"] == "F1" and d["demo"]["subject"] == "wip" and d["demo_ready"]
+    assert c.post(f"/api/projects/{pid}/sandboxes/demo/copy", json={"source": "F7"}).status_code == 400
+
+
+def test_the_demo_app_needs_sandboxes_and_stopping_a_worker_needs_one_running(client):
+    c, pid = client
+    assert c.post(f"/api/projects/{pid}/sandboxes/demo/app/start", json={}).status_code == 400
+    assert c.post(f"/api/projects/{pid}/sandboxes/lanes/F1/stop").status_code == 400
+
+
+def test_desktops_are_addressed_per_sandbox_and_unknown_ones_are_refused(client):
+    c, pid = client
+    assert sandbox_api._box("F1:prod") == ("F1", "prod") and sandbox_api._box("main") == ("", "dev")
+    assert sandbox_api._box("demo") == ("demo", "dev")
+    r = c.get(f"/api/projects/{pid}/sandbox/screenshot", params={"box": "../x"})
+    assert r.status_code == 400

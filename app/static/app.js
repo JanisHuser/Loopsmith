@@ -290,7 +290,7 @@ $("#btn-delete-project").onclick = guard(async () => {
 // --------------------------------------------------------------- tabs
 // Older tab names (and URLs) land on the tab that took their content over. The Work tab became the Features tab.
 const TAB_ALIAS = { work: "features", overview: "features", loop: "features", board: "features", sprints: "features", reqs: "requirements", conversations: "chat", mockups: "chat",
-  knowledge: "code", files: "code", repo: "code", desktop: "demo", app: "demo" };
+  knowledge: "code", files: "code", repo: "code", desktop: "demo", app: "demo", sandboxes: "demo" };
 function switchTab(tab) {
   tab = TAB_ALIAS[tab] || tab;
   if (state.tab === "demo" && tab !== "demo") window.closeDemo?.();

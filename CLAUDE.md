@@ -19,7 +19,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          lifecycle, notes (docs/notes/*.md), mockups (docs/mockups/*.html + .json markups), board,
                          feature_plan (the feature plan's rules)
   workspace/             the project's repo and sandboxes, no LLM: shell (run_shell), sandbox (one per workspace:
-                         main and each feature's clone), clones (a clone per feature; main is the hub; the locked
+                         main, each feature's clone and the user's demo), leases (agents request a
+                         sandbox with their first command, SANDBOX_MAX at once), demo (the user's own checkout), clones (a clone per feature; main is the hub; the locked
                          checks' authoritative copy), provision (Terraform behind pluggable providers, Docker first),
                          playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
                          (one per feature), commits (messages), gitview, github, structure (rules), phases (Test:
@@ -107,7 +108,7 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081
   calculator with a deliberate bug and a deliberately broken check, so the fix and dispute paths both run.
 - After UI changes, check the page in the browser (Settings → Development guidance; project tabs Overview, Requirements,
   Chat (answer a question card; open a screen under Mockups in the chat sidebar, draw a box in the
-  full-screen studio, send markups), Guidance, Quality incl. the requirement matrix, Code, More → Demo, Usage; Workspace → Debug) and the browser console for errors.
+  full-screen studio, send markups), Guidance, Quality incl. the requirement matrix, Code, More → Sandboxes, Usage; Workspace → Debug) and the browser console for errors.
 - Project notes are markdown files in the project's `docs/notes/` (`app/project/notes.py`); there is no separate knowledge store.
 - Stop the servers afterwards.
 

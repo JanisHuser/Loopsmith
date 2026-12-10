@@ -1,7 +1,7 @@
 """The project's sandbox container, the app it runs, and its remote desktop (noVNC)."""
 import asyncio
 
-from fastapi import APIRouter, HTTPException, WebSocket
+from fastapi import APIRouter, HTTPException, Query, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel
@@ -39,11 +39,22 @@ def sandbox_action(pid: str, action: str):
     return sandbox.status(pid)
 
 
+def _box(box: str) -> tuple[str, str]:
+    """A sandbox of the project named by the page: '' or 'main' (main workspace), 'demo', a feature id; ':prod' for
+    the run gate's."""
+    b, _, prof = box.partition(":")
+    b = "" if b == "main" else b
+    if b and b != sandbox.DEMO and not (b[:1] == "F" and b[1:].isdigit()):
+        raise HTTPException(400, f"unknown sandbox {box!r}")
+    return b, prof if prof in ("dev", "prod") else "dev"
+
+
 @router.get("/api/projects/{pid}/sandbox/screenshot")
-def sandbox_screenshot(pid: str, q: int = 70):
+def sandbox_screenshot(pid: str, q: int = 70, box: str = ""):
     guard(store.load, pid)
+    b, prof = _box(box)
     try:
-        img = sandbox.screenshot(pid, max(20, min(q, 95)))
+        img = sandbox.screenshot(pid, max(20, min(q, 95)), b, prof)
     except sandbox.SandboxError as e:
         raise HTTPException(409, str(e)) from e
     return Response(img, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -60,7 +71,7 @@ def _app_defaults(p: dict) -> dict:
             "url": screenshots.guess_url(run) if web else "", "ready": (run.get("ready") or "") if web else ""}
 
 
-def _app_config(p: dict) -> dict:
+def app_config(p: dict) -> dict:
     d, o = _app_defaults(p), p.get("app_run") or {}
     url = o.get("url", d["url"])
     return {"command": o.get("command") or d["command"], "url": url,
@@ -71,7 +82,7 @@ def _app_config(p: dict) -> dict:
 @router.get("/api/projects/{pid}/app")
 def app_info(pid: str):
     p = guard(store.load, pid)
-    return {**_app_config(p), "running": sandbox.app_running(pid)}
+    return {**app_config(p), "running": sandbox.app_running(pid)}
 
 
 class AppIn(BaseModel):
@@ -98,7 +109,7 @@ def app_start(pid: str, body: AppIn):
             o[k] = v
     if o != (p.get("app_run") or {}):
         p = store.update(pid, app_run=o)
-    cfg = _app_config(p)
+    cfg = app_config(p)
     if not cfg["command"]:
         raise HTTPException(400, "no start command: the plan has no run.start / run.smoke yet, enter one")
     try:
@@ -117,11 +128,13 @@ def app_stop(pid: str):
 
 
 @router.websocket("/api/projects/{pid}/sandbox/vnc")
-async def sandbox_vnc(ws: WebSocket, pid: str):
-    """noVNC <-> the sandbox's VNC server. Bytes are relayed unchanged in both directions."""
+async def sandbox_vnc(ws: WebSocket, pid: str, box: str = ""):
+    """noVNC <-> the sandbox's VNC server (box: which of the project's sandboxes). Bytes are relayed unchanged in both
+    directions."""
     try:
         store.load(pid)
-        stream = await run_in_threadpool(sandbox.VncStream, pid)
+        b, prof = _box(box)
+        stream = await run_in_threadpool(sandbox.VncStream, pid, b, prof)
     except Exception:
         await ws.close(code=1011)
         return
@@ -155,10 +168,13 @@ async def sandbox_vnc(ws: WebSocket, pid: str):
 
 
 @router.get("/desktop/{pid}")
-def desktop(pid: str):
-    """Shareable link to the project's live sandbox desktop (noVNC, full screen)."""
+def desktop(pid: str, box: str = Query("", pattern=r"^[A-Za-z0-9:]*$"), view: int = 0):
+    """Shareable link to a live sandbox desktop of the project (noVNC, full screen); box: which one (default the
+    main workspace's), view=1: watch only."""
     guard(store.load, pid)
+    _box(box)
     if not (NOVNC_DIR / "vnc.html").exists():
         raise HTTPException(404, f"noVNC is not installed ({NOVNC_DIR}); rebuild the Loopsmith image")
-    return RedirectResponse(f"/novnc/vnc.html?path=api/projects/{pid}/sandbox/vnc&autoconnect=true"
-                            f"&reconnect=true&resize=remote&show_dot=true")
+    path = f"api/projects/{pid}/sandbox/vnc" + (f"%3Fbox%3D{box.replace(':', '%253A')}" if box else "")
+    return RedirectResponse(f"/novnc/vnc.html?path={path}&autoconnect=true&reconnect=true&resize=remote"
+                            f"&show_dot=true" + ("&view_only=true" if view else ""))

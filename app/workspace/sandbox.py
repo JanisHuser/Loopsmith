@@ -8,6 +8,10 @@ settings/secrets, no other project and no other feature. Installed packages pers
 is removed with its clone. The workspace is mounted read-write, .loopsmith/ included: the locked checks are restored
 from outside every sandbox before they run (clones.sync_checks), so the app may use .loopsmith/ at runtime.
 
+The user has a sandbox of their own too, `loopsmith-sbx-<project>-demo`, on a checkout of its own
+(app/workspace/demo.py): the Sandboxes page starts the app there while the loop runs. Agents request the sandbox of
+their workspace with their first command and give it back when they are done (app/workspace/leases.py).
+
 Each sandbox also runs a virtual desktop (DISPLAY=:99, VNC on the container's 127.0.0.1:5900, see sandbox/desktop.sh).
 The web UI shows it live through noVNC (Demo tab); VNC traffic goes through `docker exec socat`, so no port is
 published and the network setup does not matter.
@@ -93,9 +97,17 @@ def profile(prof: str) -> Iterator[None]:
         _profile.reset(token)
 
 
+DEMO = "demo"  # the user's own sandbox and checkout (app/workspace/demo.py), apart from the loop's
+
+
+def _rel(sid: str) -> str:
+    """The workspace's folder inside the project's data: main, the user's demo, or a feature's clone."""
+    return "workspace" if not sid else "demo/workspace" if sid == DEMO else f"features/{sid}/workspace"
+
+
 def workspace_dir(pid: str, sid: str = "") -> Path:
     from ..core import store
-    return Path(store.PROJECTS_DIR) / pid / ("features/" + sid + "/workspace" if sid else "workspace")
+    return Path(store.PROJECTS_DIR) / pid / _rel(sid)
 
 
 def effective_profile(pid: str, sid: str = "", prof: str | None = None) -> str:
@@ -115,7 +127,8 @@ def uses_terraform() -> bool:
 
 
 def key_for(cwd: Path) -> tuple[str, str] | None:
-    """(project id, feature id) of the workspace cwd is in: feature '' for the main workspace; None outside one."""
+    """(project id, feature id) of the workspace cwd is in: feature '' for the main workspace, DEMO for the user's
+    demo; None outside one."""
     from ..core import store
     try:
         rel = Path(cwd).resolve().relative_to(Path(store.PROJECTS_DIR).resolve())
@@ -124,6 +137,8 @@ def key_for(cwd: Path) -> tuple[str, str] | None:
     parts = rel.parts
     if len(parts) >= 2 and parts[1] == "workspace":
         return parts[0], ""
+    if len(parts) >= 3 and parts[1] == DEMO and parts[2] == "workspace":
+        return parts[0], DEMO
     if len(parts) >= 4 and parts[1] == "features" and parts[3] == "workspace":
         return parts[0], parts[2]
     return None
@@ -174,7 +189,7 @@ MOUNTS = "v3"  # one read-write mount of the workspace (v2 had .loopsmith/ read-
 
 def subpath(pid: str, sid: str = "") -> str:
     """The workspace's path inside Loopsmith's data."""
-    return f"projects/{pid}/features/{sid}/workspace" if sid else f"projects/{pid}/workspace"
+    return f"projects/{pid}/{_rel(sid)}"
 
 
 def _mounts(pid: str, sid: str = "") -> list[provision.Mount]:
@@ -378,12 +393,12 @@ def remove_feature(pid: str, sid: str) -> None:
         store.emit(pid, "warn", f"could not remove the sandbox of {sid}: {e}")
 
 
-def _running(pid: str):
+def _running(pid: str, box: str = "", prof: str = "dev"):
     import docker
     if not enabled():
         raise SandboxError("sandboxes are off")
     try:
-        c = _docker().containers.get(name(pid))
+        c = _docker().containers.get(name(pid, box, prof))
     except docker.errors.NotFound:
         raise SandboxError("sandbox not started") from None
     if c.status != "running":
@@ -393,9 +408,10 @@ def _running(pid: str):
     return c
 
 
-def screenshot(pid: str, quality: int = 70) -> bytes:
-    """JPEG of the sandbox's virtual desktop. Never starts a stopped sandbox."""
-    c = _running(pid)
+def screenshot(pid: str, quality: int = 70, box: str = "", prof: str = "dev") -> bytes:
+    """JPEG of the sandbox's virtual desktop (the workspace `box`: '' main, a feature, DEMO). Never starts a stopped
+    sandbox."""
+    c = _running(pid, box, prof)
     shot = "/tmp/.loopsmith-shot.jpg"
     res = c.exec_run(["sh", "-c", f"scrot -o -z -q {int(quality)} {shot} >/dev/null 2>&1 && cat {shot}"],
                      environment={"DISPLAY": DISPLAY}, demux=True)
@@ -408,9 +424,9 @@ def screenshot(pid: str, quality: int = 70) -> bytes:
 class VncStream:
     """Raw TCP stream to the sandbox's VNC server, tunnelled through `docker exec socat` (stdin/stdout)."""
 
-    def __init__(self, pid: str):
+    def __init__(self, pid: str, box: str = "", prof: str = "dev"):
         from docker.utils import socket as dsock
-        c = _running(pid)
+        c = _running(pid, box, prof)
         api = _docker().api
         ex = api.exec_create(c.id, ["socat", "-", "TCP:127.0.0.1:5900"], stdin=True, stdout=True, stderr=False,
                              tty=False)
@@ -478,11 +494,12 @@ browser "$APP_URL"
 """ % {"pidf": APP_PID_FILE}
 
 
-def app_start(pid: str, command: str, url: str = "", ready: str = "", wait: int = 300):
-    """Start the project's app in a terminal window on the sandbox desktop (replacing a running one)."""
+def app_start(pid: str, command: str, url: str = "", ready: str = "", wait: int = 300, box: str = ""):
+    """Start the project's app in a terminal window on the desktop of the workspace's sandbox (replacing a running
+    one); box=DEMO: the user's demo."""
     if not command.strip():
         raise SandboxError("no start command")
-    c = ensure(pid)
+    c = ensure(pid, box, "dev")
     if c.labels.get("loopsmith.desktop") != "1":
         raise SandboxError("this sandbox has no desktop yet: reset it")
     c.exec_run(["bash", "-c", _APP_SCRIPT], detach=True, workdir="/workspace",
@@ -490,19 +507,19 @@ def app_start(pid: str, command: str, url: str = "", ready: str = "", wait: int 
                             "APP_WAIT": str(int(wait)), "APP_STOP_ONLY": "0"})
 
 
-def app_stop(pid: str):
+def app_stop(pid: str, box: str = ""):
     """Stop the app started with app_start. No-op if the sandbox is not running."""
     try:
-        c = _running(pid)
+        c = _running(pid, box)
     except SandboxError:
         return
     c.exec_run(["bash", "-c", _APP_SCRIPT], environment={"APP_STOP_ONLY": "1"})
 
 
-def app_running(pid: str) -> bool:
+def app_running(pid: str, box: str = "") -> bool:
     try:
-        c = _running(pid)
-    except Exception:  # noqa: BLE001
+        c = _running(pid, box)
+    except Exception:
         return False
     res = c.exec_run(["sh", "-c", f'[ -f {APP_PID_FILE} ] && kill -0 "$(cat {APP_PID_FILE})"'])
     return res.exit_code == 0

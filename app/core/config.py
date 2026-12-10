@@ -94,6 +94,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "SANDBOX": ("Sandbox", "Command isolation", "str", "container",
                 "container = each project runs its commands in its own Docker container; off = inside Loopsmith"),
     "SANDBOX_IMAGE": ("Sandbox", "Sandbox image", "str", "loopsmith-sandbox:3", "built automatically from sandbox/Dockerfile"),
+    "SANDBOX_MAX": ("Sandbox", "Sandboxes in use at once", "int", 4,
+                    "an agent requests a sandbox with its first command and gives it back when it is done; beyond "
+                    "this many (over all projects) it waits for a free one. 0 = no limit"),
     "SANDBOX_CPUS": ("Sandbox", "CPUs per sandbox", "float", 4.0, ""),
     "SANDBOX_MEMORY": ("Sandbox", "Memory per sandbox", "str", "6g", "e.g. 4g, 8g"),
     "SANDBOX_PROVIDER": ("Sandbox", "Sandbox provider", "select", "docker",

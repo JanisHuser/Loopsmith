@@ -34,3 +34,28 @@ def test_a_failing_listener_does_not_break_the_others(project, monkeypatch):
     runner.on_finish(lambda pid: done.set())
     runner.launch(project, lambda pid, ev: None)
     assert done.wait(5)
+
+
+def test_stopping_one_lane_leaves_the_other_lanes_running(project):
+    started = {"F1": threading.Event(), "F2": threading.Event()}
+    stopped: list[str] = []
+
+    def job(lane):
+        def run(pid, ev):
+            started[lane].set()
+            while not ev.wait(0.02):
+                pass
+            stopped.append(lane)
+            runner.check(ev)
+        return run
+    runner.launch(project, job("F1"), lane="F1")
+    runner.launch(project, job("F2"), lane="F2")
+    assert started["F1"].wait(3) and started["F2"].wait(3)
+    assert runner.stop_lane(project, "F1") and not runner.stop_lane(project, "F9")
+    for _ in range(150):
+        if not runner.is_running(project, "F1"):
+            break
+        threading.Event().wait(0.02)
+    assert stopped == ["F1"] and runner.is_running(project, "F2")
+    runner.stop(project)
+    runner.wait(project)

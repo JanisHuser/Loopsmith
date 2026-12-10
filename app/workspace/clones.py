@@ -23,7 +23,7 @@ import threading
 from pathlib import Path
 
 from ..core import store
-from . import branches, sandbox
+from . import branches, leases, sandbox
 
 REMOTE = "loopsmith"
 CHECKS = f"{store.LS}/acceptance"
@@ -124,6 +124,7 @@ def collect(pid: str, sid: str, branch: str) -> bool:
 def close(pid: str, sid: str) -> None:
     """Throw the feature's clone and its sandbox away (its work is in main once collected)."""
     sandbox.remove_feature(pid, sid)
+    leases.forget(pid, sid)
     shutil.rmtree(store.feature_dir(pid, sid), ignore_errors=True)
 
 
