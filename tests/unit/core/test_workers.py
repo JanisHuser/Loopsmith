@@ -1,0 +1,94 @@
+import pytest
+
+from app.core import config, workers
+
+MAC = "http://mac.local:8080/v1"
+
+
+def test_parse_reads_one_worker_per_line_with_options():
+    ws = workers.parse(f"""
+        # the Mac
+        {MAC}/  model=qwen roles=ask,review slots=2 key=s3cret
+        https://gpu.example/v1
+    """)
+    assert ws[0] == workers.Worker(url=MAC, model="qwen", key="s3cret", roles=("ask", "review"), slots=2)
+    assert ws[1] == workers.Worker(url="https://gpu.example/v1")
+
+
+@pytest.mark.parametrize("line, msg", [
+    ("mac.local:8080", "http"),
+    (f"{MAC} colour=red", "unknown option"),
+    (f"{MAC} slots=0", "at least 1"),
+    (f"{MAC} roles=cooking", "unknown role"),
+])
+def test_parse_refuses_bad_lines(line, msg):
+    with pytest.raises(ValueError, match=msg):
+        workers.parse(line)
+
+
+def test_the_settings_page_refuses_a_bad_worker_list():
+    with pytest.raises(ValueError, match="unknown option"):
+        config.update({"LLM_WORKERS": f"{MAC} colour=red"})
+    config.update({"LLM_WORKERS": MAC})
+    assert config.LLM_WORKERS == MAC
+
+
+def test_the_pool_is_the_default_server_then_the_extra_ones_each_once(monkeypatch):
+    monkeypatch.setenv("LLM_PARALLEL", "2")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC}\n{config.LLM_BASE_URL} roles=ask\n{MAC} slots=3")
+    pool = workers.pool()
+    assert [w.url for w in pool] == [config.LLM_BASE_URL, MAC]
+    assert pool[0].slots == 2 and not pool[0].roles
+
+
+def test_a_bad_list_from_the_environment_leaves_only_the_default(monkeypatch):
+    monkeypatch.setenv("LLM_WORKERS", "nonsense")
+    assert [w.url for w in workers.pool()] == [config.LLM_BASE_URL]
+    assert "http" in workers.status()["error"]
+
+
+def test_roles_map_to_the_models_per_role_groups():
+    assert workers.group_of("builder:T3") == "builder"
+    assert workers.group_of("chat-ask") == "ask"
+    assert workers.group_of("qa") == "review"
+    w = workers.Worker(url=MAC, roles=("ask",))
+    assert w.accepts("chat-ask") and not w.accepts("builder:T1") and workers.Worker(url=MAC).accepts("anything")
+
+
+def test_acquire_takes_the_least_busy_free_worker_and_none_when_all_are_full(monkeypatch):
+    monkeypatch.setenv("LLM_PARALLEL", "1")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} slots=2")
+    first = workers.try_acquire("builder")
+    second = workers.try_acquire("builder")
+    third = workers.try_acquire("builder")
+    assert [first.url, second.url, third.url] == [config.LLM_BASE_URL, MAC, MAC]
+    assert workers.try_acquire("builder") is None
+    workers.release(first)
+    assert workers.try_acquire("builder").url == config.LLM_BASE_URL
+
+
+def test_an_unlimited_default_still_spreads_calls_over_the_others(monkeypatch):
+    monkeypatch.setenv("LLM_PARALLEL", "0")
+    monkeypatch.setenv("LLM_WORKERS", MAC)
+    assert workers.try_acquire(None).url == config.LLM_BASE_URL
+    assert workers.try_acquire(None).url == MAC
+    assert workers.try_acquire(None).url == config.LLM_BASE_URL  # the Mac's one slot is taken
+
+
+def test_a_down_worker_is_used_only_when_every_able_one_is_down(monkeypatch):
+    monkeypatch.setenv("LLM_PARALLEL", "0")
+    monkeypatch.setenv("LLM_WORKERS", MAC)
+    default, mac = workers.pool()
+    workers.mark_down(default)
+    assert workers.try_acquire(None).url == MAC
+    assert workers.try_acquire(None) is None  # the Mac is full: wait for it rather than use the down server
+    workers.mark_down(mac)
+    assert workers.try_acquire(None).url == config.LLM_BASE_URL  # all down: try them anyway
+    workers.mark_up(default)
+    assert {w["url"]: w["down"] for w in workers.status()["workers"]} == {config.LLM_BASE_URL: False, MAC: True}
+
+
+def test_skip_leaves_out_workers_that_already_failed_the_call(monkeypatch):
+    monkeypatch.setenv("LLM_WORKERS", MAC)
+    assert [w.url for w in workers.able(None, {config.LLM_BASE_URL})] == [MAC]
+    assert workers.try_acquire(None, {config.LLM_BASE_URL, MAC}) is None

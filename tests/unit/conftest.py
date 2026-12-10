@@ -7,7 +7,7 @@ os.environ["SANDBOX"] = "off"
 
 import pytest
 
-from app.core import config
+from app.core import config, workers
 
 
 @pytest.fixture(autouse=True)
@@ -18,5 +18,6 @@ def isolated_settings(tmp_path, monkeypatch):
     config._cache["data"] = {}
     for k in config.FIELDS:
         monkeypatch.delenv(k, raising=False)
+    workers.reset()  # model-server busy counts and down marks are process-wide
     yield
     config._cache["mtime"] = None

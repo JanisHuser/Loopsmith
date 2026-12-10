@@ -13,7 +13,8 @@ app/                   FastAPI backend, one package per layer, one module per co
   api/                   HTTP routes, one router per area (projects, sandbox, git, settings, models, …); deps.py
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
-                         events, sessions), llm, livecalls + resources + usage (Debug page), models
+                         events, sessions), llm, workers (the model servers a call
+                         can go to: LLM_BASE_URL + LLM_WORKERS), livecalls + resources + usage (Debug page), models
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          lifecycle, notes (docs/notes/*.md), mockups (docs/mockups/*.html + .json markups), board,

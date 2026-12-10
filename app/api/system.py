@@ -5,7 +5,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from ..chat import sessions
-from ..core import config, livecalls, llm, resources, store, usage
+from ..core import config, livecalls, llm, resources, store, usage, workers
 from ..loop import runner, workqueue
 from ..workspace import github, sandbox
 from .deps import guard
@@ -112,8 +112,10 @@ def debug_live(pid: str = ""):
 
 @router.get("/api/queue")
 def queue_state(pid: str = ""):
-    """The work queue: chat turns and loop tasks, running first, then in the order the workers pick them."""
-    return {"items": workqueue.snapshot(pid or None), "workers": workqueue.workers(), "model": llm.gate.state()}
+    """The work queue: chat turns and loop tasks, running first, then in the order the workers pick them; and the
+    model servers (LLM workers) the model calls go to."""
+    return {"items": workqueue.snapshot(pid or None), "workers": workqueue.workers(), "model": llm.gate.state(),
+            "servers": workers.status()}
 
 
 @router.get("/api/debug/calls/{cid}")

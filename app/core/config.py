@@ -18,6 +18,11 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                      "llama-server, Ollama (…:11434/v1), LM Studio, vLLM or a paid API"),
     "LLM_MODEL": ("Model", "Model name", "str", "local-model", "the name the server expects"),
     "LLM_API_KEY": ("Model", "API key", "secret", "local", "llama-server --api-key, or the provider's key"),
+    "LLM_WORKERS": ("Model", "More model servers (workers)", "text", "",
+                    "one per line: base URL, then optional model=<name> roles=builder,review,… slots=<calls at once> "
+                    "key=<api key>, e.g. http://macbook.local:8080/v1 model=qwen2.5-coder-7b roles=ask slots=1. "
+                    "Each model call goes to the least busy server that takes its role; an unreachable one is skipped "
+                    "for a minute. Roles: requirements, planning, builder, tests, review, ask"),
     "REVIEW_MODEL": ("Models per role", "Legacy: reviewer + test-writer model", "str", "",
                      "superseded by the per-role models below"),
     "MODEL_REQUIREMENTS": ("Models per role", "Thinker + Realist (concept, user stories, chat)", "str", "", "empty = default model"),
@@ -64,8 +69,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                 "how many queue items (chat turns and loop tasks) run at once; chats are picked first and one worker "
                 "is always kept free for them"),
     "LLM_PARALLEL": ("Queue", "Model calls at once", "int", 1,
-                     "calls beyond this wait, chats first; raise it when the model server serves several requests "
-                     "at once (llama-server --parallel N); 0 = no limit"),
+                     "on the default model server; calls beyond this (and beyond the slots of the other model "
+                     "servers) wait, chats first; raise it when the server serves several requests at once "
+                     "(llama-server --parallel N); 0 = no limit"),
     "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
     "BUILD_MODE": ("Features", "Build mode", "select", "features",
@@ -242,6 +248,9 @@ def check_value(key: str, v) -> None:
         raise ValueError(f"{key}: must be one of {', '.join(spec[5])}")
     if kind in ("int", "float") and cv < 0:
         raise ValueError(f"{key}: must not be negative")
+    if key == "LLM_WORKERS":
+        from . import workers  # workers imports config
+        workers.parse(cv)
 
 
 def reset(key: str) -> None:

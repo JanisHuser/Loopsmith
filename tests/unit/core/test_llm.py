@@ -38,7 +38,7 @@ def server(monkeypatch):
 
     @contextlib.contextmanager
     def fake_stream(method, url, json=None, headers=None, timeout=None):
-        sent.append({"body": json, "timeout": timeout})
+        sent.append({"body": json, "timeout": timeout, "url": url, "headers": headers})
         item = queue.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -167,3 +167,71 @@ def test_no_limit_means_no_waiting(monkeypatch):
     gate = llm.Gate()
     with gate.slot(False), gate.slot(False), gate.slot(True):
         assert gate.state()["busy"] == 3
+
+
+# --------------------------------------------------------------------------- several model servers
+MAC = "http://mac.local:8080/v1"
+
+
+def test_a_call_goes_to_the_least_busy_server_with_its_model_and_key(server, monkeypatch):
+    queue, sent = server
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} model=small key=k2")
+    queue.append(FakeResponse(sse({"choices": [{"delta": {"content": "ok"}}]})))
+    with llm.gate.slot(urgent=False):  # the default server's only slot is taken
+        assert llm.chat([{"role": "user", "content": "hi"}])["content"] == "ok"
+    assert sent[0]["url"] == f"{MAC}/chat/completions"
+    assert sent[0]["body"]["model"] == "small" and sent[0]["headers"]["Authorization"] == "Bearer k2"
+
+
+def test_a_server_is_only_given_the_roles_it_takes(server, monkeypatch):
+    queue, sent = server
+    monkeypatch.setenv("LLM_PARALLEL", "0")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} roles=ask")
+    queue.extend([FakeResponse(sse({"choices": [{"delta": {"content": "a"}}]})) for _ in range(2)])
+    with llm.gate.slot(urgent=False):  # the default server is busier than the Mac now
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "builder:T1"})
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "chat-ask"})
+    assert [s["url"].split("/chat")[0] for s in sent] == [config.LLM_BASE_URL, MAC]
+
+
+def test_an_unreachable_server_is_skipped_and_the_call_goes_to_the_next(server, monkeypatch):
+    from app.core import workers
+    queue, sent = server
+    monkeypatch.setenv("LLM_PARALLEL", "0")
+    monkeypatch.setenv("LLM_WORKERS", MAC)
+    queue.extend([httpx.ConnectError("refused"), FakeResponse(sse({"choices": [{"delta": {"content": "ok"}}]}))])
+    assert llm.chat([{"role": "user", "content": "hi"}])["content"] == "ok"
+    assert [s["url"].split("/chat")[0] for s in sent] == [config.LLM_BASE_URL, MAC]
+    down = {w["url"]: w["down"] for w in workers.status()["workers"]}
+    assert down == {config.LLM_BASE_URL: True, MAC: False}
+    queue.append(FakeResponse(sse({"choices": [{"delta": {"content": "again"}}]})))
+    llm.chat([{"role": "user", "content": "hi"}])  # the next call does not try the down server first
+    assert sent[-1]["url"].startswith(MAC)
+
+
+def test_with_no_other_server_an_unreachable_one_raises(server):
+    queue, _ = server
+    queue.append(httpx.ConnectError("refused"))
+    with pytest.raises(llm.Unreachable, match="cannot reach"):
+        llm.chat([{"role": "user", "content": "hi"}])
+
+
+def test_calls_beyond_every_servers_slots_wait(monkeypatch):
+    import threading
+    import time
+    monkeypatch.setenv("LLM_PARALLEL", "1")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} slots=1")
+    gate, got = llm.Gate(), []
+
+    def call():
+        with gate.slot(False) as w:
+            got.append(w.url)
+
+    with gate.slot(False) as a, gate.slot(False) as b:
+        assert {a.url, b.url} == {config.LLM_BASE_URL, MAC}
+        t = threading.Thread(target=call)
+        t.start()
+        time.sleep(0.05)
+        assert got == []
+    t.join(5)
+    assert len(got) == 1

@@ -120,9 +120,21 @@ function callStats(x) {
     `${num(x.messages)} msgs`, x.prompt ? `${ktok(x.prompt)} in` : "", `${ktok(x.out_tokens)} out`, x.tok_per_s ? `${x.tok_per_s} tok/s` : ""];
   return parts.filter(Boolean).join(" · ");
 }
+// The model servers (LLM_WORKERS): calls in flight per server, its slots, and whether it is skipped as unreachable.
+function serversHtml(s) {
+  if (!s || (s.workers.length < 2 && !s.error)) return "";
+  const row = (w) => `<li><span class="badge ${w.down ? "error" : w.busy ? "building" : ""}">${w.down ? "unreachable" : `${w.busy}/${w.slots || "∞"}`}</span>
+    <span class="mono small">${esc(w.url)}</span>${w.model ? ` · ${esc(w.model)}` : ""} · <span class="muted">${w.roles.length ? esc(w.roles.join(", ")) : "all roles"}</span></li>`;
+  return `<div class="dbg-queue-head">Model servers</div>`
+    + (s.error ? `<p class="small" style="color:var(--bad)">More model servers: ${esc(s.error)}</p>` : "")
+    + `<ol class="dbg-queue">${s.workers.map(row).join("")}</ol>`;
+}
 // The work queue: chat turns and loop tasks; chats are picked first, one worker always stays free for them.
 function queueHtml(q) {
   if (!q) return "";
+  return queueItemsHtml(q) + serversHtml(q.servers);
+}
+function queueItemsHtml(q) {
   const waiting = q.items.filter((x) => x.state === "queued");
   const head = `<div class="dbg-queue-head">Queue · ${q.workers} worker${q.workers === 1 ? "" : "s"} · ${q.items.length - waiting.length} running · ${waiting.length} waiting`
     + (q.model.chats_waiting ? ` · ${q.model.chats_waiting} chat call${q.model.chats_waiting === 1 ? "" : "s"} first in line for the model` : "") + `</div>`;

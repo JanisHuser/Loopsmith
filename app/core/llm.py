@@ -4,45 +4,56 @@ import re
 import threading
 import time
 from collections.abc import Iterator
+from typing import Any
 from contextlib import contextmanager
 
 import httpx
 
-from . import config, livecalls, usage
+from . import config, livecalls, usage, workers
 
 
 class LLMError(Exception):
     pass
 
 
+class Unreachable(LLMError):
+    """The model server could not be reached (or dropped the connection): the call may go to another one."""
+
+
 class Gate:
-    """At most config.LLM_PARALLEL model calls at once (0 = no limit). Waiting chat calls go before waiting task
-    calls, so a chat is answered between two steps of a running loop instead of after it (app/loop/workqueue.py)."""
+    """Hands each model call a free slot on a model server (app/core/workers.py: the default endpoint with
+    config.LLM_PARALLEL slots, 0 = no limit, plus LLM_WORKERS). Waiting chat calls go before waiting task calls, so a
+    chat is answered between two steps of a running loop instead of after it (app/loop/workqueue.py)."""
 
     def __init__(self) -> None:
         self._cv = threading.Condition()
         self._busy = 0
         self._urgent = 0  # chat calls waiting for a slot
 
-    def _full(self) -> bool:
-        limit = int(config.LLM_PARALLEL or 0)
-        return limit > 0 and self._busy >= limit
+    def _take(self, urgent: bool, role: str | None, skip: set[str]) -> workers.Worker | None:
+        if not urgent and self._urgent:
+            return None
+        return workers.try_acquire(role, skip)
 
     @contextmanager
-    def slot(self, urgent: bool) -> Iterator[None]:
+    def slot(self, urgent: bool, role: str | None = None, skip: set[str] | None = None) -> Iterator[workers.Worker]:
+        skip = skip or set()
+        if not workers.able(role, skip):
+            raise LLMError(f"no model server takes the role {role or 'default'!r}")
         with self._cv:
             if urgent:
                 self._urgent += 1
             try:
-                while self._full() or (not urgent and self._urgent):
-                    self._cv.wait(5)
+                while (w := self._take(urgent, role, skip)) is None:
+                    self._cv.wait(5)  # also picks up a worker whose cooldown ended or a changed setting
             finally:
                 if urgent:
                     self._urgent -= 1
             self._busy += 1
         try:
-            yield
+            yield w
         finally:
+            workers.release(w)
             with self._cv:
                 self._busy -= 1
                 self._cv.notify_all()
@@ -57,9 +68,10 @@ gate = Gate()
 
 def chat(messages: list[dict], tools: list[dict] | None = None, model: str | None = None,
          temperature: float | None = None, max_tokens: int | None = None, meter: dict | None = None) -> dict:
-    model = model or config.model_for((meter or {}).get("role"))
+    role = (meter or {}).get("role")
+    wanted = model or config.model_for(role)
     body = {
-        "model": model,
+        "model": wanted,
         "messages": messages,
         "temperature": config.LLM_TEMPERATURE if temperature is None else temperature,
         "max_tokens": max_tokens or config.LLM_MAX_TOKENS,
@@ -68,14 +80,29 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
-    with gate.slot(urgent=bool((meter or {}).get("session"))):  # chat turns meter their session
-        t0 = time.time()
-        live = livecalls.begin(meter, model, messages, tools=len(tools or []))
-        try:
-            data = _complete(body, live)
-        except Exception as e:
-            livecalls.end(live, error=str(e)[:500])
-            raise
+    tried: set[str] = set()
+    while True:
+        with gate.slot(urgent=bool((meter or {}).get("session")), role=role, skip=tried) as w:  # chats meter a session
+            try:
+                return _call({**body, "model": w.model or wanted}, w, meter, len(tools or []))
+            except Unreachable:
+                workers.mark_down(w)
+                tried.add(w.url)
+                if not workers.able(role, tried):
+                    raise
+
+
+def _call(body: dict, w: workers.Worker, meter: dict | None, ntools: int) -> dict:
+    """One call on worker `w`: shown live on the Debug page, metered, and parsed into an assistant message."""
+    messages, model = body["messages"], body["model"]
+    t0 = time.time()
+    live = livecalls.begin(meter, model, messages, tools=ntools)
+    try:
+        data = _complete(body, w, live)
+    except Exception as e:
+        livecalls.end(live, error=str(e)[:500])
+        raise
+    workers.mark_up(w)
     u = data.get("usage") or {}
     prompt_toks = u.get("prompt_tokens") or sum(len(json.dumps(m)) for m in messages) // 3
     if meter:
@@ -91,7 +118,7 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
     if not calls and "<tool_call>" in content:
         # Some local models (Qwen3-Coder via Ollama) emit tool calls as text; recover them.
         calls, content = parse_text_tool_calls(content)
-    out = {"role": "assistant", "content": content}
+    out: dict[str, Any] = {"role": "assistant", "content": content}
     if calls:
         out["tool_calls"] = calls
     return out
@@ -104,7 +131,7 @@ class _Stalled(Exception):
 STALL_RETRIES = 1  # a stalled call is aborted and sent again this many times
 
 
-def _complete(body: dict, live: int | None = None) -> dict:
+def _complete(body: dict, w: workers.Worker, live: int | None = None) -> dict:
     """POST a chat completion; returns the response in non-streaming shape ({choices: [{message}], usage}).
 
     With a stall timeout the call streams, so a server that stops producing output (a stuck local model) is cut
@@ -112,7 +139,7 @@ def _complete(body: dict, live: int | None = None) -> dict:
     stall = config.LLM_STALL_TIMEOUT
     for attempt in range(STALL_RETRIES + 1):
         try:
-            return _post(body, stall, live)
+            return _post(body, w, stall, live)
         except _Stalled as e:
             if attempt == STALL_RETRIES:
                 raise LLMError(f"LLM stalled {attempt + 1} times: {e}") from e
@@ -121,14 +148,14 @@ def _complete(body: dict, live: int | None = None) -> dict:
     raise AssertionError("unreachable")
 
 
-def _post(body: dict, stall: int, live: int | None = None) -> dict:
-    url = f"{config.LLM_BASE_URL}/chat/completions"
-    headers = {"Authorization": f"Bearer {config.LLM_API_KEY}"}
+def _post(body: dict, w: workers.Worker, stall: int, live: int | None = None) -> dict:
+    url = f"{w.url}/chat/completions"
+    headers = {"Authorization": f"Bearer {w.key or config.LLM_API_KEY}"}
     if stall <= 0:
         try:
             r = httpx.post(url, json=body, headers=headers, timeout=config.LLM_TIMEOUT)
         except httpx.HTTPError as e:
-            raise LLMError(f"cannot reach LLM at {config.LLM_BASE_URL}: {e}") from e
+            raise Unreachable(f"cannot reach LLM at {w.url}: {e}") from e
         return _json_response(r)
     body = {**body, "stream": True, "stream_options": {"include_usage": True}}
     deadline = time.time() + config.LLM_TIMEOUT
@@ -142,7 +169,7 @@ def _post(body: dict, stall: int, live: int | None = None) -> dict:
     except httpx.ReadTimeout as e:
         raise _Stalled(f"no output for {stall}s") from e
     except httpx.HTTPError as e:
-        raise LLMError(f"cannot reach LLM at {config.LLM_BASE_URL}: {e}") from e
+        raise Unreachable(f"cannot reach LLM at {w.url}: {e}") from e
 
 
 def _json_response(r: httpx.Response) -> dict:
@@ -226,8 +253,8 @@ def health() -> dict:
         models = [m.get("id") for m in r.json().get("data", [])]
         return {"ok": r.status_code == 200, "base_url": config.LLM_BASE_URL,
                 "model": config.LLM_MODEL, "review_model": config.REVIEW_MODEL, "available": models,
-                "roles": config.role_models()}
-    except Exception as e:  # noqa: BLE001
+                "roles": config.role_models(), "workers": workers.status()}
+    except Exception as e:
         return {"ok": False, "base_url": config.LLM_BASE_URL, "model": config.LLM_MODEL, "error": str(e)}
 
 
@@ -260,7 +287,7 @@ def ask_json(system: str, user: str, validate, model: str | None = None, retries
             data = extract_json(reply["content"])
             validate(data)
             return data
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             last_err = e
             messages.append({"role": "assistant", "content": reply["content"]})
             messages.append({"role": "user", "content":
