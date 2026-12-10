@@ -92,3 +92,30 @@ def test_skip_leaves_out_workers_that_already_failed_the_call(monkeypatch):
     monkeypatch.setenv("LLM_WORKERS", MAC)
     assert [w.url for w in workers.able(None, {config.LLM_BASE_URL})] == [MAC]
     assert workers.try_acquire(None, {config.LLM_BASE_URL, MAC}) is None
+
+
+# --------------------------------------------------------------------------- live check for the Models page
+def _fake_get(served):
+    """httpx.get stand-in: `served` maps a base URL to its model ids, or to an exception it raises."""
+    import httpx
+
+    def get(url, headers=None, timeout=None):
+        base = url.removesuffix("/models")
+        got = served[base]
+        if isinstance(got, Exception):
+            raise got
+        return httpx.Response(200, json={"data": [{"id": m} for m in got]}, request=httpx.Request("GET", url))
+    return get
+
+
+def test_probe_reports_each_server_its_models_per_role_and_what_is_missing(monkeypatch):
+    import httpx
+    monkeypatch.setenv("LLM_MODEL", "big")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} model=small roles=ask,review\nhttp://dead:1/v1")
+    monkeypatch.setattr(workers.httpx, "get", _fake_get({
+        config.LLM_BASE_URL: ["big"], MAC: ["other"], "http://dead:1/v1": httpx.ConnectError("refused")}))
+    default, mac, dead = workers.probe()
+    assert default["ok"] and default["default"] and default["missing"] == [] and default["models"]["builder"] == "big"
+    assert mac["ok"] and mac["models"] == {"ask": "small", "review": "small"} and mac["missing"] == ["small"]
+    assert not dead["ok"] and "refused" in dead["error"] and not dead["default"]
+

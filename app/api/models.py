@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from ..core import config, models
+from ..core import config, models, workers
 from .deps import guard
 
 router = APIRouter()
@@ -42,6 +42,12 @@ def ollama_delete(body: NameIn):
 @router.post("/api/ollama/use")
 def ollama_use(body: NameIn):
     return guard(models.ollama_use, body.name, body.role)
+
+
+@router.get("/api/models/servers")
+def model_servers():
+    """Every model server a call can go to (LLM_BASE_URL + LLM_WORKERS), checked live, and the setting's error."""
+    return {"servers": workers.probe(), "error": workers.status()["error"]}
 
 
 @router.get("/api/models/roles")

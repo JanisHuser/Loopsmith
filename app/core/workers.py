@@ -12,7 +12,10 @@ The default endpoint takes every role, with LLM_PARALLEL slots (0 = no limit).
 """
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+
+import httpx
 
 from . import config
 
@@ -152,6 +155,44 @@ def status() -> dict:
         rows = [{"url": w.url, "model": w.model, "roles": list(w.roles), "slots": w.slots,
                  "busy": _busy.get(w.url, 0), "down": _down.get(w.url, 0) > now} for w in pool()]
     return {"workers": rows, "error": error}
+
+
+def _served_model(w: Worker, role: str) -> str:
+    return w.model or config.model_for(role)
+
+
+def _probe_one(w: Worker, timeout: float) -> dict:
+    """Ask one server for its models: reachable or not, and whether it has the models its roles will ask for."""
+    try:
+        r = httpx.get(f"{w.url}/models", headers={"Authorization": f"Bearer {w.key or config.LLM_API_KEY}"},
+                      timeout=timeout)
+        if r.status_code != 200:
+            return {"ok": False, "error": f"HTTP {r.status_code}", "available": []}
+        available = [m.get("id") for m in r.json().get("data", []) if m.get("id")]
+    except (httpx.HTTPError, ValueError) as e:
+        return {"ok": False, "error": str(e)[:200], "available": []}
+    groups = w.roles or GROUPS
+    wanted = {_served_model(w, _role_of(g)) for g in groups}
+    return {"ok": True, "error": "", "available": available, "missing": sorted(m for m in wanted if m not in available)}
+
+
+def _role_of(group: str) -> str:
+    """A role name of a Models-per-role group, for config.model_for (e.g. 'review' -> 'reviewer')."""
+    key = f"MODEL_{group.upper()}"
+    return next(r for r, k in config.ROLE_KEYS.items() if k == key)
+
+
+def probe(timeout: float = 3) -> list[dict]:
+    """For the Models page: every server as in status(), checked live, with the model each of its roles gets."""
+    servers = pool()
+    with ThreadPoolExecutor(max_workers=max(1, len(servers))) as ex:
+        checks = list(ex.map(lambda w: _probe_one(w, timeout), servers))
+    rows = {r["url"]: r for r in status()["workers"]}
+    out = []
+    for w, check in zip(servers, checks, strict=True):
+        models = {g: _served_model(w, _role_of(g)) for g in (w.roles or GROUPS)}
+        out.append({**rows.get(w.url, {}), **check, "default": w.url == config.LLM_BASE_URL, "models": models})
+    return out
 
 
 def reset() -> None:

@@ -14,8 +14,17 @@ const ms = { tab: "host", host: null, runModel: null, timer: null, repo: null };
 const ROLE_HINT = { MODEL_REQUIREMENTS: "chat + drafts", MODEL_PLANNING: "few calls, use the strongest",
   MODEL_BUILDER: "most tokens, fast + good at code", MODEL_TESTS: "strong and thorough", MODEL_REVIEW: "ideally different from the builder",
   MODEL_ASK: "anything fast" };
+const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
+// Extra model servers that take a role (key MODEL_BUILDER -> group "builder"), as "+ model on host" lines.
+function extraServers(servers, key, effective) {
+  const group = key.replace(/^MODEL_/, "").toLowerCase();
+  return (servers || []).slice(1).filter((w) => !w.roles.length || w.roles.includes(group))
+    .map((w) => `<br><span class="muted">+ ${esc(w.model || effective)} on ${esc(hostOf(w.url))}</span>`).join("");
+}
 async function loadRoleModels() {
-  const [r, h, oll] = await Promise.all([api("/api/models/roles"), api("/api/health").catch(() => null), api("/api/ollama").catch(() => null)]);
+  const [r, h, oll, q] = await Promise.all([api("/api/models/roles"), api("/api/health").catch(() => null),
+    api("/api/ollama").catch(() => null), api("/api/queue").catch(() => null)]);
+  const servers = q?.servers?.workers || [];
   const names = new Set([...(h?.llm?.available || []), ...((oll?.models || []).map((m) => m.name))]);
   r.roles.forEach((x) => x.model && names.add(x.model));
   const opts = [...names].sort();
@@ -23,7 +32,7 @@ async function loadRoleModels() {
       <td><b>${esc(x.label)}</b><br><span class="muted small">${esc(ROLE_HINT[x.key] || "")}</span></td>
       <td><select data-role="${x.key}"><option value="">Default (${esc(r.default)})</option>
         ${opts.map((n) => `<option ${n === x.model ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></td>
-      <td class="mono small">${esc(x.effective)}</td></tr>`).join("") + "</table>";
+      <td class="mono small">${esc(x.effective)}${extraServers(servers, x.key, x.effective)}</td></tr>`).join("") + "</table>";
   $$("#role-models [data-role]").forEach((sel) => sel.onchange = guard(async () => {
     sel.disabled = true;
     try {
@@ -33,8 +42,33 @@ async function loadRoleModels() {
   }));
 }
 
+// Every model server (LLM_BASE_URL + LLM_WORKERS), checked live: reachable, its models per role, its load.
+const GROUP_LABEL = { requirements: "Requirements", planning: "Planning", builder: "Builder", tests: "Test-writer",
+  review: "Reviewer", ask: "Ask chats" };
+function serverRow(w) {
+  const state = !w.ok ? `<span class="badge fail" title="${esc(w.error)}">unreachable</span>`
+    : w.down ? `<span class="badge fail">skipped</span>` : `<span class="badge pass">reachable</span>`;
+  const byModel = {};
+  Object.entries(w.models).forEach(([g, m]) => (byModel[m] ||= []).push(GROUP_LABEL[g] || g));
+  const models = Object.entries(byModel).map(([m, gs]) => `<span class="mono">${esc(m)}</span>`
+    + ` <span class="muted">(${w.roles.length || Object.keys(byModel).length > 1 ? esc(gs.join(", ")) : "all roles"})</span>`).join("<br>");
+  const missing = w.ok && w.missing?.length
+    ? `<br><span class="small" style="color:var(--bad)">not on this server: ${esc(w.missing.join(", "))}</span>` : "";
+  return `<tr><td><span class="mono small">${esc(w.url)}</span>${w.default ? ` <span class="badge">default</span>` : ""}
+      ${!w.ok ? `<br><span class="muted small">${esc(w.error)}</span>` : ""}</td><td>${state}</td>
+    <td class="small">${models}${missing}</td>
+    <td class="num small">${w.busy}/${w.slots || "∞"}</td></tr>`;
+}
+async function loadModelServers() {
+  const r = await api("/api/models/servers").catch((e) => ({ servers: [], error: e.message }));
+  $("#model-servers").innerHTML = (r.error ? `<p class="small" style="color:var(--bad)">More model servers: ${esc(r.error)}</p>` : "")
+    + (!r.servers.length ? "" : `<table><tr><th>Server</th><th>State</th><th>Model per role</th><th class="num">Calls now</th></tr>${
+      r.servers.map(serverRow).join("")}</table>`);
+}
+
 async function loadModelsPage() {
   loadRoleModels();
+  loadModelServers();
   const h = await api("/api/health").catch(() => null);
   if (h) $("#m-current").innerHTML = `Loopsmith uses <b class="mono">${esc(h.llm.model)}</b> at <span class="mono">${esc(h.llm.base_url)}</span>
     <span class="badge ${h.llm.ok ? "pass" : "fail"}">${h.llm.ok ? "reachable" : "unreachable"}</span>`;
