@@ -1,4 +1,5 @@
-// Overview tab: four numbers (requirements, tickets, quality gates, loop), the features in order, and a readable
+// Overview tab: four numbers (requirements, tickets, quality gates, loop), the features in order (marking those
+// being built right now), and a readable
 // activity list beside the board (board.js). The raw log with every tool call opens in a dialog.
 // Uses helpers from app.js ($, $$, esc, state, setHtml, clock) and board.js (showFeature).
 
@@ -40,14 +41,17 @@ function featuresHtml(p) {
   const fs = p.plan?.features || [];
   if (!fs.length) return "";
   const active = fs.filter((x) => x.status === "active"), todo = fs.filter((x) => x.status === "todo");
-  const sub = [active.length && `${active.map((x) => x.id).join(", ")} active`, todo.length && `${ovPlural(todo.length, "feature")} planned`,
+  const lanes = p.running ? p.lanes || {} : {};  // features being built right now, each in its own clone and sandbox
+  const building = Object.keys(lanes).length;
+  const sub = [active.length && `${active.map((x) => x.id).join(", ")} active`, building && `${building} building now`, todo.length && `${ovPlural(todo.length, "feature")} planned`,
     fs.filter((x) => x.status === "done").length && `${fs.filter((x) => x.status === "done").length} done`].filter(Boolean).join(" · ");
   return `<div class="ov-card-head"><h2>Features</h2><span class="ov-sub">${esc(sub)}</span></div>
     <ol class="ov-track">${fs.map((x) => {
       const st = FEAT_LABEL[x.status] || x.status;
       const round = x.status === "active" && x.rounds ? ` · round ${x.rounds}` : "";
-      return `<li><button class="ov-feat ${esc(x.status)}" data-feature="${esc(x.id)}" title="Show ${esc(x.id)}'s tickets on the board">
-        <span class="ov-feat-st">${esc(x.id)} · ${esc(st)}${round}</span><span class="ov-feat-title">${esc(x.goal)}</span></button></li>`;
+      const w = lanes[x.id] ? " · building" : "";
+      return `<li><button class="ov-feat ${esc(x.status)}" data-feature="${esc(x.id)}" title="Open ${esc(x.id)}'s board">
+        <span class="ov-feat-st">${esc(x.id)} · ${esc(st)}${round}${esc(w)}</span><span class="ov-feat-title">${esc(x.goal)}</span></button></li>`;
     }).join("")}</ol>`;
 }
 

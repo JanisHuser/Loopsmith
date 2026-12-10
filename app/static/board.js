@@ -1,5 +1,8 @@
 // The board on the Overview tab (it replaced the Features and Work tabs), three views:
-//   Board         the default: the tickets (all, or one feature's) in four columns: Up next (backlog, ready,
+//   Board         the default: one kanban board PER FEATURE (a tab per feature picks which one shows; by default
+//                 the first feature being built). Features are built side by side, each in its own clone and
+//                 sandbox (p.lanes): the board's lane line says what the feature's lane does right now, in which
+//                 sandbox and on which branch, or why nothing works on it. Four columns: Up next (backlog, ready,
 //                 blocked) · In progress (assigned, in progress, review, QA) · Needs rework (sent back by QA,
 //                 failed) · Done (done, cancelled). A column says why it is empty or waiting ("All blocked by
 //                 TKT-4", "QA is reviewing"). Only top-level tickets are cards; their sub-tasks (any depth) fold
@@ -7,7 +10,7 @@
 //   Stories by feature  the active feature, the upcoming features, the unplanned backlog and the completed
 //                 features as sections; user stories as rows with their ticket trees underneath.
 //   Task history  every status change of the tickets in view, newest first.
-// A toolbar on top: the scope (All features / one feature), search, the other views and New ticket.
+// A toolbar on top: the feature tabs (status, done/total, building), search, the other views and New ticket.
 // A ticket whose dependencies are not done says "waiting for TKT-n": a worker never starts it before they are.
 // A ticket opens a detail panel: a head with the ID, type, status, Give to worker and ⋯ (copy, relations), the title
 // and description editing in place, a property grid (priority and story pick from a menu) and a banner for what
@@ -67,6 +70,19 @@ function setView(v) {
   try { localStorage.setItem("overview-view", v); } catch (e) { /* storage blocked: keep it for this page */ }
 }
 
+// The features being built right now, each in its own clone and sandbox: feature id -> {step, detail, since, status}.
+const lanesOf = (p) => (p.running ? p.lanes || {} : {});
+// The feature's own sandbox (app/workspace/sandbox.py name()).
+const sandboxOf = (p, sid) => `loopsmith-sbx-${p.id}-${sid.toLowerCase()}`.slice(0, 58);
+
+// The feature whose board shows: the one picked, else the first one being built, else the first unfinished.
+function boardFeature(p, features) {
+  if (board.picked && features.some((s) => s.id === board.feature)) return board.feature;
+  const busy = lanesOf(p);
+  return (features.find((s) => busy[s.id]) || features.find((s) => s.status === "active")
+    || features.find((s) => s.status === "todo") || features.at(-1) || {}).id || "";
+}
+
 function renderBoard(countOnly = false) {
   const p = state.project; if (!p) return;
   const tickets = p.tickets || [];
@@ -75,13 +91,13 @@ function renderBoard(countOnly = false) {
   if (countOnly) return;
   if (board.pid !== p.id) Object.assign(board, { feature: "", picked: false, pid: p.id, open: "", editing: "" });
   const features = p.plan?.features || [];
-  if (board.feature && !features.some((s) => s.id === board.feature)) board.feature = "";
+  board.feature = boardFeature(p, features);
   setHtml($("#board-questions"), window.clarificationsHtml?.(p) || "");
   window.bindClarifications?.("#board-questions");
   window.renderOverview?.(p);
-  const sp = features.find((s) => s.id === board.feature);  // none: all work items
+  const sp = features.find((s) => s.id === board.feature);  // none (no plan yet): every ticket on one board
   const scoped = sp ? tickets.filter((t) => t.feature === sp.id) : tickets;
-  renderToolbar(features);
+  renderToolbar(p, features);
   if (!features.length && !tickets.length) {
     setHtml($("#board"), `<p class="ov-empty">No tickets yet. The Scrum Master plans them when the loop runs.</p>`);
   } else if (board.view === "features") renderFeatures(p, features, tickets);
@@ -90,15 +106,23 @@ function renderBoard(countOnly = false) {
   renderDrawer(p);
 }
 
-// ---- toolbar: the view's title, the scope (all features, or one), search, links to the other views
-function renderToolbar(features) {
+// ---- toolbar: the view's title, a tab per feature (each feature has a board of its own), search, the other views
+const FEATURE_TONE = { done: "ok", active: "run", carried: "bad", todo: "idle" };
+function featureTab(p, f, busy) {
+  const mine = (p.tickets || []).filter((t) => t.feature === f.id);
+  const done = mine.filter((t) => t.status === "done").length, w = busy[f.id], on = f.id === board.feature;
+  const title = `${f.id}: ${f.goal}${w ? " (being built now)" : ""}`;
+  return `<button class="ov-ftab ${on ? "on" : ""}" role="tab" aria-selected="${on}" data-scope="${esc(f.id)}" title="${esc(title)}">
+    <span class="ov-dot ${FEATURE_TONE[f.status] || "idle"}"></span><b>${esc(f.id)}</b>${mine.length ? `<span class="ov-ftab-n">${done}/${mine.length}</span>` : ""}
+    ${w ? `<span class="ov-ftab-w">building</span>` : ""}</button>`;
+}
+
+function renderToolbar(p, features) {
   $("#board-title").textContent = VIEW_TITLE[board.view] || "Board";
-  const tree = board.view === "features";
-  const one = features.find((x) => x.id === board.feature) || features.find((x) => x.status === "active");
-  const seg = (on, id, label, title) => `<button class="ov-seg ${on ? "on" : ""}" data-scope="${esc(id)}" aria-pressed="${on}" title="${esc(title)}">${esc(label)}</button>`;
-  setHtml($("#board-bar"), tree || !features.length ? "" : `<span class="ov-segs" role="group" aria-label="Which feature">
-      ${seg(!board.feature, "", "All features", "Tickets of every feature")}${one ? seg(board.feature === one.id, one.id, `${one.id} only`, one.goal) : ""}</span>`);
-  $$("#board-bar [data-scope]").forEach((b) => b.onclick = () => { board.feature = b.dataset.scope; board.picked = true; renderBoard(); });
+  const tree = board.view === "features", busy = lanesOf(p);
+  setHtml($("#board-bar"), tree || !features.length ? "" : `<span class="ov-ftabs" role="tablist" aria-label="Feature boards">
+      ${features.map((f) => featureTab(p, f, busy)).join("")}</span>`);
+  $$("#board-bar [data-scope]").forEach((b) => b.onclick = () => { board.feature = b.dataset.scope; board.picked = true; board.open = ""; renderBoard(); });
   $("#board-search").hidden = tree;
   const links = Object.keys(VIEW_TITLE).filter((v) => v !== board.view);
   setHtml($("#board-views"), links.map((v) => `<a href="#" data-view="${v}">${VIEW_TITLE[v]}</a>`).join(""));
@@ -114,15 +138,49 @@ function columnHint(p, list, sts) {
     if (list.length > 1 && common.length) return `All blocked by ${common.join(", ")}`;
   }
   if (sts.includes("in_progress") && !list.some((t) => WORKING.includes(t.status))) {
-    const qa = p.running && ["review", "acceptance_tests", "unit_tests", "run_app", "static_analysis", "dispute"].includes(p.orch?.step);
+    const ls = lanesOf(p), step = Object.keys(ls).length ? ls[board.feature]?.step : p.orch?.step;  // this feature's lane
+    const qa = p.running && ["review", "acceptance_tests", "unit_tests", "run_app", "static_analysis", "dispute"].includes(step);
     return list.length ? "" : `Nothing being built.${qa ? " QA is reviewing." : ""}`;
   }
   return "";
 }
 
+// ---- the feature's lane: its goal and status, and what is building it right now (its sandbox, branch and current
+// step), or why nothing is.
+function laneWhy(p, f) {
+  if (f.status === "done") return "Done: merged into development.";
+  if (f.status === "carried") return `Finished with open work${f.carried?.length ? ` (${f.carried.join(", ")})` : ""}: merged into development.`;
+  const features = p.plan?.features || [];
+  const ended = new Set(features.filter((s) => ["done", "carried"].includes(s.status)).map((s) => s.id));
+  const waits = [...(f.id !== "F0" && features.some((s) => s.id === "F0") ? ["F0"] : []), ...(f.after || [])].filter((a) => !ended.has(a));
+  if (f.status === "active") return p.running ? "Waiting for a free worker." : "Stopped part-way: the next run continues it.";
+  if (waits.length) return `Starts once ${[...new Set(waits)].join(", ")} ${waits.length === 1 ? "has" : "have"} ended.`;
+  return p.running ? "Starts when a worker is free." : "Starts with the next run.";
+}
+
+function laneHtml(p, f) {
+  if (!f) return "";
+  const w = lanesOf(p)[f.id];
+  const st = { done: "done", active: "in progress", carried: "carried over", todo: "planned" }[f.status] || f.status;
+  const round = f.rounds ? ` · QA round ${f.rounds}` : "";
+  const after = f.after?.length ? `<span class="muted"> · after ${esc(f.after.join(", "))}</span>` : "";
+  let who;
+  if (w) {
+    const secs = Math.max(0, Date.now() / 1000 - (w.since || Date.now() / 1000));
+    const label = (typeof ORCH_STEPS !== "undefined" && ORCH_STEPS[w.step]?.[0]) || "Building";  // controls.js
+    who = `<span class="ov-dot run"></span><b>${esc(label)}</b>
+      <span class="ov-lane-box" title="The feature's own clone and sandbox: nothing it runs touches the other features">${esc(sandboxOf(p, f.id))}</span>
+      ${f.branch ? `<span class="ov-lane-box">${esc(f.branch)}</span>` : ""}
+      <span class="ov-lane-detail">${esc(w.detail || "")}</span>${w.since ? `<span class="muted">${esc(dur(secs))}</span>` : ""}`;
+  } else who = `<span class="ov-dot ${FEATURE_TONE[f.status] || "idle"}"></span><span class="muted">${esc(laneWhy(p, f))}</span>`;
+  return `<div class="ov-lane"><div class="ov-lane-head"><strong>${esc(f.id)} · ${esc(f.goal)}</strong>
+      <span class="wk-pill ${FEATURE_TONE[f.status] === "idle" ? "" : FEATURE_TONE[f.status]}">${esc(st)}${esc(round)}</span>${after}</div>
+    <div class="ov-lane-worker">${who}</div></div>`;
+}
+
 function renderColumns(p, mine, sp) {
   const shown = board.q.trim() ? matching(mine) : topOnly(mine);
-  setHtml($("#board"), `<div class="ov-cols">${COLUMNS.map(([sts, label, tone, empty]) => {
+  setHtml($("#board"), `${laneHtml(p, sp)}<div class="ov-cols">${COLUMNS.map(([sts, label, tone, empty]) => {
     const list = shown.filter((t) => sts.includes(t.status));
     const hint = board.q.trim() ? "" : columnHint(p, list, sts);
     return `<section class="ov-col"><div class="ov-colhead"><span class="ov-dot ${tone}"></span><strong>${label}</strong><span class="ov-n">${list.length}</span></div>
