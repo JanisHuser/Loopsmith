@@ -16,9 +16,12 @@ from .tools import ToolBox
 
 NUDGE = ("You did not call a tool. Continue working by calling a tool. "
          "When the task is fully done and verified, call `{term}`.")
-MALFORMED = ("Your last reply contained a tool call the server could not parse (malformed XML). Call the tool "
-             "again: write every parameter exactly once and close each one; list values are plain text, one item "
-             "per line.")
+MALFORMED = ("Your last reply contained a tool call the server could not parse: it was malformed, or it was cut off "
+             "at the output limit. Call the tool again: write every parameter exactly once and close each one; list "
+             "values are plain text, one item per line. A long file does not fit in one reply: create it with "
+             "write_file holding its first part, then add the rest with edit_file, one part per step.")
+# How the servers reject a reply whose tool call they cannot parse (HTTP 500): Ollama's and llama.cpp's wording.
+MALFORMED_ERRORS = ("XML syntax error", "Failed to parse tool call")
 MALFORMED_RETRIES = 2
 WRAP_UP = ("{left} tool steps left before your step limit. Start nothing new: make what you changed work, then call "
            "`{term}` and say what is done and what is still open.")
@@ -47,8 +50,9 @@ SAME = "[same output as your earlier {name} call above: nothing changed]"
 
 
 def _malformed_tool_call(e: Exception) -> bool:
-    """Ollama rejects a reply whose tool call it cannot parse with HTTP 500 'XML syntax error ...'."""
-    return isinstance(e, llm.LLMError) and "XML syntax error" in str(e)
+    """The server rejected the model's reply because it could not parse its tool call (malformed, or cut off at
+    LLM_MAX_TOKENS in the middle of a long argument): the model is asked again instead of the run failing."""
+    return isinstance(e, llm.LLMError) and any(m in str(e) for m in MALFORMED_ERRORS)
 
 
 def _estimate_tokens(messages) -> int:
