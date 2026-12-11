@@ -125,3 +125,14 @@ def test_an_edit_that_does_not_match_shows_the_closest_lines(tmp_path):
     assert "   52| def f17():" in out and "   53|     return 17" in out
     out = box(tmp_path).execute("edit_file", {"path": "m.py", "old": "zzz qqq", "new": "x"})[0]
     assert out == "error: `old` text not found. Re-read the file and copy the snippet exactly."
+
+
+def test_a_refused_finish_is_not_terminal_and_a_passed_one_reports_what_was_verified(tmp_path):
+    tb = ToolBox(tmp_path, "builder", ["finish"])
+    answers = [(False, "error: finish refused: REQ-2 check: FAIL"), (True, "REQ-2 check: PASS")]
+    tb.finish_gate = lambda: answers.pop(0)
+    out, done = tb.execute("finish", {"summary": "done", "test_results": "all green"})
+    assert (out, done) == ("error: finish refused: REQ-2 check: FAIL", False) and tb.report == {}
+    out, done = tb.execute("finish", {"summary": "done", "test_results": "all green"})
+    assert (out, done) == ("done", True)
+    assert tb.report["test_results"] == "all green\nVerified before QA (finish gate):\nREQ-2 check: PASS"

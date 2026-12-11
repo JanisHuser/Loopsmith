@@ -1,0 +1,80 @@
+import pytest
+
+from app.core import store
+from app.loop import finish_gate
+from app.project import feature_plan, tickets
+
+REQS = ["REQ-1", "REQ-2", "REQ-3"]
+
+
+@pytest.fixture
+def project(monkeypatch, tmp_path):
+    """F1 is done (REQ-1 passed); TKT-2 completes REQ-2 of F2; REQ-3 belongs to another ticket."""
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    monkeypatch.setattr(store, "emit", lambda *a, **k: None)
+    p = store.create_project("calc", "test")
+    p["requirements"] = [{"id": r, "title": r, "description": "", "acceptance_criteria": [],
+                          "verification": "automated", "priority": "must", "check": {"command": f"bash {r}.sh"}}
+                         for r in REQS]
+    p["plan"] = {"stack": "py", "contract": "c", "tasks": [],
+                 "features": [{"id": "F1", "goal": "a", "requirements": ["REQ-1"]},
+                              {"id": "F2", "goal": "b", "requirements": ["REQ-2", "REQ-3"]}]}
+    feature_plan.normalize(p["plan"], REQS)
+    p["requirements"][0]["result"] = {"passed": True}
+    next(f for f in p["plan"]["features"] if f["id"] == "F1")["status"] = "done"
+    tickets.add(p, "F2", "api", requirements=["REQ-2"])
+    tickets.add(p, "F2", "errors", requirements=["REQ-3"])
+    store.save(p)
+    for r in REQS:
+        script(p["id"], r, "echo ok")
+    return p["id"]
+
+
+def script(pid, name, body):
+    (store.workspace(pid) / f"{name}.sh").write_text(body + "\n")
+
+
+def test_the_checks_qa_runs_on_the_ticket_pass(project):
+    script(project, "REQ-3", "exit 1")  # not this ticket's: QA does not check it
+    res = finish_gate.check(project, "TKT-1")
+    assert res["passed"]
+    assert "REQ-1 check: PASS (`bash REQ-1.sh`)" in res["text"] and "REQ-2 check: PASS" in res["text"]
+    assert "REQ-3" not in res["text"]
+    assert "tests: skipped" in res["text"]  # owed (no verification yet), but the plan has no test command
+
+
+def test_a_failing_check_refuses_with_its_output_unless_the_worker_disputed_it(project):
+    script(project, "REQ-1", "echo 'regression: add is broken'; exit 3")
+    res = finish_gate.check(project, "TKT-1")
+    assert not res["passed"] and "REQ-1 check: FAIL (exit 3)" in res["text"]
+    assert "regression: add is broken" in res["text"]
+    msg = finish_gate.refusal(res["text"])
+    assert msg.startswith("error: finish refused") and "dispute_check" in msg
+    res = finish_gate.check(project, "TKT-1", {"REQ-1"})
+    assert res["passed"] and "REQ-1 check: disputed by you" in res["text"]
+
+
+def test_the_unit_tests_block_only_when_the_ticket_owes_them(project):
+    def change(p):
+        p["plan"]["test"] = {"command": "echo '1 failed'; exit 1"}
+        return p
+    store.mutate(project, change)
+    res = finish_gate.check(project, "TKT-1")
+    assert not res["passed"] and "tests: FAIL" in res["text"] and "1 failed" in res["text"]
+
+    def failing_before(p):
+        tickets.get(p, "TKT-1")["gate_baseline"] = {"tests": False, "run": None}
+        return p
+    store.mutate(project, failing_before)  # the feature's to fix, not this ticket's
+    res = finish_gate.check(project, "TKT-1")
+    assert res["passed"] and "tests:" not in res["text"]
+
+
+def test_a_ticket_waiting_on_the_user_is_not_checked(project):
+    script(project, "REQ-2", "exit 1")
+
+    def wait(p):
+        tickets.get(p, "TKT-1")["waiting_on"] = ["CL-1"]
+        return p
+    store.mutate(project, wait)
+    assert finish_gate.check(project, "TKT-1") == {"passed": True, "text": ""}

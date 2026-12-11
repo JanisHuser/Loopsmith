@@ -356,6 +356,30 @@ def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, m
     assert branches.current_branch(store.workspace(project)) == "development"
 
 
+def test_a_worker_checkpoint_goes_to_the_thread_and_the_next_run_continues_from_it(project, monkeypatch):
+    instructions = []
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        instructions.append(instruction)
+        return {"ok": False, "result": "step limit (180) reached", "step_limit": True,
+                "checkpoint": f"Next steps:\n{len(instructions)}. go on"}
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(ticket_qa, "check", lambda *a: pytest.fail("an unfinished ticket is not QA'd"))
+    monkeypatch.setenv("TASK_MAX_RETRIES", "1")
+    p = store.load(project)
+    tickets.add(p, "F1", "long one", "story", requirements=["REQ-1"])
+    store.save(p)
+    pipeline.to_development(project)
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
+    assert "CHECKPOINT OF THE LAST RUN" not in instructions[0]
+    assert "CHECKPOINT OF THE LAST RUN ON THIS TICKET" in instructions[1] and "1. go on" in instructions[1]
+    t = store.load(project)["tickets"][0]
+    cps = [c for c in t["comments"] if c.get("kind") == "checkpoint"]
+    assert [c["text"] for c in cps] == ["Checkpoint:\nNext steps:\n1. go on", "Checkpoint:\nNext steps:\n2. go on"]
+    assert cps[0]["by"] == "builder:TKT-1"
+
+
 def test_a_worker_question_leaves_the_ticket_blocked(project, monkeypatch):
     from app.project import clarify
 

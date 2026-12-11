@@ -236,6 +236,9 @@ def _instruction(p: dict, sid: str, t: dict) -> str:
         work += (f"\n\nTHIS TICKET FAILED QA {t['reopens']} TIME(S). QA's findings are its latest comments (kind "
                  f"\"finding\") in the thread: fix every one of them first, then finish. Your work so far is on "
                  f"this branch: change it with small edits, do not start over.")
+    if cp := tickets.latest_checkpoint(t):
+        work += (f"\n\nCHECKPOINT OF THE LAST RUN ON THIS TICKET (its changes are on this branch):\n{cp}\n"
+                 f"Continue from its next steps. Do not read again what it already lists unless you need exact lines.")
     return task_instruction(p["plan"], feature, work, existing_code(p)) if feature else work
 
 
@@ -256,6 +259,8 @@ def _worker(pid: str, stop_ev, sid: str, t: dict, label: str) -> dict:
     res = build.run_builder(pid, stop_ev, role, _instruction(p, sid, cur),
                             focus=t["requirements"] or feature.get("requirements") or None, squash=True,
                             ref=("ticket", t["id"]))
+    if cp := res.get("checkpoint"):  # the next run on this ticket starts from it (_instruction)
+        store.mutate(pid, lambda p: tickets.comment(p, t["id"], role, f"Checkpoint:\n{cp}", kind="checkpoint"))
     if (tickets.get(store.load(pid), t["id"]) or {}).get("waiting_on"):
         return res  # the worker asked the user; the ticket stays BLOCKED until the answer
     if res.get("ok"):

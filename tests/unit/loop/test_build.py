@@ -19,11 +19,13 @@ def project(monkeypatch, tmp_path):
     return p["id"], t["id"]
 
 
-def fake_builder(monkeypatch, report):
+def fake_builder(monkeypatch, report, gates=None):
     class Box:
         pass
 
-    def run(pid, role, instruction, focus=None, ref=None, should_stop=None, meter=None):
+    def run(pid, role, instruction, focus=None, ref=None, should_stop=None, meter=None, finish_gate=None):
+        if gates is not None:
+            gates.append(finish_gate)
         ws = store.workspace(pid)
         (ws / "calc.py").write_text("def sub(a, b):\n    return a - b\n")
         store.git_commit(pid, "wip")  # an agent's own commit is folded into the one commit of the run
@@ -54,3 +56,16 @@ def test_plan_tasks_and_fixes_get_readable_subjects_too(project):
     assert build.work_title(pid, "fixer:REQ-4", "Requirement REQ-4 FAILS verification", ("story", "REQ-4")) == \
         "Fix REQ-4"
     assert build.work_title(pid, "builder:TKT-9", "", ("ticket", "TKT-9")) == "builder:TKT-9"  # unknown ticket
+
+
+def test_only_a_ticket_run_gets_the_finish_gate(project, monkeypatch):
+    pid, tid = project
+    gates = []
+    fake_builder(monkeypatch, {"summary": "ok"}, gates)
+    build.run_builder(pid, threading.Event(), f"builder:{tid}", f"TICKET {tid}: x", ref=("ticket", tid))
+    build.run_builder(pid, threading.Event(), "fixer:REQ-1", "Requirement REQ-1 FAILS verification",
+                      focus=["REQ-1"])
+    assert callable(gates[0]) and gates[1] is None
+    monkeypatch.setattr(build.finish_gate, "check", lambda p, t, disputed: {"passed": False, "text": f"{t} {disputed}"})
+    passed, text = gates[0]({"REQ-9"})
+    assert not passed and text.startswith("error: finish refused") and f"{tid} {{'REQ-9'}}" in text

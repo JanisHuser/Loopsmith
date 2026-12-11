@@ -37,7 +37,7 @@ app/                   FastAPI backend, one package per layer, one module per co
                          first; a feature's job runs in its own lane), runner (jobs as queue tasks, stop, status,
                          per-lane step), pipeline (the loop), planning,
                          acceptance, build, verify (gates), fixing, report, features (schedules them side by
-                         side), discovery, environment,
+                         side), ticket_qa, finish_gate (QA's checks when a worker calls finish), discovery, environment,
                          changes (queued edits), actions (user decisions), delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)
   chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,
@@ -107,7 +107,8 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081
 ```
 
 - Open http://localhost:8090, create a local project, draft requirements, run the loop. The mock builds a
-  calculator with a deliberate bug and a deliberately broken check, so the fix and dispute paths both run.
+  calculator with a deliberate bug and a deliberately broken check: the finish gate refuses the worker's finish, it
+  fixes the bug and disputes the check, so the fix and dispute paths both run.
 - After UI changes, check the page in the browser (Settings → Development guidance; project tabs Overview, Requirements,
   Chat (answer a question card; open a screen under Mockups in the chat sidebar, draw a box in the
   full-screen studio, send markups), Guidance, Quality incl. the requirement matrix, Code, More → Sandboxes, Usage; Workspace → Debug) and the browser console for errors.

@@ -202,8 +202,25 @@ def builder_reply(system, task, msgs, steps, prompt):
         return reply("Done — nothing to change in mock mode.", prompt=prompt)
     if str(msgs[-1].get("content") or "").startswith("error: refused"):  # calc.py exists: look, don't rewrite
         return reply("", [tc("read_file", path="calc.py")], prompt)
+    if react := on_refused_finish(msgs):
+        return reply("", [react], prompt)
     seq = on_ticket(task, seq)
     return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
+
+
+def on_refused_finish(msgs):
+    """The finish gate (app/loop/finish_gate.py) refused: fix the subtraction bug, dispute REQ-3's broken check;
+    the next step finishes again."""
+    last = str(msgs[-1].get("content") or "")
+    if not last.startswith("error: finish refused"):
+        return None
+    failing = re.findall(r"^(REQ-\d+) check: FAIL", last, re.M)
+    if "REQ-2" in failing and "else a - b)" not in json.dumps(msgs):
+        return tc("edit_file", path="calc.py", old='else a + b)', new='else a - b)')
+    if "REQ-3" in failing:
+        return tc("dispute_check", req_id="REQ-3", reason="calc.py exits 2 on bad input, but the check runs "
+                                                         "under `set -e` and aborts before it tests the code")
+    return None
 
 
 def merger_reply(task, msgs, prompt):
@@ -297,8 +314,11 @@ async def chat(req: Request):
     system = msgs[0]["content"]
     prompt = sum(len(json.dumps(m)) for m in msgs) // 4
     # steps taken since the last real user message
+    if msgs[-1]["role"] == "user" and msgs[-1]["content"].startswith("CHECKPOINT"):  # app/agents/runtime.py
+        return reply("Goal: the task.\nChanges made: see the branch.\nVerified: the tests ran.\nKey facts: none."
+                     "\nNext steps:\n1. finish", prompt=prompt)
     last_user = max(i for i, m in enumerate(msgs) if m["role"] == "user"
-                    and not m["content"].startswith(("You did not", "STATUS UPDATE DUE")))
+                    and not m["content"].startswith(("You did not", "STATUS UPDATE DUE", "CHECKPOINT", "Round ")))
     steps = sum(1 for m in msgs[last_user:] if m["role"] == "assistant")
     task = msgs[last_user]["content"]
     rid = (re.search(r"(REQ-\d+)", task.split("=== YOUR TASK ===")[-1].split("REQUIREMENT UNDER REVIEW:")[-1]

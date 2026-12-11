@@ -5,7 +5,7 @@ from ..core import store
 from ..project import tickets
 from ..workspace import branches, commits
 from ..workspace.shell import PROTECTED
-from . import acceptance, runner
+from . import acceptance, finish_gate, runner
 
 
 def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str] | None = None,
@@ -22,8 +22,9 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
         ref = ("story", focus[0])
     ws = store.workspace(pid)
     base = branches.head(ws)
+    gate = _finish_gate(pid, ref[1]) if ref is not None and ref[0] == "ticket" else None
     res, tb, disputes = builder.build(pid, role, instruction, focus, ref, should_stop=stop_ev.is_set,
-                                      meter=runner.meter(store.load(pid)))
+                                      meter=runner.meter(store.load(pid)), finish_gate=gate)
     runner.check(stop_ev)
     store.emit(pid, "summary", res["result"][:3000], role=role)
     if fixer if squash is None else squash:  # exactly one commit for this piece of work
@@ -37,6 +38,14 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
     if disputes:
         acceptance.resolve_disputes(pid, stop_ev, disputes)
     return res
+
+
+def _finish_gate(pid: str, tid: str):
+    """The worker's finish on ticket `tid` runs QA's deterministic checks first (app/loop/finish_gate.py)."""
+    def gate(disputed: set[str]) -> tuple[bool, str]:
+        res = finish_gate.check(pid, tid, disputed)
+        return (True, res["text"]) if res["passed"] else (False, finish_gate.refusal(res["text"]))
+    return gate
 
 
 def work_title(pid: str, role: str, instruction: str, ref: tuple[str, str] | None) -> str:

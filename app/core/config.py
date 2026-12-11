@@ -74,6 +74,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                      "(llama-server --parallel N); 0 = no limit"),
     "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
+    "AGENT_STEP_ROUNDS": ("Loop", "Step-limit rounds per worker run", "int", 3,
+                          "at the step limit a worker writes a checkpoint (changes, next steps), its conversation is "
+                          "compacted to it and it gets the step limit again; after this many rounds it must report"),
     "BUILD_MODE": ("Features", "Build mode", "select", "features",
                    "features = the architecture (F0) for the whole system, then feature by feature, every ticket "
                    "checked by QA; all_at_once = build every task, then verify and fix everything. Applies to new "

@@ -392,6 +392,8 @@ class ToolBox:
         self.report: dict = {}  # structured finish report of the last run
         self.remind: Callable[[], str | None] | None = None  # runtime.loop's remind (a worker's status clock)
         self.edits: dict[str, list[int]] = {}  # builder: rel path -> [lines when first edited, lines changed so far]
+        # builder on a ticket: QA's deterministic checks, run when it calls finish -> (passed, refusal or what passed)
+        self.finish_gate: Callable[[], tuple[bool, str]] | None = None
 
     @property
     def schemas(self):
@@ -431,7 +433,8 @@ class ToolBox:
             if fn is None and name in self.hooks:
                 out = self.hooks[name](**args)  # a hook that refuses (an "error: ..." reply) is not terminal
                 return out, name in TERMINAL and not str(out).startswith("error:")
-            return fn(**args), name in TERMINAL
+            out = fn(**args)
+            return out, name in TERMINAL and not str(out).startswith("error:")  # a refused finish is not terminal
         except TypeError as e:
             return f"error: bad arguments for {name}: {e}", False
         except Exception as e:  # noqa: BLE001
@@ -536,7 +539,15 @@ class ToolBox:
 
     def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,
                  open_issues=None):
-        self.report = {"summary": str(summary), "tests_run": _str_list(tests_run), "test_results": str(test_results),
+        verified = ""
+        if self.finish_gate is not None:
+            passed, verified = self.finish_gate()
+            if not passed:
+                return verified  # the refusal: what failed, with its output
+        results = str(test_results)
+        if verified:  # what Loopsmith ran, not only what the worker says it ran
+            results = "\n".join(x for x in (results, f"Verified before QA (finish gate):\n{verified}") if x)
+        self.report = {"summary": str(summary), "tests_run": _str_list(tests_run), "test_results": results,
                        "known_limitations": _str_list(known_limitations), "open_issues": _str_list(open_issues)}
         return summary
 

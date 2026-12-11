@@ -259,7 +259,8 @@ def edit(p: dict, tid: str, by: str, title: str | None = None, description: str 
 # --------------------------------------------------------------------------- comments
 def comment(p: dict, tid: str, by: str, text: str, kind: str = "") -> dict:
     """Add a comment to the ticket's thread. Returns the comment.
-    kind: "" (a remark), "report" (a worker's finish report) or "finding" (what QA found)."""
+    kind: "" (a remark), "report" (a worker's finish report), "checkpoint" (a worker's summary of its changes and
+    next steps, written near its step limit or when its context was full) or "finding" (what QA found)."""
     t = _need(p, tid)
     text = text.strip()
     if not text:
@@ -270,6 +271,12 @@ def comment(p: dict, tid: str, by: str, text: str, kind: str = "") -> dict:
         c["kind"] = kind
     thread.append(c)
     return c
+
+
+def latest_checkpoint(t: dict) -> str:
+    """The text of the ticket's latest checkpoint comment, '' when it has none."""
+    c = next((c for c in reversed(t.get("comments") or []) if c.get("kind") == "checkpoint"), None)
+    return c["text"].removeprefix("Checkpoint:").strip() if c else ""
 
 
 def report_text(rep: dict | None) -> str:

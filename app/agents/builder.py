@@ -5,6 +5,7 @@ run and quality-check its work with the same phases the verify loop uses, disput
 is wrong, and ask the user for clarification. app/loop/build.py commits each run and handles the disputes.
 """
 import re
+from collections.abc import Callable
 
 from ..core import config, guidance, store
 from ..project import clarify, mockups, notes
@@ -52,6 +53,9 @@ Work method (follow strictly):
    write a short one to the ticket with write_comment right away. QA checks the ticket as soon as you finish;
    when it fails, the ticket comes back to you with QA's findings as comments.
 8. When done, call finish with your report: summary, tests_run, test_results, known_limitations, open_issues.
+   On a ticket, finish first runs the checks QA runs on it (its acceptance checks, those of the requirements
+   that passed before, the unit tests, the app's run where the ticket owes it). When one fails, finish is
+   refused with its output: fix it and call finish again.
    The summary becomes the body of your commit message: start with one short line saying what you changed, then
    a few lines on how. Compiling is not done: done means the relevant tests and checks pass."""
 
@@ -136,7 +140,8 @@ def path_checker(pid: str):
     return check
 
 
-def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None) -> tuple[ToolBox, list[dict]]:
+def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None,
+            finish_gate: Callable[[set[str]], tuple[bool, str]] | None = None) -> tuple[ToolBox, list[dict]]:
     """The builder's tools, and the list its dispute_check calls are collected in.
     ref: what a clarification is about, ('ticket', id) or ('story', id)."""
     disputes: list[dict] = []
@@ -170,6 +175,8 @@ def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None)
                         "set_run_commands": run_commands_hook(pid, role, phases_hooks["run_app"])},
                  path_check=path_checker(pid))
     tb.remind = clock.reminder(ref[1]) if clock is not None and ref is not None else None
+    if finish_gate is not None:  # the checks it disputed are the Verifier's, not the gate's
+        tb.finish_gate = lambda: finish_gate({d["req_id"] for d in disputes})
     return tb, disputes
 
 
@@ -193,11 +200,12 @@ def context(p: dict, focus: list[str] | None = None) -> str:
 
 
 def build(pid: str, role: str, instruction: str, focus: list[str] | None = None, ref: tuple[str, str] | None = None,
-          should_stop=lambda: False, meter: dict | None = None) -> tuple[dict, ToolBox, list[dict]]:
+          should_stop=lambda: False, meter: dict | None = None,
+          finish_gate: Callable[[set[str]], tuple[bool, str]] | None = None) -> tuple[dict, ToolBox, list[dict]]:
     """One builder run. Returns the agent result, its toolbox (tb.report holds the finish report) and the checks it
-    disputed."""
+    disputed. finish_gate(disputed requirement ids) -> (passed, refusal or what passed) runs when it calls finish."""
     p = store.load(pid)
-    tb, disputes = toolbox(pid, role, ref)
+    tb, disputes = toolbox(pid, role, ref, finish_gate)
     task = f"{context(p, focus)}\n\n=== YOUR TASK ===\n{instruction}"
     res = run_agent(pid, role, SYSTEM, task, tb, should_stop=should_stop, meter=meter, lean=True, remind=tb.remind,
                     last_call=True)  # at the step limit the work is reported and checked, not thrown away

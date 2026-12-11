@@ -107,14 +107,22 @@ def recorded(monkeypatch, replies):
     return offered
 
 
-def test_a_task_is_told_to_wrap_up_and_reports_at_the_step_limit(monkeypatch, tmp_path):
-    offered = recorded(monkeypatch, [call("list_files")] * 10 + [call("finish", '{"summary": "half done"}')])
+CHECKPOINT_TEXT = {"role": "assistant", "content": "Changes made: a.py\nNext steps:\n1. test it"}
+
+
+def test_a_task_checkpoints_is_told_to_wrap_up_and_reports_at_the_step_limit(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_STEP_ROUNDS", "1")
+    offered = recorded(monkeypatch, [call("list_files")] * 7 + [CHECKPOINT_TEXT] + [call("list_files")] * 3
+                       + [call("finish", '{"summary": "half done"}')])
     tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
     messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}]
     res = runtime.loop("p", "builder:TKT-1", messages, tb, max_steps=10, last_call=True)
-    assert res == {"ok": True, "tool": "finish", "result": "half done", "step_limit": True}
-    wrap = [m["content"] for m in messages if m["role"] == "user" and "steps left" in m["content"]]
-    assert wrap == [runtime.WRAP_UP.format(left=3, term="finish")]  # once, 3 steps before the limit of 10
+    assert res == {"ok": True, "tool": "finish", "result": "half done", "step_limit": True,
+                   "checkpoint": CHECKPOINT_TEXT["content"]}
+    users = [m["content"] for m in messages if m["role"] == "user"][1:]
+    # at 90% of the limit (3 steps before 10): the checkpoint first, then the wrap-up, once each
+    assert users[0].startswith("CHECKPOINT (3 tool steps left") and "Next steps:" in users[0]
+    assert users[1] == runtime.WRAP_UP.format(left=3, term="finish")
     assert offered[-1] == ["finish"] and offered[0] == ["list_files", "finish"]
     assert tb.report["summary"] == "half done"
 
@@ -124,9 +132,72 @@ def test_without_a_last_call_or_a_finish_the_step_limit_is_a_failure(monkeypatch
     tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
     res = runtime.loop("p", "b", [{"role": "user", "content": "t"}], tb, max_steps=5)
     assert res == {"ok": False, "tool": None, "result": "step limit (5) reached", "step_limit": True}
-    recorded(monkeypatch, [call("list_files")] * 5 + [{"role": "assistant", "content": "still working"}])
+    monkeypatch.setenv("AGENT_STEP_ROUNDS", "1")
+    recorded(monkeypatch, [call("list_files")] * 2 + [CHECKPOINT_TEXT] + [call("list_files")] * 3
+             + [{"role": "assistant", "content": "still working"}])
     res = runtime.loop("p", "b", [{"role": "user", "content": "t"}], tb, max_steps=5, last_call=True)
-    assert not res["ok"] and res["step_limit"]
+    assert not res["ok"] and res["step_limit"] and res["checkpoint"] == CHECKPOINT_TEXT["content"]
+
+
+def test_at_the_step_limit_a_reporting_run_compacts_to_its_checkpoint_and_gets_another_round(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_STEP_ROUNDS", "2")
+    round_cp = {"role": "assistant", "content": "Changes made: b.py\nNext steps:\n1. finish"}
+    recorded(monkeypatch, [call("list_files")] * 4 + [round_cp] + [call("finish", '{"summary": "done"}')])
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}]
+    res = runtime.loop("p", "builder:TKT-1", messages, tb, max_steps=4, last_call=True)
+    assert res == {"ok": True, "tool": "finish", "result": "done", "checkpoint": round_cp["content"]}
+    # the history of round 1 is gone: the task, the checkpoint, the note on round 2, then round 2's steps
+    assert messages[:2] == [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}]
+    assert messages[2]["content"] == runtime.COMPACTED.format(summary=round_cp["content"])
+    assert messages[3]["content"] == runtime.NEXT_ROUND.format(n=2, rounds=2, limit=4, term="finish")
+    assert [m["role"] for m in messages[4:]] == ["assistant", "tool"]
+
+
+def test_without_a_checkpoint_the_next_round_keeps_its_history(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_STEP_ROUNDS", "2")
+    # round 2 is the last: with a limit of 3 its checkpoint and wrap-up come right away
+    recorded(monkeypatch, [call("list_files")] * 3 + [{"role": "assistant", "content": ""}, CHECKPOINT_TEXT]
+             + [call("finish", '{"summary": "done"}')])
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    messages = [{"role": "user", "content": "t"}]
+    res = runtime.loop("p", "builder:TKT-1", messages, tb, max_steps=3, last_call=True)
+    assert res == {"ok": True, "tool": "finish", "result": "done", "checkpoint": CHECKPOINT_TEXT["content"]}
+    assert sum(1 for m in messages if m["role"] == "tool") == 4  # round 1's outputs are still there
+
+
+def test_runs_without_last_call_get_one_round_and_no_checkpoint(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_STEP_ROUNDS", "3")
+    recorded(monkeypatch, [call("list_files")] * 10)
+    tb = ToolBox(tmp_path, "reviewer", ["list_files", "submit_verdict"])
+    messages = [{"role": "user", "content": "t"}]
+    res = runtime.loop("p", "qa:TKT-1", messages, tb, max_steps=10, terminal="submit_verdict")
+    assert res == {"ok": False, "tool": None, "result": "step limit (10) reached", "step_limit": True}
+    assert not any(m["role"] == "user" and m["content"].startswith("CHECKPOINT") for m in messages)
+
+
+def test_at_90_percent_of_the_context_budget_a_task_compacts_to_its_checkpoint(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONTEXT_BUDGET", "2000")
+    (tmp_path / "a.py").write_text("x = 1\n" * 1000)
+    cp = {"role": "assistant", "content": "Key facts: a.py is long\nNext steps:\n1. finish"}
+    offered = recorded(monkeypatch, [tool_call("read_file", '{"path": "a.py"}', "r1"), cp,
+                                     call("finish", '{"summary": "ok"}')])
+    tb = ToolBox(tmp_path, "builder", ["read_file", "finish"])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}]
+    res = runtime.loop("p", "builder:TKT-1", messages, tb)
+    assert res == {"ok": True, "tool": "finish", "result": "ok", "checkpoint": cp["content"]}
+    assert messages[2] == {"role": "user", "content": runtime.COMPACTED.format(summary=cp["content"])}
+    assert offered[1] == ["read_file", "finish"]  # the same tools offered: the prompt prefix stays the same
+    assert not any(m["role"] == "tool" and "x = 1" in m["content"] for m in messages)
+
+
+def test_a_chat_is_never_compacted_to_a_checkpoint(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONTEXT_BUDGET", "100")
+    recorded(monkeypatch, [{"role": "assistant", "content": "answer"}])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "q" * 400},
+                {"role": "assistant", "content": "a" * 400}, {"role": "user", "content": "q2"}]
+    runtime.loop("p", "chat", messages, ToolBox(tmp_path, "reviewer", []), mode="chat")
+    assert [m["content"][:1] for m in messages] == ["s", "q", "a", "q", "a"]
 
 
 def test_a_repeated_read_with_the_same_output_is_not_sent_again(monkeypatch, tmp_path):
@@ -181,3 +252,14 @@ def test_every_call_records_how_its_prompt_splits_and_every_tool_call_is_recorde
     (role, first), (_, last) = tools_seen
     assert role == "builder:TKT-1" and first["tool"] == "read_file" and first["output"] > 50 and not first["error"]
     assert last["tool"] == "finish"
+
+
+def test_a_finish_refused_at_the_step_limit_ends_the_run_unfinished(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGENT_STEP_ROUNDS", "1")
+    recorded(monkeypatch, [call("list_files")] * 2 + [CHECKPOINT_TEXT] + [call("list_files")] * 3
+             + [call("finish", '{"summary": "done"}')])
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    tb.finish_gate = lambda: (False, "error: finish refused: REQ-1 check: FAIL")
+    res = runtime.loop("p", "builder:TKT-1", [{"role": "user", "content": "t"}], tb, max_steps=5, last_call=True)
+    assert not res["ok"] and res["step_limit"] and res["checkpoint"] == CHECKPOINT_TEXT["content"]
+    assert tb.report == {}  # nothing goes to QA: the ticket is retried from its checkpoint

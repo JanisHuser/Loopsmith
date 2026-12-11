@@ -81,6 +81,15 @@ def test_comments(p):
     assert "Comments: 24 — read them with read_comments." in tickets.brief(a)
 
 
+def test_the_latest_checkpoint_of_a_ticket(p):
+    a = tickets.add(p, "S1", "a")
+    assert tickets.latest_checkpoint(a) == ""
+    tickets.comment(p, a["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. old", kind="checkpoint")
+    tickets.comment(p, a["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. new", kind="checkpoint")
+    tickets.comment(p, a["id"], "qa", "QA: FAIL", kind="finding")
+    assert tickets.latest_checkpoint(a) == "Next steps:\n1. new"
+
+
 def test_migrate_moves_old_reports_and_findings_into_the_thread(p):
     p["tickets"] = [{"id": "TKT-1", "status": "reopened", "assignee": "builder:TKT-1",
                      "report": {"summary": "built it", "files_changed": ["calc.py"]},
