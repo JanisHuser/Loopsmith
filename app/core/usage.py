@@ -1,4 +1,10 @@
-"""Token + cost metering. One JSONL line per LLM call in data/projects/<id>/usage.jsonl."""
+"""Token + cost metering. One JSONL line per LLM call in data/projects/<id>/usage.jsonl, one per tool call of an
+agent in tools.jsonl.
+
+An agent's call carries `context`: how its prompt splits (estimated tokens) into the task and instructions
+(INSTRUCTIONS), the agent's own replies and tool arguments (REPLIES) and each tool's outputs still in the
+conversation. by_tool spreads each call's real prompt tokens over those parts, so a tool's row says what its
+outputs cost in every later call that sent them again."""
 import json
 import threading
 import time
@@ -17,9 +23,59 @@ def record(meter: dict, *, model: str, prompt: int, completion: int, ms: int, es
     row = {"t": time.time(), "model": model, "prompt": prompt, "completion": completion, "ms": ms,
            "estimated": estimated, "role": meter.get("role", ""), "session": meter.get("session", ""),
            "iteration": meter.get("iteration")}
-    with _lock:
-        with open(PROJECTS_DIR / pid / "usage.jsonl", "a") as f:
-            f.write(json.dumps(row) + "\n")
+    if meter.get("context"):
+        row["context"] = meter["context"]
+    _append(pid, "usage.jsonl", row)
+
+
+INSTRUCTIONS = "(task & instructions)"
+REPLIES = "(own replies & tool arguments)"
+UNTRACKED = "(not broken down)"
+
+
+def record_tool(meter: dict, *, tool: str, ms: int, output: int, error: bool) -> None:
+    """One tool call of an agent: how long it ran and how many tokens (estimated) its output adds to the prompt."""
+    pid = meter.get("pid")
+    if not pid:
+        return
+    _append(pid, "tools.jsonl", {"t": time.time(), "role": meter.get("role", ""), "tool": tool, "ms": ms,
+                                 "output": output, "error": error, "iteration": meter.get("iteration")})
+
+
+def _append(pid: str, name: str, row: dict) -> None:
+    if not (PROJECTS_DIR / pid).is_dir():  # the project was deleted meanwhile: nothing to meter
+        return
+    with _lock, open(PROJECTS_DIR / pid / name, "a") as f:
+        f.write(json.dumps(row) + "\n")
+
+
+def _read(pid: str, name: str) -> list[dict]:
+    f = PROJECTS_DIR / pid / name
+    return [json.loads(line) for line in f.read_text().splitlines() if line.strip()] if f.exists() else []
+
+
+def by_tool(rows: list[dict], tool_rows: list[dict]) -> list[dict]:
+    """Per agent and tool: tool calls, errors, time, output tokens, and the prompt tokens its outputs took up over
+    the agent's later calls (a call's real prompt tokens, spread by its `context`). The task and the agent's own
+    replies have rows of their own; calls recorded without a breakdown go to UNTRACKED. Largest prompt share first."""
+    g: dict[tuple[str, str], dict] = defaultdict(lambda: {"calls": 0, "errors": 0, "ms": 0, "output": 0, "prompt": 0})
+    for r in rows:
+        agent = _phase(r.get("role", ""))
+        ctx = r.get("context") or {}
+        total = sum(ctx.values())
+        if not total:
+            g[(agent, UNTRACKED)]["prompt"] += r["prompt"]
+            continue
+        for part, est in ctx.items():
+            g[(agent, part)]["prompt"] += r["prompt"] * est / total
+    for t in tool_rows:
+        a = g[(_phase(t.get("role", "")), t["tool"])]
+        a["calls"] += 1
+        a["errors"] += 1 if t.get("error") else 0
+        a["ms"] += t.get("ms", 0)
+        a["output"] += t.get("output", 0)
+    out = [{"agent": agent, "tool": tool, **a, "prompt": round(a["prompt"])} for (agent, tool), a in g.items()]
+    return sorted(out, key=lambda x: (-x["prompt"], -x["calls"]))
 
 
 def cost(prompt: int, completion: int, ms: int) -> dict:
@@ -33,8 +89,7 @@ def _phase(role: str) -> str:
 
 
 def summary(pid: str) -> dict:
-    f = PROJECTS_DIR / pid / "usage.jsonl"
-    rows = [json.loads(l) for l in f.read_text().splitlines() if l.strip()] if f.exists() else []
+    rows = _read(pid, "usage.jsonl")
 
     def agg(key):
         g = defaultdict(lambda: {"calls": 0, "prompt": 0, "completion": 0, "ms": 0})
@@ -74,6 +129,7 @@ def summary(pid: str) -> dict:
         "phase_wall_s": {k: round(v, 1) for k, v in phase_wall.items()},
         "by_requirement": agg(lambda r: r["role"].split(":")[1] if ":" in r["role"] and
                               r["role"].split(":")[1].startswith("REQ-") else None),
+        "by_tool": by_tool(rows, _read(pid, "tools.jsonl")),
     }
 
 
@@ -111,8 +167,7 @@ def _steps(rows: list[dict], gap_s: float = 600) -> list[dict]:
 
 
 def _rows(pid: str) -> list[dict]:
-    f = PROJECTS_DIR / pid / "usage.jsonl"
-    return [json.loads(line) for line in f.read_text().splitlines() if line.strip()] if f.exists() else []
+    return _read(pid, "usage.jsonl")
 
 
 def overall(now: float | None = None) -> dict:

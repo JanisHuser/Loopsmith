@@ -161,3 +161,23 @@ def test_lean_keeps_the_latest_read_of_each_unchanged_file(monkeypatch):
     assert out["1"].startswith("[earlier output")  # an older read of a.py
     assert out["2"].startswith("[earlier output")  # b.py was edited after it was read: stale
     assert out["5"].startswith("[earlier output")
+
+
+def test_every_call_records_how_its_prompt_splits_and_every_tool_call_is_recorded(monkeypatch, tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n" * 50)
+    meters, tools_seen = [], []
+
+    def chat(messages, tools=None, model=None, meter=None):
+        meters.append(dict(meter["context"]))
+        return [tool_call("read_file", '{"path": "a.py"}', "r1"), call("finish", '{"summary": "ok"}')][len(meters) - 1]
+    monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(runtime.store, "emit", lambda *a, **k: None)
+    monkeypatch.setattr(runtime.usage, "record_tool", lambda meter, **k: tools_seen.append((meter["role"], k)))
+    tb = ToolBox(tmp_path, "builder", ["read_file", "finish"])
+    runtime.loop("p", "builder:TKT-1", [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}], tb)
+    assert set(meters[0]) == {runtime.usage.INSTRUCTIONS}
+    assert set(meters[1]) == {runtime.usage.INSTRUCTIONS, runtime.usage.REPLIES, "read_file"}
+    assert meters[1]["read_file"] > meters[1][runtime.usage.INSTRUCTIONS]
+    (role, first), (_, last) = tools_seen
+    assert role == "builder:TKT-1" and first["tool"] == "read_file" and first["output"] > 50 and not first["error"]
+    assert last["tool"] == "finish"

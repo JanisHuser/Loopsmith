@@ -886,6 +886,8 @@ a.file-chip:hover { border-color: var(--accent); }
 .usage-panel { padding: 19px 20px; margin-bottom: 25px; }
 .usage-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
 .usage-panel-head h2, .usage-history-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
+.usage-tool-head { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; flex-wrap: wrap; }
+.usage-tool-head label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .usage-history-head h2 { font-size: 17px; }
 .usage-seg { display: flex; gap: 4px; max-width: 100%; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }
 .usage-seg button { border: 0; background: transparent; color: var(--muted); padding: 6px 11px; border-radius: 6px; font-size: 12px; white-space: nowrap; }

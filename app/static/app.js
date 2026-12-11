@@ -1197,9 +1197,9 @@ window.openFile = guard(async (path) => {
 
 // --------------------------------------------------------------- usage
 // Usage: totals as metric cards, one breakdown table at a time (by agent, requirement, …), steps below.
-const USAGE_VIEWS = [["by_phase", "By agent", "Agent"], ["by_requirement", "By requirement", "Requirement"], ["by_model", "By model", "Model"],
+const USAGE_VIEWS = [["by_phase", "By agent", "Agent"], ["by_tool", "By tool", "Tool"], ["by_requirement", "By requirement", "Requirement"], ["by_model", "By model", "Model"],
   ["by_iteration", "By iteration", "Iteration"], ["by_session", "By chat", "Chat"]];
-const usageView = { cur: "by_phase" };
+const usageView = { cur: "by_phase", agent: "" };
 const cap = (k) => k.charAt(0).toUpperCase() + k.slice(1);
 async function loadUsage() {
   const u = await api(`/api/projects/${state.pid}/usage`);
@@ -1229,7 +1229,7 @@ function renderUsage() {
       <div class="usage-panel-head"><h2>Usage breakdown</h2>
         ${views.length > 1 ? `<div class="usage-seg" role="tablist" aria-label="Usage breakdown">${views.map(([k, label]) =>
           `<button role="tab" aria-selected="${k === key}" data-usage-view="${k}" class="${k === key ? "active" : ""}">${label}</button>`).join("")}</div>` : ""}</div>
-      ${rows.length ? `<div class="usage-table-wrap"><table class="usage-table usage-breakdown">
+      ${key === "by_tool" ? toolTable(u) : rows.length ? `<div class="usage-table-wrap"><table class="usage-table usage-breakdown">
         <thead><tr><th>${head}</th><th class="n">Calls</th><th class="n">Prompt tokens</th><th class="n">Completion</th><th class="n">Time</th>
           <th class="n">Tokens/sec</th><th class="n">Cost</th></tr></thead>
         <tbody>${rows.map(([k, a]) => `<tr><td class="usage-key">${esc(key === "by_phase" ? cap(k) : k)}</td><td class="n">${num(a.calls)}</td>
@@ -1246,6 +1246,34 @@ function renderUsage() {
           ${u.estimated_calls ? `${u.estimated_calls} call(s) had no usage data from the server and were estimated.` : ""}</p></details>
     </section>`);
   $$("#usage [data-usage-view]").forEach((b) => b.onclick = () => { usageView.cur = b.dataset.usageView; renderUsage(); });
+  const pick = $("#usage-agent");
+  if (pick) pick.onchange = () => { usageView.agent = pick.value; renderUsage(); };
+}
+// By tool: per agent and tool, what its outputs cost in the prompts that sent them again, and the tool calls themselves.
+function toolTable(u) {
+  const all = u.by_tool || [], agents = [...new Set(all.map((r) => r.agent))];
+  if (usageView.agent && !agents.includes(usageView.agent)) usageView.agent = "";
+  const rows = all.filter((r) => !usageView.agent || r.agent === usageView.agent);
+  const total = (f) => rows.reduce((n, r) => n + f(r), 0);
+  const prompt = total((r) => r.prompt) || 1;
+  const sec = (ms) => ms >= 60000 ? `${(ms / 60000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`;
+  const pct = (v) => `${(100 * v / prompt).toFixed(1)}%`;
+  const dash = (r, v) => r.calls ? v : "—";
+  return `<div class="usage-tool-head"><label>Agent <select id="usage-agent"><option value="">All agents</option>
+      ${agents.map((a) => `<option value="${esc(a)}"${a === usageView.agent ? " selected" : ""}>${esc(cap(a))}</option>`).join("")}</select></label>
+      <span class="muted small">Prompt tokens: what each tool's outputs (or the task, or the agent's own replies) took up in the
+        agent's model calls: sent again with every later call until trimmed. Output tokens are estimated.</span></div>
+    <div class="usage-table-wrap"><table class="usage-table usage-breakdown">
+      <thead><tr><th>Agent</th><th>Tool</th><th class="n">Prompt tokens</th><th class="n">Share</th><th class="n">Tool calls</th>
+        <th class="n">Errors</th><th class="n">Output tokens</th><th class="n">Tool time</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr><td>${esc(cap(r.agent))}</td><td class="usage-key${r.tool.startsWith("(") ? " muted" : ""}">${esc(r.tool)}</td>
+        <td class="n">${num(r.prompt)}</td><td class="n">${pct(r.prompt)}</td><td class="n">${dash(r, num(r.calls))}</td>
+        <td class="n">${dash(r, num(r.errors))}</td><td class="n">${dash(r, num(r.output))}</td>
+        <td class="n">${dash(r, sec(r.ms))}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td colspan="2">Total</td><td class="n">${num(total((r) => r.prompt))}</td><td class="n">100%</td>
+        <td class="n">${num(total((r) => r.calls))}</td><td class="n">${num(total((r) => r.errors))}</td>
+        <td class="n">${num(total((r) => r.output))}</td><td class="n">${sec(total((r) => r.ms))}</td></tr></tfoot>
+    </table></div>`;
 }
 
 // --------------------------------------------------------------- repo

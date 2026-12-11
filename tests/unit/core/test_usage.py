@@ -26,3 +26,21 @@ def test_overall_sums_all_projects_per_window_and_model(tmp_path, monkeypatch):
 def test_overall_without_projects(tmp_path, monkeypatch):
     monkeypatch.setattr(usage, "PROJECTS_DIR", tmp_path / "missing")
     assert usage.overall()["windows"]["all"]["calls"] == 0
+
+
+def test_by_tool_spreads_each_prompt_over_its_parts_and_counts_the_tool_calls(tmp_path, monkeypatch):
+    monkeypatch.setattr(usage, "PROJECTS_DIR", tmp_path)
+    (tmp_path / "p").mkdir()
+    meter = {"pid": "p", "role": "builder:TKT-1", "iteration": 0,
+             "context": {usage.INSTRUCTIONS: 300, usage.REPLIES: 100, "read_file": 600}}
+    usage.record(meter, model="m", prompt=2000, completion=50, ms=100, estimated=False)
+    usage.record({"pid": "p", "role": "qa:TKT-1"}, model="m", prompt=500, completion=5, ms=10, estimated=False)
+    usage.record_tool(meter, tool="read_file", ms=40, output=600, error=False)
+    usage.record_tool(meter, tool="edit_file", ms=5, output=10, error=True)
+    rows = {(r["agent"], r["tool"]): r for r in usage.summary("p")["by_tool"]}
+    assert rows[("builder", "read_file")] == {"agent": "builder", "tool": "read_file", "calls": 1, "errors": 0,
+                                              "ms": 40, "output": 600, "prompt": 1200}
+    assert rows[("builder", usage.INSTRUCTIONS)]["prompt"] == 600 and rows[("builder", usage.REPLIES)]["prompt"] == 200
+    assert rows[("builder", "edit_file")]["errors"] == 1 and rows[("builder", "edit_file")]["prompt"] == 0
+    assert rows[("qa", usage.UNTRACKED)]["prompt"] == 500  # recorded before the breakdown existed
+    assert usage.summary("p")["by_tool"][0]["tool"] == "read_file"  # largest prompt share first

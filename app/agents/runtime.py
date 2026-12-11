@@ -6,9 +6,10 @@ Two modes:
           then hands back to the user.
 """
 import json
+import time
 import uuid
 
-from ..core import config, llm, store
+from ..core import config, llm, store, usage
 from ..workspace import leases
 from .tools import ToolBox
 
@@ -86,6 +87,22 @@ def _current_reads(messages) -> set[int]:
     return set(latest.values())
 
 
+def context_split(messages) -> dict[str, int]:
+    """How the prompt splits (estimated tokens): task and instructions, the agent's own replies and tool arguments,
+    and each tool's outputs (app/core/usage.py)."""
+    calls = _calls_by_id(messages)
+    out: dict[str, int] = {}
+    for m in messages:
+        if m["role"] == "tool":
+            key = calls.get(m.get("tool_call_id", ""), ("tool", {}))[0]
+        elif m["role"] == "assistant":
+            key = usage.REPLIES
+        else:
+            key = usage.INSTRUCTIONS
+        out[key] = out.get(key, 0) + len(json.dumps(m)) // 3
+    return out
+
+
 def _elide_output(m: dict) -> None:
     first = m["content"].splitlines()[0][:160] if m["content"] else ""
     m["content"] = f"[earlier output, {len(m['content'])} chars, elided to save tokens; re-run if needed] {first}"
@@ -151,6 +168,7 @@ def _chat(pid, role, tag, messages, tools: ToolBox, model, meter, only: str = ""
     """One model call (only: offer just that tool). A reply with a malformed tool call is asked for again
     (MALFORMED_RETRIES times); the nudge is removed again afterwards so it never shows up in a stored chat."""
     schemas = [d for d in tools.schemas if d["function"]["name"] == only] if only else tools.schemas
+    meter["context"] = context_split(messages)
     for attempt in range(MALFORMED_RETRIES + 1):
         try:
             reply = llm.chat(messages, tools=schemas, model=model, meter=meter)
@@ -233,7 +251,7 @@ def _loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: st
             messages.append({"role": "user", "content": NUDGE.format(term=terminal)})
             continue
         nudges = 0
-        done = _run_calls(pid, role, tag, reply, calls, tools, messages, seen, on_step)
+        done = _run_calls(pid, role, tag, reply, calls, tools, messages, seen, on_step, meter)
         if done is not None:  # task: finish / submit_verdict; chat: ask_user ends the turn
             return done
         note = remind() if remind else None
@@ -247,7 +265,7 @@ def _loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: st
 
 
 def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], tools: ToolBox, messages: list[dict],
-               seen: dict, on_step) -> dict | None:
+               seen: dict, on_step, meter: dict) -> dict | None:
     """Run the reply's tool calls in order; the result once a terminal tool succeeded, else None."""
     for call in calls:
         call.setdefault("id", uuid.uuid4().hex[:12])
@@ -259,14 +277,17 @@ def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], t
             args = {k: v for k, v in args.items() if k != "__invalid__"} | {"summary": reply["content"].strip()}
         shown = {k: (v[:300] + "…" if isinstance(v, str) and len(v) > 300 else v) for k, v in args.items()}
         store.emit(pid, "tool", f"{name}({json.dumps(shown)})", role=role, tool=name, **tag)
+        t0 = time.time()
         if "__invalid__" in args:
             out, done = "error: arguments were not valid JSON. Try again.", False
         else:
             out, done = tools.execute(name, args)
+        ms = int((time.time() - t0) * 1000)
         store.emit(pid, "tool_result", out[:2000], role=role, tool=name, **tag)
         message = {"role": "tool", "tool_call_id": call["id"], "content": out}
         message["content"] = _repeat(seen, name, args, out, message)
         messages.append(message)
+        usage.record_tool(meter, tool=name, ms=ms, output=len(message["content"]) // 3, error=out.startswith("error"))
         if on_step:
             on_step()
         if done:
