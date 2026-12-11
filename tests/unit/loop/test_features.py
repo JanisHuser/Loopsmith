@@ -380,6 +380,38 @@ def test_a_worker_checkpoint_goes_to_the_thread_and_the_next_run_continues_from_
     assert cps[0]["by"] == "builder:TKT-1"
 
 
+def test_a_stuck_ticket_is_diagnosed_and_its_next_worker_follows_the_diagnosis(project, monkeypatch):
+    from app.agents import supervisor
+    instructions, diagnosed = [], []
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        instructions.append(instruction)
+        return {"ok": False, "result": "step limit (180) reached",
+                "refused": "error: finish refused\nFAILED tests/test_v.py::test_get - TypeError"}
+
+    def diagnose(pid, tid, common, **kw):
+        diagnosed.append((tid, common))
+        return {"cause": "two test files contradict", "category": "tests", "plan": "1. remove the duplicate",
+                "evidence": "", "question": ""}
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(supervisor, "diagnose", diagnose)
+    monkeypatch.setattr(ticket_qa, "check", lambda *a: pytest.fail("an unfinished ticket is not QA'd"))
+    monkeypatch.setenv("TASK_MAX_RETRIES", "3")
+    monkeypatch.setenv("TICKET_SUPERVISE_AFTER", "3")
+    p = store.load(project)
+    tickets.add(p, "F1", "stuck one", "story", requirements=["REQ-1"])
+    store.save(p)
+    pipeline.to_development(project)
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
+    # after the 3rd failed run; what the gate refused last is the failure, not "step limit"
+    assert diagnosed == [("TKT-1", ["tests/test_v.py::test_get"])]
+    assert all("SUPERVISOR FOUND OUT WHY" not in i for i in instructions[:3])
+    assert "SUPERVISOR FOUND OUT WHY" in instructions[3] and "two test files contradict" in instructions[3]
+    t = store.load(project)["tickets"][0]
+    assert t["status"] == "failed" and len(t["failures"]) == 4
+
+
 def test_a_worker_question_leaves_the_ticket_blocked(project, monkeypatch):
     from app.project import clarify
 

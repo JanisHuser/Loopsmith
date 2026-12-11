@@ -355,6 +355,12 @@ async def chat(req: Request):
     if "does not start in a FRESH prod sandbox" in system:
         seq = [tc("check_prod"), tc("finish", summary="the app starts in a fresh prod sandbox; nothing to change")]
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
+    if "You are the supervisor of an autonomous software team" in system:  # app/agents/supervisor.py
+        seq = [tc("read_comments"), tc("submit_diagnosis", category="code", cause="the same lines failed every run",
+                                       plan="1. read the failing test first\n2. fix the code it names")]
+        return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
+    if "a module they import is not installed" in system:  # devops.fix_dev
+        return reply("", [tc("finish", summary="nothing to add in mock mode")], prompt)
     if "You are the DevOps engineer" in system:
         book = ("- hosts: localhost\n  connection: local\n  gather_facts: false\n  tasks:\n"
                 "    - name: {}\n      ansible.builtin.command: python3 --version\n      changed_when: false\n")

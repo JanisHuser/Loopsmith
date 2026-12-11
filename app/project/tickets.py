@@ -36,6 +36,7 @@ Priority (`priority`): A, B (default) or C. READY tickets are taken by priority,
   that serve it (priority A) or, when no ticket owns it (a gate, a regression of an earlier feature), becomes a bug.
 - When the feature ends, whatever is not DONE is FAILED (it stays visible on the board).
 """
+import re
 import time
 from typing import Any
 
@@ -260,7 +261,8 @@ def edit(p: dict, tid: str, by: str, title: str | None = None, description: str 
 def comment(p: dict, tid: str, by: str, text: str, kind: str = "") -> dict:
     """Add a comment to the ticket's thread. Returns the comment.
     kind: "" (a remark), "report" (a worker's finish report), "checkpoint" (a worker's summary of its changes and
-    next steps, written near its step limit or when its context was full) or "finding" (what QA found)."""
+    next steps, written near its step limit or when its context was full), "finding" (what QA found) or
+    "diagnosis" (the supervisor's, when the ticket kept failing for the same reason)."""
     t = _need(p, tid)
     text = text.strip()
     if not text:
@@ -520,12 +522,70 @@ def submit(p: dict, tid: str, worker: str, report: dict | None = None) -> dict:
 
 
 def retry(p: dict, tid: str, worker: str, reason: str, max_retries: int) -> dict:
-    """A worker run that did not finish: back to READY, or FAILED when out of retries."""
+    """A worker run that did not finish: back to READY, or FAILED when out of retries. `reason` (what refused its
+    finish, or why it stopped) is recorded as the failure."""
     t = _need(p, tid)
+    record_failure(t, "run", reason)
+    reason = reason.strip().splitlines()[0][:200] if reason.strip() else "no result"
     t["attempts"] += 1
     if t["attempts"] > max_retries:
         return set_status(p, tid, "failed", "scrum-master", f"gave up after {t['attempts']} attempts: {reason}")
     return set_status(p, tid, "ready", "scrum-master", f"retry {t['attempts']}/{max_retries}: {reason}")
+
+
+# --------------------------------------------------------------------------- failures
+# What a failure is about, so "the same reason again" can be told apart from progress: failing tests, failing
+# acceptance checks, missing modules, the gates, a step limit.
+_FAIL_KEYS = (
+    (re.compile(r"^(?:FAILED|ERROR)\s+(\S+)", re.M), "{}"),  # pytest's summary lines
+    (re.compile(r"\b(REQ-\d+)\b[^\n]*\bFAIL"), "{}"),  # an acceptance check / requirement
+    (re.compile(r"No module named '([\w.]+)'"), "missing:{}"),
+    (re.compile(r"Cannot find (?:module|package) '([^']+)'"), "missing:{}"),
+    (re.compile(r"own unit tests FAIL|\btests: FAIL\b"), "gate:tests"),
+    (re.compile(r"FAILS verification in the run phase|\brun: FAIL\b"), "gate:run"),
+    (re.compile(r"step limit \(\d+\) reached"), "step limit"),
+)
+
+
+def failure_keys(text: str) -> list[str]:
+    """What a failure text is about (see _FAIL_KEYS), sorted."""
+    keys = set()
+    for rx, fmt in _FAIL_KEYS:
+        for m in rx.finditer(text or ""):
+            keys.add(fmt.format(*m.groups()) if m.groups() else fmt)
+    return sorted(keys)
+
+
+def record_failure(t: dict, kind: str, text: str) -> dict:
+    """Note a failure of the ticket: QA's ("qa") or a worker run that did not finish ("run")."""
+    f = {"t": _now(), "kind": kind, "keys": failure_keys(text), "summary": (text or "").strip()[:300]}
+    t.setdefault("failures", []).append(f)
+    return f
+
+
+def stuck(t: dict, after: int) -> list[str]:
+    """What the ticket's last `after` failures since its last diagnosis have in common: it keeps failing for the
+    same reason. [] when it does not (or `after` is 0)."""
+    recent = (t.get("failures") or [])[t.get("diagnosed", 0):]
+    if after <= 0 or len(recent) < after:
+        return []
+    common = set(recent[-after]["keys"])
+    for f in recent[-after + 1:]:
+        common &= set(f["keys"])
+    return sorted(common)
+
+
+def diagnosed(p: dict, tid: str, by: str, text: str) -> dict:
+    """The supervisor's diagnosis of a stuck ticket: posted to its thread; the count of same-reason failures starts
+    again."""
+    t = _need(p, tid)
+    t["diagnosed"] = len(t.get("failures") or [])
+    return comment(p, tid, by, text, kind="diagnosis")
+
+
+def latest_diagnosis(t: dict) -> str:
+    c = next((c for c in reversed(t.get("comments") or []) if c.get("kind") == "diagnosis"), None)
+    return c["text"] if c else ""
 
 
 # --------------------------------------------------------------------------- QA
@@ -545,6 +605,7 @@ def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int =
     """QA failed: one comment per finding on the ticket, then back to the BACKLOG with priority A, so a worker takes
     it before anything else. After `max_fails` failures in a row (0 = no limit) the ticket is FAILED instead."""
     t = _need(p, tid)
+    record_failure(t, "qa", "\n".join(findings or []))
     for f in findings or ["QA failed without details"]:
         comment(p, tid, by, f"QA ({label}): FAIL.\n{f.strip()}", kind="finding")
     t["reopens"] += 1

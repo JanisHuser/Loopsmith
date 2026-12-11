@@ -37,7 +37,7 @@ from ..project import tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, ready, scope, summary,
                                    task_instruction)
 from ..workspace import branches, clones
-from . import acceptance, build, delivery, fixing, pipeline, runner, ticket_qa, verify
+from . import acceptance, build, delivery, fixing, pipeline, runner, supervision, ticket_qa, verify
 
 _schedule_locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
@@ -190,6 +190,8 @@ def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str) -> None
     """One ticket: the worker builds it on its feature's branch `branch` (one commit), QA checks it there. PASS:
     DONE. FAIL: back to the backlog with priority A; the work stays on the branch for the next worker."""
     _adopt_ticket_branch(pid, t["id"], branch)
+    if not supervision.before_work(pid, stop_ev, t["id"]):
+        return  # the supervisor's question waits for the user
     res = _worker(pid, stop_ev, sid, t, label)
     cur = tickets.get(store.load(pid), t["id"]) or t
     if cur["status"] == "review":  # unfinished: nothing to check
@@ -236,6 +238,9 @@ def _instruction(p: dict, sid: str, t: dict) -> str:
         work += (f"\n\nTHIS TICKET FAILED QA {t['reopens']} TIME(S). QA's findings are its latest comments (kind "
                  f"\"finding\") in the thread: fix every one of them first, then finish. Your work so far is on "
                  f"this branch: change it with small edits, do not start over.")
+    if diagnosis := tickets.latest_diagnosis(t):
+        work += (f"\n\nTHIS TICKET KEPT FAILING FOR THE SAME REASON. A SUPERVISOR FOUND OUT WHY; follow its plan:\n"
+                 f"{diagnosis}")
     if cp := tickets.latest_checkpoint(t):
         work += (f"\n\nCHECKPOINT OF THE LAST RUN ON THIS TICKET (its changes are on this branch):\n{cp}\n"
                  f"Continue from its next steps. Do not read again what it already lists unless you need exact lines.")
@@ -266,7 +271,8 @@ def _worker(pid: str, stop_ev, sid: str, t: dict, label: str) -> dict:
     if res.get("ok"):
         store.mutate(pid, lambda p: tickets.submit(p, t["id"], role, res.get("report")))
     else:
-        store.mutate(pid, lambda p: tickets.retry(p, t["id"], role, res["result"][:200], config.TASK_MAX_RETRIES))
+        reason = res.get("refused") or res["result"]
+        store.mutate(pid, lambda p: tickets.retry(p, t["id"], role, reason, config.TASK_MAX_RETRIES))
     return res
 
 

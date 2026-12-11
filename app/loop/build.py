@@ -32,6 +32,8 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
     report = tb.report or {"summary": res["result"][:2000]}
     store.git_commit(pid, commits.message(work_title(pid, role, instruction, ref), report.get("summary", ""),
                                           report.get("test_results", ""), role))
+    if not res.get("ok") and tb.refused:  # what still failed when its finish was refused last
+        res["refused"] = tb.refused
     res["report"] = {**report,
                      "files_changed": [x for x in branches.changed_files(ws, base)
                                        if not x.startswith(PROTECTED + "/")]}  # not Loopsmith's bookkeeping

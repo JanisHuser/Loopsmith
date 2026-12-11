@@ -69,3 +69,14 @@ def test_only_a_ticket_run_gets_the_finish_gate(project, monkeypatch):
     monkeypatch.setattr(build.finish_gate, "check", lambda p, t, disputed: {"passed": False, "text": f"{t} {disputed}"})
     passed, text = gates[0]({"REQ-9"})
     assert not passed and text.startswith("error: finish refused") and f"{tid} {{'REQ-9'}}" in text
+
+
+def test_a_run_whose_finish_was_refused_says_what_still_failed(project, monkeypatch):
+    pid, tid = project
+
+    box = type("Box", (), {})()
+    box.report, box.refused = {}, "error: finish refused: REQ-1 check: FAIL"
+    monkeypatch.setattr(builder, "build", lambda *a, **k: ({"ok": False, "result": "step limit (60) reached"},
+                                                            box, []))
+    res = build.run_builder(pid, threading.Event(), f"builder:{tid}", f"TICKET {tid}: x", ref=("ticket", tid))
+    assert res["refused"] == "error: finish refused: REQ-1 check: FAIL"

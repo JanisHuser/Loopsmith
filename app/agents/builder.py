@@ -8,8 +8,8 @@ import re
 from collections.abc import Callable
 
 from ..core import config, guidance, store
-from ..project import clarify, mockups, notes
-from ..workspace import phases, quality, sandbox, structure
+from ..project import clarify, mockups, notes, tickets
+from ..workspace import phases, quality, sandbox, structure, testfiles
 from ..workspace.shell import PROTECTED
 from . import task_tools
 from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
@@ -40,6 +40,9 @@ Work method (follow strictly):
    - QUALITY: run_quality checks structure rules, lint, types, complexity and the other quality goals.
 5. `{PROTECTED}/` holds locked acceptance tests: read them to understand expectations, never try to edit
    them or special-case them. If a check truly contradicts the requirement, call dispute_check.
+   Unit tests are yours to keep right, never to weaken: when two test files test the same code but expect
+   different interfaces (one left by an earlier ticket), keep the one that matches the contract, adapt it with
+   small edits, and remove the other with remove_duplicate_test. Never remove a test because it fails.
    `{PROTECTED}/` is mounted READ-ONLY wherever code runs: the app and its tests must never write there (no data,
    caches, logs or uploads). Keep runtime data in the app's own data directory, outside `{PROTECTED}/`.
 6. Keep a README.md with how to install, run and test the project.
@@ -60,7 +63,7 @@ Work method (follow strictly):
    a few lines on how. Compiling is not done: done means the relevant tests and checks pass."""
 
 TOOLS = ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
-         "set_run_commands", "run_quality", "dispute_check", "ask_clarification", "finish"]
+         "set_run_commands", "run_quality", "dispute_check", "remove_duplicate_test", "ask_clarification", "finish"]
 
 
 def phase_tool_hooks(pid: str) -> dict:
@@ -128,6 +131,37 @@ def run_commands_hook(pid: str, role: str, run_app):
     return set_run_commands
 
 
+def remove_duplicate_test_hook(pid: str, role: str, ref: tuple[str, str] | None):
+    """remove_duplicate_test: delete one of two unit test files that test the same code (app/workspace/testfiles.py).
+    The removal is posted to the ticket, so QA sees it."""
+    def remove_duplicate_test(path: str, duplicate_of: str, reason: str) -> str:
+        ws = store.workspace(pid).resolve()
+        files = {}
+        for key, rel in (("path", path), ("duplicate_of", duplicate_of)):
+            full = (ws / str(rel or "")).resolve()
+            if ws not in full.parents or not full.is_file():
+                return f"error: {key} {rel!r} is no file in the workspace"
+            files[key] = (str(full.relative_to(ws)), full)
+        (gone, full), (kept, other) = files["path"], files["duplicate_of"]
+        if gone == kept:
+            return "error: path and duplicate_of are the same file"
+        if not (testfiles.is_test_file(gone) and testfiles.is_test_file(kept)):
+            return "error: only a unit test file can be removed, as a duplicate of another unit test file"
+        if not str(reason).strip():
+            return "error: say how the two files contradict (reason)"
+        shared = testfiles.shared_subject(full.read_text(errors="replace"), other.read_text(errors="replace"))
+        if not shared:
+            return (f"error: {gone} and {kept} import no project module in common, so they do not test the same "
+                    f"code. Fix the code or the test instead.")
+        full.unlink()
+        note = f"Removed {gone}: a duplicate of {kept} (both test {', '.join(sorted(shared))}). {reason}"
+        if ref is not None and ref[0] == "ticket":
+            store.mutate(pid, lambda p: tickets.comment(p, ref[1], role, note))
+        store.emit(pid, "info", note, role=role)
+        return f"removed {gone}; {kept} stays. Run run_tests to see where the suite stands now."
+    return remove_duplicate_test
+
+
 def path_checker(pid: str):
     """Warn (not block) when the builder writes a file that breaks a structure rule."""
     def check(rel: str) -> str:
@@ -171,6 +205,7 @@ def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None,
     phases_hooks = phase_tool_hooks(pid)
     tb = ToolBox(store.workspace(pid), "builder", names,
                  hooks={"dispute_check": dispute_check, "ask_clarification": ask_clarification,
+                        "remove_duplicate_test": remove_duplicate_test_hook(pid, role, ref),
                         **ticket_hooks, **phases_hooks,
                         "set_run_commands": run_commands_hook(pid, role, phases_hooks["run_app"])},
                  path_check=path_checker(pid))

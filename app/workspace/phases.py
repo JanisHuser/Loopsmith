@@ -41,7 +41,7 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
     if not cmd:
         return {"skipped": True, "passed": None, "command": "", "output": "no test command in the plan"}
     if target:
-        cmd = f"{cmd} {target}"
+        cmd = targeted(cmd, target, ws)
     tmp, kind = _tmp(), None
     full = cmd
     if coverage and not target:
@@ -63,6 +63,15 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
             res["coverage_tool"] = "ok"
             res["coverage"] = _parse_coverage(cov_raw)
     return res
+
+
+def targeted(cmd: str, target: str, ws: Path) -> str:
+    """The test command for `target` only: paths the command ends with (`pytest -q tests`) give way to the target,
+    so only it runs; a command without them (`npm test`) gets the target appended."""
+    words = cmd.split(" ")
+    while len(words) > 1 and words[-1] and not words[-1].startswith("-") and (ws / words[-1]).exists():
+        words.pop()
+    return f"{' '.join(words).rstrip()} {target}"
 
 
 def _parse_coverage(raw: str) -> float | None:

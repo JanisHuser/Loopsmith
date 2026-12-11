@@ -87,6 +87,10 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "TICKET_QA_MAX_FAILS": ("Features", "QA failures per ticket", "int", 3,
                             "a ticket that fails QA goes back to the backlog with priority A; after this many failures "
                             "in a row it is FAILED instead (0 = no limit)"),
+    "TICKET_SUPERVISE_AFTER": ("Features", "Supervisor after same-reason failures", "int", 3,
+                               "a ticket that fails this many times in a row for the same reason (the same tests, "
+                               "checks, missing modules or gate) gets a supervisor's diagnosis before its next worker "
+                               "run (0 = never)"),
     "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
                               "a worker writes a short status update to its ticket at least this often (0 = off)"),
     "FEATURE_ON_FAIL": ("Features", "When a feature fails QA", "select", "stop",
@@ -280,7 +284,7 @@ ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_R
              "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "devops": "MODEL_BUILDER",
              "merger": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
              "chat-build": "MODEL_BUILDER",
-             "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW", "qa": "MODEL_REVIEW",
+             "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW", "qa": "MODEL_REVIEW", "supervisor": "MODEL_REVIEW",
              "chat-ask": "MODEL_ASK"}
 ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),
          ("MODEL_TESTS", "Test-writer"), ("MODEL_REVIEW", "Reviewer"), ("MODEL_ASK", "Ask chats")]
@@ -292,7 +296,7 @@ def model_for(role: str | None) -> str:
     key = ROLE_KEYS.get(phase)
     if key and value(key):
         return value(key)
-    if phase in ("verifier", "reviewer", "qa") and value("REVIEW_MODEL"):  # legacy setting
+    if phase in ("verifier", "reviewer", "qa", "supervisor") and value("REVIEW_MODEL"):  # legacy setting
         return value("REVIEW_MODEL")
     return value("LLM_MODEL")
 

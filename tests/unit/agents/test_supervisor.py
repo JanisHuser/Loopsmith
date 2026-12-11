@@ -1,0 +1,65 @@
+import json
+
+import pytest
+
+from app.agents import supervisor
+from app.core import store
+from app.project import tickets
+
+
+@pytest.fixture
+def project(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    p = store.create_project("api", "an api")
+    p["plan"] = {"stack": "py", "contract": "VendorService: static methods, db first", "test": {"command": "pytest"}}
+    t = tickets.add(p, "F1", "the tests gate fails QA")
+    tickets.record_failure(t, "qa", "FAILED tests/test_v.py::test_get - TypeError")
+    tickets.record_failure(t, "run", "step limit (180) reached\nFAILED tests/test_v.py::test_get")
+    store.save(p)
+    return p["id"], t["id"]
+
+
+def test_the_supervisor_diagnoses_read_only_with_the_failure_history(project, monkeypatch):
+    pid, tid = project
+    seen = {}
+
+    def agent(pid_, role, system, task, tb, **kw):
+        seen.update(role=role, system=system, task=task, terminal=kw["terminal"], tools=tb.names, mode=tb.mode)
+        out, done = tb.execute("submit_diagnosis", {"cause": "two test files contradict", "category": "tests",
+                                                    "plan": "1. remove test_v_fixed.py"})
+        assert done
+        return {"ok": True, "tool": "submit_diagnosis", "result": out}
+
+    monkeypatch.setattr(supervisor, "run_agent", agent)
+    d = supervisor.diagnose(pid, tid, ["tests/test_v.py::test_get"])
+    assert d["category"] == "tests" and d["plan"] == "1. remove test_v_fixed.py"
+    assert seen["role"] == f"supervisor:{tid}" and seen["terminal"] == "submit_diagnosis" and seen["mode"] == "reviewer"
+    assert "You are the supervisor of an autonomous software team" in seen["system"]  # the mock LLM matches on this
+    assert "keeps failing on: tests/test_v.py::test_get" in seen["task"] and "1. qa: tests/test_v.py::test_get" in \
+        seen["task"] and "static methods, db first" in seen["task"]
+    assert not {"write_file", "edit_file", "write_comment", "remove_duplicate_test"} & set(seen["tools"])
+
+
+def test_without_a_diagnosis_the_category_is_unknown(project, monkeypatch):
+    pid, tid = project
+    monkeypatch.setattr(supervisor, "run_agent", lambda *a, **k: {"ok": False, "tool": None, "result": "step limit"})
+    d = supervisor.diagnose(pid, tid, ["x"])
+    assert d["category"] == "unknown" and "step limit" in d["cause"]
+
+
+def test_the_diagnosis_tool_wants_a_cause_a_plan_and_for_the_user_a_question(tmp_path):
+    from app.agents.tools import ToolBox
+    tb = ToolBox(tmp_path, "reviewer", ["submit_diagnosis"])
+    assert tb.execute("submit_diagnosis", {"cause": "c", "category": "vibes", "plan": "p"})[0].startswith("error")
+    assert tb.execute("submit_diagnosis", {"cause": " ", "category": "code", "plan": "p"})[0].startswith("error")
+    assert tb.execute("submit_diagnosis", {"cause": "c", "category": "needs_user", "plan": ""})[0].startswith("error")
+    out, done = tb.execute("submit_diagnosis", {"cause": "c", "category": "needs_user", "plan": "",
+                                                "question": "dicts or models?"})
+    assert done and json.loads(out)["question"] == "dicts or models?"
+
+
+def test_the_diagnosis_as_the_workers_read_it():
+    text = supervisor.text({"cause": "two files", "category": "tests", "plan": "1. remove one", "evidence": "ran it",
+                            "question": ""}, ["gate:tests"])
+    assert text.startswith("Diagnosis (tests): this ticket kept failing on gate:tests.")
+    assert "Root cause: two files" in text and "Evidence: ran it" in text and "Plan:\n1. remove one" in text

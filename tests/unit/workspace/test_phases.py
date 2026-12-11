@@ -186,3 +186,15 @@ def test_a_failing_after_ready_step_does_not_fail_the_run(tmp_path):
     r = phases.run_app(tmp_path, {"start": "sleep 30", "smoke": "echo ok"}, ready_timeout=5, after_ready="exit 9")
     assert r["passed"] and r["after_ready"].strip() == ""
     assert "after_ready" not in phases.run_app(tmp_path, {"smoke": "echo ok"})
+
+
+def test_a_target_replaces_the_paths_the_test_command_ends_with(tmp_path):
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    t = "tests/unit/test_x.py"
+    assert phases.targeted("python3 -m pytest -q tests", t, tmp_path) == f"python3 -m pytest -q {t}"
+    assert phases.targeted("pytest tests tests/unit", t, tmp_path) == f"pytest {t}"
+    assert phases.targeted("npm test", t, tmp_path) == f"npm test {t}"  # no path to replace: appended
+    assert phases.targeted("pytest -q --maxfail=1", t, tmp_path) == f"pytest -q --maxfail=1 {t}"
+    assert phases.targeted("tests", t, tmp_path) == f"tests {t}"  # the command itself stays
+    r = phases.run_tests(tmp_path, {"test": {"command": "echo ran"}}, target=t)
+    assert r["command"] == f"echo ran {t}"

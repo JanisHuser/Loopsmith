@@ -27,6 +27,8 @@ def _fn(name, description, props, required):
         "type": "object", "properties": props, "required": required}}}
 
 
+DIAGNOSIS_CATEGORIES = ("code", "tests", "environment", "requirement", "too_big", "needs_user")
+
 DEFS = {
     "list_files": _fn("list_files", "List files in the workspace (recursive tree).",
                       {"path": {"type": "string", "description": "Directory, default '.'"},
@@ -59,7 +61,8 @@ DEFS = {
                      "TEST: run the project's own unit/integration test suite (the plan's test command). Does not "
                      "start the app. Returns pass/fail and the failures.",
                      {"target": {"type": "string",
-                                 "description": "Optional: a test file or filter appended to the command"}}, []),
+                                 "description": "Optional: a test file or filter to run instead of the whole suite "
+                                                "(it replaces the test paths of the command)"}}, []),
     "run_app": _fn("run_app",
                    "RUN: exactly as the run gate does, in the run gate's sandbox (base + prod playbooks, not your "
                    "own): the plan's setup command, then start the app in the background, wait until it is ready, "
@@ -92,6 +95,30 @@ DEFS = {
                               "assumption": {"type": "string",
                                              "description": "what you assume meanwhile; omit when you cannot go on"}},
                              ["question"]),
+    "remove_duplicate_test": _fn(
+        "remove_duplicate_test",
+        "Remove a unit test file that duplicates another one: both test the same code, but expect different "
+        "interfaces, so they can never both pass (e.g. test_x_fixed.py next to test_x.py). Keep the one that matches "
+        "the contract. Never to drop a test because it fails; the removal is posted to your ticket for QA.",
+        {"path": {"type": "string", "description": "the test file to remove"},
+         "duplicate_of": {"type": "string", "description": "the test file that stays and covers the same code"},
+         "reason": {"type": "string", "description": "how the two contradict, and why the other one is right"}},
+        ["path", "duplicate_of", "reason"]),
+    "submit_diagnosis": _fn(
+        "submit_diagnosis",
+        "Your diagnosis of why the ticket keeps failing. It is posted to the ticket and the next worker follows it.",
+        {"cause": {"type": "string", "description": "the root cause, concretely (files, functions, tests)"},
+         "category": {"type": "string", "enum": ["code", "tests", "environment", "requirement", "too_big",
+                                                 "needs_user"],
+                      "description": "code: the implementation is wrong; tests: unit tests contradict each other or "
+                                     "the contract; environment: a package or tool is missing; requirement: the "
+                                     "ticket asks for something that contradicts the contract; too_big: the ticket "
+                                     "cannot be done in one run; needs_user: only the user can decide"},
+         "plan": {"type": "string", "description": "numbered steps for the next worker: what to change where, and "
+                                                   "what to leave alone"},
+         "evidence": {"type": "string", "description": "what you ran or read that shows it"},
+         "question": {"type": "string", "description": "needs_user only: the question the user must answer"}},
+        ["cause", "category", "plan"]),
     "dispute_check": _fn("dispute_check",
                          "Use ONLY if an acceptance check is itself wrong (contradicts the requirement or contract). "
                          "An independent verifier will review it. You cannot edit checks yourself.",
@@ -256,7 +283,7 @@ DEFS.update({
                            "content": {"type": "string", "description": "markdown"}}, ["name", "content"]),
 })
 
-TERMINAL = {"finish", "submit_verdict", "ask_user"}
+TERMINAL = {"finish", "submit_verdict", "submit_diagnosis", "ask_user"}
 
 
 def _str_list(v) -> list[str]:
@@ -394,6 +421,7 @@ class ToolBox:
         self.edits: dict[str, list[int]] = {}  # builder: rel path -> [lines when first edited, lines changed so far]
         # builder on a ticket: QA's deterministic checks, run when it calls finish -> (passed, refusal or what passed)
         self.finish_gate: Callable[[], tuple[bool, str]] | None = None
+        self.refused = ""  # the gate's last refusal of finish (what still failed)
 
     @property
     def schemas(self):
@@ -543,6 +571,7 @@ class ToolBox:
         if self.finish_gate is not None:
             passed, verified = self.finish_gate()
             if not passed:
+                self.refused = verified
                 return verified  # the refusal: what failed, with its output
         results = str(test_results)
         if verified:  # what Loopsmith ran, not only what the worker says it ran
@@ -550,6 +579,16 @@ class ToolBox:
         self.report = {"summary": str(summary), "tests_run": _str_list(tests_run), "test_results": results,
                        "known_limitations": _str_list(known_limitations), "open_issues": _str_list(open_issues)}
         return summary
+
+    def t_submit_diagnosis(self, cause: str, category: str, plan: str, evidence: str = "", question: str = ""):
+        if category not in DIAGNOSIS_CATEGORIES:
+            return f"error: category must be one of {', '.join(DIAGNOSIS_CATEGORIES)}"
+        if not str(cause).strip() or (category != "needs_user" and not str(plan).strip()):
+            return "error: give the root cause and a concrete plan"
+        if category == "needs_user" and not str(question).strip():
+            return "error: needs_user: put the question the user must answer in `question`"
+        return json.dumps({"cause": str(cause), "category": category, "plan": str(plan), "evidence": str(evidence),
+                           "question": str(question)})
 
     def t_submit_verdict(self, passed: bool, evidence: str, fix_instructions: str = "",
                          check_is_wrong: bool = False, needs_review: bool = False, missing: str = "",

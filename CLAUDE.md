@@ -31,13 +31,15 @@ app/                   FastAPI backend, one package per layer, one module per co
   agents/                every LLM agent: its system prompt, its tools and one run function; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
+                         supervisor (why a ticket keeps failing),
                          designer, chat (the agents a chat addresses with @name, sticky until another is named; ask_user
                          puts questions to the user as a card)
   loop/                  orchestration only: workqueue (one queue for chat turns and loop tasks, workers, chats
                          first; a feature's job runs in its own lane), runner (jobs as queue tasks, stop, status,
                          per-lane step), pipeline (the loop), planning,
                          acceptance, build, verify (gates), fixing, report, features (schedules them side by
-                         side), ticket_qa, finish_gate (QA's checks when a worker calls finish), discovery, environment,
+                         side), ticket_qa, finish_gate (QA's checks when a worker calls finish), supervision (a
+                         diagnosis for a ticket stuck on the same failure), discovery, environment,
                          changes (queued edits), actions (user decisions), delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)
   chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,

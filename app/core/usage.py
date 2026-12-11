@@ -141,6 +141,7 @@ def summary(pid: str) -> dict:
 
 
 STEP_LABEL = {"builder": "Build", "fixer": "Fix", "verifier": "Write test", "reviewer": "Review",
+              "supervisor": "Diagnose",
               "planning": "Plan", "requirements": "Draft requirements"}
 
 

@@ -428,3 +428,44 @@ def test_set_depends_refuses_missing_tickets_and_cycles(p):
         tickets.set_depends(p, a["id"], ["TKT-9"])
     with pytest.raises(ValueError, match="cycle"):
         tickets.set_depends(p, a["id"], [b["id"]])
+
+
+GATE_TESTS = ("The project's own unit tests FAIL verification (the test gate).\ntests: FAIL (`pytest` exit 1)\n"
+              "FAILED tests/unit/test_v.py::TestV::test_get - TypeError: x\n"
+              "ERROR tests/unit/test_v_fixed.py - ModuleNotFoundError: No module named 'sqlalchemy'")
+
+
+def test_failure_keys_say_what_a_failure_is_about():
+    assert tickets.failure_keys(GATE_TESTS) == ["gate:tests", "missing:sqlalchemy",
+                                                "tests/unit/test_v.py::TestV::test_get", "tests/unit/test_v_fixed.py"]
+    assert tickets.failure_keys("Requirement REQ-4 FAILS verification.") == ["REQ-4"]
+    assert tickets.failure_keys("error: finish refused: ...\nREQ-2 check: FAIL (exit 1)\nrun: FAIL: no answer") == \
+        ["REQ-2", "gate:run"]
+    assert tickets.failure_keys("step limit (180) reached") == ["step limit"]
+    assert tickets.failure_keys("the agent stopped calling tools") == []
+
+
+def test_qa_failures_and_unfinished_runs_are_recorded_and_a_stuck_ticket_is_found(p):
+    a = tickets.add(p, "S1", "a")
+    tickets.set_status(p, a["id"], "qa", "qa")
+    tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA")
+    tickets.retry(p, a["id"], "builder:TKT-1", "error: finish refused\n" + GATE_TESTS, 9)
+    assert tickets.stuck(a, 3) == []  # two so far
+    tickets.retry(p, a["id"], "builder:TKT-1", "tests: FAIL\nFAILED tests/unit/test_v.py::TestV::test_get - x", 9)
+    assert [f["kind"] for f in a["failures"]] == ["qa", "run", "run"]
+    assert tickets.stuck(a, 3) == ["gate:tests", "tests/unit/test_v.py::TestV::test_get"]
+    assert tickets.stuck(a, 0) == []
+    assert a["history"][-1]["note"] == "retry 2/9: tests: FAIL"  # the note keeps the first line only
+    c = tickets.diagnosed(p, a["id"], "supervisor:TKT-1", "Diagnosis (tests): two files contradict")
+    assert c["kind"] == "diagnosis" and tickets.latest_diagnosis(a) == "Diagnosis (tests): two files contradict"
+    assert tickets.stuck(a, 3) == []  # counting starts again after a diagnosis
+    for _ in range(2):
+        tickets.retry(p, a["id"], "builder:TKT-1", "step limit (180) reached", 9)
+    tickets.retry(p, a["id"], "builder:TKT-1", "the agent stopped calling tools", 9)
+    assert tickets.stuck(a, 3) == []  # different reasons: progress, not stuck
+
+
+def test_a_retry_without_a_reason(p):
+    a = tickets.add(p, "S1", "a")
+    tickets.retry(p, a["id"], "w", "  ", 3)
+    assert a["failures"][0]["keys"] == [] and a["history"][-1]["note"] == "retry 1/3: no result"
