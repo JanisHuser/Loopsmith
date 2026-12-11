@@ -30,6 +30,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
                          locked configs, baseline), screenshots, longrun
   agents/                every LLM agent: its system prompt, its tools and one run function; no run control
+                         harness (Skill, Skillset, run: an agent = a skillset of skills), skills (the
+                         built-in skills),
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
                          supervisor (why a ticket keeps failing),
@@ -59,7 +61,8 @@ docs/                  design specs
   `api/` router. core, project and workspace never import agents, loop, chat or api; agents never
   import loop or chat at module level. Where an agent tool must start loop work (the Thinker's handover,
   start_implementation), import the loop module inside the tool.
-- A new agent is a module in `agents/` (SYSTEM prompt, tools, run function returning its result); the loop
+- A new agent is a module in `agents/` with a SYSTEM prompt, a registered `harness.Skillset` (skills from
+  `agents/skills.py`, an outcome) and a run function calling `harness.run`; new capabilities are skills. The loop
   decides when it runs, what is saved, and raises `runner.Stopped`.
 - Background work goes through the work queue (`loop/workqueue.py`): loop jobs via `runner.launch`, chat turns via
   `chat/sessions.py`. Never start a thread for LLM work yourself. Chats are picked before tasks; a chat that writes

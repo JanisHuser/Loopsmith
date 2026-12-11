@@ -4,15 +4,10 @@ supervisor steps back: it reads the ticket's failures, its thread (QA findings, 
 the tests, runs them, and names the root cause and a plan. The diagnosis is posted to the ticket and leads the next
 worker's instruction.
 """
-import json
-
 from ..core import guidance, store
 from ..project import notes, tickets
-from . import task_tools
+from . import harness
 from .briefs import user_notes
-from .builder import phase_tool_hooks
-from .runtime import run_agent
-from .tools import ToolBox
 
 SYSTEM = """You are the supervisor of an autonomous software team. ONE ticket keeps failing for the same reason: its
 workers tried several times and failed on the same tests, checks or errors each time. Find out WHY before anyone
@@ -35,7 +30,15 @@ tries again. You are read-only: you never change code, tests or the environment.
   edits, but never weaken a test to make it pass.
 - Finish by calling submit_diagnosis."""
 
-TOOLS = ["list_files", "read_file", "search", "run_command", "run_tests", *task_tools.NAMES[:2], "submit_diagnosis"]
+
+def _no_diagnosis(text: str) -> dict:
+    return {"cause": f"the supervisor reached no diagnosis: {text[:300]}", "category": "unknown", "plan": "",
+            "evidence": "", "question": ""}
+
+
+SKILLSET = harness.skillset(harness.Skillset(
+    name="supervisor", prompt=SYSTEM, skills=("read_code", "run_commands", "run_tests", "read_tickets"),
+    outcome=harness.json_outcome("submit_diagnosis", _no_diagnosis)))
 
 
 def history(t: dict) -> str:
@@ -52,20 +55,14 @@ def diagnose(pid: str, tid: str, common: list[str], should_stop=lambda: False, m
     t = tickets.get(p, tid)
     if t is None:
         raise KeyError(tid)
-    hooks = {**phase_tool_hooks(pid), **task_tools.hooks(pid, f"supervisor:{tid}", tid)}
-    tb = ToolBox(store.workspace(pid), "reviewer", TOOLS, {k: hooks[k] for k in TOOLS if k in hooks})
     task = (f"Project: {p['name']}\nCONTRACT:\n{(p.get('plan') or {}).get('contract', '')}\n\n"
             f"STUCK TICKET: {t['id']}: {t['title']}\nIt keeps failing on: {', '.join(common)}\n\n"
             f"FAILURE HISTORY (oldest first):\n{history(t)}\n\n"
             f"Test command: {((p.get('plan') or {}).get('test') or {}).get('command') or '(none)'}"
             f"{notes.context(pid)}{user_notes(p)}{guidance.prompt(p, 'reviewer')}")
-    res = run_agent(pid, f"supervisor:{tid}", SYSTEM, task, tb, should_stop=should_stop, terminal="submit_diagnosis",
-                    max_steps=30, meter=meter)
-    if res["tool"] == "submit_diagnosis":
-        out: dict = json.loads(res["result"])
-        return out
-    return {"cause": f"the supervisor reached no diagnosis: {str(res['result'])[:300]}", "category": "unknown",
-            "plan": "", "evidence": "", "question": ""}
+    out: dict = harness.run(harness.get("supervisor"), harness.Ctx(pid, f"supervisor:{tid}", tid), task,
+                            should_stop=should_stop, meter=meter).value
+    return out
 
 
 def text(d: dict, common: list[str]) -> str:

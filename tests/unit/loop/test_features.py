@@ -11,10 +11,9 @@ from app.project import feature_plan
 from app.loop import acceptance
 from app.loop import actions
 from app.loop import build
-from app.agents import builder as builder_agent
+from app.agents import builder as builder_agent, runtime
 from app.loop import ticket_qa
 from app.project import tickets
-from app.agents import scrum_master
 from app.loop import verify
 from app.workspace import clones, github
 from app.loop import runner, workqueue
@@ -267,7 +266,7 @@ def test_run_builds_features_in_order_on_feature_branches(project, monkeypatch):
     monkeypatch.setattr(build, "run_builder", builder)
     monkeypatch.setattr(ticket_qa, "check", lambda *a: (True, []))
     monkeypatch.setattr(acceptance, "ensure_checks", lambda *a, **k: None)
-    monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
+    monkeypatch.setattr(runtime, "run_agent", lambda *a, **k: {"result": "use the plan"})
     monkeypatch.setattr(github, "push", push)
     monkeypatch.setattr(pipeline, "after_features", lambda pid, ev: hardened.append(pid))
     scripted_verify(monkeypatch, [[], []])
@@ -337,7 +336,7 @@ def test_a_feature_waiting_for_the_user_stays_off_development_and_is_not_pushed(
     pipeline.to_development(project)
     ws = store.workspace(project)
     scripted_workers(monkeypatch)
-    monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
+    monkeypatch.setattr(runtime, "run_agent", lambda *a, **k: {"result": "use the plan"})
     scripted_verify(monkeypatch, [["REQ-2"]])
     assert features.run_feature(project, threading.Event(), "F1") is False
     p = store.load(project)

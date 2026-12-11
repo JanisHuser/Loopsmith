@@ -1,6 +1,6 @@
 # Harness architecture (redesign proposal)
 
-Status: phases 1 (stop the loops) and 2 (providers) are implemented; 3–5 are proposals. Providers live in `app/core/providers/` (not `app/providers/`), so `core` stays the bottom layer. Covers the adaptations asked for:
+Status: phases 1 (stop the loops), 2 (providers) and 3 (skills: `app/agents/harness.py`, `app/agents/skills.py`; supervisor, reviewer, ticket QA, analyst and Scrum Master migrated; builder, verifier, devops, designer, merger and the chat agents still to do) are implemented; 4–5 are proposals. Providers live in `app/core/providers/` (not `app/providers/`), so `core` stays the bottom layer. Covers the adaptations asked for:
 
 - keep: tickets and swimming lanes (feature lanes, work queue, per-feature clones);
 - fix: the Scrum Master, tickets that do more than one thing, failing tickets that loop forever;
