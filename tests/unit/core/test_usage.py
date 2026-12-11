@@ -44,3 +44,17 @@ def test_by_tool_spreads_each_prompt_over_its_parts_and_counts_the_tool_calls(tm
     assert rows[("builder", "edit_file")]["errors"] == 1 and rows[("builder", "edit_file")]["prompt"] == 0
     assert rows[("qa", usage.UNTRACKED)]["prompt"] == 500  # recorded before the breakdown existed
     assert usage.summary("p")["by_tool"][0]["tool"] == "read_file"  # largest prompt share first
+
+
+def test_reset_forgets_the_model_and_tool_calls_of_one_project(tmp_path, monkeypatch):
+    monkeypatch.setattr(usage, "PROJECTS_DIR", tmp_path)
+    row = {"t": 1.0, "model": "m", "prompt": 10, "completion": 5, "ms": 100}
+    _write(tmp_path, "a", [row])
+    _write(tmp_path, "b", [row])
+    (tmp_path / "a" / "tools.jsonl").write_text(json.dumps({"t": 1.0, "tool": "read_file"}) + "\n")
+    usage.reset("a")
+    assert not (tmp_path / "a" / "usage.jsonl").exists() and not (tmp_path / "a" / "tools.jsonl").exists()
+    assert usage.overall()["by_project"] == {"b": usage.overall()["by_project"]["b"]}  # b keeps its statistics
+    usage.reset("a")  # nothing to reset: no error
+    usage.record({"pid": "a", "role": "builder"}, model="m", prompt=1, completion=1, ms=1, estimated=False)
+    assert usage.overall()["by_project"]["a"]["calls"] == 1  # counting starts from zero

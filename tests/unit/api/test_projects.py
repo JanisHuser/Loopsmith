@@ -78,3 +78,15 @@ def test_a_project_with_a_busy_chat_is_not_deleted(client, monkeypatch):
     s = store.create_session(pid, "ask")
     monkeypatch.setattr(api.sessions, "busy_map", lambda: {s["id"]: "running"})
     assert c.delete(f"/api/projects/{pid}").status_code == 400
+
+
+def test_resetting_the_usage_statistics(client, monkeypatch, tmp_path):
+    from app.core import usage
+    monkeypatch.setattr(usage, "PROJECTS_DIR", tmp_path / "projects")
+    c, _ = client
+    pid = c.post("/api/projects", json={"name": "calc"}).json()["id"]
+    usage.record({"pid": pid, "role": "builder"}, model="m", prompt=10, completion=5, ms=100, estimated=False)
+    assert c.get(f"/api/projects/{pid}/usage").json()["total"]["calls"] == 1
+    r = c.post(f"/api/projects/{pid}/usage/reset")
+    assert r.status_code == 200 and r.json()["total"]["calls"] == 0
+    assert c.post("/api/projects/missing/usage/reset").status_code == 404

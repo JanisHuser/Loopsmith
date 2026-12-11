@@ -1,5 +1,5 @@
 """Token + cost metering. One JSONL line per LLM call in data/projects/<id>/usage.jsonl, one per tool call of an
-agent in tools.jsonl.
+agent in tools.jsonl. reset() empties both (the Usage page's Reset).
 
 An agent's call carries `context`: how its prompt splits (estimated tokens) into the task and instructions
 (INSTRUCTIONS), the agent's own replies and tool arguments (REPLIES) and each tool's outputs still in the
@@ -47,6 +47,13 @@ def _append(pid: str, name: str, row: dict) -> None:
         return
     with _lock, open(PROJECTS_DIR / pid / name, "a") as f:
         f.write(json.dumps(row) + "\n")
+
+
+def reset(pid: str) -> None:
+    """Forget the project's statistics: every recorded model call and tool call. Calls made later count from zero."""
+    with _lock:
+        for name in ("usage.jsonl", "tools.jsonl"):
+            (PROJECTS_DIR / pid / name).unlink(missing_ok=True)
 
 
 def _read(pid: str, name: str) -> list[dict]:

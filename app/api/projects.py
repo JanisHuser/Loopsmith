@@ -347,3 +347,12 @@ def events(pid: str, offset: int = 0):
 @router.get("/api/projects/{pid}/usage")
 def get_usage(pid: str):
     return usage.summary(pid)
+
+
+@router.post("/api/projects/{pid}/usage/reset")
+def reset_usage(pid: str):
+    """Start the project's statistics from zero (the Usage page's Reset)."""
+    guard(store.load, pid)
+    usage.reset(pid)
+    store.emit(pid, "info", "usage statistics reset")
+    return usage.summary(pid)

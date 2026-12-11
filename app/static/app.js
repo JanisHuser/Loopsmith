@@ -1207,6 +1207,14 @@ async function loadUsage() {
   renderUsage();
   setTimeout(() => renderSteps("#usage-steps"), 0);
 }
+$("#btn-usage-reset")?.addEventListener("click", guard(async () => {
+  if (!confirm("Reset the usage statistics of this project?\n\nEvery recorded model call and tool call (tokens, time, "
+    + "cost, steps) is deleted; this cannot be undone. The project itself is not touched.")) return;
+  state.usage = await api(`/api/projects/${state.pid}/usage/reset`, { method: "POST" });
+  state.usageAt = Date.now();
+  renderUsage(); renderSteps("#usage-steps");
+  toast("Usage statistics reset");
+}));
 function renderUsage() {
   const u = state.usage; if (!u) return;
   const t = u.total, cur = u.currency, pr = u.pricing;
