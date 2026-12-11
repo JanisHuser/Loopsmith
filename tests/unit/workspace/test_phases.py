@@ -61,6 +61,31 @@ def test_run_app_reports_a_crash_at_start(tmp_path):
     assert "starting" in r["log"]
 
 
+def test_run_app_runs_the_setup_command_first(tmp_path):
+    r = phases.run_app(tmp_path, {"start": "test -f installed && sleep 30", "ready": "true"}, ready_timeout=5,
+                       setup="echo installing; touch installed")
+    assert r["passed"], r
+    assert "installing" not in r["log"]  # setup output only shows when setup fails
+
+
+def test_run_app_stops_when_the_setup_command_fails(tmp_path):
+    r = phases.run_app(tmp_path, {"start": "touch started; sleep 30"}, ready_timeout=5,
+                       setup="echo 'No matching distribution'; exit 1")
+    assert not r["passed"] and r["stage"] == "setup" and "setup command failed (exit 1)" in r["detail"]
+    assert "No matching distribution" in r["log"] and not (tmp_path / "started").exists()
+
+
+def test_run_app_names_failed_playbooks_when_the_app_does_not_run(tmp_path, monkeypatch):
+    note = tmp_path / "provision-failed"
+    note.write_text("the playbooks (base+prod) failed (exit 2):\nerror: externally-managed-environment\n")
+    monkeypatch.setattr(phases, "PROVISION_NOTE", str(note))
+    r = phases.run_app(tmp_path, {"start": "echo 'No module named uvicorn'; exit 1"}, ready_timeout=5)
+    assert r["stage"] == "start" and "playbooks failed" in r["detail"]
+    assert "No module named uvicorn" in r["log"] and "externally-managed-environment" in r["log"]
+    ok = phases.run_app(tmp_path, {"smoke": "echo fine"})
+    assert ok["passed"] and "playbooks" not in ok["detail"] + ok["log"]  # a run that passes is not blamed
+
+
 def test_run_app_reports_not_ready(tmp_path):
     r = phases.run_app(tmp_path, {"start": "sleep 30", "ready": "false"}, ready_timeout=2)
     assert not r["passed"] and r["stage"] == "ready"

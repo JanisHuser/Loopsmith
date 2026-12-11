@@ -27,6 +27,7 @@ Storage: in Docker, Loopsmith's data lives on a named volume (LOOPSMITH_DATA_VOL
 project's sub-path of it. Running Loopsmith natively, set LOOPSMITH_DATA_HOST_PATH to bind-mount instead.
 """
 import os
+import shlex
 import shutil
 import threading
 from collections.abc import Iterator
@@ -50,6 +51,7 @@ _locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
 _profile: ContextVar[str] = ContextVar("sandbox_profile", default="dev")
 PROVISION_TIMEOUT = 1800
+PROVISION_NOTE = playbooks.PROVISION_NOTE
 _image_lock = threading.Lock()
 IMAGE_STATE = {"status": "unknown", "error": ""}
 
@@ -297,6 +299,10 @@ def _provision(pid: str, sid: str, prof: str, sandbox_name: str, env_tag: str) -
     if code != 0:
         store.emit(pid, "warn", f"sandbox {sandbox_name}: the playbooks ({'+'.join(kinds)}) failed (exit {code}); "
                                 f"not cached:\n{out[-1500:]}")
+        note = f"the playbooks ({'+'.join(kinds)}) failed (exit {code}):\n{out[-1500:]}"
+        p.exec(sandbox_name, ["bash", "-c", f"mkdir -p {shlex.quote(str(Path(PROVISION_NOTE).parent))} && "
+                                            f"printf '%s\\n' {shlex.quote(note)} > {PROVISION_NOTE}"],
+               workdir="/workspace", timeout=30)
         return
     p.snapshot(sandbox_name, env_tag)
     for old in p.list_images(playbooks.image_prefix(pid, prof)):
@@ -369,10 +375,11 @@ def stop(pid: str):
         pass
 
 
-def reset(pid: str, sid: str = "", images: bool = False):
+def reset(pid: str, sid: str = "", images: bool = False, profiles: tuple[str, ...] = tuple(playbooks.PROFILES)):
     """Throw the workspace's sandboxes away (dev and prod: installed packages, caches). Project files are untouched.
-    images: also drop the project's provisioned images, so the playbooks run again."""
-    for prof in playbooks.PROFILES:
+    images: also drop the project's provisioned images, so the playbooks run again. profiles: only those sandboxes
+    (the prod check starts from a fresh prod sandbox)."""
+    for prof in profiles:
         with _lock_for(name(pid, sid, prof)):
             _destroy(name(pid, sid, prof), pid)
     if images:

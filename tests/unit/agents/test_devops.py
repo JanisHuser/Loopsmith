@@ -63,9 +63,38 @@ def test_the_tool_is_offered_and_a_refusal_is_not_terminal(tmp_path):
 
 def test_apply_command_runs_the_playbooks_in_order():
     assert devops.apply_command(["base", "dev"]) == (
-        "ANSIBLE_NOCOLOR=1 ansible-playbook -i localhost, -c local ansible/base.yml ansible/dev.yml")
+        'ANSIBLE_NOCOLOR=1 ANSIBLE_PYTHON_INTERPRETER="$(command -v python3)" '
+        "ansible-playbook -i localhost, -c local ansible/base.yml ansible/dev.yml")
     assert devops.apply_command(("base", "prod")).endswith("ansible/base.yml ansible/prod.yml")
     with pytest.raises(ValueError):
         devops.apply_command(["base", "qa"])
     with pytest.raises(ValueError):
         devops.apply_command([])
+
+
+def test_fix_prod_works_in_the_prod_sandbox_with_check_prod_as_a_tool(tmp_path, monkeypatch):
+    from app.core import store
+    from app.workspace import sandbox
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    p = store.create_project("api", "an api")
+    p["plan"] = {"stack": "py", "setup_command": "pip install fastapi uvicorn pytest", "contract": "c",
+                 "run": {"start": "python -m uvicorn app.main:app --port 8001"}}
+    store.save(p)
+    monkeypatch.setattr(devops, "run_shell", lambda cmd, cwd, timeout: (0, "ok"))  # no ansible in unit tests
+    seen = {}
+
+    def agent(pid, role, system, task, tb, **kw):
+        seen.update(profile=sandbox._profile.get(), task=task, system=system,
+                    tools=[s["function"]["name"] for s in tb.schemas])
+        seen["check"] = tb.execute("check_prod", {})[0]
+        tb.execute("write_playbook", {"kind": "prod", "content": "- hosts: localhost\n  connection: local\n"
+                                                                 "  tasks: [{pip: {name: [uvicorn]}}]\n"})
+        return {"ok": True, "result": "uvicorn was missing in prod"}
+
+    monkeypatch.setattr(devops, "run_agent", agent)
+    res, written = devops.fix_prod(p["id"], "FAIL at start: No module named uvicorn", lambda: "PASS: started")
+    assert written == ["prod"] and res["result"] == "uvicorn was missing in prod"
+    assert seen["profile"] == "prod" and seen["check"] == "PASS: started"
+    assert "No module named uvicorn" in seen["task"] and "not run in prod" in seen["task"]
+    assert "does not start in a FRESH prod sandbox" in seen["system"]  # the mock LLM matches on this
+    assert "check_prod" in seen["tools"] and "write_file" not in seen["tools"]  # never project code

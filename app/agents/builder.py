@@ -8,7 +8,7 @@ import re
 
 from ..core import config, guidance, store
 from ..project import clarify, mockups, notes
-from ..workspace import phases, quality, structure
+from ..workspace import phases, quality, sandbox, structure
 from ..workspace.shell import PROTECTED
 from . import task_tools
 from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
@@ -69,10 +69,15 @@ def phase_tool_hooks(pid: str) -> dict:
             f"tests: FAIL (`{r['command']}` exit {r['exit']})\n{r['output'][-config.TOOL_OUTPUT_LIMIT:]}"
 
     def run_app():
+        """Where and how the run gate runs it (app/loop/verify.py): the prod sandbox, the plan's setup first. In the
+        agent's own (dev) sandbox the app could start on what someone installed there by hand, and still fail the
+        gate."""
         p = store.load(pid)
         g = guidance.effective(p)
-        r = phases.run_app(store.workspace(pid), (p.get("plan") or {}).get("run"), g["RUN_READY_TIMEOUT"],
-                           g["RUN_SMOKE_TIMEOUT"])
+        plan = p.get("plan") or {}
+        with sandbox.profile("prod"):
+            r = phases.run_app(store.workspace(pid), plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
+                               setup=plan.get("setup_command") or "")
         if r["skipped"] or not r["passed"]:
             return phases.summary("run", r)
         return f"run: PASS: {r['detail']}\nsmoke output:\n{r['output'][-2000:]}"

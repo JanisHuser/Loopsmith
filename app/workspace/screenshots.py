@@ -122,12 +122,13 @@ def path(pid: str, name: str) -> Path:
     return f
 
 
-def run_app(pid: str, ws: Path, run: dict | None, ready_timeout: int, smoke_timeout: int) -> tuple[dict, str]:
+def run_app(pid: str, ws: Path, run: dict | None, ready_timeout: int, smoke_timeout: int,
+            setup: str = "") -> tuple[dict, str]:
     """phases.run_app, plus a screenshot of a web app once it is ready. Returns (run result, screenshot name or "").
     The result carries `screenshot_note` when a web app got no screenshot."""
     run = run or {}
     url = guess_url(run) if (run.get("start") or "").strip() else ""
-    res = phases.run_app(ws, run, ready_timeout, smoke_timeout, after_ready=shell(url) if url else "")
+    res = phases.run_app(ws, run, ready_timeout, smoke_timeout, after_ready=shell(url) if url else "", setup=setup)
     out = res.pop("after_ready", "")
     if not url or res.get("skipped"):
         return res, ""

@@ -12,9 +12,11 @@ import shlex
 import uuid
 from pathlib import Path
 
+from .playbooks import PROVISION_NOTE
 from .shell import run_shell
 
 MARK = "@@LOOPSMITH@@"
+SETUP_TIMEOUT = 900
 
 
 def _tmp() -> str:
@@ -121,18 +123,23 @@ for pid in os.listdir("/proc"):
 
 RUN_SCRIPT = r"""
 START={start}; READY={ready}; SMOKE={smoke}; RT={rt}; ST={st}; LOG={log}; AFTER={after}
-PORTS={ports}; FREE={free}; HOLDERS={holders}
+PORTS={ports}; FREE={free}; HOLDERS={holders}; SETUP={setup}; NOTE={note}
 stage() {{ echo "{mark}STAGE $1 $2"; }}
 finish() {{
   if [ -n "$PID" ]; then
     kill -TERM -- -"$PID" 2>/dev/null; pkill -TERM -P "$PID" 2>/dev/null; kill -TERM "$PID" 2>/dev/null; sleep 1
     kill -KILL -- -"$PID" 2>/dev/null; pkill -KILL -P "$PID" 2>/dev/null; kill -KILL "$PID" 2>/dev/null
   fi
-  echo "{mark}LOG"; tail -c 6000 "$LOG" 2>/dev/null; rm -f "$LOG"
+  echo "{mark}LOG"; tail -c 6000 "$LOG" 2>/dev/null; rm -f "$LOG" "$LOG.setup"
+  if [ -f "$NOTE" ]; then echo "{mark}PROVISION"; cat "$NOTE"; fi
 }}
 trap finish EXIT
 PID=
 busy() {{ (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }}
+if [ -n "$SETUP" ]; then
+  bash -c "$SETUP" >"$LOG.setup" 2>&1 </dev/null; c=$?
+  if [ "$c" != 0 ]; then tail -c 4000 "$LOG.setup" >"$LOG"; stage setup "$c"; exit 2; fi
+fi
 if [ -n "$START" ]; then
   for port in $PORTS; do
     busy "$port" || continue
@@ -184,14 +191,18 @@ def _sandboxed(ws: Path) -> bool:
 
 
 def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: int = 60,
-            after_ready: str = "", free_ports: bool | None = None) -> dict:
+            after_ready: str = "", free_ports: bool | None = None, setup: str = "",
+            setup_timeout: int = SETUP_TIMEOUT) -> dict:
     """start (background) -> wait for ready -> smoke -> always stop. Returns where it got and the logs.
     `after_ready` is a shell snippet run once the started app is ready (e.g. a screenshot); its output comes back
     as `after_ready` in the result. It never changes whether the run passed.
     Before the start, a port the run commands name must be free: a server left running by an earlier command would
     otherwise answer instead of the app, or make it exit with "address already in use". free_ports (default: when
     the commands run in the project's sandbox, where every process is the project's) stops whatever holds it;
-    otherwise the run fails at stage "port" and says so."""
+    otherwise the run fails at stage "port" and says so.
+    `setup` (the plan's idempotent setup command) runs first, in the same sandbox: the run gate's sandbox is not the
+    one the tests ran in, so what setup installs must be there too. When the app does not run and the sandbox's
+    playbooks failed when it was created (sandbox.PROVISION_NOTE), the result says so."""
     run = run or {}
     start, ready, smoke = (run.get(k, "").strip() for k in ("start", "ready", "smoke"))
     if not start and not smoke:
@@ -202,14 +213,17 @@ def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: 
                                after=shlex.quote(after_ready if start else ""), mark=MARK,
                                ports=shlex.quote(" ".join(map(str, ports(run)))),
                                free=int(_sandboxed(ws) if free_ports is None else free_ports),
-                               holders=shlex.quote(HOLDERS_PY))
-    code, out = run_shell(script, ws, ready_timeout + smoke_timeout + (90 if after_ready else 30))
+                               holders=shlex.quote(HOLDERS_PY), setup=shlex.quote(setup.strip()),
+                               note=shlex.quote(PROVISION_NOTE))
+    code, out = run_shell(script, ws, ready_timeout + smoke_timeout + (90 if after_ready else 30)
+                          + (setup_timeout if setup.strip() else 0))
     extra = ""
     if f"{MARK}AFTER\n" in out:
         head, _, rest = out.partition(f"{MARK}AFTER\n")
         extra, _, tail = rest.partition(f"{MARK}AFTEREND")
         out = head + tail
     stages = re.findall(rf"{MARK}STAGE (\w+) (-?\d+)", out)
+    out, _, provision_note = out.partition(f"{MARK}PROVISION\n")
     main, _, log = out.partition(f"{MARK}LOG")
     smoke_out = main.split(f"{MARK}SMOKE", 1)[1] if f"{MARK}SMOKE" in main else ""
     smoke_out = re.sub(rf"{MARK}STAGE .*\n?", "", smoke_out).strip()
@@ -222,6 +236,7 @@ def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: 
               "start": f"the app exited during start-up (exit {last[1]})",
               "ready": f"not ready within {ready_timeout}s (`{ready or 'process alive'}`)",
               "smoke": f"smoke command failed (exit {last[1]})",
+              "setup": f"the plan's setup command failed (exit {last[1]}) before the start",
               "port": f"port {busy} was already in use before the app started (another process holds it, e.g. a "
                       f"server an earlier command left running): stop that process, then run again"
               }.get(failed_at, f"run failed (exit {code})")
@@ -229,6 +244,10 @@ def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: 
     if freed:
         held = ", ".join(map(str, freed))
         log = f"[port(s) {held} were held by a leftover process; it was stopped before the start]\n{log}"
+    if provision_note.strip() and not passed:
+        detail += "; this sandbox's playbooks failed when it was created, so what they install may be missing"
+        log += ("\n[sandbox: " + provision_note.strip()[-1500:] + "\nfix ansible/*.yml: the app runs in a fresh "
+                "sandbox with base + prod only]")
     res = {"skipped": False, "passed": passed, "stage": failed_at, "detail": detail, "exit": code,
            "output": smoke_out[-4000:], "log": log[-6000:],
            "commands": {"start": start, "ready": ready, "smoke": smoke}}

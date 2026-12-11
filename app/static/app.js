@@ -618,6 +618,9 @@ async function loadSandbox() {
            <span class="muted" title="${esc(state.project.environment.summary || "")}">set up by the DevOps agent${state.project.environment.script ? ` · <span class="mono">${esc(state.project.environment.script)}</span>` : ""}</span>`
            : `<span class="muted">not set up yet: the DevOps agent prepares it after planning</span>`}
          <button class="ghost small" data-sbx="environment" title="Let the DevOps agent check and set up the sandbox again">Reconfigure</button></div>
+       ${Object.entries(state.project?.environment?.prod || {}).map(([box, c]) => `<div class="env-row small"><b>Prod check</b>
+         <span class="badge ${c.status === "ok" || c.status === "fixed" ? "pass" : c.status === "code" ? "" : "fail"}">${esc(c.status)}</span>
+         <span class="muted" title="${esc((c.summary ? c.summary + "\n\n" : "") + (c.detail || ""))}">${esc(box)}: ${esc({ ok: "the app starts in a fresh prod sandbox", fixed: "DevOps fixed the prod playbooks", code: "the app does not start in dev either (QA's)", failed: "the app does not start in prod; DevOps could not fix it" }[c.status] || "")}</span></div>`).join("")}
        <div class="muted" style="margin-top:6px">Own container <span class="mono">${esc(s.name)}</span> · ${esc(String(s.cpus))} CPU · ${esc(s.memory)} RAM.
          Sees only this project; tests are read-only.</div>`
     : `<span class="muted">⚠ Commands run inside the Loopsmith container. Enable per-project sandboxes in Settings.</span>`;

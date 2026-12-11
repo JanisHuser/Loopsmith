@@ -1,5 +1,6 @@
 """One verification round, in separate phases:
-     setup -> TEST (acceptance checks + unit tests) -> STATIC (structure + quality) -> RUN -> REVIEW
+     PROD CHECK -> setup -> TEST (acceptance checks + unit tests) -> STATIC (structure + quality) -> RUN -> REVIEW
+The prod check (app/loop/prod_check.py) is DevOps': the app must start in a fresh prod sandbox before QA judges it.
 The project-level gates (tests, run, structure, quality) are decided here; the Reviewer agent
 (app/agents/reviewer.py) judges each requirement."""
 import json
@@ -10,7 +11,7 @@ from ..core import config, guidance, store
 from ..project import clarify
 from ..workspace import clones, phases, quality, sandbox, screenshots
 from ..workspace.shell import run_shell
-from . import acceptance, report, runner
+from . import acceptance, prod_check, report, runner
 from .report import GATES
 
 
@@ -24,6 +25,7 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     ws = store.workspace(pid)
     g = guidance.effective(p)
     runner.phase(pid, "verifying", f"Iteration {p['iteration']}: verifying {len(reqs)} requirements")
+    prod = prod_check.check(pid, stop_ev) if g["RUN_IN_VERIFY"] else {}
     clones.sync_checks(pid)  # in a feature's clone: the locked checks, whatever a command did to them
     acceptance.run_setup(pid)
     quality.write_configs(store.lsdir(pid), g)
@@ -33,7 +35,7 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     store.emit(pid, "gate", phases.summary("tests", tests).split("\n")[0], gate="tests", passed=tests["passed"])
     runner.check(stop_ev)
     analysis = _static(pid, p, tests)
-    run = _run_app(pid, stop_ev, p, g, smoke_blocks) if g["RUN_IN_VERIFY"] else None
+    run = _run_app(pid, stop_ev, p, g, smoke_blocks, prod_check.gate_note(prod)) if g["RUN_IN_VERIFY"] else None
     gates = {"tests": slim_tests(tests), "run": run, "structure": slim(analysis["structure"]),
              "quality": slim(analysis["quality"]), "iteration": p["iteration"]}
     round_info = "\n".join([phases.summary("tests", tests), phases.summary("run", run) if run else "run: off",
@@ -84,15 +86,18 @@ def _static(pid: str, p: dict, tests: dict) -> dict:
     return analysis
 
 
-def _run_app(pid: str, stop_ev, p: dict, g: dict, smoke_blocks: bool) -> dict:
+def _run_app(pid: str, stop_ev, p: dict, g: dict, smoke_blocks: bool, prod_note: str = "") -> dict:
     """RUN: start -> ready -> smoke -> stop, with a screenshot when the app has a UI. It runs in the workspace's
-    prod sandbox (the project's base + prod playbooks), so prod.yml is exercised; the dev one while there is none."""
+    prod sandbox (the project's base + prod playbooks), so prod.yml is exercised; the dev one while there is none.
+    The plan's setup command runs there first: setup ran in the dev sandbox, which the prod one does not share."""
     runner.check(stop_ev)
     runner.step(pid, "run_app", f"Iteration {p['iteration']}: start → ready → smoke → stop")
     with sandbox.profile("prod"):
         run, shot = screenshots.run_app(pid, store.workspace(pid), p["plan"].get("run"), g["RUN_READY_TIMEOUT"],
-                                        g["RUN_SMOKE_TIMEOUT"])
+                                        g["RUN_SMOKE_TIMEOUT"], setup=p["plan"].get("setup_command") or "")
     note = run.pop("screenshot_note", "")
+    if prod_note and not run.get("passed"):
+        run["detail"] = f"{run['detail']}; {prod_note}"
     if not smoke_blocks:
         run = smoke_not_blocking(run)
     store.emit(pid, "gate", phases.summary("run", run).split("\n")[0], gate="run", passed=run["passed"],

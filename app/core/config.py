@@ -97,6 +97,10 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "SANDBOX_ENV_AGENT": ("Sandbox", "DevOps agent sets up the sandbox", "select", "auto",
                           "auto = when sandboxes are on (never installs into Loopsmith's own container); always; off",
                           ["auto", "always", "off"]),
+    "PROD_CHECK_FIXES": ("Sandbox", "DevOps prod fixes before QA", "int", 2,
+                         "before every QA round DevOps checks that the app starts in a fresh prod sandbox (base + "
+                         "prod playbooks only); when it does not but does in the dev sandbox, the DevOps agent fixes "
+                         "the playbooks, up to this many times (0 = check only)"),
     "SANDBOX": ("Sandbox", "Command isolation", "str", "container",
                 "container = each project runs its commands in its own Docker container; off = inside Loopsmith"),
     "SANDBOX_IMAGE": ("Sandbox", "Sandbox image", "str", "loopsmith-sandbox:3", "built automatically from sandbox/Dockerfile"),

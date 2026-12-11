@@ -48,3 +48,16 @@ def test_a_reason_is_required(project):
 def test_the_builder_has_the_tool(project):
     tb, _ = builder.toolbox(project)
     assert "set_run_commands" in tb.names and tb.names[-1] == "finish"
+
+
+def test_the_run_app_tool_runs_the_app_where_and_how_the_run_gate_does(project, monkeypatch):
+    from app.workspace import phases, sandbox
+    store.mutate(project, lambda p: p["plan"].update(setup_command="pip install uvicorn"))
+    seen = {}
+
+    def fake_run_app(ws, run, ready_timeout, smoke_timeout, setup=""):
+        seen.update(profile=sandbox._profile.get(), setup=setup, run=run)
+        return {"skipped": False, "passed": True, "detail": "started, ready, smoke passed", "output": "ok"}
+    monkeypatch.setattr(phases, "run_app", fake_run_app)
+    assert builder.phase_tool_hooks(project)["run_app"]().startswith("run: PASS")
+    assert seen == {"profile": "prod", "setup": "pip install uvicorn", "run": RUN}

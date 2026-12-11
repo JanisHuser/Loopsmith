@@ -332,6 +332,9 @@ async def chat(req: Request):
         features = EXISTING_PLAN if "GROUNDWORK" in system else FEATURE_PLAN
         plan = features if "BUILD FEATURE BY FEATURE" in system else PLAN
         return reply(json.dumps(plan), prompt=prompt)
+    if "does not start in a FRESH prod sandbox" in system:
+        seq = [tc("check_prod"), tc("finish", summary="the app starts in a fresh prod sandbox; nothing to change")]
+        return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
     if "You are the DevOps engineer" in system:
         book = ("- hosts: localhost\n  connection: local\n  gather_facts: false\n  tasks:\n"
                 "    - name: {}\n      ansible.builtin.command: python3 --version\n      changed_when: false\n")

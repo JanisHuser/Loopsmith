@@ -61,8 +61,10 @@ DEFS = {
                      {"target": {"type": "string",
                                  "description": "Optional: a test file or filter appended to the command"}}, []),
     "run_app": _fn("run_app",
-                   "RUN: start the app in the background, wait until it is ready, run the smoke command and always "
-                   "stop it. Returns where it failed (start/ready/smoke) plus the app log. Separate from testing.",
+                   "RUN: exactly as the run gate does, in the run gate's sandbox (base + prod playbooks, not your "
+                   "own): the plan's setup command, then start the app in the background, wait until it is ready, "
+                   "run the smoke command and always stop it. Returns where it failed (setup/start/ready/smoke) plus "
+                   "the app log. Separate from testing.",
                    {}, []),
     "set_run_commands": _fn("set_run_commands",
                             "Correct the plan's run commands (what run_app and the run gate use) when they are "

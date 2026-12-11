@@ -51,20 +51,21 @@ def test_save_prunes_and_path_rejects_bad_names(project, monkeypatch):
 def test_run_app_saves_a_screenshot_of_a_web_app(project, monkeypatch, tmp_path):
     seen = {}
 
-    def fake_run_app(ws, run, rt, st, after_ready=""):
-        seen["after"] = after_ready
+    def fake_run_app(ws, run, rt, st, after_ready="", setup=""):
+        seen.update(after=after_ready, setup=setup)
         return {"skipped": False, "passed": True, "stage": "ok", "after_ready": shot_output(PNG)}
 
     monkeypatch.setattr(phases, "run_app", fake_run_app)
-    res, name = screenshots.run_app(project, tmp_path, {"start": "serve --port 8123"}, 10, 10)
+    res, name = screenshots.run_app(project, tmp_path, {"start": "serve --port 8123"}, 10, 10, setup="pip install x")
     assert "http://localhost:8123/" in seen["after"] and "after_ready" not in res
+    assert seen["setup"] == "pip install x"
     assert screenshots.path(project, name).read_bytes() == PNG
 
 
 def test_run_app_without_a_web_app_or_a_browser_has_no_screenshot(project, monkeypatch, tmp_path):
     calls = []
 
-    def fake_run_app(ws, run, rt, st, after_ready=""):
+    def fake_run_app(ws, run, rt, st, after_ready="", setup=""):
         calls.append(after_ready)
         return {"skipped": False, "passed": True, "stage": "ok",
                 **({"after_ready": f"{screenshots.NONE} no headless browser"} if after_ready else {})}

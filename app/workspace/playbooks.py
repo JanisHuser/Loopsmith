@@ -13,6 +13,13 @@ PLAYBOOK_DIR = "ansible"
 KINDS = ("base", "dev", "prod")
 PROFILES: dict[str, tuple[str, ...]] = {"dev": ("base", "dev"), "prod": ("base", "prod")}
 IMAGE_REPO = "loopsmith-env"
+# Ansible would otherwise pick Debian's /usr/bin/python3 as the target interpreter, so its pip module installs into a
+# Python the app never runs under (or fails: Debian's Python is "externally managed"). The sandbox's python3 is the
+# one on PATH (the image's /usr/local/bin/python3); the apt module re-runs itself under the Python with apt bindings.
+# Written into a sandbox whose playbooks failed when it was created (app/workspace/sandbox.py): it runs on, but may
+# lack what they install. The Run phase (app/workspace/phases.py) reports it when the app does not run.
+PROVISION_NOTE = "/var/lib/loopsmith/provision-failed"
+INTERPRETER = 'ANSIBLE_PYTHON_INTERPRETER="$(command -v python3)"'
 
 
 def playbook_paths(ws: Path) -> dict[str, Path]:
@@ -26,7 +33,7 @@ def apply_command(kinds: list[str] | tuple[str, ...]) -> str:
     if bad or not kinds:
         raise ValueError(f"unknown playbook kind(s): {', '.join(bad) or '(none)'}; use {', '.join(KINDS)}")
     books = " ".join(shlex.quote(f"{PLAYBOOK_DIR}/{k}.yml") for k in kinds)
-    return f"ANSIBLE_NOCOLOR=1 ansible-playbook -i localhost, -c local {books}"
+    return f"ANSIBLE_NOCOLOR=1 {INTERPRETER} ansible-playbook -i localhost, -c local {books}"
 
 
 def kinds_for(ws: Path, profile: str) -> list[str]:

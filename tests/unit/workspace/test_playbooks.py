@@ -15,6 +15,8 @@ def write(ws, *kinds, text=BOOK):
 
 def test_apply_command_applies_the_playbooks_in_order():
     assert playbooks.apply_command(("base", "prod")).endswith("ansible/base.yml ansible/prod.yml")
+    # the sandbox's own python3 is the target: pip tasks install where the app runs, not into Debian's Python
+    assert 'ANSIBLE_PYTHON_INTERPRETER="$(command -v python3)"' in playbooks.apply_command(("base",))
     with pytest.raises(ValueError):
         playbooks.apply_command(("staging",))
 

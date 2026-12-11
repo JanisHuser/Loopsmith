@@ -195,6 +195,8 @@ def test_failed_playbooks_are_not_cached(box):
     fake.exec_code = 2
     c = sandbox.ensure("p1")
     assert c.status == "running" and fake.images == set()
+    # the sandbox remembers it, so a run that fails there can say the playbooks are why
+    assert sandbox.PROVISION_NOTE in fake.execs[-1][1] and "failed (exit 2)" in fake.execs[-1][1]
 
 
 def test_the_prod_profile_has_its_own_sandbox_once_prod_yml_exists(box):
@@ -236,3 +238,13 @@ def test_reset_with_images_drops_the_provisioned_images(box):
     tag = sandbox.ensure("p1").labels["loopsmith.env"]
     sandbox.reset("p1", images=True)
     assert tag in fake.removed and fake.images == set()
+
+
+def test_reset_can_throw_away_only_the_prod_sandbox(box):
+    ws, _containers, _fake = box
+    (ws / "ansible" / "prod.yml").write_text("- hosts: localhost\n  connection: local\n# prod\n")
+    dev = sandbox.ensure("p1")
+    with sandbox.profile("prod"):
+        prod = sandbox.ensure("p1")
+    sandbox.reset("p1", profiles=("prod",))
+    assert prod.removed and not dev.removed
