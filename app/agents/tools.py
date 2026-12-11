@@ -330,6 +330,45 @@ def _budget_error(rel: str, original: int, changed: int) -> str:
             f"only what your ticket needs. If the file truly has to be restructured, say so in your report instead.")
 
 
+def _loose_match(text: str, old: str) -> str:
+    """The file's text that `old` matches when trailing whitespace is ignored on every line; '' unless exactly one."""
+    want = [ln.rstrip() for ln in old.strip("\n").splitlines()]
+    if not want:
+        return ""
+    have = text.splitlines()
+    hits = [i for i in range(len(have) - len(want) + 1)
+            if [ln.rstrip() for ln in have[i:i + len(want)]] == want]
+    return "\n".join(have[hits[0]:hits[0] + len(want)]) if len(hits) == 1 else ""
+
+
+CLOSEST_LINES = 40
+
+
+def _closest(text: str, old: str) -> str:
+    """The part of the file most like `old`, numbered, so the agent can copy the snippet without reading the file
+    again."""
+    want = [ln.strip() for ln in old.strip("\n").splitlines()]
+    have = text.splitlines()
+    first = next((ln for ln in want if ln), "")
+    if not first or not have:
+        return " Re-read the file and copy the snippet exactly."
+    stripped = [ln.strip() for ln in have]
+    near = set(difflib.get_close_matches(first, stripped, n=5, cutoff=0.5))
+    starts = [i for i, ln in enumerate(stripped) if ln in near][:20]
+    if not starts:
+        return " Re-read the file and copy the snippet exactly."
+    target = "\n".join(want)
+
+    def score(i: int) -> float:
+        return difflib.SequenceMatcher(None, target, "\n".join(stripped[i:i + len(want)])).ratio()
+    best = max(starts, key=score)
+    lo = max(0, best - 2)
+    hi = min(len(have), best + len(want) + 2, lo + CLOSEST_LINES)
+    snippet = "\n".join(f"{i + 1:5}| {have[i]}" for i in range(lo, hi))
+    return (f" The closest part of the file is lines {lo + 1}-{hi} (as it is now):\n{snippet}\n"
+            f"Copy `old` from these lines exactly (without the line numbers).")
+
+
 def _truncate(s: str, limit: int | None = None) -> str:
     limit = limit or config.TOOL_OUTPUT_LIMIT
     if len(s) <= limit:
@@ -443,8 +482,10 @@ class ToolBox:
         self._check_write(full)
         text = full.read_text()
         n = text.count(old)
+        if n == 0 and (loose := _loose_match(text, old)):
+            old, n = loose, 1  # differs only in trailing whitespace: the file's own text
         if n == 0:
-            return "error: `old` text not found. Re-read the file and copy the snippet exactly."
+            return "error: `old` text not found." + _closest(text, old)
         if n > 1:
             return f"error: `old` text occurs {n} times; include more surrounding lines to make it unique."
         result = text.replace(old, new, 1)

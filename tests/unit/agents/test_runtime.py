@@ -87,3 +87,77 @@ def test_finish_without_a_summary_or_text_is_still_refused(monkeypatch, tmp_path
     res = runtime.loop("p", "builder:TKT-4", messages, tb)
     assert res["result"] == "done"
     assert any(m["role"] == "tool" and "bad arguments for finish" in m["content"] for m in messages)
+
+
+def tool_call(name, args="{}", cid=""):
+    return {"role": "assistant", "content": "", "tool_calls": [{"id": cid or f"{name}-{args}", "type": "function",
+                                                               "function": {"name": name, "arguments": args}}]}
+
+
+def recorded(monkeypatch, replies):
+    """Like scripted, and also records the tools each call offered."""
+    offered = []
+
+    def chat(messages, tools=None, model=None, meter=None):
+        offered.append([d["function"]["name"] for d in tools or []])
+        return replies.pop(0)
+
+    monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(runtime.store, "emit", lambda *a, **k: None)
+    return offered
+
+
+def test_a_task_is_told_to_wrap_up_and_reports_at_the_step_limit(monkeypatch, tmp_path):
+    offered = recorded(monkeypatch, [call("list_files")] * 10 + [call("finish", '{"summary": "half done"}')])
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}]
+    res = runtime.loop("p", "builder:TKT-1", messages, tb, max_steps=10, last_call=True)
+    assert res == {"ok": True, "tool": "finish", "result": "half done", "step_limit": True}
+    wrap = [m["content"] for m in messages if m["role"] == "user" and "steps left" in m["content"]]
+    assert wrap == [runtime.WRAP_UP.format(left=3, term="finish")]  # once, 3 steps before the limit of 10
+    assert offered[-1] == ["finish"] and offered[0] == ["list_files", "finish"]
+    assert tb.report["summary"] == "half done"
+
+
+def test_without_a_last_call_or_a_finish_the_step_limit_is_a_failure(monkeypatch, tmp_path):
+    recorded(monkeypatch, [call("list_files")] * 5)
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    res = runtime.loop("p", "b", [{"role": "user", "content": "t"}], tb, max_steps=5)
+    assert res == {"ok": False, "tool": None, "result": "step limit (5) reached", "step_limit": True}
+    recorded(monkeypatch, [call("list_files")] * 5 + [{"role": "assistant", "content": "still working"}])
+    res = runtime.loop("p", "b", [{"role": "user", "content": "t"}], tb, max_steps=5, last_call=True)
+    assert not res["ok"] and res["step_limit"]
+
+
+def test_a_repeated_read_with_the_same_output_is_not_sent_again(monkeypatch, tmp_path):
+    read = '{"path": "a.py"}'
+    edit = '{"path": "a.py", "old": "y = 0", "new": "y = 1"}'
+    recorded(monkeypatch, [tool_call("read_file", read, "r1"), tool_call("read_file", read, "r2"),
+                           tool_call("edit_file", edit, "e1"),
+                           tool_call("read_file", read, "r3"), call("finish", '{"summary": "ok"}')])
+    (tmp_path / "a.py").write_text("x = 1\n" * 59 + "y = 0\n")
+    tb = ToolBox(tmp_path, "builder", ["read_file", "edit_file", "finish"])
+    messages = [{"role": "user", "content": "t"}]
+    runtime.loop("p", "b", messages, tb)
+    out = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
+    assert "y = 0" in out["r1"] and out["r2"] == runtime.SAME.format(name="read_file")
+    assert out["r3"].startswith("    1|")  # the file changed: the whole output again
+
+
+def test_lean_keeps_the_latest_read_of_each_unchanged_file(monkeypatch):
+    monkeypatch.setenv("CONTEXT_BUDGET", "5000")
+    big = "\n".join(f"{i:5}| line {i}" for i in range(1, 200))
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}]
+    for cid, name, args, out in [("1", "read_file", '{"path": "a.py"}', big),
+                                 ("2", "read_file", '{"path": "b.py"}', big),
+                                 ("3", "read_file", '{"path": "a.py"}', big),
+                                 ("4", "edit_file", '{"path": "b.py", "old": "x", "new": "y"}', "edited b.py"),
+                                 ("5", "run_command", '{"command": "pytest"}', "exit code: 0\n" + big)]:
+        msgs += [tool_call(name, args, cid), {"role": "tool", "tool_call_id": cid, "content": out}]
+    msgs += [{"role": "user", "content": "x"}] * 6
+    runtime._lean(msgs)
+    out = {m["tool_call_id"]: m["content"] for m in msgs if m["role"] == "tool"}
+    assert out["3"] == big  # the latest read of a.py, unchanged since: kept
+    assert out["1"].startswith("[earlier output")  # an older read of a.py
+    assert out["2"].startswith("[earlier output")  # b.py was edited after it was read: stale
+    assert out["5"].startswith("[earlier output")

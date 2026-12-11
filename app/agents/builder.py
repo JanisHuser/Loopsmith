@@ -199,5 +199,6 @@ def build(pid: str, role: str, instruction: str, focus: list[str] | None = None,
     p = store.load(pid)
     tb, disputes = toolbox(pid, role, ref)
     task = f"{context(p, focus)}\n\n=== YOUR TASK ===\n{instruction}"
-    res = run_agent(pid, role, SYSTEM, task, tb, should_stop=should_stop, meter=meter, lean=True, remind=tb.remind)
+    res = run_agent(pid, role, SYSTEM, task, tb, should_stop=should_stop, meter=meter, lean=True, remind=tb.remind,
+                    last_call=True)  # at the step limit the work is reported and checked, not thrown away
     return res, tb, disputes

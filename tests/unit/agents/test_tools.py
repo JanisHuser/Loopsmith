@@ -109,3 +109,19 @@ def test_writable_limits_writes_to_the_listed_files_in_any_mode(tmp_path):
     assert tb.execute("edit_file", {"path": "a.py", "old": "1", "new": "2"})[0] == "edited a.py"
     out, _ = tb.execute("write_file", {"path": "b.py", "content": "y\n"})
     assert out.startswith("error: not allowed: b.py") and "a.py" in out and not (tmp_path / "b.py").exists()
+
+
+def test_an_edit_that_differs_only_in_trailing_whitespace_is_applied(tmp_path):
+    (tmp_path / "m.py").write_text("def f():   \n    return 1\n")
+    edit = {"path": "m.py", "old": "def f():\n    return 1", "new": "def f():\n    return 2"}
+    out = box(tmp_path).execute("edit_file", edit)[0]
+    assert out == "edited m.py" and (tmp_path / "m.py").read_text() == "def f():\n    return 2\n"
+
+
+def test_an_edit_that_does_not_match_shows_the_closest_lines(tmp_path):
+    (tmp_path / "m.py").write_text("".join(f"def f{i}():\n    return {i}\n\n" for i in range(30)))
+    out = box(tmp_path).execute("edit_file", {"path": "m.py", "old": "def f17():\n    return 71\n", "new": "x"})[0]
+    assert out.startswith("error: `old` text not found. The closest part of the file is lines")
+    assert "   52| def f17():" in out and "   53|     return 17" in out
+    out = box(tmp_path).execute("edit_file", {"path": "m.py", "old": "zzz qqq", "new": "x"})[0]
+    assert out == "error: `old` text not found. Re-read the file and copy the snippet exactly."
