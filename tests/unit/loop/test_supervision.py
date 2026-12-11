@@ -81,3 +81,24 @@ def test_supervision_can_be_switched_off(project, monkeypatch):
     calls = diagnosis(monkeypatch, {"category": "code"})
     fail(pid, tid, 5)
     assert supervision.before_work(pid, threading.Event(), tid) is True and calls == []
+
+
+def test_stuck_again_on_what_was_diagnosed_fails_the_ticket_for_the_user(project, monkeypatch):
+    pid, tid = project
+    calls = diagnosis(monkeypatch, {"category": "code"})
+    fail(pid, tid, 3)
+    assert supervision.before_work(pid, threading.Event(), tid) is True and len(calls) == 1
+    fail(pid, tid, 3)  # the plan did not help: same failure again
+    assert supervision.before_work(pid, threading.Event(), tid) is False and len(calls) == 1
+    t = tickets.get(store.load(pid), tid)
+    assert t["status"] == "failed" and "after the supervisor's diagnosis" in t["history"][-1]["note"]
+
+
+def test_stuck_on_a_new_reason_gets_a_new_diagnosis(project, monkeypatch):
+    pid, tid = project
+    calls = diagnosis(monkeypatch, {"category": "code"})
+    fail(pid, tid, 3)
+    supervision.before_work(pid, threading.Event(), tid)
+    fail(pid, tid, 3, "FAILED tests/test_v.py::test_post - KeyError")  # progress: a different failure
+    assert supervision.before_work(pid, threading.Event(), tid) is True
+    assert calls == [["tests/test_v.py::test_get"], ["tests/test_v.py::test_post"]]

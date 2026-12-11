@@ -145,7 +145,9 @@ def test_feature_carries_over_after_its_budget(project, monkeypatch):
     p = store.load(project)
     s = p["plan"]["features"][1]
     assert (s["status"], s["carried"]) == ("carried", ["REQ-2"]) and len(runs) == 2
-    assert [(t["key"], t["status"], t["qa_fails"]) for t in p["tickets"]] == [("REQ-2", "failed", 3)]
+    # failed after its 2nd QA failure; round 2 adds its finding to the thread but does not fail it again
+    assert [(t["key"], t["status"], t["qa_fails"]) for t in p["tickets"]] == [("REQ-2", "failed", 2)]
+    assert p["tickets"][0]["comments"][-1]["text"].startswith("QA (F1 QA round 2): still FAILS.")
     assert not on_dev(project, "TKT-1.txt")  # never passed QA: never merged
 
 

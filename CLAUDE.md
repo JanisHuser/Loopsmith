@@ -14,7 +14,8 @@ app/                   FastAPI backend, one package per layer, one module per co
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
                          events, sessions), llm, workers (the model servers a call
-                         can go to: LLM_BASE_URL + LLM_WORKERS), livecalls + resources + usage (Debug page), models
+                         can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider), providers (one adapter per
+                         AI system: openai-compatible, anthropic; context windows), livecalls + resources + usage (Debug page), models
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          lifecycle, notes (docs/notes/*.md), mockups (docs/mockups/*.html + .json markups), board,
@@ -70,6 +71,8 @@ docs/                  design specs
 - Settings are declared once in `config.FIELDS` (guidance ones in `guidance_defaults.GUIDANCE_FIELDS`); the
   Settings page renders them automatically. Types: str, int, float, secret, text, bool, select.
 - Everything an agent writes into a project goes through `ToolBox`; `.loopsmith/` stays locked for the builder.
+- A new AI system is a module in `core/providers/` (complete, models, window; calls stay in the OpenAI chat shape)
+  listed in `providers.ALL`; never call a model server with httpx outside `core/providers/`.
 - Keep the mock LLM (`tests/fakes/mock_llm.py`) in step with prompt changes: it matches on phrases in the
   system prompts ("implementation plan", "senior software engineer", "FAILS verification", "UI designer", …); the
   requirements chat's mock asks its questions with ask_user, so the question card shows up in a manual run.
