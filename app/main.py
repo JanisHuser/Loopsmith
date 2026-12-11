@@ -7,6 +7,7 @@ from .api import files, git, mockups, models, projects, sandbox, sandboxes, sess
 from .api.paths import NOVNC_DIR, STATIC
 from .chat import sessions as chat
 from .core import store
+from .workspace import idle
 
 app = FastAPI(title="Loopsmith")
 for router in (system, projects, sandbox, sandboxes, files, sessions, mockups, git, settings, models):
@@ -21,6 +22,7 @@ def recover_interrupted():
             store.update(row["id"], status="stopped",
                          phase_detail="Interrupted by a server restart. Press Continue loop to resume.")
         chat.drain_project(row["id"])  # messages queued for a loop or a turn the restart ended
+    idle.start()  # idle sandboxes are removed from now on
 
 
 @app.middleware("http")

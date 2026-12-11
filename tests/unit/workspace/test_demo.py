@@ -51,3 +51,46 @@ def test_copy_into_my_demo_takes_a_features_work_in_progress_and_back(project):
 def test_a_feature_without_a_clone_has_nothing_to_copy(project):
     with pytest.raises(ValueError, match="F3"):
         demo.prepare(project, "F3")
+
+
+@pytest.fixture
+def boxes(monkeypatch):
+    """Sandboxes on, with sandbox.reset / app_start recorded instead of run."""
+    calls: list[tuple] = []
+    monkeypatch.setattr(sandbox, "enabled", lambda: True)
+    monkeypatch.setattr(sandbox, "reset", lambda pid, sid="", images=False, profiles=(): calls.append(
+        ("reset", sid, profiles)))
+    monkeypatch.setattr(sandbox, "app_start", lambda pid, cmd, url="", ready="", wait=300, box="": calls.append(
+        ("start", box, cmd, (demo.path(pid) / "app.py").read_text())))
+    return calls
+
+
+def test_every_start_app_is_a_new_instance_with_the_code_fresh_from_its_source(project, boxes):
+    main = store.main_workspace(project)
+    commit(main, "app.py", "v1\n", "verified")
+    now = demo.start_app(project, "python app.py")
+    assert now["source"] == "main"
+    assert boxes == [("reset", sandbox.DEMO, ("dev",)), ("start", sandbox.DEMO, "python app.py", "v1\n")]
+    commit(main, "app.py", "v2\n", "more verified work")
+    (demo.path(project) / "left.txt").write_text("from the last run")
+    boxes.clear()
+    demo.start_app(project, "python app.py")
+    assert boxes[0][0] == "reset" and boxes[1][3] == "v2\n"  # a new sandbox, the latest code
+    assert not (demo.path(project) / "left.txt").exists()
+
+
+def test_start_app_keeps_the_demos_source_until_its_clone_is_gone(project, boxes):
+    main = store.main_workspace(project)
+    commit(main, "app.py", "v1\n", "verified")
+    clone = clones.ensure(project, "F1", BRANCH)
+    commit(clone, "app.py", "wip\n", "work in progress")
+    assert demo.start_app(project, "run", src="F1")["source"] == "F1"
+    assert demo.start_app(project, "run")["source"] == "F1" and boxes[-1][3] == "wip\n"
+    clones.close(project, "F1")
+    assert demo.source(project) == demo.MAIN
+    assert demo.start_app(project, "run")["source"] == "main" and boxes[-1][3] == "v1\n"
+
+
+def test_stop_app_removes_the_demo_sandbox(project, boxes):
+    demo.stop_app(project)
+    assert boxes == [("reset", sandbox.DEMO, ("dev",))]

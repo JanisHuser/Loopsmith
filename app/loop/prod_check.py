@@ -44,8 +44,7 @@ def probe(pid: str) -> dict:
     """The app in a fresh prod sandbox: phases.run_app's result, failed when the playbooks failed."""
     p = store.load(pid)
     ws = store.workspace(pid)
-    sandbox.reset(pid, _sid(pid), profiles=("prod",))
-    with sandbox.profile("prod"):
+    with sandbox.fresh_prod(ws, "prod check"):
         res = phases.run_app(ws, _start_only(p), guidance.effective(p)["RUN_READY_TIMEOUT"], SMOKE_TIMEOUT)
         code, note = run_shell(f"cat {playbooks.PROVISION_NOTE} 2>/dev/null", ws, 30)
     if code == 0 and note.strip() and res.get("passed"):

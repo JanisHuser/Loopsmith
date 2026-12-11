@@ -69,13 +69,13 @@ def phase_tool_hooks(pid: str) -> dict:
             f"tests: FAIL (`{r['command']}` exit {r['exit']})\n{r['output'][-config.TOOL_OUTPUT_LIMIT:]}"
 
     def run_app():
-        """Where and how the run gate runs it (app/loop/verify.py): the prod sandbox, the plan's setup first. In the
+        """Where and how the run gate runs it (app/loop/verify.py): a fresh prod sandbox, the plan's setup first. In the
         agent's own (dev) sandbox the app could start on what someone installed there by hand, and still fail the
         gate."""
         p = store.load(pid)
         g = guidance.effective(p)
         plan = p.get("plan") or {}
-        with sandbox.profile("prod"):
+        with sandbox.fresh_prod(store.workspace(pid), "run_app"):
             r = phases.run_app(store.workspace(pid), plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
                                setup=plan.get("setup_command") or "")
         if r["skipped"] or not r["passed"]:

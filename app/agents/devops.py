@@ -151,6 +151,6 @@ def fix_prod(pid: str, failure: str, check_prod: Callable[[], str], should_stop=
     task = (f"Project: {p['name']}\n\nStack: {plan.get('stack')}\n"
             f"Setup command (dev only, not run in prod): {plan.get('setup_command') or '(none)'}\n{commands(plan)}\n\n"
             f"THE FRESH PROD SANDBOX:\n{failure}\n\nPlaybooks:\n{books}")
-    with sandbox.profile("prod"):
+    with sandbox.fresh_prod(ws, "devops"):
         res = run_agent(pid, "devops", SYSTEM_PROD, task, tb, should_stop=should_stop, meter=meter, max_steps=30)
     return res, [k for k in KINDS if k in written]

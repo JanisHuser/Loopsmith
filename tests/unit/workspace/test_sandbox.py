@@ -248,3 +248,27 @@ def test_reset_can_throw_away_only_the_prod_sandbox(box):
         prod = sandbox.ensure("p1")
     sandbox.reset("p1", profiles=("prod",))
     assert prod.removed and not dev.removed
+
+
+def test_a_prod_sandbox_lives_for_one_use(box):
+    from app.workspace import leases
+    ws, containers, _fake = box
+    (ws / "ansible" / "prod.yml").write_text("- hosts: localhost\n  connection: local\n# prod\n")
+    leases._boxes.clear()
+    with sandbox.profile("prod"):
+        old = sandbox.ensure("p1")  # left from before: the use starts without it
+    with sandbox.fresh_prod(ws):
+        assert old.removed and "loopsmith-sbx-p1-prod" not in containers.by_name
+        c = sandbox.ensure("p1")
+        assert c.name == "loopsmith-sbx-p1-prod"
+        assert [h["label"] for r in leases.snapshot("p1") for h in r["holders"]] == ["run gate"]
+    assert c.removed and "loopsmith-sbx-p1-prod" not in containers.by_name
+    assert all(not r["holders"] for r in leases.snapshot("p1"))
+    leases._boxes.clear()
+
+
+def test_without_prod_yml_the_dev_sandbox_stands_in_and_is_kept(box):
+    ws, _containers, _fake = box
+    with sandbox.fresh_prod(ws):
+        c = sandbox.ensure("p1")
+    assert c.name == "loopsmith-sbx-p1" and not c.removed

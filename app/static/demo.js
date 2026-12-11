@@ -65,7 +65,7 @@ function renderSandboxes() {
   $("#sbx-policy").innerHTML = `<b>Sandbox policy</b>
     <span>One sandbox per feature, requested by its agents</span>
     <span class="muted">In use now: ${n}, over all projects</span>
-    <span class="muted">A feature's sandbox is removed when the feature ends; the main workspace's and yours stay.</span>
+    <span class="muted">A feature's sandbox is removed when the feature ends, a run gate's after each run, the main workspace's when idle${d.idle_minutes ? ` for ${d.idle_minutes} min` : " (off)"}; yours is made afresh on every Start app and removed on Stop app.</span>
     ${d.enabled ? "" : `<span class="state wait">Sandboxes are off${d.problem ? ": " + esc(d.problem) : ""}: commands run on this machine and there are no desktops.</span>`}`;
 }
 
@@ -73,7 +73,7 @@ function renderSbxHead(b, d) {
   const st = sbxState(b);
   $("#sbx-host").textContent = b.name;
   $("#sbx-mode").textContent = b.kind === "demo" ? "You control" : "Watching · read-only";
-  $("#sbx-status").textContent = b.kind === "demo" ? (d.app.running ? "App running" : "Desktop idle")
+  $("#sbx-status").textContent = b.kind === "demo" ? (d.app.running ? "App running" : b.desktop ? "Desktop idle" : "No sandbox until you start the app")
     : b.holders.length ? `In use by ${b.holders.map((h) => h.label).join(", ")} · ${sbxAgo(b.holders[0].since)}`
     : st === "wait" ? "Waiting for a free sandbox"
     : b.history[0] ? `Idle since ${sbxTime(b.history[0].t)}` : b.state;
@@ -92,7 +92,7 @@ function renderDemoScreen(b, d) {
   }
   demo.screen = null;
   const why = !d.enabled ? `Live desktops need per-project sandboxes. Turn them on in <a href="#" data-goto="settings">Settings</a>.`
-    : b.kind === "demo" ? `<b>Start the app to see it here</b><br>Loopsmith opens ${esc(d.app.url || "the app")} in the sandbox browser once it answers. The build loop is not affected.`
+    : b.kind === "demo" ? `<b>Start the app to see it here</b><br>Every start makes a new sandbox with the code freshly checked out; Loopsmith opens ${esc(d.app.url || "the app")} in the sandbox browser once it answers. The build loop is not affected.`
     : b.state === "not created" ? "This sandbox is made when an agent first runs a command in it."
     : `This sandbox is ${esc(b.state)}.`;
   box.innerHTML = `<div class="demo-empty">${why}</div>`;
@@ -145,11 +145,9 @@ function wireSbxPanel(b) {
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = guard(async () => { el.disabled = true; try { await fn(); } finally { el.disabled = false; } }); };
   const put = (r) => { demo.data = r; renderSandboxes(); };
   on("#app-start", async () => {
-    const src = $("#demo-src").value;
-    if (src !== (d().demo.source || "main") || !d().demo_ready)
-      await api(`/api/projects/${pid}/sandboxes/demo/copy`, { method: "POST", body: { source: src } });
-    put(await api(`/api/projects/${pid}/sandboxes/demo/app/start`, { method: "POST", body: { command: $("#app-cmd").value, url: $("#app-url").value } }));
-    toast($("#app-url").value ? "App starting: it opens in the sandbox browser when ready." : "App started in your demo sandbox.");
+    const body = { command: $("#app-cmd").value, url: $("#app-url").value, source: $("#demo-src").value };
+    put(await api(`/api/projects/${pid}/sandboxes/demo/app/start`, { method: "POST", body }));
+    toast($("#app-url").value ? "App starting on a new sandbox: it opens in the sandbox browser when ready." : "App started on a new demo sandbox.");
   });
   on("#app-stop", async () => put(await api(`/api/projects/${pid}/sandboxes/demo/app/stop`, { method: "POST" })));
   on("#app-reset", async () => {

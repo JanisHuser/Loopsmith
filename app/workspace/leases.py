@@ -12,6 +12,10 @@ lease never waits for a second one (the run gate inside a worker's run), so two 
 other. The limit applies only when sandboxes are on; the leases are recorded either way.
 
 Each sandbox keeps its latest commands (who, what, exit code), the steps the page lists.
+
+A sandbox nobody holds can be removed while idle (app/workspace/idle.py): claim_idle marks it, and a holder that
+requests it meanwhile waits until removed() says it is gone, then gets a new one. hold() keeps a sandbox leased for a
+whole block (a prod sandbox from its creation to its removal), so nothing removes it in between.
 """
 import threading
 import time
@@ -49,6 +53,7 @@ class Box:
     waiting: dict[int, Holder] = field(default_factory=dict)
     history: deque = field(default_factory=lambda: deque(maxlen=HISTORY))
     last_used: float = 0.0
+    removing: bool = False  # being removed as idle: holders wait until it is gone
 
 
 _cv = threading.Condition()
@@ -105,6 +110,10 @@ def _acquire(name: str, box: Box, h: Holder, capped: bool) -> None:
             return
         box.waiting[id(h)] = h
         try:
+            while box.removing:
+                if h.should_stop():
+                    raise Stopped(f"stopped while waiting for a sandbox ({name})")
+                _cv.wait(1)
             while capped and limit() and not box.holders and not h.boxes and _in_use() >= limit():
                 if h.should_stop():
                     raise Stopped(f"stopped while waiting for a sandbox ({name})")
@@ -134,6 +143,54 @@ def use(name: str, pid: str, box: str, profile: str, command: str, capped: bool 
     finally:
         if own:
             _release(h)
+
+
+@contextmanager
+def hold(name: str, pid: str, box: str, profile: str, label: str) -> Iterator[None]:
+    """Keep sandbox `name` leased for the whole block: by the current holder (an agent run), else by one for `label`.
+    When the block ends the lease is given back, also by an agent run that goes on."""
+    cur = _holder.get()
+    h = cur if cur is not None and cur.pid == pid else Holder(pid, label)
+    with _cv:
+        b = _boxes.setdefault(name, Box(pid, box, profile))
+        had = id(h) in b.holders
+    _acquire(name, b, h, True)
+    try:
+        yield
+    finally:
+        if not had:
+            with _cv:
+                b.holders.pop(id(h), None)
+                h.boxes.discard(name)
+                b.last_used = time.time()
+                _cv.notify_all()
+
+
+def claim_idle(name: str, pid: str, box: str, profile: str, idle: float, now: float | None = None) -> bool:
+    """Mark sandbox `name` as being removed if nobody holds or waits for it and it was last used `idle` seconds ago
+    or longer. A sandbox not seen before counts as used now, so a restart does not remove everything at once."""
+    now = time.time() if now is None else now
+    with _cv:
+        b = _boxes.get(name)
+        if b is None:
+            _boxes[name] = Box(pid, box, profile, last_used=now)
+            return False
+        if b.holders or b.waiting or b.removing or now - (b.last_used or now) < idle:
+            if not b.last_used:
+                b.last_used = now
+            return False
+        b.removing = True
+        return True
+
+
+def removed(name: str) -> None:
+    """The sandbox claimed with claim_idle is gone (or stays, if removing failed): holders may request it again."""
+    with _cv:
+        b = _boxes.get(name)
+        if b:
+            b.removing = False
+            b.last_used = time.time()
+        _cv.notify_all()
 
 
 def _headline(command: str) -> str:

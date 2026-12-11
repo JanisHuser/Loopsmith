@@ -87,12 +87,13 @@ def _static(pid: str, p: dict, tests: dict) -> dict:
 
 
 def _run_app(pid: str, stop_ev, p: dict, g: dict, smoke_blocks: bool, prod_note: str = "") -> dict:
-    """RUN: start -> ready -> smoke -> stop, with a screenshot when the app has a UI. It runs in the workspace's
-    prod sandbox (the project's base + prod playbooks), so prod.yml is exercised; the dev one while there is none.
+    """RUN: start -> ready -> smoke -> stop, with a screenshot when the app has a UI. It runs in a prod
+    sandbox made for this run (the project's base + prod playbooks) and removed after it, so prod.yml is exercised
+    as on a clean deploy; in the dev one while there is none.
     The plan's setup command runs there first: setup ran in the dev sandbox, which the prod one does not share."""
     runner.check(stop_ev)
     runner.step(pid, "run_app", f"Iteration {p['iteration']}: start → ready → smoke → stop")
-    with sandbox.profile("prod"):
+    with sandbox.fresh_prod(store.workspace(pid)):
         run, shot = screenshots.run_app(pid, store.workspace(pid), p["plan"].get("run"), g["RUN_READY_TIMEOUT"],
                                         g["RUN_SMOKE_TIMEOUT"], setup=p["plan"].get("setup_command") or "")
     note = run.pop("screenshot_note", "")

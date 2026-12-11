@@ -9,19 +9,22 @@ is removed with its clone. The workspace is mounted read-write, .loopsmith/ incl
 from outside every sandbox before they run (clones.sync_checks), so the app may use .loopsmith/ at runtime.
 
 The user has a sandbox of their own too, `loopsmith-sbx-<project>-demo`, on a checkout of its own
-(app/workspace/demo.py): the Sandboxes page starts the app there while the loop runs. Agents request the sandbox of
-their workspace with their first command and give it back when they are done (app/workspace/leases.py).
+(app/workspace/demo.py): the Sandboxes page starts the app there while the loop runs, on a new sandbox every time,
+and Stop app removes it. Agents request the sandbox of their workspace with their first command and give it back
+when they are done (app/workspace/leases.py).
 
 Each sandbox also runs a virtual desktop (DISPLAY=:99, VNC on the container's 127.0.0.1:5900, see sandbox/desktop.sh).
 The web UI shows it live through noVNC (Demo tab); VNC traffic goes through `docker exec socat`, so no port is
 published and the network setup does not matter.
 
 Profiles: every workspace has a `dev` sandbox (commands, tests, chats; the project's playbooks base + dev) and, once
-the project has ansible/prod.yml, a `prod` one for the run gate (base + prod, `loopsmith-sbx-…-prod`, inside
-`with profile("prod")`). A sandbox is created with Terraform (app/workspace/provision/, the SANDBOX_PROVIDER), or with
-the Docker SDK when no terraform binary is installed. Its first start applies the profile's playbooks and saves the
-result as the project's provisioned image (playbooks.env_tag); every later sandbox of that profile starts from it. A
-project without playbooks still runs the old .loopsmith/sandbox/setup.sh.
+the project has ansible/prod.yml, a `prod` one for the run gate (base + prod, `loopsmith-sbx-…-prod`). A prod sandbox
+lives for one use only (`with fresh_prod(ws)`): made afresh, like a clean deploy, and removed when the use ends. The
+main workspace's dev sandbox is removed once idle (app/workspace/idle.py). A sandbox is created with Terraform
+(app/workspace/provision/, the SANDBOX_PROVIDER), or with the Docker SDK when no terraform binary is installed. Its
+first start applies the profile's playbooks and saves the result as the project's provisioned image
+(playbooks.env_tag); every later sandbox of that profile starts from it. A project without playbooks still runs the
+old .loopsmith/sandbox/setup.sh.
 
 Storage: in Docker, Loopsmith's data lives on a named volume (LOOPSMITH_DATA_VOLUME) and the sandbox mounts the
 project's sub-path of it. Running Loopsmith natively, set LOOPSMITH_DATA_HOST_PATH to bind-mount instead.
@@ -97,6 +100,41 @@ def profile(prof: str) -> Iterator[None]:
         yield
     finally:
         _profile.reset(token)
+
+
+_once_locks: dict[str, threading.RLock] = {}
+
+
+@contextmanager
+def fresh_prod(ws: Path, label: str = "run gate") -> Iterator[None]:
+    """Commands inside the block run in a prod sandbox of workspace `ws` made for this use: a fresh one from the
+    provisioned image, leased for the whole block and removed when it ends. One use of a workspace's prod sandbox at
+    a time (a use inside a use, on the same thread, starts it afresh again)."""
+    from . import leases
+    key = key_for(ws)
+    if not enabled() or key is None or effective_profile(*key, "prod") != "prod":  # no prod.yml: dev stands in
+        with profile("prod"):
+            yield
+        return
+    pid, sid = key
+    sandbox_name = name(pid, sid, "prod")
+    with _guard:
+        lock = _once_locks.setdefault(sandbox_name, threading.RLock())
+    with lock, leases.hold(sandbox_name, pid, sid, "prod", label):
+        reset(pid, sid, profiles=("prod",))
+        try:
+            with profile("prod"):
+                yield
+        finally:
+            _quiet_reset(pid, sid, "prod")
+
+
+def _quiet_reset(pid: str, sid: str, prof: str) -> None:
+    try:
+        reset(pid, sid, profiles=(prof,))
+    except Exception as e:  # a leftover is removed as idle (app/workspace/idle.py)
+        from ..core import store
+        store.emit(pid, "warn", f"could not remove the sandbox {name(pid, sid, prof)}: {e}")
 
 
 DEMO = "demo"  # the user's own sandbox and checkout (app/workspace/demo.py), apart from the loop's
@@ -365,6 +403,15 @@ def _inventory(pid: str) -> dict:
     images = [t for prof in playbooks.PROFILES for t in p.list_images(playbooks.image_prefix(pid, prof))]
     return {"sandboxes": sorted(boxes, key=lambda b: b["name"]), "images": images,
             "provisioner": "terraform" if uses_terraform() else "docker"}
+
+
+def existing() -> list[tuple[str, str, str, str]]:
+    """(project id, workspace: '' main / a feature id / DEMO, profile, container name) of every Loopsmith sandbox."""
+    out = []
+    for c in _docker().containers.list(all=True, filters={"label": LABEL}):
+        out.append((c.labels.get(LABEL, ""), c.labels.get("loopsmith.feature", ""),
+                    "prod" if c.name.endswith("-prod") else "dev", c.name))
+    return out
 
 
 def stop(pid: str):

@@ -1,9 +1,9 @@
 """The Sandboxes page: every sandbox of the project and who uses it, the user's demo, and stopping one feature.
 
   your demo        the user's own checkout and sandbox (app/workspace/demo.py): the app runs there while the loop works
-  main workspace   the project's own sandbox (chats, hardening, the loop's own commands)
+  main workspace   the project's own sandbox (chats, hardening, the loop's own commands); removed when idle
   F<n>             a feature's sandbox on its clone, while the feature is built or its clone is kept
-  run gate         a workspace's prod sandbox (QA's run gate), once it exists or is in use
+  run gate         a workspace's prod sandbox (QA's run gate), only while it is in use: one per run
 Who uses a sandbox comes from the leases agents take (app/workspace/leases.py).
 """
 import time
@@ -81,7 +81,8 @@ def sandboxes(pid: str) -> dict:
     return {"enabled": sandbox.enabled(), "problem": sandbox.info().get("problem", ""), "limit": leases.limit(),
             "in_use": leases.in_use(), "running": running, "demo": p.get("demo") or {}, "demo_ready": demo.ready(pid),
             "app": {**app_config(p), "running": sandbox.app_running(pid, sandbox.DEMO)}, "boxes": rows,
-            "now": round(time.time(), 1), "cpus": config.SANDBOX_CPUS, "memory": config.SANDBOX_MEMORY}
+            "now": round(time.time(), 1), "cpus": config.SANDBOX_CPUS, "memory": config.SANDBOX_MEMORY,
+            "idle_minutes": config.SANDBOX_IDLE_MINUTES}
 
 
 @router.get("/api/projects/{pid}/sandboxes")
@@ -100,7 +101,7 @@ def demo_copy(pid: str, body: CopyIn):
     guard(store.load, pid)
     was = sandbox.app_running(pid, sandbox.DEMO)
     if was:
-        sandbox.app_stop(pid, sandbox.DEMO)  # the files change under it
+        demo.stop_app(pid)  # the files change under it
     now = guard(demo.prepare, pid, body.source)
     what = "the latest verified code" if body.source == demo.MAIN else f"{body.source}'s work in progress"
     store.emit(pid, "info", f"Your demo now runs {what} ({now['commit']}: {now['subject'][:80]})"
@@ -111,12 +112,13 @@ def demo_copy(pid: str, body: CopyIn):
 class AppIn(BaseModel):
     command: str = ""
     url: str = ""
+    source: str = ""  # "main" or a feature id; empty: what the demo runs now
 
 
 @router.post("/api/projects/{pid}/sandboxes/demo/app/start")
 def demo_app_start(pid: str, body: AppIn):
-    """Start the app in the user's demo sandbox; the loop may go on meanwhile (its workers use sandboxes of their
-    own). The demo gets the latest verified code first if it has none yet."""
+    """Start the app on a new instance of the user's demo: the code freshly from its source, a new sandbox (the
+    previous one is thrown away). The loop may go on meanwhile (its workers use sandboxes of their own)."""
     p = guard(store.load, pid)
     if not sandbox.enabled():
         raise HTTPException(400, "the demo needs per-project sandboxes (Settings → Sandbox)")
@@ -124,20 +126,20 @@ def demo_app_start(pid: str, body: AppIn):
     command, url = body.command.strip() or cfg["command"], body.url.strip() or cfg["url"]
     if not command:
         raise HTTPException(400, "no start command: the plan has no run.start / run.smoke yet, enter one")
-    if not demo.ready(pid):
-        guard(demo.prepare, pid, demo.MAIN)
     try:
-        sandbox.app_start(pid, command, url, cfg["ready"] if url == cfg["url"] else "", box=sandbox.DEMO)
+        now = guard(demo.start_app, pid, command, url, cfg["ready"] if url == cfg["url"] else "",
+                    body.source.strip() or None)
     except sandbox.SandboxError as e:
         raise HTTPException(409, str(e)) from e
-    store.emit(pid, "info", f"App started in your demo sandbox: {command}")
+    store.emit(pid, "info", f"App started on a new demo sandbox ({now['source']} @ {now['commit']}): {command}")
     return sandboxes(pid)
 
 
 @router.post("/api/projects/{pid}/sandboxes/demo/app/stop")
 def demo_app_stop(pid: str):
+    """Stop the app and remove the demo's sandbox; the next Start app makes a new one."""
     guard(store.load, pid)
-    sandbox.app_stop(pid, sandbox.DEMO)
+    demo.stop_app(pid)
     return sandboxes(pid)
 
 

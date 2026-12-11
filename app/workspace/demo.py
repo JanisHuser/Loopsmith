@@ -6,9 +6,14 @@ The user runs the app there while the loop builds (the Sandboxes page), so nothi
 files, and nothing a worker does moves the demo under the user. prepare() puts the code to run in it: the latest
 verified work (DEV_BRANCH of main), or a feature's work in progress as its clone has it right now ("Copy into my
 demo"). What the demo runs is a detached commit: the demo never commits or pushes anywhere.
+
+Every Start app is a new instance (start_app): the code is refreshed from its source and the demo's sandbox is thrown
+away and made afresh from the project's provisioned image, so nothing a previous run left behind carries over. Stop
+app removes the sandbox (stop_app): no demo sandbox is kept while the user does not use it.
 """
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -16,6 +21,14 @@ from ..core import store
 from . import branches, clones, sandbox
 
 MAIN = "main"  # the latest verified work: main's DEV_BRANCH
+
+_locks: dict[str, threading.Lock] = {}
+_guard = threading.Lock()
+
+
+def _lock(pid: str) -> threading.Lock:
+    with _guard:
+        return _locks.setdefault(pid, threading.Lock())
 
 
 def path(pid: str) -> Path:
@@ -68,3 +81,30 @@ def prepare(pid: str, source: str = MAIN) -> dict:
 
 def ready(pid: str) -> bool:
     return (path(pid) / ".git").exists()
+
+
+def source(pid: str) -> str:
+    """What the demo runs: the source it was last given, or MAIN (also once that feature's clone is gone)."""
+    src = (store.load(pid).get("demo") or {}).get("source") or MAIN
+    return src if src == MAIN or clones.exists(pid, src) else MAIN
+
+
+def _drop_sandbox(pid: str) -> None:
+    if sandbox.enabled():
+        sandbox.reset(pid, sandbox.DEMO, profiles=("dev",))
+
+
+def start_app(pid: str, command: str, url: str = "", ready: str = "", src: str | None = None) -> dict:
+    """Start the app on a new instance: `src` (default: what the demo runs now) freshly in the checkout, a new
+    sandbox from the provisioned image (the previous one, and its app, are thrown away). Returns what the demo runs."""
+    with _lock(pid):
+        now = prepare(pid, src or source(pid))
+        _drop_sandbox(pid)
+        sandbox.app_start(pid, command, url, ready, box=sandbox.DEMO)
+    return now
+
+
+def stop_app(pid: str) -> None:
+    """Stop the app: its sandbox goes with it, so nothing is kept running for a demo nobody uses."""
+    with _lock(pid):
+        _drop_sandbox(pid)

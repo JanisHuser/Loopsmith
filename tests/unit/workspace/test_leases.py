@@ -144,3 +144,43 @@ def test_run_shell_leases_the_workspace_sandbox_of_the_command(monkeypatch, tmp_
         assert row["history"][0]["exit"] == 3
     code, _ = shell.run_shell("true", tmp_path, 10)  # outside any workspace: no lease
     assert code == 0 and len(leases.snapshot("p1")) == 1
+
+
+def test_hold_keeps_a_sandbox_leased_for_the_whole_block_and_gives_it_back():
+    with leases.hold("sbx-gate", "p1", "", "prod", "run gate"):
+        with leases.use("sbx-gate", "p1", "", "prod", "./start.sh"):
+            pass
+        assert holders("p1", "sbx-gate") == ["run gate"]  # between commands too
+    assert holders("p1", "sbx-gate") == []
+    with leases.acting_as("p1", "builder"):
+        with leases.use("sbx-dev", "p1", "F1", "dev", "pytest"), leases.hold("sbx-gate", "p1", "F1", "prod", "x"):
+            assert holders("p1", "sbx-gate") == ["builder"]
+        assert holders("p1", "sbx-gate") == [] and holders("p1", "sbx-dev") == ["builder"]
+
+
+def test_an_idle_sandbox_is_claimed_only_when_nobody_used_it_for_long_enough():
+    assert not leases.claim_idle("sbx-main", "p1", "", "dev", 600, now=1000)  # first seen: counts as used now
+    assert not leases.claim_idle("sbx-main", "p1", "", "dev", 600, now=1500)
+    with leases.acting_as("p1", "chat"), leases.use("sbx-main", "p1", "", "dev", "ls"):
+        assert not leases.claim_idle("sbx-main", "p1", "", "dev", 0)  # held: never
+    assert not leases.claim_idle("sbx-main", "p1", "", "dev", 600)  # just used
+    assert leases.claim_idle("sbx-main", "p1", "", "dev", 600, now=time.time() + 601)
+    assert not leases.claim_idle("sbx-main", "p1", "", "dev", 0)  # being removed already
+    leases.removed("sbx-main")
+    assert not leases._boxes["sbx-main"].removing
+
+
+def test_a_holder_waits_while_its_sandbox_is_being_removed():
+    leases.claim_idle("sbx-main", "p1", "", "dev", 0, now=0)
+    assert leases.claim_idle("sbx-main", "p1", "", "dev", 0, now=1)
+    got = threading.Event()
+
+    def chat():
+        with leases.acting_as("p1", "chat"), leases.use("sbx-main", "p1", "", "dev", "ls"):
+            got.set()
+    t = threading.Thread(target=chat)
+    t.start()
+    assert wait_until(lambda: leases.snapshot("p1")[0]["waiting"] == ["chat"]) and not got.is_set()
+    leases.removed("sbx-main")
+    assert got.wait(3)
+    t.join()

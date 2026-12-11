@@ -107,6 +107,10 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "SANDBOX_MAX": ("Sandbox", "Sandboxes in use at once", "int", 4,
                     "an agent requests a sandbox with its first command and gives it back when it is done; beyond "
                     "this many (over all projects) it waits for a free one. 0 = no limit"),
+    "SANDBOX_IDLE_MINUTES": ("Sandbox", "Remove idle sandboxes after (min)", "int", 10,
+                             "the main workspace's sandbox is removed once nobody used it for this long, and made "
+                             "again from the provisioned image when needed (prod sandboxes live for one use anyway). "
+                             "0 = keep them"),
     "SANDBOX_CPUS": ("Sandbox", "CPUs per sandbox", "float", 4.0, ""),
     "SANDBOX_MEMORY": ("Sandbox", "Memory per sandbox", "str", "6g", "e.g. 4g, 8g"),
     "SANDBOX_PROVIDER": ("Sandbox", "Sandbox provider", "select", "docker",

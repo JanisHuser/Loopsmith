@@ -65,3 +65,24 @@ def test_desktops_are_addressed_per_sandbox_and_unknown_ones_are_refused(client)
     assert sandbox_api._box("demo") == ("demo", "dev")
     r = c.get(f"/api/projects/{pid}/sandbox/screenshot", params={"box": "../x"})
     assert r.status_code == 400
+
+
+def test_start_app_makes_a_new_demo_instance_of_the_chosen_code_and_stop_removes_it(client, monkeypatch):
+    c, pid = client
+    calls: list[tuple] = []
+    monkeypatch.setattr(sandbox, "enabled", lambda: True)
+    monkeypatch.setattr(sandbox, "status", lambda pid: {"sandboxes": []})
+    monkeypatch.setattr(sandbox, "app_running", lambda pid, box="": False)
+    monkeypatch.setattr(sandbox, "reset", lambda pid, sid="", images=False, profiles=(): calls.append(("reset", sid)))
+    monkeypatch.setattr(sandbox, "app_start", lambda pid, cmd, url="", ready="", wait=300, box="": calls.append(
+        ("start", box, cmd)))
+    clone = clones.ensure(pid, "F1", "loopsmith-ai/feature-1/add")
+    (clone / "calc.py").write_text("print(2)\n")
+    git(clone, "commit", "-qam", "wip")
+    d = c.post(f"/api/projects/{pid}/sandboxes/demo/app/start",
+               json={"command": "python calc.py", "source": "F1"}).json()
+    assert d["demo"]["source"] == "F1" and d["demo"]["subject"] == "wip"
+    assert calls == [("reset", sandbox.DEMO), ("start", sandbox.DEMO, "python calc.py")]
+    calls.clear()
+    c.post(f"/api/projects/{pid}/sandboxes/demo/app/stop")
+    assert calls == [("reset", sandbox.DEMO)]

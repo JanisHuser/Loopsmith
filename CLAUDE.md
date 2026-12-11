@@ -20,8 +20,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          lifecycle, notes (docs/notes/*.md), mockups (docs/mockups/*.html + .json markups), board,
                          feature_plan (the feature plan's rules)
   workspace/             the project's repo and sandboxes, no LLM: shell (run_shell), sandbox (one per workspace:
-                         main, each feature's clone and the user's demo), leases (agents request a
-                         sandbox with their first command, SANDBOX_MAX at once), demo (the user's own checkout), clones (a clone per feature; main is the hub; the locked
+                         main, each feature's clone and the user's demo; prod ones live for one use, fresh_prod),
+                         idle (removes the main sandbox when unused), leases (agents request a
+                         sandbox with their first command, SANDBOX_MAX at once), demo (the user's own checkout; a new sandbox on every Start app, removed on Stop), clones (a clone per feature; main is the hub; the locked
                          checks' authoritative copy), provision (Terraform behind pluggable providers, Docker first),
                          playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
                          (one per feature), commits (messages), gitview, github, structure (rules), phases (Test:

@@ -55,7 +55,7 @@ def fake(project, monkeypatch):
 def test_a_fresh_prod_sandbox_that_starts_the_app_passes(project, fake):
     fake["prod"] = [OK]
     rec = prod_check.check(project, threading.Event())
-    assert rec["status"] == "ok" and fake["resets"] == [("", ("prod",))]
+    assert rec["status"] == "ok" and fake["resets"] == [("", ("prod",))] * 2  # made fresh, removed after
     prof, run, setup = fake["runs"][0]
     assert prof == "prod" and setup == ""  # no setup command: the playbooks alone
     assert run == {"start": RUN["start"], "ready": RUN["ready"]}  # no smoke: what it answers is QA's
@@ -82,7 +82,7 @@ def test_devops_fixes_the_prod_playbooks_when_only_prod_fails(project, fake, mon
     rec = prod_check.check(project, threading.Event())
     assert rec["status"] == "fixed" and rec["written"] == ["prod"] and "uvicorn" in rec["summary"]
     assert "No module named uvicorn" in calls[0]
-    assert len(fake["resets"]) == 2  # every probe starts from a fresh prod sandbox
+    assert len(fake["resets"]) == 4  # every probe starts from a fresh prod sandbox and removes it after
 
 
 def test_devops_gives_up_after_the_configured_fixes_and_qa_runs_anyway(project, fake, monkeypatch):
