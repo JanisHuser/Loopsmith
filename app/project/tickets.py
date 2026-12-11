@@ -500,7 +500,7 @@ def take(p: dict, sid: str, worker: str) -> dict | None:
 def hand_over(p: dict, tid: str, worker: str) -> dict:
     """The user gives a ticket to a worker now. Only leaves (a ticket with open sub-tasks is built through them),
     only once its dependencies are DONE, and not while another ticket of its feature waits for QA. A question the
-    ticket waited on no longer holds it back."""
+    ticket waited on no longer holds it back; a FAILED ticket gets its retries and QA failures back."""
     t = _need(p, tid)
     if not is_leaf(p, t):
         raise ValueError(f"{tid} has sub-tasks: give those to the worker")
@@ -511,6 +511,8 @@ def hand_over(p: dict, tid: str, worker: str) -> dict:
     if busy := [x["id"] for x in awaiting_qa(p, t["feature"]) if x["id"] != tid]:
         raise ValueError(f"{', '.join(busy)} of the same feature waits for QA: try again once QA decided")
     t["waiting_on"] = ""
+    if t["status"] == "failed":
+        t["attempts"], t["qa_fails"] = 0, 0
     return set_status(p, tid, "assigned", worker, "given to the worker by the user")
 
 
@@ -667,6 +669,11 @@ def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: 
         what = key.replace("gate:", "the ") + (" gate" if key.startswith("gate:") else "")
         out.append(file_bug(p, sid, key, f"{what} fails QA", text, requirements.get(key) or [], label)["id"])
     return list(dict.fromkeys(out))
+
+
+def needing_rework(p: dict, sid: str) -> list[str]:
+    """The feature's leaves that FAILED: work it did not finish, even when its requirements pass."""
+    return [t["id"] for t in for_feature(p, sid) if t["status"] == "failed" and is_leaf(p, t)]
 
 
 def close_feature(p: dict, sid: str) -> list[str]:

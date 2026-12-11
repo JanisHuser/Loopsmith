@@ -41,6 +41,7 @@ COMPACTED = ("Your conversation was compacted to save context. Your own checkpoi
              "{summary}\n\nContinue from it with the next step. Read a file again only when you need its exact "
              "lines.")
 COMPACT_AT = 0.9  # share of CONTEXT_BUDGET at which a task summarises and drops its history
+MIN_FREED = 0.25  # ... only when that frees at least this share of it (else it would compact at every step)
 REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "read_task", "read_comments"}
 SAME = "[same output as your earlier {name} call above: nothing changed]"
 
@@ -65,9 +66,14 @@ def _compact(messages):
                 return
 
 
+COMPACTED_MARK = COMPACTED.split(".")[0]
+
+
 def _head(messages) -> int:
-    """How many leading messages are the task itself (system prompt and task), kept by a compaction."""
-    return next((i for i, m in enumerate(messages) if m["role"] not in ("system", "user")), len(messages))
+    """How many leading messages are the task itself (system prompt and task), kept by a compaction. An earlier
+    compaction's checkpoint is not part of it: the next compaction replaces it (they would pile up otherwise)."""
+    return next((i for i, m in enumerate(messages) if m["role"] not in ("system", "user")
+                 or str(m.get("content") or "").startswith(COMPACTED_MARK)), len(messages))
 
 
 def _checkpoint(pid: str, role: str, tag: dict, messages: list[dict], tools: ToolBox, model, meter: dict,
@@ -91,6 +97,8 @@ def _compact_with_summary(pid: str, role: str, tag: dict, messages: list[dict], 
     head = _head(messages)
     if _estimate_tokens(messages) < config.CONTEXT_BUDGET * COMPACT_AT or len(messages) - head < 2:
         return ""
+    if _estimate_tokens(messages[head:]) < config.CONTEXT_BUDGET * MIN_FREED:
+        return ""  # the task itself fills the context: a checkpoint frees too little (_compact elides outputs)
     summary = _checkpoint(pid, role, tag, messages, tools, model, meter, CONTEXT_FULL)
     if not summary:
         del messages[-2:]  # no summary: _compact elides old outputs instead

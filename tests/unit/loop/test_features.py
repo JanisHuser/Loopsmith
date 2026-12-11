@@ -118,6 +118,21 @@ def test_feature_is_done_when_its_requirements_pass(project, monkeypatch):
     assert not on_dev(project, "TKT-1.txt")  # development gets it when the feature ends
 
 
+def test_a_feature_whose_requirements_pass_with_failed_tickets_is_finished_with_open_work(project, monkeypatch):
+    scripted_verify(monkeypatch, [[]])
+    scripted_workers(monkeypatch)
+    p = store.load(project)
+    a = tickets.add(p, "F1", "never finished")
+    for _ in range(9):
+        tickets.retry(p, a["id"], "w", "step limit (60) reached", 3)
+    store.save(p)
+    pipeline.to_development(project)
+    with lane(project):
+        assert features._rounds(project, threading.Event(), "F1", "Feature F1") is True
+    s = store.load(project)["plan"]["features"][1]
+    assert (s["status"], s["carried"]) == ("carried", [a["id"]])
+
+
 def test_feature_carries_over_after_its_budget(project, monkeypatch):
     monkeypatch.setenv("FEATURE_ON_FAIL", "carry_over")
     monkeypatch.setenv("FEATURE_MAX_ITERATIONS", "2")

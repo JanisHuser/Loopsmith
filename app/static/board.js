@@ -644,7 +644,7 @@ function renderDrawer(p) {
 
 // A worker builds the ticket now, outside the feature loop; the instructions become a comment it answers.
 function giveButton(p, t) {
-  const why = p.running ? "A job is running for this project: stop it first"
+  const why = lanesOf(p)[t.feature] ? `${t.feature} is being built right now: stop it first`
     : kidsOf(p.tickets || [], t.id).some((c) => c.status !== "cancelled") ? "Has sub-tasks: give those to the worker"
     : !(p.plan?.features || []).some((s) => s.id === t.feature) ? "Run the loop once to plan the project"
     : unmetOf(p.tickets || [], t).length ? `Depends on ${unmetOf(p.tickets || [], t).join(", ")}, not done yet`

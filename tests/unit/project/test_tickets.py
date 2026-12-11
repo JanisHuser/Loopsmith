@@ -469,3 +469,22 @@ def test_a_retry_without_a_reason(p):
     a = tickets.add(p, "S1", "a")
     tickets.retry(p, a["id"], "w", "  ", 3)
     assert a["failures"][0]["keys"] == [] and a["history"][-1]["note"] == "retry 1/3: no result"
+
+
+def test_a_failed_ticket_handed_over_gets_its_retries_and_qa_failures_back(p):
+    a = tickets.add(p, "S1", "a")
+    for _ in range(4):
+        tickets.retry(p, a["id"], "w", "step limit (60) reached", 3)
+    a["qa_fails"] = 4
+    assert a["status"] == "failed"
+    tickets.hand_over(p, a["id"], "worker-1")
+    assert a["status"] == "assigned" and a["attempts"] == 0 and a["qa_fails"] == 0
+    tickets.retry(p, a["id"], "w", "step limit (60) reached", 3)
+    assert a["status"] == "ready"  # one stumble does not fail it again
+
+
+def test_needing_rework_lists_the_failed_leaves(p):
+    a, b = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "b")
+    tickets.set_status(p, a["id"], "failed", "x")
+    tickets.set_status(p, b["id"], "done", "x")
+    assert tickets.needing_rework(p, "S1") == [a["id"]]

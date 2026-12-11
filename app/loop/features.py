@@ -352,7 +352,11 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
                    passed=n_pass, total=len(results), gates=blocked, feature=sid)
         if not failing and not blocked:
             store.mutate(pid, lambda p: tickets.close_feature(p, sid))
-            _save_feature(pid, sid, status="done", rounds=rounds, carried=[])
+            open_ = tickets.needing_rework(store.load(pid), sid)
+            _save_feature(pid, sid, status="carried" if open_ else "done", rounds=rounds, carried=open_)
+            if open_:
+                store.emit(pid, "warn", f"{label}: its requirements pass, but {', '.join(open_)} failed: finished "
+                                        f"with open work (Reopen the feature to build them again)", feature=sid)
             return True
         send_back(pid, stop_ev, sid, results, blocked, gates, f"{sid} QA round {rounds}")
         what = [r["id"] for r in failing] + [f"gate:{k}" for k in blocked]
