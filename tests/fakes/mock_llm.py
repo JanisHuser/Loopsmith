@@ -45,7 +45,9 @@ STORIES = {"requirements": [{**r, "kind": "functional"} for r in REQS["requireme
                {"title": "Documentation", "story": {"as_a": "new user", "i_want": "a README with examples",
                                                     "so_that": "I can start right away"},
                 "requirements": ["REQ-4"], "complexity": 1, "scores": _SCORES}],
-           "questions": REQS["questions"], "concerns": ["Integer-only input may surprise users"]}
+           "questions": ["Should it support floats? [one: Integers only | Floats too]",
+                         "Do you need multiplication or division? [many: Multiplication | Division]"],
+           "concerns": ["Integer-only input may surprise users"]}
 
 PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
         "test": {"command": ""},

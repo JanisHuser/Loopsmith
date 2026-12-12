@@ -36,6 +36,12 @@ def realize(pid: str) -> list[dict]:
     lifecycle.set_stage(p, "requirements", f"Realist wrote {len(p['stories'])} user stories and "
                         f"{len(p['requirements'])} requirements", "realist")
     store.save(p)
+    asked = stories.lines(data.get("questions"))
+    flagged = [st["id"] for st in p["stories"] if not st.get("ready")]
+    summary = (f"**I wrote {len(p['stories'])} user stories and {len(p['requirements'])} requirements.**"
+               + (f" Not ready yet: {', '.join(flagged)}." if flagged else ""))
+    # app/chat/realist_review.py posts them to the chat, as @realist with the questions on a card
+    store.emit(pid, "realist_questions", summary, questions=asked, concerns=p["concerns"])
     return p["stories"]
 
 

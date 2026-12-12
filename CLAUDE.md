@@ -48,7 +48,8 @@ app/                   FastAPI backend, one package per layer, one module per co
   chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,
                          blocking question cards), questions (card parsing), files (uploads in
                          .loopsmith/sessions/files/, linked to messages or with #name),
-                         implementation (the Implementation progress chat)
+                         implementation (the Implementation progress chat), realist_review (the batch
+                         Realist's questions as a card from @realist in the chat)
   static/                vanilla JS UI, no build step (app.js core, one file per page/area)
 sandbox/               per-project sandbox image (analyzers are installed here)
 model-host/            stdlib-only helper that runs on the GPU PC
