@@ -6,7 +6,7 @@ saves what they write.
 from ..agents import realist, thinker
 from ..core import config, store
 from ..project import lifecycle, stories
-from ..project.concept import is_empty, normalize_concept
+from ..project.concept import is_empty, normalize_concept, unanswered
 from ..project.requirements import fresh_req, set_requirements, set_stories
 from . import analysis, runner
 
@@ -29,14 +29,15 @@ def realize(pid: str) -> list[dict]:
     # The concept's open_questions is the one list of open questions: the Thinker sees it in chat and replaces it
     # with update_concept once they are answered. A separate list would stay open forever.
     concept = normalize_concept(p.get("concept"))
-    concept["open_questions"] = list(dict.fromkeys(concept["open_questions"] + stories.lines(data.get("questions"))))
+    # A model asks answered questions again: those never come back (concept.unanswered).
+    asked = unanswered(stories.lines(data.get("questions")), p.get("answers"))
+    concept["open_questions"] = unanswered(concept["open_questions"] + asked, p.get("answers"))
     p.update(requirements=[fresh_req(r) for r in data["requirements"]], stories=data["stories"], concept=concept,
              questions=[], concerns=stories.lines(data.get("concerns")))
     stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     lifecycle.set_stage(p, "requirements", f"Realist wrote {len(p['stories'])} user stories and "
                         f"{len(p['requirements'])} requirements", "realist")
     store.save(p)
-    asked = stories.lines(data.get("questions"))
     flagged = [st["id"] for st in p["stories"] if not st.get("ready")]
     summary = (f"**I wrote {len(p['stories'])} user stories and {len(p['requirements'])} requirements.**"
                + (f" Not ready yet: {', '.join(flagged)}." if flagged else ""))

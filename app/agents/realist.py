@@ -94,7 +94,8 @@ def write_stories(pid: str) -> dict:
     user = (f"Project name: {p['name']}\n\nIdea:\n{p['description']}\n\n"
             f"PRODUCT CONCEPT:\n{concept_text(p.get('concept')) or '(none: work from the idea)'}")
     if p.get("answers"):
-        user += f"\n\nAnswers to earlier questions:\n{p['answers']}"
+        user += ("\n\nDECIDED BY THE USER (answers to earlier questions: build them into the stories and "
+                 f"requirements, and never ask these questions again):\n{p['answers']}")
     user += _current(p) + notes.context(pid)
     return llm.ask_json(SYSTEM.replace("{criteria}", ", ".join(criteria())), user, validate_stories,
                         meter={"pid": pid, "role": "realist"})

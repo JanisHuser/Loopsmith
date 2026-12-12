@@ -75,7 +75,8 @@ def test_skipping_keeps_the_questions_open(project, realist, monkeypatch):
     [s] = realist_chats(project)
     monkeypatch.setattr(chat, "_enqueue", lambda pid, s, msgs: store.save_session(pid, s))
     chat.answer(project, s["id"], None)
-    assert store.load(project)["concept"]["open_questions"] == ["Floats too?", *QUESTIONS]
+    # still open, each once: the Thinker's "Floats too?" and the Realist's copy with input kinds are one question
+    assert store.load(project)["concept"]["open_questions"] == ["Floats too?", "Which units?"]
     assert not store.load(project).get("answers")
 
 
@@ -89,3 +90,23 @@ def test_more_questions_than_a_card_holds_are_listed_in_the_message():
 def test_no_questions_and_no_concerns_post_nothing(project):
     store.emit(project, review.EVENT, "Done.", questions=[], concerns=[])
     assert realist_chats(project) == []
+
+
+def test_answered_questions_never_come_back(project, realist, monkeypatch):
+    """The local model asked the six answered questions again after every rescore: the card came back each time."""
+    discovery.draft(project, threading.Event())
+    [s] = realist_chats(project)
+    monkeypatch.setattr(chat, "_enqueue", lambda pid, s, msgs: store.save_session(pid, s))
+    chat.answer(project, s["id"], {"q1": "Floats too", "q2": "metric"})
+    discovery.refine(project, threading.Event())  # the Realist asks both again
+    s = store.load_session(project, s["id"])
+    assert s["question"] is None and "No open questions from me" in s["messages"][-1]["content"]
+    assert store.load(project)["concept"]["open_questions"] == []
+
+
+def test_a_question_answered_again_replaces_its_answer():
+    from app.project.concept import answered, record_answers, unanswered
+    text = record_answers("Feedback on the plan: smaller", {"Floats? [one: A | B]": "A"})
+    text = record_answers(text, {"Floats?": "B", "Units?": "metric"})
+    assert text.startswith("Feedback on the plan: smaller") and answered(text) == {"Floats?": "B", "Units?": "metric"}
+    assert unanswered(["floats", "Which units?", "Colours?", "Colours?"], text) == ["Which units?", "Colours?"]

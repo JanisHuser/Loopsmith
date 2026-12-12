@@ -11,7 +11,7 @@ the concept's open questions.
 import time
 
 from ..core import store
-from ..project.concept import normalize_concept
+from ..project.concept import normalize_concept, plain_question, record_answers, unanswered
 from . import implementation, questions
 
 EVENT = "realist_questions"  # app/loop/discovery.py: store.emit(pid, EVENT, summary, questions=[...])
@@ -19,11 +19,6 @@ KEY = "realist_session"  # project field: the chat that handed the concept to th
 BY = "realist"  # card["by"]: a card of the batch Realist's questions
 MODES = ("realist", "requirements")
 TITLE = "Realist review"
-
-
-def plain(line: str) -> str:
-    """A question without its input kind: 'Floats? [one: A | B]' -> 'Floats?'."""
-    return line.split("[", 1)[0].strip() or line.strip()
 
 
 def card_items(lines: list[str]) -> tuple[list[dict], list[str]]:
@@ -37,18 +32,19 @@ def card_items(lines: list[str]) -> tuple[list[dict], list[str]]:
         try:
             q = questions.parse(line)[0]
         except ValueError:
-            q = {"text": plain(line), "kind": "text", "options": []}
+            q = {"text": plain_question(line), "kind": "text", "options": []}
         items.append({**q, "id": f"q{len(items) + 1}", "raw": line})
     return items, rest
 
 
-def message(summary: str, concerns: list[str], rest: list[str]) -> str:
+def message(summary: str, concerns: list[str], rest: list[str], card: bool = True) -> str:
     out = [summary]
     if concerns:
         out.append("**Concerns:**\n" + "\n".join(f"{i}. {c}" for i, c in enumerate(concerns, 1)))
     if rest:
         out.append("**Also open:**\n" + "\n".join(f"- {q}" for q in rest))
-    out.append("Answer the questions on the card, or skip it and discuss them with me here.")
+    out.append("Answer the questions on the card, or skip it and discuss them with me here." if card else
+               "No open questions from me. Tell me if you want to discuss the concerns.")
     return "\n\n".join(out)
 
 
@@ -71,7 +67,7 @@ def _target(pid: str) -> dict:
 def post(pid: str, summary: str, lines: list[str], concerns: list[str]) -> str:
     """Post the Realist's results with its questions on a card. Returns the chat's id."""
     items, rest = card_items(lines)
-    msg = {"role": "assistant", "content": message(summary, concerns, rest), "agent": BY}
+    msg = {"role": "assistant", "content": message(summary, concerns, rest, card=bool(items)), "agent": BY}
     from . import sessions  # sessions imports this module's neighbours; imported when used
     with implementation.lock:
         s = _target(pid)
@@ -98,11 +94,9 @@ def answered(pid: str, card: dict, given: dict[str, str] | None) -> None:
     if not done:
         return
     p = store.load(pid)
-    lines = [f"Q: {plain(q)}\nA: {a}" for q, a in done.items()]
-    p["answers"] = "\n\n".join(x for x in [p.get("answers") or "", *lines] if x)
-    concept = normalize_concept(p.get("concept"))
-    asked = {plain(q).lower() for q in done}  # the Thinker may have listed it too, without the input kind
-    concept["open_questions"] = [q for q in concept["open_questions"] if plain(q).lower() not in asked]
+    p["answers"] = record_answers(p.get("answers"), done)
+    concept = normalize_concept(p.get("concept"))  # the Thinker may have listed it too, without the input kind
+    concept["open_questions"] = unanswered(concept["open_questions"], p["answers"])
     p["concept"] = concept
     store.save(p)
 
