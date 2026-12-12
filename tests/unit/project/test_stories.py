@@ -1,4 +1,5 @@
 from app.project import stories
+from app.project.concept import normalize_concept
 from app.project import feature_plan
 
 
@@ -132,3 +133,13 @@ def test_a_new_story_over_planned_requirements_joins_their_feature():
     sts = [{"id": "US-1", "requirements": ["REQ-1"]}, {"id": "US-2", "requirements": ["REQ-1"]}]
     assert feature_plan.assign_new(plan, ["REQ-1"], sts) == [] and len(plan["features"]) == 1
     assert plan["features"][0]["stories"] == ["US-1", "US-2"]
+
+
+def test_lines_drop_what_models_write_for_nothing():
+    """A model's "None" for an empty list showed up as an open question named "None"."""
+    for nothing in (["None"], "None", ["N/A"], "-", ["No open questions."], ["none so far"], [None], None,
+                    "No concerns at this time"):
+        assert stories.lines(nothing) == [], nothing
+    assert stories.lines(["None of the users are admins?", "Nothing else?"]) == [
+        "None of the users are admins?", "Nothing else?"]
+    assert normalize_concept({"open_questions": ["None"]})["open_questions"] == []
