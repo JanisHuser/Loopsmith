@@ -1,0 +1,121 @@
+"""OpenAI-compatible chat completions: llama.cpp's llama-server, Ollama, vLLM, LM Studio, OpenAI and anything else
+that speaks POST <base>/chat/completions. Streams when a stall timeout is set, so a stuck local model is cut off."""
+import json
+import time
+
+import httpx
+
+from .. import livecalls
+from .base import Endpoint, LLMError, Stalled, Unreachable
+
+name = "openai"
+label = "OpenAI-compatible (llama.cpp, Ollama, vLLM, OpenAI)"
+
+
+def complete(body: dict, w: Endpoint, key: str, stall: int, timeout: int, live: int | None = None) -> dict:
+    url = f"{w.url}/chat/completions"
+    headers = {"Authorization": f"Bearer {key}"}
+    if stall <= 0:
+        try:
+            r = httpx.post(url, json=body, headers=headers, timeout=timeout)
+        except httpx.HTTPError as e:
+            raise Unreachable(f"cannot reach LLM at {w.url}: {e}") from e
+        return _json_response(r)
+    body = {**body, "stream": True, "stream_options": {"include_usage": True}}
+    deadline = time.time() + timeout
+    limits = httpx.Timeout(connect=30, read=stall, write=60, pool=30)
+    try:
+        with httpx.stream("POST", url, json=body, headers=headers, timeout=limits) as r:
+            if r.status_code != 200 or "text/event-stream" not in r.headers.get("content-type", ""):
+                r.read()  # an error, or a server that ignores `stream`: a plain JSON reply
+                return _json_response(r)
+            return read_stream(r.iter_lines(), deadline, timeout, live)
+    except httpx.ReadTimeout as e:
+        raise Stalled(f"no output for {stall}s") from e
+    except httpx.HTTPError as e:
+        raise Unreachable(f"cannot reach LLM at {w.url}: {e}") from e
+
+
+def _json_response(r: httpx.Response) -> dict:
+    if r.status_code != 200:
+        raise LLMError(f"LLM HTTP {r.status_code}: {r.text[:500]}")
+    out: dict = r.json()
+    return out
+
+
+def read_stream(lines, deadline: float, timeout: int, live: int | None = None) -> dict:
+    """Assemble OpenAI-style SSE chunks (content and tool-call deltas) into one non-streaming response.
+
+    With `live`, every chunk is also passed to the Debug page's live view (livecalls)."""
+    content: list[str] = []
+    calls: dict[int, dict] = {}
+    usage_: dict = {}
+    for line in lines:
+        if time.time() > deadline:
+            raise Stalled(f"no complete reply within {timeout}s")
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            break
+        chunk = json.loads(payload)
+        usage_ = chunk.get("usage") or usage_
+        for choice in chunk.get("choices") or []:
+            delta = choice.get("delta") or {}
+            content.append(delta.get("content") or "")
+            if live is not None:
+                livecalls.stream(live, delta.get("content") or "", calls if delta.get("tool_calls") else None)
+            for tc in delta.get("tool_calls") or []:
+                _add_delta(calls, tc)
+    msg: dict = {"role": "assistant", "content": "".join(content)}
+    if calls:
+        msg["tool_calls"] = [calls[i] if calls[i]["id"] else {**calls[i], "id": f"call_{i}"} for i in sorted(calls)]
+    return {"choices": [{"message": msg}], "usage": usage_}
+
+
+def _add_delta(calls: dict[int, dict], tc: dict) -> None:
+    cur = calls.setdefault(tc.get("index", len(calls)),
+                           {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+    cur["id"] = tc.get("id") or cur["id"]
+    fn = tc.get("function") or {}
+    cur["function"]["name"] += fn.get("name") or ""
+    args = fn.get("arguments")
+    cur["function"]["arguments"] += args if isinstance(args, str) else json.dumps(args) if args else ""
+
+
+def models(w: Endpoint, key: str, timeout: float) -> list[str]:
+    r = httpx.get(f"{w.url}/models", headers={"Authorization": f"Bearer {key}"}, timeout=timeout)
+    if r.status_code != 200:
+        raise LLMError(f"HTTP {r.status_code}")
+    return [m.get("id") for m in r.json().get("data", []) if m.get("id")]
+
+
+def _root(url: str) -> str:
+    return url.removesuffix("/v1")
+
+
+def window(w: Endpoint, key: str, model: str, timeout: float) -> int | None:
+    """llama.cpp tells its window at /props, Ollama the model's num_ctx at /api/show; other servers do not say."""
+    headers = {"Authorization": f"Bearer {key}"}
+    try:
+        r = httpx.get(f"{_root(w.url)}/props", headers=headers, timeout=timeout)
+        if r.status_code == 200:
+            n = (r.json().get("default_generation_settings") or {}).get("n_ctx")
+            if isinstance(n, int) and n > 0:
+                return n
+        r = httpx.post(f"{_root(w.url)}/api/show", json={"model": model}, headers=headers, timeout=timeout)
+        if r.status_code == 200:
+            return _ollama_window(r.json())
+    except (httpx.HTTPError, ValueError):
+        return None
+    return None
+
+
+def _ollama_window(show: dict) -> int | None:
+    """num_ctx of the model (Loopsmith bakes it into a -ctxNNk variant); without one Ollama uses its default, which is
+    not the model's trained length, so None."""
+    for line in str(show.get("parameters") or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "num_ctx" and parts[1].isdigit():
+            return int(parts[1])
+    return None

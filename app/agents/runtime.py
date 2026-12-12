@@ -16,9 +16,12 @@ from .tools import ToolBox
 
 NUDGE = ("You did not call a tool. Continue working by calling a tool. "
          "When the task is fully done and verified, call `{term}`.")
-MALFORMED = ("Your last reply contained a tool call the server could not parse (malformed XML). Call the tool "
-             "again: write every parameter exactly once and close each one; list values are plain text, one item "
-             "per line.")
+MALFORMED = ("Your last reply contained a tool call the server could not parse: it was malformed, or it was cut off "
+             "at the output limit. Call the tool again: write every parameter exactly once and close each one; list "
+             "values are plain text, one item per line. A long file does not fit in one reply: create it with "
+             "write_file holding its first part, then add the rest with edit_file, one part per step.")
+# How the servers reject a reply whose tool call they cannot parse (HTTP 500): Ollama's and llama.cpp's wording.
+MALFORMED_ERRORS = ("XML syntax error", "Failed to parse tool call")
 MALFORMED_RETRIES = 2
 WRAP_UP = ("{left} tool steps left before your step limit. Start nothing new: make what you changed work, then call "
            "`{term}` and say what is done and what is still open.")
@@ -40,29 +43,35 @@ STEPS_LEFT = "{left} tool steps left: this summary is handed to whoever continue
 COMPACTED = ("Your conversation was compacted to save context. Your own checkpoint of the work so far:\n\n"
              "{summary}\n\nContinue from it with the next step. Read a file again only when you need its exact "
              "lines.")
-COMPACT_AT = 0.9  # share of CONTEXT_BUDGET at which a task summarises and drops its history
+COMPACT_AT = 0.9  # share of the context budget (llm.context_budget) at which a task summarises and drops its history
 MIN_FREED = 0.25  # ... only when that frees at least this share of it (else it would compact at every step)
 REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "read_task", "read_comments"}
 SAME = "[same output as your earlier {name} call above: nothing changed]"
 
 
 def _malformed_tool_call(e: Exception) -> bool:
-    """Ollama rejects a reply whose tool call it cannot parse with HTTP 500 'XML syntax error ...'."""
-    return isinstance(e, llm.LLMError) and "XML syntax error" in str(e)
+    """The server rejected the model's reply because it could not parse its tool call (malformed, or cut off at
+    LLM_MAX_TOKENS in the middle of a long argument): the model is asked again instead of the run failing."""
+    return isinstance(e, llm.LLMError) and any(m in str(e) for m in MALFORMED_ERRORS)
 
 
 def _estimate_tokens(messages) -> int:
     return sum(len(json.dumps(m)) for m in messages) // 3
 
 
-def _compact(messages):
+def _budget(budget: int | None) -> int:
+    return int(config.CONTEXT_BUDGET) if budget is None else budget
+
+
+def _compact(messages, budget: int | None = None):
     """Hard limit for every agent: elide old tool outputs when the conversation outgrows the context budget."""
-    if _estimate_tokens(messages) < config.CONTEXT_BUDGET:
+    budget = _budget(budget)
+    if _estimate_tokens(messages) < budget:
         return
     for m in messages[2:-8]:
         if m["role"] == "tool" and not m["content"].startswith("[elided"):
             m["content"] = "[elided to save context; re-run the tool if you need it again]"
-            if _estimate_tokens(messages) < config.CONTEXT_BUDGET * 0.7:
+            if _estimate_tokens(messages) < budget * 0.7:
                 return
 
 
@@ -91,13 +100,13 @@ def _checkpoint(pid: str, role: str, tag: dict, messages: list[dict], tools: Too
 
 
 def _compact_with_summary(pid: str, role: str, tag: dict, messages: list[dict], tools: ToolBox, model,
-                          meter: dict) -> str:
+                          meter: dict, budget: int | None = None) -> str:
     """Once a task's conversation reaches COMPACT_AT of the context budget, the agent writes its checkpoint and the
     history after the task is replaced by it. Returns the checkpoint ('' when nothing was compacted)."""
-    head = _head(messages)
-    if _estimate_tokens(messages) < config.CONTEXT_BUDGET * COMPACT_AT or len(messages) - head < 2:
+    head, budget = _head(messages), _budget(budget)
+    if _estimate_tokens(messages) < budget * COMPACT_AT or len(messages) - head < 2:
         return ""
-    if _estimate_tokens(messages[head:]) < config.CONTEXT_BUDGET * MIN_FREED:
+    if _estimate_tokens(messages[head:]) < budget * MIN_FREED:
         return ""  # the task itself fills the context: a checkpoint frees too little (_compact elides outputs)
     summary = _checkpoint(pid, role, tag, messages, tools, model, meter, CONTEXT_FULL)
     if not summary:
@@ -185,7 +194,7 @@ def _elide_payloads(m: dict) -> None:
             c["function"]["arguments"] = json.dumps(args)
 
 
-def _lean(messages, keep_tail: int = 6):
+def _lean(messages, keep_tail: int = 6, budget: int | None = None):
     """Token saver for the BUILDER only (never test-writers or reviewers).
 
     Every step re-sends the whole conversation, and old file contents dominate it: files the agent wrote (they sit
@@ -195,7 +204,7 @@ def _lean(messages, keep_tail: int = 6):
     Those go too, oldest first, only while the history stays above the threshold. Doing it rarely and in bulk keeps
     the conversation prefix identical between passes, so the model server can reuse its prompt cache.
     """
-    soft = int(config.CONTEXT_BUDGET * 0.5)
+    soft = int(_budget(budget) * 0.5)
     if _estimate_tokens(messages) < soft:
         return
     keep = _current_reads(messages)
@@ -341,6 +350,7 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
     """Up to `limit` steps. The run's result once it ended (a terminal tool, a chat answer, a stop), None when the
     steps ran out. Only the final round is told to wrap up, at 90% of the limit; a run that reports at its step
     limit (last_call) writes its checkpoint there first."""
+    budget = llm.context_budget(role)  # no more than the model servers keep
     for step in range(limit):
         if should_stop():
             return {"ok": False, "tool": None, "result": "stopped by user"}
@@ -351,11 +361,12 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
                                                    STEPS_LEFT.format(left=left)) or state.checkpoint)
             messages.append({"role": "user", "content": WRAP_UP.format(left=left, term=terminal)})
         if lean:
-            _lean(messages)
-        if mode == "task" and (summary := _compact_with_summary(pid, role, tag, messages, tools, model, meter)):
+            _lean(messages, budget=budget)
+        if mode == "task" and (summary := _compact_with_summary(pid, role, tag, messages, tools, model, meter,
+                                                                 budget)):
             state.checkpoint = summary
             state.seen.clear()  # the outputs it pointed to are gone
-        _compact(messages)
+        _compact(messages, budget)
         reply = _chat(pid, role, tag, messages, tools, model, meter)
         calls = reply.get("tool_calls") or []
         if reply["content"]:

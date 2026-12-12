@@ -235,3 +235,29 @@ def test_calls_beyond_every_servers_slots_wait(monkeypatch):
         assert got == []
     t.join(5)
     assert len(got) == 1
+
+
+# --------------------------------------------------------------------------- providers
+def test_a_call_goes_to_the_provider_of_its_server(monkeypatch):
+    from app.core.providers import anthropic
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.anthropic.com/v1")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test")
+    sent = {}
+
+    def complete(body, w, key, stall, timeout, live=None):
+        sent.update(model=body["model"], url=w.url, key=key)
+        return {"choices": [{"message": {"role": "assistant", "content": "hi"}}], "usage": {}}
+    monkeypatch.setattr(anthropic, "complete", complete)
+    assert llm.chat([{"role": "user", "content": "x"}], model="claude-x")["content"] == "hi"
+    assert sent == {"model": "claude-x", "url": "https://api.anthropic.com/v1", "key": "sk-test"}
+
+
+def test_the_context_budget_fits_the_servers_window(monkeypatch):
+    from app.core import workers
+    monkeypatch.setenv("CONTEXT_BUDGET", "40000")
+    monkeypatch.setenv("LLM_MAX_TOKENS", "4096")
+    monkeypatch.setattr(workers, "windows", lambda role: [32768])
+    assert llm.context_budget("builder") == 40000  # not asked: as configured
+    monkeypatch.setenv("CONTEXT_FROM_SERVER", "true")
+    assert llm.context_budget("builder") == int(32768 * 0.95) - 4096

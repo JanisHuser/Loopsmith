@@ -119,3 +119,24 @@ def test_probe_reports_each_server_its_models_per_role_and_what_is_missing(monke
     assert mac["ok"] and mac["models"] == {"ask": "small", "review": "small"} and mac["missing"] == ["small"]
     assert not dead["ok"] and "refused" in dead["error"] and not dead["default"]
 
+
+
+# --------------------------------------------------------------------------- providers and context windows
+def test_a_worker_names_its_provider(monkeypatch):
+    (w,) = workers.parse("https://api.anthropic.com/v1 provider=anthropic roles=planning key=sk")
+    assert w.provider == "anthropic" and w.roles == ("planning",)
+    assert workers.parse(MAC)[0].provider == "openai"
+    with pytest.raises(ValueError, match="unknown provider"):
+        workers.parse(f"{MAC} provider=gemini")
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    assert workers.pool()[0].provider == "anthropic"
+
+
+def test_windows_are_asked_only_when_switched_on(monkeypatch):
+    from app.core import providers
+    asked = []
+    monkeypatch.setattr(providers, "window", lambda p, w, key, model, timeout=3: asked.append(model) or 32768)
+    assert workers.windows("builder:T1") == [None] and asked == []
+    monkeypatch.setenv("CONTEXT_FROM_SERVER", "true")
+    monkeypatch.setenv("LLM_MODEL", "qwen")
+    assert workers.windows("builder:T1") == [32768] and asked == ["qwen"]
