@@ -1,13 +1,13 @@
 """The DevOps engineer: makes the project's sandbox ready for the plan and records what it installed as three Ansible
 playbooks in the project repo (ansible/base.yml, dev.yml, prod.yml). Feature sandboxes are provisioned with
 base+dev, the run gate's sandbox with base+prod (apply_command). Before QA, fix_prod repairs the playbooks when the app
-does not start in a fresh prod sandbox (app/loop/prod_check.py); fix_dev adds a package the unit tests import but the
-dev sandbox lacks (app/loop/finish_gate.py)."""
+does not start in a fresh prod sandbox (app/loop/prod_check.py). A package that is missing while code is written, the
+worker adds itself with write_playbook (skill `environment`)."""
 import re
 from collections.abc import Callable
 from pathlib import Path
 
-from ..core import store
+from ..core import config, store
 from ..workspace import sandbox
 from ..workspace.playbooks import KINDS, PLAYBOOK_DIR, apply_command, playbook_paths
 from ..workspace.shell import run_shell
@@ -16,7 +16,7 @@ from .runtime import run_agent
 from .tools import DEFS, ToolBox, _fn
 
 SCRIPT = "sandbox/setup.sh"  # under .loopsmith/: the old single setup script, still honoured until playbooks exist
-__all__ = ["KINDS", "PLAYBOOK_DIR", "apply_command", "fix_dev", "fix_prod", "playbook_paths", "set_up",
+__all__ = ["KINDS", "PLAYBOOK_DIR", "apply_command", "fix_prod", "playbook_paths", "set_up",
            "write_playbook_hook"]
 CHECK_TIMEOUT = 120
 
@@ -55,6 +55,12 @@ DEFS.setdefault("write_playbook", _fn(
 
 _LOCAL = re.compile(r"^\s*-?\s*hosts:\s*['\"]?localhost['\"]?\s*$", re.M)
 _CONN = re.compile(r"^\s*connection:\s*['\"]?local['\"]?\s*$", re.M)
+
+
+def on() -> bool:
+    """Whether agents may change the project's environment (SANDBOX_ENV_AGENT)."""
+    mode = config.SANDBOX_ENV_AGENT
+    return mode == "always" or (mode == "auto" and sandbox.enabled())
 
 
 def write_playbook_hook(ws: Path, written: dict | None = None,
@@ -136,38 +142,6 @@ DEFS.setdefault("check_prod", _fn(
     "Build a fresh prod sandbox from the playbooks as they are now (base + prod) and start the app in it (start -> "
     "ready -> stop). Returns PASS, or where it failed with the app log and any playbook errors.",
     {}, []))
-
-
-SYSTEM_DEV = """You are the DevOps engineer of the team. The project's unit tests fail in its dev sandbox:
-a module they import is not installed, so the dev environment lacks a package.
-
-- A dev sandbox is the base image (Debian; python3.12, pip, node, npm, git, build-essential, chromium, curl,
-  ansible-core) plus ansible/base.yml and ansible/dev.yml. Packages installed by hand are lost with the sandbox.
-- Find the package that provides the missing module: the dependency files (requirements.txt, pyproject.toml,
-  package.json), ansible/prod.yml (the app may need it at runtime too) and the code that imports it.
-- Add it with write_playbook: dev.yml for what only tests need, base.yml for what the app needs everywhere (then
-  prod.yml need not list it too). pip tasks install into the sandbox's python3. Keep the existing tasks.
-- Do not write or change any project code, and do not install anything by hand.
-- Finish with a short summary: the missing module, the package and the playbook you changed."""
-
-DEV_TOOLS = ["list_files", "read_file", "search", "run_command", "write_playbook", "finish"]
-
-
-def fix_dev(pid: str, failure: str, should_stop=lambda: False, meter: dict | None = None) -> tuple[dict, list[str]]:
-    """One DevOps run that adds a package the unit tests import but the dev sandbox lacks (app/loop/finish_gate.py
-    decides when). The changed playbooks rebuild the dev sandbox at its next command. Returns the agent result and
-    the playbook kinds it wrote."""
-    p = store.load(pid)
-    ws = store.workspace(pid)
-    written: dict = {}
-    tb = ToolBox(ws, "builder", DEV_TOOLS, hooks={"write_playbook": write_playbook_hook(ws, written)})
-    plan = p["plan"]
-    books = "\n".join(f"--- {PLAYBOOK_DIR}/{k}.yml ---\n{path.read_text()}"
-                      for k, path in playbook_paths(ws).items() if path.exists()) or "(none yet)"
-    task = (f"Project: {p['name']}\n\nStack: {plan.get('stack')}\n{commands(plan)}\n\n"
-            f"THE UNIT TESTS IN THE DEV SANDBOX:\n{failure}\n\nPlaybooks:\n{books}")
-    res = run_agent(pid, "devops", SYSTEM_DEV, task, tb, should_stop=should_stop, meter=meter, max_steps=25)
-    return res, [k for k in KINDS if k in written]
 
 
 def fix_prod(pid: str, failure: str, check_prod: Callable[[], str], should_stop=lambda: False,

@@ -47,7 +47,6 @@ def test_a_repository_without_commits_works(tmp_path):
     assert treeguard.read(ws, treeguard.snapshot(ws), "a.py") == "a = 1\n"
 
 
-def test_lost_lines_and_words():
-    assert treeguard.lost_lines("a\nb\nc\n", "c\nnew\na\n") == 1  # moved and added lines are free
+def test_the_share_of_words_that_are_gone():
     assert treeguard.lost_share("x = {'a':1}", 'x = {\n    "a": 1,\n}') == 0  # formatting
     assert treeguard.lost_share("a b c d", "a") == 0.75

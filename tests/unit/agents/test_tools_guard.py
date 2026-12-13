@@ -15,7 +15,7 @@ def ws(tmp_path):
 
 
 def box(ws, mode="builder", guard=True):
-    return ToolBox(ws, mode, ["write_file", "edit_file", "run_command"], guard=guard)
+    return ToolBox(ws, mode, ["write_file", "edit_file", "run_command", "allow_rewrite"], guard=guard)
 
 
 def run(tb, command):
@@ -33,7 +33,7 @@ def edit(tb, path, old, new):
     ("git mv mod.py other.py && echo 'x = 1' > other.py", "mod.py (deleted)")])
 def test_a_builders_command_cannot_rewrite_or_delete_existing_code(ws, command, what):
     out = run(box(ws), command)
-    assert "error: undone" in out and what in out and "edit_file" in out
+    assert "error: undone" in out and what in out and "allow_rewrite" in out
     assert (ws / "mod.py").read_text() == CODE
 
 
@@ -56,11 +56,17 @@ def test_only_the_forbidden_change_of_a_command_is_undone(ws):
 
 
 def test_shell_and_edits_share_one_budget(ws):
-    (ws / "v.py").write_text("".join(f"x{i} = {i}\n" for i in range(40)))
+    (ws / "v.txt").write_text("".join(f"alpha{i}\n" for i in range(40)))
     tb = box(ws)
-    assert "undone" not in run(tb, "sed -i.bak '1,15s/= /= 1/' v.py && rm v.py.bak")
-    outs = [edit(tb, "v.py", f"x{i} = {i}\n", f"x{i} = -{i}\n") for i in range(20, 26)]
-    assert outs[:5] == ["edited v.py"] * 5 and "would change 21 of the 40 lines" in outs[5]
+    assert "undone" not in run(tb, "sed -i.bak '1,15s/alpha/beta/' v.txt && rm v.txt.bak")
+    outs = [edit(tb, "v.txt", f"alpha{i}\n", f"beta{i}\n") for i in range(20, 26)]
+    assert outs[:5] == ["edited v.txt"] * 5 and outs[5].startswith("error: refused, 5")
+
+
+def test_with_a_reason_a_command_may_delete_existing_code(ws):
+    tb = box(ws)
+    tb.execute("allow_rewrite", {"paths": "mod.py", "reason": "nothing uses it any more"})
+    assert "undone" not in run(tb, "rm mod.py") and not (ws / "mod.py").exists()
 
 
 def test_a_builder_may_rework_its_own_new_file_as_often_as_it_needs(ws):

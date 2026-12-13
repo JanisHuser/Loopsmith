@@ -1,5 +1,6 @@
-"""Building: one Builder run (app/agents/builder.py) per task, ticket or fix, committed, with its report; disputed
-checks go to the Verifier afterwards."""
+"""Building: one Builder run (app/agents/builder.py) per task, ticket or fix, committed, with its report."""
+from functools import partial
+
 from ..agents import builder
 from ..core import store
 from ..project import tickets
@@ -23,8 +24,9 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
     ws = store.workspace(pid)
     base = branches.head(ws)
     gate = _finish_gate(pid, ref[1]) if ref is not None and ref[0] == "ticket" else None
-    res, tb, disputes = builder.build(pid, role, instruction, focus, ref, should_stop=stop_ev.is_set,
-                                      meter=runner.meter(store.load(pid)), finish_gate=gate)
+    res, tb = builder.build(pid, role, instruction, focus, ref, should_stop=stop_ev.is_set,
+                            meter=runner.meter(store.load(pid)), finish_gate=gate,
+                            dispute=partial(acceptance.settle_dispute, pid, stop_ev))
     runner.check(stop_ev)
     store.emit(pid, "summary", res["result"][:3000], role=role)
     if fixer if squash is None else squash:  # exactly one commit for this piece of work
@@ -37,15 +39,13 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
     res["report"] = {**report,
                      "files_changed": [x for x in branches.changed_files(ws, base)
                                        if not x.startswith(PROTECTED + "/")]}  # not Loopsmith's bookkeeping
-    if disputes:
-        acceptance.resolve_disputes(pid, stop_ev, disputes)
     return res
 
 
 def _finish_gate(pid: str, tid: str):
     """The worker's finish on ticket `tid` runs QA's deterministic checks first (app/loop/finish_gate.py)."""
-    def gate(disputed: set[str]) -> tuple[bool, str]:
-        res = finish_gate.check(pid, tid, disputed)
+    def gate() -> tuple[bool, str]:
+        res = finish_gate.check(pid, tid)
         return (True, res["text"]) if res["passed"] else (False, finish_gate.refusal(res["text"]))
     return gate
 

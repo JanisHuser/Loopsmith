@@ -88,11 +88,6 @@ def restore(ws: Path, tree: str, paths: set[str]) -> None:
             _git(ws, "--literal-pathspecs", "restore", f"--source={tree}", "--worktree", "--", path)
 
 
-def lost_lines(original: str, now: str) -> int:
-    """How many lines of `original` are gone. Added lines do not count, and neither do lines only moved."""
-    return sum((Counter(original.splitlines()) - Counter(now.splitlines())).values())
-
-
 def lost_share(original: str, now: str) -> float:
     """The share of the words of `original` that are gone. Words, not lines: a formatter changes most lines of a
     file but keeps its words."""

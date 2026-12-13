@@ -1,7 +1,8 @@
 import pytest
 
-from app.agents import builder
+from app.agents import base, builder, devops
 from app.core import store
+from app.project import tickets
 
 RUN = {"start": "uvicorn app.main:app --port 8000", "ready": "curl -sf http://localhost:8000/health",
        "smoke": "curl -sf http://localhost:8000/api/projects"}
@@ -45,8 +46,10 @@ def test_a_reason_is_required(project):
     assert hook(project)(" ", ready="curl -sf http://localhost:8000/").startswith("error: say why")
 
 
-def test_the_builder_has_the_tool(project):
-    tb, _ = builder.toolbox(project)
+def test_the_tool_comes_with_its_skill(project):
+    tb = builder.toolbox(project)
+    assert "set_run_commands" not in tb.names and tb.names[-1] == "finish"
+    tb.execute("use_skill", {"name": "run-commands"})
     assert "set_run_commands" in tb.names and tb.names[-1] == "finish"
 
 
@@ -63,58 +66,94 @@ def test_the_run_app_tool_runs_the_app_where_and_how_the_run_gate_does(project, 
     assert seen == {"profile": "prod", "setup": "pip install uvicorn", "run": RUN}
 
 
-VENDOR_TEST = "import pytest\nfrom app.services.vendor_service import VendorService\n\ndef test_x():\n    pass\n"
-
-
-def test_a_worker_removes_a_unit_test_file_that_duplicates_another(project, monkeypatch):
-    from app.project import tickets
+@pytest.fixture
+def ticket(project, monkeypatch):
     monkeypatch.setattr(store, "emit", lambda *a, **k: None)
     p = store.load(project)
-    t = tickets.add(p, "F1", "vendor tests")
+    p["requirements"] = [{"id": "REQ-1", "title": "r"}]
+    t = tickets.add(p, "F1", "vendors", "story", requirements=["REQ-1"])
+    tickets.add(p, "F1", "uses vendors", depends_on=[t["id"]])
     store.save(p)
-    ws = store.workspace(project)
+    return project, t["id"]
+
+
+def box(ticket, **kw):
+    pid, tid = ticket
+    return builder.toolbox(pid, f"builder:{tid}", ("ticket", tid), **kw)
+
+
+def test_a_worker_is_offered_only_skills_whose_tools_it_may_use(ticket, monkeypatch):
+    monkeypatch.setattr(devops, "on", lambda: False)
+    assert set(box(ticket).offered) == {"debugging", "split-ticket", "run-commands", "quality"}
+    monkeypatch.setattr(devops, "on", lambda: True)
+    assert {"environment", "disputed-check"} <= set(box(ticket, dispute=lambda r, w: "").offered)
+    assert "split-ticket" not in builder.toolbox(ticket[0]).offered  # no ticket to split
+
+
+def test_rewriting_existing_code_is_posted_to_the_ticket_for_qa(ticket):
+    pid, tid = ticket
+    ws = store.workspace(pid)
     (ws / "tests").mkdir()
-    (ws / "tests" / "test_vendor.py").write_text(VENDOR_TEST)
-    (ws / "tests" / "test_vendor_fixed.py").write_text(VENDOR_TEST.replace("test_x", "test_y"))
-    remove = builder.remove_duplicate_test_hook(project, f"builder:{t['id']}", ("ticket", t["id"]))
-    out = remove("tests/test_vendor_fixed.py", "tests/test_vendor.py", "expects dicts, the API passes models")
-    assert out.startswith("removed tests/test_vendor_fixed.py") and not (ws / "tests" / "test_vendor_fixed.py").exists()
-    note = tickets.get(store.load(project), t["id"])["comments"][-1]
-    assert note["by"] == f"builder:{t['id']}" and "duplicate of tests/test_vendor.py" in note["text"]
-    assert "app.services.vendor_service" in note["text"] and "expects dicts" in note["text"]
+    (ws / "tests/test_v.py").write_text("def test_x():\n    pass\n")
+    box(ticket).execute("allow_rewrite", {"paths": "tests/test_v.py", "reason": "a duplicate of test_vendor.py"})
+    note = tickets.get(store.load(pid), tid)["comments"][-1]
+    assert "tests/test_v.py (a unit test)" in note["text"] and "a duplicate of test_vendor.py" in note["text"]
 
 
-@pytest.mark.parametrize("gone, kept, files, error", [
-    ("tests/test_a.py", "tests/test_a.py", {"tests/test_a.py": VENDOR_TEST}, "the same file"),
-    ("tests/test_a.py", "tests/test_b.py", {"tests/test_a.py": VENDOR_TEST}, "is no file"),
-    ("app/vendor.py", "tests/test_a.py", {"app/vendor.py": VENDOR_TEST, "tests/test_a.py": VENDOR_TEST},
-     "only a unit test file"),
-    (".loopsmith/acceptance/test_r.py", "tests/test_a.py",
-     {".loopsmith/acceptance/test_r.py": VENDOR_TEST, "tests/test_a.py": VENDOR_TEST}, "only a unit test file"),
-    ("tests/test_a.py", "tests/test_b.py",
-     {"tests/test_a.py": VENDOR_TEST, "tests/test_b.py": "import pytest\nfrom app.recipes import Recipe\n"},
-     "no project module in common"),
-    ("../x/test_a.py", "tests/test_a.py", {"tests/test_a.py": VENDOR_TEST}, "is no file"),
-])
-def test_only_a_real_duplicate_test_can_be_removed(project, gone, kept, files, error):
-    ws = store.workspace(project)
-    for rel, text in files.items():
-        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
-        (ws / rel).write_text(text)
-    out = builder.remove_duplicate_test_hook(project, "builder:TKT-1", None)(gone, kept, "contradicts")
-    assert out.startswith("error:") and error in out
-    assert all((ws / rel).exists() for rel in files)
+def test_a_dispute_is_answered_in_the_run_and_at_most_twice(ticket):
+    asked = []
+    tb = box(ticket, dispute=lambda rid, why: asked.append((rid, why)) or "UPHELD: no")
+    for _ in range(2):
+        assert tb.execute("dispute_check", {"req_id": "req-1", "reason": "set -e"})[0] == "UPHELD: no"
+    out = tb.execute("dispute_check", {"req_id": "REQ-1", "reason": "again"})[0]
+    assert out.startswith("error:") and "ask_clarification" in out and asked == [("REQ-1", "set -e")] * 2
 
 
-def test_a_reason_is_required_to_remove_a_duplicate_test(project):
-    ws = store.workspace(project)
-    (ws / "tests").mkdir()
-    for name in ("test_a.py", "test_b.py"):
-        (ws / "tests" / name).write_text(VENDOR_TEST)
-    out = builder.remove_duplicate_test_hook(project, "builder:TKT-1", None)("tests/test_a.py", "tests/test_b.py", " ")
-    assert out.startswith("error: say how") and (ws / "tests" / "test_a.py").exists()
+def test_a_worker_splits_its_ticket(ticket):
+    tb = box(ticket)
+    out = tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes\nUI: add the page"})[0]
+    assert "TKT-3, TKT-4" in out
+    again = tb.execute("split_ticket", {"keep": "a", "rest": "b"})[0]
+    assert again.startswith("error: TKT-1 was split already")
 
 
-def test_the_builder_can_remove_duplicate_tests(project):
-    tb, _ = builder.toolbox(project)
-    assert "remove_duplicate_test" in tb.names
+def test_a_repeated_refusal_brings_the_debugging_skill(ticket):
+    answers = iter([(False, "REQ-1 check: FAIL"), (False, "REQ-2 check: FAIL"), (False, "REQ-2 check: FAIL"),
+                    (False, "REQ-2 check: FAIL"), (True, "ok")])
+    tb = box(ticket, finish_gate=lambda: next(answers))
+    outs = [tb.execute("finish", {"summary": "s"})[0] for _ in range(5)]
+    assert ["SKILL: debugging" in o for o in outs] == [False, False, True, False, False]
+    assert "same failure as last time (REQ-2)" in outs[2] and outs[4] == "s"
+
+
+@pytest.mark.parametrize("change, role, skills", [
+    ({}, "builder:TKT-1", []),
+    ({"reopens": 2}, "builder:TKT-1", ["debugging"]),
+    ({"key": "gate:run"}, "builder:TKT-1", ["run-commands"]),
+    ({"comments": [{"kind": "diagnosis", "text": "Diagnosis (too_big): x"}]}, "builder:TKT-1", ["split-ticket"]),
+    ({}, "fixer:quality", ["quality"])])
+def test_the_skills_a_worker_starts_with(ticket, change, role, skills):
+    pid, tid = ticket
+    p = store.load(pid)
+    tickets.get(p, tid).update(change)
+    assert builder.start_skills(p, role, ("ticket", tid)) == ["implement", *skills]
+
+
+def test_a_worker_is_the_base_agent_with_skills(ticket, monkeypatch):
+    pid, tid = ticket
+    def change(p):
+        tickets.get(p, tid)["key"] = "gate:run"
+        p["plan"].update(setup_command="true")
+    store.mutate(pid, change)
+    seen = {}
+
+    def agent(pid, role, system, task, tb, **kw):
+        seen.update(system=system, names=list(tb.names), task=task)
+        return {"ok": True, "result": "done"}
+    monkeypatch.setattr(builder, "run_agent", agent)
+    builder.build(pid, f"builder:{tid}", "do it", ref=("ticket", tid))
+    assert seen["system"].startswith(base.BASE) and "senior software engineer" in seen["system"]
+    start, more = seen["system"].split("MORE SKILLS.")
+    assert "SKILL: run-commands" in start and "- run-commands:" not in more and "- debugging:" in more
+    assert "set_run_commands" in seen["names"]  # it starts with the tools of the skills it starts with
+    assert len(seen["system"]) < 6500 and "YOUR TASK" in seen["task"]  # the base stays small

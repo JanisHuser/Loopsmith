@@ -7,7 +7,7 @@ app/chat/sessions.py runs the turns.
 import re
 
 from ..core import guidance, store
-from ..project import lifecycle, mockups, notes, stories
+from ..project import lifecycle, mockups, notes, skills, stories
 from ..project.concept import CONCEPT_KEYS, concept_text, normalize_concept
 from ..project.requirements import normalize_criteria, set_requirements, set_stories
 from . import builder, designer
@@ -93,7 +93,7 @@ workspace and may run read-only commands (tests, builds, inspection). Be concret
 Save lasting decisions or facts the user tells you with save_knowledge.
 """ + INPUT_RULE
 
-BUILD_CHAT = builder.SYSTEM + """
+BUILD_CHAT = skills.text("implement") + """
 
 You are in an interactive session: do what the user asks, then reply in plain text with what you did and the
 results you observed. Ask when a request is ambiguous. Save lasting decisions with save_knowledge.
@@ -412,5 +412,6 @@ def toolbox(pid: str, mode: str, turn: dict | None = None) -> ToolBox:
                                         "save_knowledge", "list_files", "read_file", "search", *INPUT_TOOLS], hooks)
     hooks.update(builder.phase_tool_hooks(pid))
     return ToolBox(ws, "builder", ["list_files", "read_file", "write_file", "edit_file", "search", "run_command",
-                                   "run_tests", "run_app", "run_quality", "save_knowledge", *INPUT_TOOLS], hooks,
+                                   "run_tests", "run_app", "run_quality", "allow_rewrite", "save_knowledge",
+                                   *INPUT_TOOLS], hooks,
                    path_check=builder.path_checker(pid))

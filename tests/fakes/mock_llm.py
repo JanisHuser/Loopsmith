@@ -202,7 +202,7 @@ def builder_reply(system, task, msgs, steps, prompt):
         return reply("Done — nothing to change in mock mode.", prompt=prompt)
     if str(msgs[-1].get("content") or "").startswith("error: refused"):  # calc.py exists: look, don't rewrite
         return reply("", [tc("read_file", path="calc.py")], prompt)
-    if react := on_refused_finish(msgs):
+    if react := dispute(msgs) or on_refused_finish(msgs):
         return reply("", [react], prompt)
     seq = on_ticket(task, seq)
     return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
@@ -217,7 +217,14 @@ def on_refused_finish(msgs):
     failing = re.findall(r"^(REQ-\d+) check: FAIL", last, re.M)
     if "REQ-2" in failing and "else a - b)" not in json.dumps(msgs):
         return tc("edit_file", path="calc.py", old='else a + b)', new='else a - b)')
-    if "REQ-3" in failing:
+    if "REQ-3" in failing and "SKILL: disputed-check" not in json.dumps(msgs):
+        return tc("use_skill", name="disputed-check")
+    return None
+
+
+def dispute(msgs):
+    """The skill is loaded: dispute REQ-3's check; the verifier answers in the same run, then finish again."""
+    if str(msgs[-1].get("content") or "").startswith("=== SKILL: disputed-check"):
         return tc("dispute_check", req_id="REQ-3", reason="calc.py exits 2 on bad input, but the check runs "
                                                          "under `set -e` and aborts before it tests the code")
     return None
@@ -359,8 +366,6 @@ async def chat(req: Request):
         seq = [tc("read_comments"), tc("submit_diagnosis", category="code", cause="the same lines failed every run",
                                        plan="1. read the failing test first\n2. fix the code it names")]
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
-    if "a module they import is not installed" in system:  # devops.fix_dev
-        return reply("", [tc("finish", summary="nothing to add in mock mode")], prompt)
     if "You are the DevOps engineer" in system:
         book = ("- hosts: localhost\n  connection: local\n  gather_facts: false\n  tasks:\n"
                 "    - name: {}\n      ansible.builtin.command: python3 --version\n      changed_when: false\n")

@@ -65,3 +65,23 @@ def resolve_disputes(pid: str, stop_ev, disputes: list[dict]) -> None:
             store.emit(pid, "dispute", f"{req['id']}: check revised by verifier")
     store.git_commit(pid, "dispute review")
     clones.publish_checks(pid, "dispute review")
+
+
+def settle_dispute(pid: str, stop_ev, req_id: str, reason: str) -> str:
+    """A worker disputes a locked check in the middle of its run: the Verifier looks at it now, and the worker goes
+    on with the answer instead of ending its run over it."""
+    req = next((r for r in store.load(pid)["requirements"] if r["id"] == req_id), None)
+    if req is None or not (req.get("check") or {}).get("command"):
+        return f"error: {req_id} has no locked check to dispute"
+    clones.sync_checks(pid)
+    store.emit(pid, "dispute", f"{req_id}: check disputed: {reason}")
+    chk, said = verifier.review_dispute(pid, req, reason, should_stop=stop_ev.is_set,
+                                        meter=runner.meter(store.load(pid)))
+    runner.check(stop_ev)
+    if chk is None:
+        store.emit(pid, "dispute", f"{req_id}: check upheld: {said[:300]}")
+        return f"UPHELD: the check of {req_id} stays, and your code has to pass it. The verifier says:\n{said[:2000]}"
+    set_req(pid, req_id, check=chk, fail_streak=0, passed_review=False)
+    clones.publish_checks(pid, "dispute review")
+    store.emit(pid, "dispute", f"{req_id}: check revised by verifier")
+    return f"REVISED: run the new check of {req_id}: `{chk['command']}`\n{said[:1000]}"

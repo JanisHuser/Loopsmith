@@ -43,15 +43,13 @@ def test_the_checks_qa_runs_on_the_ticket_pass(project):
     assert "tests: skipped" in res["text"]  # owed (no verification yet), but the plan has no test command
 
 
-def test_a_failing_check_refuses_with_its_output_unless_the_worker_disputed_it(project):
+def test_a_failing_check_refuses_with_its_output_and_names_the_way_on(project):
     script(project, "REQ-1", "echo 'regression: add is broken'; exit 3")
     res = finish_gate.check(project, "TKT-1")
     assert not res["passed"] and "REQ-1 check: FAIL (exit 3)" in res["text"]
     assert "regression: add is broken" in res["text"]
     msg = finish_gate.refusal(res["text"])
-    assert msg.startswith("error: finish refused") and "dispute_check" in msg
-    res = finish_gate.check(project, "TKT-1", {"REQ-1"})
-    assert res["passed"] and "REQ-1 check: disputed by you" in res["text"]
+    assert msg.startswith("error: finish refused") and "`disputed-check`" in msg
 
 
 def test_the_unit_tests_block_only_when_the_ticket_owes_them(project):
@@ -80,48 +78,13 @@ def test_a_ticket_waiting_on_the_user_is_not_checked(project):
     assert finish_gate.check(project, "TKT-1") == {"passed": True, "text": ""}
 
 
-def test_missing_modules_in_test_output():
-    out = ("E   ModuleNotFoundError: No module named 'sqlalchemy'\n"
-           "ERROR tests/unit/x.py - ModuleNotFoundError: No module named 'sqlalchemy'\n"
-           "Error: Cannot find module 'express'\nError: Cannot find module './local'\n"
-           "ModuleNotFoundError: No module named 'app.services.x'")
-    assert finish_gate.missing_modules(out) == ["sqlalchemy", "app.services.x", "express"]
-    assert finish_gate.missing_modules("") == []
-
-
-def test_a_missing_module_goes_to_devops_once_and_the_tests_run_again(project, monkeypatch):
+def test_a_missing_package_is_the_workers_to_add(project, monkeypatch):
     from app.agents import devops
-    from app.loop import environment
     from app.workspace import phases
-    monkeypatch.setattr(environment, "mode_on", lambda: True)
-    monkeypatch.setattr(finish_gate, "_asked", set())
-    runs = []
-
-    def run_tests(ws, plan, timeout=900, **kw):
-        runs.append(1)
-        if len(runs) == 1:
-            return {"skipped": False, "passed": False, "exit": 2, "command": "pytest -q tests",
-                    "output": "E   ModuleNotFoundError: No module named 'sqlalchemy'"}
-        return {"skipped": False, "passed": True, "exit": 0, "command": "pytest -q tests", "output": "1 passed"}
-
-    asked = []
-    monkeypatch.setattr(phases, "run_tests", run_tests)
-    monkeypatch.setattr(devops, "fix_dev", lambda pid, failure, **kw: (asked.append(failure) or
-                                                                       ({"result": "added sqlalchemy"}, ["dev"])))
-    res = finish_gate.check(project, "TKT-1")
-    assert res["passed"] and len(runs) == 2 and len(asked) == 1 and "No module named 'sqlalchemy'" in asked[0]
-    assert "DevOps added the missing module(s) sqlalchemy to the playbooks (dev)" in res["text"]
-    runs.clear()
-    res = finish_gate.check(project, "TKT-1")  # asked once per module and workspace: not again
-    assert len(asked) == 1 and len(runs) == 1 and not res["passed"]  # still missing: the worker sees it
-
-
-def test_without_the_environment_agent_a_missing_module_just_fails(project, monkeypatch):
-    from app.agents import devops
-    from app.loop import environment
-    from app.workspace import phases
-    monkeypatch.setattr(environment, "mode_on", lambda: False)
     monkeypatch.setattr(phases, "run_tests", lambda *a, **k: {
-        "skipped": False, "passed": False, "exit": 2, "command": "pytest", "output": "No module named 'x'"})
-    monkeypatch.setattr(devops, "fix_dev", lambda *a, **k: pytest.fail("DevOps is off"))
-    assert not finish_gate.check(project, "TKT-1")["passed"]
+        "skipped": False, "passed": False, "exit": 2, "command": "pytest", "output": "No module named 'x'\n"
+        "ModuleNotFoundError: No module named 'sqlalchemy'"})
+    for on, what in ((True, "Load the skill `environment`"), (False, "dependency file")):
+        monkeypatch.setattr(devops, "on", lambda on=on: on)
+        res = finish_gate.check(project, "TKT-1")
+        assert not res["passed"] and "NOT INSTALLED: sqlalchemy" in res["text"] and what in res["text"]

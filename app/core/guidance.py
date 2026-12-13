@@ -121,7 +121,8 @@ def prompt(p: dict | None, role: str) -> str:
         if g["QUALITY_POLICY"].strip():
             out.append(g["QUALITY_POLICY"].strip())
         if role == "builder":
-            out.append("Check them with run_quality. Analyzer configs under .loopsmith/quality/ are locked.")
+            out.append("Check them with run_quality (skill `quality`). Analyzer configs under .loopsmith/quality/ are "
+                       "locked.")
     if role != "verifier":
         out += ["", "## Run (separate from testing)", g["RUN_POLICY"].strip()]
         if role == "builder":

@@ -1,70 +1,38 @@
-"""The Builder: a senior engineer who implements tasks and tickets, and what QA sent back on them.
+"""Workers: the base agent (app/agents/base.py) with the skill `implement`, for tickets, plan tasks and fixes.
 
-Workers (a ticket) are builder runs; so are the fix runs of the build mode without features. The builder can test,
-run and quality-check its work with the same phases the verify loop uses, dispute an acceptance check it believes
-is wrong, and ask the user for clarification. app/loop/build.py commits each run and handles the disputes.
+A worker tests and runs its work with the same phases the verify loop uses. What blocks it, it solves in the same run
+with the skill for it: a missing package (environment), a wrong check (disputed-check, the verifier answers at once),
+a wrong run command, a ticket that is too big (split-ticket). It is never sent away with a refusal that does not name
+what it can do next. app/loop/build.py commits each run.
 """
 import re
+from collections import Counter
 from collections.abc import Callable
+from pathlib import Path
 
 from ..core import config, guidance, store
 from ..project import clarify, mockups, notes, tickets
+from ..project.stories import lines
 from ..workspace import phases, quality, sandbox, structure, testfiles
-from ..workspace.shell import PROTECTED
-from . import task_tools
+from . import base, devops, task_tools
 from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
 from .runtime import run_agent
-from .tools import EDIT_MAX_CHANGED, ToolBox
+from .tools import ToolBox
 
-SYSTEM = f"""You are a senior software engineer working autonomously in a project workspace.
-
-Work method (follow strictly):
-1. Look before you change: list_files / read_file the relevant code.
-2. Make small, complete changes. Write real, working code: no placeholders, TODOs, or stubs (only the
-   architecture (F0) may leave clearly marked "not implemented yet" stubs for later features).
-   You only UPDATE and INSERT code: existing code is the base you build on. Change existing files with edit_file,
-   touching only the lines your ticket needs; create new files with write_file. Never write an existing file again
-   as a whole, never rewrite or restructure a module, the project layout or the solution, and never replace code
-   with a shorter stub, not even in an architecture or setup ticket. run_command is no way around this: existing
-   code it deletes or rewrites is put back. Code outside your ticket stays as it is.
-   Keep the change small: the smallest diff that does the ticket. One edit_file per place you change, a few
-   lines each. For code that was there before your run, an edit that changes more than {EDIT_MAX_CHANGED}
-   lines or most of a file is refused, and so are edits that together replace most of a file. Files you made
-   yourself you may rework freely. No refactoring, renaming, reformatting or reordering of code your ticket does
-   not need.
-3. Follow the CONTRACT exactly (names, paths, signatures, commands). Acceptance tests depend on it.
-4. TEST and RUN are separate steps:
-   - TEST: run_tests runs the project's own unit tests; run the relevant acceptance check command with
-     run_command. Read failures carefully, fix the root cause, re-run. Do not claim success without seeing it pass.
-   - RUN: run_app starts the app in the background, waits until it is ready, runs the smoke command and always
-     stops it. Use it after changes a user would notice. Never start servers with run_command.
-   - QUALITY: run_quality checks structure rules, lint, types, complexity and the other quality goals.
-5. `{PROTECTED}/` holds locked acceptance tests: read them to understand expectations, never try to edit
-   them or special-case them. If a check truly contradicts the requirement, call dispute_check.
-   Unit tests are yours to keep right, never to weaken: when two test files test the same code but expect
-   different interfaces (one left by an earlier ticket), keep the one that matches the contract, adapt it with
-   small edits, and remove the other with remove_duplicate_test. Never remove a test because it fails.
-   `{PROTECTED}/` is mounted READ-ONLY wherever code runs: the app and its tests must never write there (no data,
-   caches, logs or uploads). Keep runtime data in the app's own data directory, outside `{PROTECTED}/`.
-6. Keep a README.md with how to install, run and test the project.
-7. Missing information: never silently guess on something that matters. Call ask_clarification, with the
-   assumption you continue on, or without one when you cannot go on (then finish). Do not change approved
-   requirements, and do not touch unrelated functionality.
-   Working on a ticket: read it with read_task and its thread with read_comments before you start (the thread
-   holds remarks from the user and teammates, earlier reports and what QA found). Answer the remarks addressed to
-   you with write_comment (what you did about it, or why not), and leave a comment for whoever works on the ticket
-   after you. Your finish report is posted to the thread as your comment. When you are asked for a status update,
-   write a short one to the ticket with write_comment right away. QA checks the ticket as soon as you finish;
-   when it fails, the ticket comes back to you with QA's findings as comments.
-8. When done, call finish with your report: summary, tests_run, test_results, known_limitations, open_issues.
-   On a ticket, finish first runs the checks QA runs on it (its acceptance checks, those of the requirements
-   that passed before, the unit tests, the app's run where the ticket owes it). When one fails, finish is
-   refused with its output: fix it and call finish again.
-   The summary becomes the body of your commit message: start with one short line saying what you changed, then
-   a few lines on how. Compiling is not done: done means the relevant tests and checks pass."""
-
+# What every worker has from the start. The rest comes with the skills it loads (GRANTS: base.equip).
 TOOLS = ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
-         "set_run_commands", "run_quality", "dispute_check", "remove_duplicate_test", "ask_clarification", "finish"]
+         "allow_rewrite", "ask_clarification", "finish"]
+DISPUTES = 2  # per requirement and run
+
+
+def missing_hint(output: str, ws: Path) -> str:
+    """What to do about packages the output says are not installed, '' when none are."""
+    missing = phases.missing_modules(output, ws)
+    if not missing:
+        return ""
+    return (f"\nNOT INSTALLED: {', '.join(missing)}. " + (
+        "Load the skill `environment` and add it to the playbooks; installing it by hand is lost with the sandbox."
+        if devops.on() else "Add it to the project's dependency file and install it with the setup command."))
 
 
 def phase_tool_hooks(pid: str) -> dict:
@@ -74,7 +42,8 @@ def phase_tool_hooks(pid: str) -> dict:
         quality.write_configs(store.lsdir(pid), guidance.effective(p))
         r = phases.run_tests(store.workspace(pid), p.get("plan"), target=target, timeout=config.COMMAND_TIMEOUT)
         return phases.summary("tests", r) if r["skipped"] or r["passed"] else \
-            f"tests: FAIL (`{r['command']}` exit {r['exit']})\n{r['output'][-config.TOOL_OUTPUT_LIMIT:]}"
+            f"tests: FAIL (`{r['command']}` exit {r['exit']})\n{r['output'][-config.TOOL_OUTPUT_LIMIT:]}" \
+            + missing_hint(r["output"], store.workspace(pid))
 
     def run_app():
         """Where and how the run gate runs it (app/loop/verify.py): a fresh prod sandbox, the plan's setup first. In the
@@ -132,35 +101,77 @@ def run_commands_hook(pid: str, role: str, run_app):
     return set_run_commands
 
 
-def remove_duplicate_test_hook(pid: str, role: str, ref: tuple[str, str] | None):
-    """remove_duplicate_test: delete one of two unit test files that test the same code (app/workspace/testfiles.py).
-    The removal is posted to the ticket, so QA sees it."""
-    def remove_duplicate_test(path: str, duplicate_of: str, reason: str) -> str:
-        ws = store.workspace(pid).resolve()
-        files = {}
-        for key, rel in (("path", path), ("duplicate_of", duplicate_of)):
-            full = (ws / str(rel or "")).resolve()
-            if ws not in full.parents or not full.is_file():
-                return f"error: {key} {rel!r} is no file in the workspace"
-            files[key] = (str(full.relative_to(ws)), full)
-        (gone, full), (kept, other) = files["path"], files["duplicate_of"]
-        if gone == kept:
-            return "error: path and duplicate_of are the same file"
-        if not (testfiles.is_test_file(gone) and testfiles.is_test_file(kept)):
-            return "error: only a unit test file can be removed, as a duplicate of another unit test file"
-        if not str(reason).strip():
-            return "error: say how the two files contradict (reason)"
-        shared = testfiles.shared_subject(full.read_text(errors="replace"), other.read_text(errors="replace"))
-        if not shared:
-            return (f"error: {gone} and {kept} import no project module in common, so they do not test the same "
-                    f"code. Fix the code or the test instead.")
-        full.unlink()
-        note = f"Removed {gone}: a duplicate of {kept} (both test {', '.join(sorted(shared))}). {reason}"
+def rewrite_note(pid: str, role: str, ref: tuple[str, str] | None) -> Callable[[list[str], str], None]:
+    """What happens when the worker says it will rewrite or delete existing code: QA reads it on the ticket."""
+    def note(paths: list[str], reason: str) -> None:
+        names = ", ".join(f"{x} (a unit test)" if testfiles.is_test_file(x) else x for x in paths)
+        text = f"Rewrites or deletes existing code: {names}. Reason: {reason}"
         if ref is not None and ref[0] == "ticket":
-            store.mutate(pid, lambda p: tickets.comment(p, ref[1], role, note))
-        store.emit(pid, "info", note, role=role)
-        return f"removed {gone}; {kept} stays. Run run_tests to see where the suite stands now."
-    return remove_duplicate_test
+            store.mutate(pid, lambda p: tickets.comment(p, ref[1], role, text))
+        store.emit(pid, "warn", text, role=role)
+    return note
+
+
+def split_hook(pid: str, role: str, tid: str) -> Callable[..., str]:
+    def split_ticket(keep, rest) -> str:
+        try:
+            made = store.mutate(pid, lambda p: tickets.split(p, tid, lines(keep), lines(rest), role))
+        except ValueError as e:
+            return f"error: {e}"
+        ids = ", ".join(t["id"] for t in made)
+        store.emit(pid, "info", f"{tid} split by its worker: the rest is in {ids}", role=role)
+        return f"{tid} now covers only what you keep; follow-up tickets: {ids}. Finish your part."
+    return split_ticket
+
+
+def dispute_hook(settle: Callable[[str, str], str]) -> Callable[..., str]:
+    asked: Counter[str] = Counter()
+
+    def dispute_check(req_id, reason) -> str:
+        rid = str(req_id).strip().upper()
+        if asked[rid] >= DISPUTES:
+            return (f"error: the check of {rid} was reviewed {DISPUTES} times. Change the code so it passes; if the "
+                    f"requirement itself is unclear, call ask_clarification with the assumption you go on with")
+        asked[rid] += 1
+        return settle(rid, str(reason))
+    return dispute_check
+
+
+# The skill a ticket's worker starts with, next to `implement`: by the supervisor's diagnosis, by the gate the ticket
+# or fix is about, else debugging once QA sent the ticket back twice.
+DIAGNOSED = {"environment": "environment", "too_big": "split-ticket", "code": "debugging", "tests": "debugging"}
+GATES = {"run": "run-commands", "quality": "quality", "structure": "quality", "tests": "debugging"}
+
+
+def start_skills(p: dict, role: str, ref: tuple[str, str] | None) -> list[str]:
+    t = tickets.get(p, ref[1]) if ref is not None and ref[0] == "ticket" else None
+    kind, _, gate = role.partition(":")
+    found = [GATES.get(gate, "")] if kind == "fixer" else []
+    if t is not None:
+        m = re.match(r"Diagnosis \((\w+)\)", tickets.latest_diagnosis(t))
+        found.append(DIAGNOSED.get(m.group(1), "") if m else "")
+        found.append(GATES.get(str(t.get("key") or "").removeprefix("gate:"), ""))
+        if t.get("reopens", 0) >= 2 and not any(found):
+            found.append("debugging")
+    return ["implement", *dict.fromkeys(x for x in found if x)]
+
+
+def _gate_hook(tb: ToolBox, gate: Callable[[], tuple[bool, str]], started: list[str]) -> Callable[[], tuple[bool, str]]:
+    """The finish gate, and the skill `debugging` along with a refusal that repeats the last one's reason: small
+    models rarely notice by themselves that they are going in circles."""
+    last: set[str] = set()
+
+    def run() -> tuple[bool, str]:
+        passed, text = gate()
+        keys = set() if passed else set(tickets.failure_keys(text))
+        again = keys & last
+        last.clear()
+        last.update(keys)
+        if again and "debugging" not in started and "debugging" not in tb.loaded and "debugging" in tb.offered:
+            text += (f"\n\nThis is the same failure as last time ({', '.join(sorted(again))}). Follow this now:\n"
+                     + tb.t_use_skill("debugging"))
+        return passed, text
+    return run
 
 
 def path_checker(pid: str):
@@ -176,15 +187,10 @@ def path_checker(pid: str):
 
 
 def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None,
-            finish_gate: Callable[[set[str]], tuple[bool, str]] | None = None) -> tuple[ToolBox, list[dict]]:
-    """The builder's tools, and the list its dispute_check calls are collected in.
-    ref: what a clarification is about, ('ticket', id) or ('story', id)."""
-    disputes: list[dict] = []
-
-    def dispute_check(req_id, reason):
-        disputes.append({"req_id": req_id, "reason": reason})
-        return "dispute recorded; an independent verifier will review the check after your turn. Continue."
-
+            finish_gate: Callable[[], tuple[bool, str]] | None = None,
+            dispute: Callable[[str, str], str] | None = None) -> ToolBox:
+    """A worker's tools, and the skills it may load.
+    ref: what it works on, ('ticket', id) or ('story', id). dispute(requirement, reason) -> the verifier's answer."""
     def ask_clarification(question, assumption=""):
         if ref is None:
             return "noted, but there is no ticket or story to attach it to: state your assumption in finish"
@@ -196,6 +202,14 @@ def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None,
         return (f"{c['id']} recorded; continue on your assumption." if c["assumption"] else
                 f"{c['id']} sent to the user; this {ref[0]} waits for the answer. Call finish now.")
 
+    phases_hooks = phase_tool_hooks(pid)
+    grants: dict[str, Callable[..., str]] = {
+        "run_quality": phases_hooks["run_quality"],
+        "set_run_commands": run_commands_hook(pid, role, phases_hooks["run_app"])}
+    if dispute is not None:
+        grants["dispute_check"] = dispute_hook(dispute)
+    if devops.on():
+        grants["write_playbook"] = devops.write_playbook_hook(store.workspace(pid))
     names = list(TOOLS)
     ticket_hooks = {}
     clock = None
@@ -203,17 +217,16 @@ def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None,
         names[-1:-1] = task_tools.NAMES
         clock = task_tools.StatusClock(config.WORKER_STATUS_MINUTES)
         ticket_hooks = task_tools.hooks(pid, role, ref[1], clock)
-    phases_hooks = phase_tool_hooks(pid)
+        grants["split_ticket"] = split_hook(pid, role, ref[1])
     tb = ToolBox(store.workspace(pid), "builder", names,
-                 hooks={"dispute_check": dispute_check, "ask_clarification": ask_clarification,
-                        "remove_duplicate_test": remove_duplicate_test_hook(pid, role, ref),
-                        **ticket_hooks, **phases_hooks,
-                        "set_run_commands": run_commands_hook(pid, role, phases_hooks["run_app"])},
+                 hooks={"ask_clarification": ask_clarification, **ticket_hooks, **phases_hooks, **grants},
                  path_check=path_checker(pid), guard=True)
+    base.equip(tb, pid, "work", grants)
+    tb.on_rewrite = rewrite_note(pid, role, ref)
     tb.remind = clock.reminder(ref[1]) if clock is not None and ref is not None else None
-    if finish_gate is not None:  # the checks it disputed are the Verifier's, not the gate's
-        tb.finish_gate = lambda: finish_gate({d["req_id"] for d in disputes})
-    return tb, disputes
+    if finish_gate is not None:
+        tb.finish_gate = _gate_hook(tb, finish_gate, start_skills(store.load(pid), role, ref))
+    return tb
 
 
 def context(p: dict, focus: list[str] | None = None) -> str:
@@ -237,12 +250,18 @@ def context(p: dict, focus: list[str] | None = None) -> str:
 
 def build(pid: str, role: str, instruction: str, focus: list[str] | None = None, ref: tuple[str, str] | None = None,
           should_stop=lambda: False, meter: dict | None = None,
-          finish_gate: Callable[[set[str]], tuple[bool, str]] | None = None) -> tuple[dict, ToolBox, list[dict]]:
-    """One builder run. Returns the agent result, its toolbox (tb.report holds the finish report) and the checks it
-    disputed. finish_gate(disputed requirement ids) -> (passed, refusal or what passed) runs when it calls finish."""
+          finish_gate: Callable[[], tuple[bool, str]] | None = None,
+          dispute: Callable[[str, str], str] | None = None) -> tuple[dict, ToolBox]:
+    """One worker run. Returns the agent result and its toolbox (tb.report holds the finish report).
+    finish_gate() -> (passed, refusal or what passed) runs when it calls finish."""
     p = store.load(pid)
-    tb, disputes = toolbox(pid, role, ref, finish_gate)
+    tb = toolbox(pid, role, ref, finish_gate, dispute)
+    skills = start_skills(p, role, ref)
+    for name in skills[1:]:  # their tools are there from the start: adding them later costs a prompt reload
+        if name in tb.offered:
+            tb.t_use_skill(name)
+    system = base.system(pid, [n for n in skills if n == "implement" or n in tb.offered], tb)
     task = f"{context(p, focus)}\n\n=== YOUR TASK ===\n{instruction}"
-    res = run_agent(pid, role, SYSTEM, task, tb, should_stop=should_stop, meter=meter, lean=True, remind=tb.remind,
+    res = run_agent(pid, role, system, task, tb, should_stop=should_stop, meter=meter, lean=True, remind=tb.remind,
                     last_call=True)  # at the step limit the work is reported and checked, not thrown away
-    return res, tb, disputes
+    return res, tb

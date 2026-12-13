@@ -31,8 +31,8 @@ tries again. You are read-only: you never change code, tests or the environment.
   - otherwise the implementation is wrong in a way the workers kept missing: "code".
 - Be concrete: files, functions, test names, the line that fails, and why each earlier attempt did not fix it.
 - The plan is for the next worker: numbered steps, what to change where, what to leave alone, how to verify. A
-  worker may remove a unit test file that duplicates another (remove_duplicate_test) and adapt tests with small
-  edits, but never weaken a test to make it pass.
+  worker can fix the environment, dispute a locked check, split its ticket, and delete a unit test file that
+  contradicts another one (allow_rewrite), but it never weakens a test to make it pass.
 - Finish by calling submit_diagnosis."""
 
 TOOLS = ["list_files", "read_file", "search", "run_command", "run_tests", *task_tools.NAMES[:2], "submit_diagnosis"]

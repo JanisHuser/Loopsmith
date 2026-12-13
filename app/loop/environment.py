@@ -15,16 +15,14 @@ import time
 from pathlib import Path
 
 from ..agents import devops
-from ..core import config, store
+from ..core import store
 from . import runner
 
 SCRIPT = devops.SCRIPT  # the old single setup script (fallback while a project has no playbooks)
 
 
 def mode_on() -> bool:
-    from ..workspace import sandbox
-    mode = config.SANDBOX_ENV_AGENT
-    return mode == "always" or (mode == "auto" and sandbox.enabled())
+    return devops.on()
 
 
 def playbooks(ws: Path) -> list[str]:

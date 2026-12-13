@@ -6,16 +6,16 @@ share a reason, and gets one more run (tickets.retry, tickets.qa_fail), instead 
 
 The diagnosis is posted to the ticket (kind "diagnosis") and leads the next worker's instruction
 (app/loop/features.py). By its category:
-  - environment: the DevOps agent adds what is missing to the playbooks right away (devops.fix_dev);
+  - environment, too_big, code, tests: the next worker starts with the skill for it (builder.start_skills);
   - needs_user: the ticket waits for the user's answer to the supervisor's question (clarify);
   - anything else: the next worker follows the plan.
 The count of same-reason failures starts again after a diagnosis, so a ticket is diagnosed again only after as many
 new failures.
 """
-from ..agents import devops, supervisor
+from ..agents import supervisor
 from ..core import config, store
 from ..project import clarify, tickets
-from . import environment, runner
+from . import runner
 
 
 def enabled() -> bool:
@@ -37,12 +37,6 @@ def before_work(pid: str, stop_ev, tid: str) -> bool:
     note = supervisor.text(d, common)
     store.mutate(pid, lambda p: tickets.diagnosed(p, tid, role, note))
     store.emit(pid, "info", f"{tid}: {note[:600]}", role=role)
-    if d["category"] == "environment" and environment.mode_on():
-        _, written = devops.fix_dev(pid, f"{d['cause']}\n\n{d.get('evidence', '')}", should_stop=stop_ev.is_set,
-                                    meter=runner.meter(store.load(pid)))
-        runner.check(stop_ev)
-        if written:
-            store.git_commit(pid, f"{tid}: environment fixed after the supervisor's diagnosis ({', '.join(written)})")
     if d["category"] == "needs_user" and d.get("question"):
         store.mutate(pid, lambda p: clarify.ask(p, "ticket", tid, d["question"], role))
         return False

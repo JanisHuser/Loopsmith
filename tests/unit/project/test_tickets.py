@@ -516,3 +516,28 @@ def test_a_stuck_ticket_out_of_qa_failures_is_diagnosed_before_it_fails(p):
     tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis")
     tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA", max_fails=1, supervise=True)
     assert a["status"] == "failed"
+
+
+def test_splitting_a_ticket_loses_nothing(p):
+    p["requirements"] = [{"id": "REQ-1"}]
+    a = tickets.add(p, "S1", "vendors", "story", "all of it", ["everything"], ["REQ-1"], priority="A")
+    after = tickets.add(p, "S1", "uses vendors", depends_on=[a["id"]])
+    tickets.set_status(p, a["id"], "in_progress", "w")
+    one, two = tickets.split(p, a["id"], ["models exist"], ["API: add the routes", "UI"], "w")
+    assert (one["title"], two["title"]) == ("API", "UI") and one["description"].startswith("add the routes")
+    assert one["depends_on"] == [a["id"]] and two["depends_on"] == [one["id"]]  # built in order, after the first part
+    assert after["depends_on"] == [two["id"]]  # waits for all of it
+    assert one["requirements"] == two["requirements"] == ["REQ-1"] and one["priority"] == "A"
+    assert a["acceptance"] == ["models exist"] and "only its" in a["description"] and a["status"] == "in_progress"
+    for tid in (a["id"], one["id"]):  # once: splitting is no way to put work off for ever
+        with pytest.raises(ValueError, match="split already"):
+            tickets.split(p, tid, ["x"], ["y"], "w")
+
+
+def test_what_cannot_be_split(p):
+    a, gate = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "g", "bug", key="gate:tests")
+    for tid, keep, rest, why in ((a["id"], [], ["x"], "keeps"), (a["id"], ["x"], [" "], "at least one"),
+                                 (a["id"], ["x"], ["y"] * 5, "at most"), (gate["id"], ["x"], ["y"], "gate")):
+        with pytest.raises(ValueError, match=why):
+            tickets.split(p, tid, keep, rest, "w")
+    assert len(p["tickets"]) == 2

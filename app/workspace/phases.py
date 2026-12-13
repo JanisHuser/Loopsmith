@@ -267,6 +267,18 @@ def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: 
     return res
 
 
+MISSING = (re.compile(r"ModuleNotFoundError: No module named '([\w.]+)'"),  # Python
+           re.compile(r"Cannot find (?:module|package) '([^'./][^']*)'"))  # Node (not a relative path)
+
+
+def missing_modules(output: str, ws: Path) -> list[str]:
+    """Packages the output says are not installed, in order, once each. Not the project's own modules: those are a
+    wrong path or import, which no installation fixes."""
+    found = [m for rx in MISSING for m in rx.findall(output or "")]
+    own = {f.stem for d in (ws, ws / "src") if d.is_dir() for f in d.iterdir()}
+    return [m for m in dict.fromkeys(found) if m.split(".")[0] not in own]
+
+
 def summary(kind: str, r: dict | None) -> str:
     """One readable block for prompts and the UI."""
     if not r:

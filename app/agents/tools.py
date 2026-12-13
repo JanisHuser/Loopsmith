@@ -8,6 +8,7 @@ from pathlib import Path
 from ..core import config
 from ..workspace import longrun, structure, treeguard
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
+from ..project.skills import Skill
 from ..project.stories import lines
 
 
@@ -36,13 +37,12 @@ DEFS = {
     "read_file": _fn("read_file", "Read a text file with line numbers.",
                      {"path": {"type": "string"},
                       "start_line": {"type": "integer"}, "end_line": {"type": "integer"}}, ["path"]),
-    "write_file": _fn("write_file", "Create a NEW file with its full content. Existing files are changed with "
-                      "edit_file only: writing an existing file again as a whole is refused.",
+    "write_file": _fn("write_file", "Create a file with its full content. Change existing files with edit_file: "
+                      "replacing most of an existing file needs allow_rewrite first.",
                       {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
     "edit_file": _fn("edit_file", "Update or insert code: replace an exact, unique snippet in a file (to insert, "
                      "repeat an anchor line in `new` with the added code). Read the file first. Keep each edit small "
-                     "and focused: an edit that changes more than a few dozen existing lines, or most of a file, is "
-                     "refused.",
+                     "and focused.",
                      {"path": {"type": "string"}, "old": {"type": "string", "description": "Exact text to replace"},
                       "new": {"type": "string"}}, ["path", "old", "new"]),
     "search": _fn("search", "Regex search across workspace files. Returns file:line: text.",
@@ -95,15 +95,21 @@ DEFS = {
                               "assumption": {"type": "string",
                                              "description": "what you assume meanwhile; omit when you cannot go on"}},
                              ["question"]),
-    "remove_duplicate_test": _fn(
-        "remove_duplicate_test",
-        "Remove a unit test file that duplicates another one: both test the same code, but expect different "
-        "interfaces, so they can never both pass (e.g. test_x_fixed.py next to test_x.py). Keep the one that matches "
-        "the contract. Never to drop a test because it fails; the removal is posted to your ticket for QA.",
-        {"path": {"type": "string", "description": "the test file to remove"},
-         "duplicate_of": {"type": "string", "description": "the test file that stays and covers the same code"},
-         "reason": {"type": "string", "description": "how the two contradict, and why the other one is right"}},
-        ["path", "duplicate_of", "reason"]),
+    "use_skill": _fn("use_skill",
+                     "Load a skill from the MORE SKILLS list: its instructions, and the tools it brings along.",
+                     {"name": {"type": "string"}}, ["name"]),
+    "allow_rewrite": _fn("allow_rewrite",
+                         "Say that existing code has to go, before you delete a file or replace most of it (with "
+                         "write_file, edit_file or run_command). Not needed for new files, moves and small edits. QA "
+                         "reads the reason. Never to drop a test because it fails.",
+                         {"paths": _lines("the files you will rewrite or delete"),
+                          "reason": {"type": "string", "description": "why the code cannot stay"}},
+                         ["paths", "reason"]),
+    "split_ticket": _fn("split_ticket",
+                        "Keep a part of your ticket and hand the rest to follow-up tickets.",
+                        {"keep": _lines("what this ticket now covers: its 'done when' notes"),
+                         "rest": _lines("the follow-up tickets in build order, each 'Title: what to do'")},
+                        ["keep", "rest"]),
     "submit_diagnosis": _fn(
         "submit_diagnosis",
         "Your diagnosis of why the ticket keeps failing. It is posted to the ticket and the next worker follows it.",
@@ -121,7 +127,8 @@ DEFS = {
         ["cause", "category", "plan"]),
     "dispute_check": _fn("dispute_check",
                          "Use ONLY if an acceptance check is itself wrong (contradicts the requirement or contract). "
-                         "An independent verifier will review it. You cannot edit checks yourself.",
+                         "An independent verifier reviews it right away and answers: revised, or upheld "
+                         "with the reason. You cannot edit checks yourself.",
                          {"req_id": {"type": "string"}, "reason": {"type": "string"}}, ["req_id", "reason"]),
     "register_check": _fn("register_check",
                           "Register the shell command that verifies a requirement. Exit code 0 means PASS. "
@@ -290,72 +297,14 @@ def _str_list(v) -> list[str]:
     return lines(v)
 
 
-# A builder that rewrites an existing module as a much shorter one is almost always replacing real code with a
-# stub (it happened when agents treated a cloned repo as a new project). Files this small are exempt.
-SHRINK_MIN_LINES = 40
-SHRINK_KEEP = 0.5  # the new version must keep at least this share of the old line count
-
-
-def _shrink_error(rel: str, old: str, new: str) -> str:
-    """An error when `new` guts the existing file `old`, else ""."""
-    before, after = len(old.splitlines()), len(new.splitlines())
-    if before < SHRINK_MIN_LINES or after >= before * SHRINK_KEEP:
-        return ""
-    return (f"error: refused, this would shrink {rel} from {before} to {after} lines. It is existing code: extend "
-            f"it, never rewrite it from scratch or replace it with a stub. Read it and change it with edit_file. If "
-            f"code really must go, remove it in small edit_file steps and say why in your report.")
-
-
-# Workers only update and insert code: an existing file of this size is never written again as a whole, one edit
-# may not replace most of it (a rewrite in disguise), and one run may not change most of it in many small steps
-# either. New files and tiny ones are free. Insertions are free too: only existing lines that change or go count.
+# Workers build on existing code. A change that takes away most of a file that was there when the run started is nearly
+# always real code replaced by a stub (it happened when agents treated a cloned repo as a new project), so it is
+# refused until the agent says why (allow_rewrite). The same rule for write_file, edit_file and shell commands; small
+# files and the run's own new ones are free.
 REWRITE_MIN_LINES = 10
-REWRITE_SHARE = 0.5  # the most of an existing file one edit_file (or one run's edits together) may change
-# "Existing" means there when the run started: a worker may rework what it wrote itself as often as it needs.
-EDIT_MAX_CHANGED = 40  # the most existing lines one edit_file may change or remove
-
-
-def changed_lines(old: str, new: str) -> int:
-    """How many lines of `old` are changed or removed in `new` (lines only added do not count)."""
-    a, b = old.splitlines(), new.splitlines()
-    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
-    return sum(i2 - i1 for tag, i1, i2, _, _ in ops if tag in ("replace", "delete"))
-
-
-def _overwrite_error(rel: str, old: str) -> str:
-    """An error when write_file would replace the existing file `old` as a whole, else ""."""
-    if len(old.splitlines()) < REWRITE_MIN_LINES:
-        return ""
-    return (f"error: refused, {rel} already exists ({len(old.splitlines())} lines). You update and insert code, you "
-            f"never write an existing file again as a whole: read it and change only the parts your ticket needs "
-            f"with edit_file (insert new code next to an existing anchor line).")
-
-
-def _rewrite_error(rel: str, text: str, old: str) -> str:
-    """An error when one edit replaces most of the existing file `text`, else ""."""
-    lines = len(text.splitlines())
-    if lines < REWRITE_MIN_LINES or len(old.splitlines()) <= lines * REWRITE_SHARE:
-        return ""
-    return (f"error: refused, this edit replaces {len(old.splitlines())} of the {lines} lines of {rel}: that is a "
-            f"rewrite. Change only what your ticket needs, in small edit_file steps on the exact lines involved.")
-
-
-def _big_edit_error(rel: str, changed: int) -> str:
-    """An error when one edit changes more existing lines than EDIT_MAX_CHANGED, else ""."""
-    if changed <= EDIT_MAX_CHANGED:
-        return ""
-    return (f"error: refused, this edit changes {changed} existing lines of {rel} (at most {EDIT_MAX_CHANGED} per "
-            f"edit). Make small, focused changes: edit only the lines your ticket needs, one place at a time, and "
-            f"leave working code as it is.")
-
-
-def _budget_error(rel: str, original: int, changed: int) -> str:
-    """An error when one run's edits together change most of a file that had `original` lines, else ""."""
-    if original < REWRITE_MIN_LINES or changed <= original * REWRITE_SHARE:
-        return ""
-    return (f"error: refused, your edits would change {changed} of the {original} lines {rel} had when you started: "
-            f"that is a rewrite in small steps. Existing code is the base you build on: keep it, and add or update "
-            f"only what your ticket needs. If the file truly has to be restructured, say so in your report instead.")
+REWRITE_SHARE = 0.5  # the most of an existing file's words that may go without a reason
+REWRITE_HINT = ("If the code really has to go, call allow_rewrite with the path and the reason, then do it again. "
+                "Otherwise keep it and change only what your task needs.")
 
 
 # Reviewers never change the repository's state; the files a command changed are put back (ToolBox guard).
@@ -438,6 +387,11 @@ class ToolBox:
         self.report: dict = {}  # structured finish report of the last run
         self.remind: Callable[[], str | None] | None = None  # runtime.loop's remind (a worker's status clock)
         self.guard = guard
+        self.offered: dict[str, Skill] = {}  # the skills this run may load (base.equip)
+        self.grants: set[str] = set()  # the tools those may bring along
+        self.loaded: dict[str, Skill] = {}  # the ones it loaded
+        self.rewrites: dict[str, str] = {}  # existing files it may rewrite or delete -> the reason (allow_rewrite)
+        self.on_rewrite: Callable[[list[str], str], None] | None = None
         self._start: str | None = None  # builder: the workspace when the run first changed it (treeguard.snapshot)
         self._moved: dict[str, str] = {}  # existing code the run moved: new path -> the path it had
         self._originals: dict[str, str | None] = {}  # rel path -> its text at the start of the run, None: not there
@@ -508,7 +462,7 @@ class ToolBox:
 
     def _undo_rewrites(self, before: str, after: str, touched: set[str]) -> str:
         """A builder's command may create, move and format code, and change it a little; it may not delete or
-        rewrite code that was there when the run started, which edit_file refuses as well."""
+        rewrite code that was there when the run started, unless it said why (allow_rewrite)."""
         touched = touched | {self._moved[p] for p in touched if p in self._moved}
         bad: dict[str, str] = {}
         undo: set[str] = set()
@@ -527,7 +481,7 @@ class ToolBox:
                               if treeguard.lost_share(original, text) <= REWRITE_SHARE), "")
             if moved:
                 self._moved[moved], self._originals[moved] = rel, original  # its limits move along
-            if len(original.splitlines()) < REWRITE_MIN_LINES:
+            if len(original.splitlines()) < REWRITE_MIN_LINES or ({rel, moved} | c.paths) & self.rewrites.keys():
                 continue
             if c.kind == "D":
                 if moved:
@@ -543,10 +497,13 @@ class ToolBox:
         treeguard.restore(self.root, before, undo)
         return ("\nerror: undone, this command may not do that to existing code: "
                 + ", ".join(f"{rel} ({what})" for rel, what in bad.items())
-                + ". Change existing files with small edit_file steps. Moving a file (git mv) is fine. If code truly "
-                  "has to go, say so in your report instead.")
+                + f". {REWRITE_HINT}")
 
     def execute(self, name: str, args: dict) -> tuple[str, bool]:
+        if name not in self.names and name in self.grants:  # it knows the tool but did not load its skill
+            skill = next((s for s in self.offered.values() if name in s.tools), None)
+            if skill is not None:
+                self._load(skill)
         if name not in self.names:
             return f"error: unknown tool {name}. Available: {', '.join(self.names)}", False
         try:
@@ -561,7 +518,48 @@ class ToolBox:
         except Exception as e:  # noqa: BLE001
             return f"error: {e}", False
 
+    def offer(self, skills: dict[str, Skill], grants: set[str]) -> None:
+        self.offered, self.grants = skills, grants
+        if skills and "use_skill" not in self.names:
+            self.names = [*self.names[:-1], "use_skill", self.names[-1]]
+
+    def _load(self, skill: Skill) -> list[str]:
+        """Offer the skill's tools from now on; the new ones. The tool that ends the run stays last."""
+        new = [t for t in skill.tools if t in self.grants and t not in self.names]
+        self.names = [*self.names[:-1], *new, self.names[-1]]
+        self.loaded[skill.name] = skill
+        return new
+
+    def loaded_text(self) -> str:
+        """The skills loaded on the way: they go along when the conversation is compacted."""
+        return "\n\n".join(f"=== SKILL: {s.name} ===\n{s.body}" for s in self.loaded.values())
+
     # --- tools -------------------------------------------------------------
+    def t_use_skill(self, name: str):
+        skill = self.offered.get(str(name).strip().strip("`").lower())
+        if skill is None:
+            return f"error: no skill {name!r}. Available: {', '.join(sorted(self.offered)) or '(none)'}"
+        new = self._load(skill)
+        return (f"=== SKILL: {skill.name} ===\n{skill.body}"
+                + (f"\n\nNew tool(s) you can call now: {', '.join(new)}" if new else ""))
+
+    def t_allow_rewrite(self, paths, reason: str):
+        if len(str(reason).split()) < 3:
+            return "error: say why the existing code cannot stay (reason)"
+        rels = []
+        for p in lines(paths):
+            full = self._path(p)
+            self._check_write(full)
+            if not full.is_file():
+                return f"error: {p} is no file; give the files you will rewrite or delete, one per line"
+            rels.append(self._rel(full))
+        if not rels:
+            return "error: give the files you will rewrite or delete"
+        self.rewrites.update(dict.fromkeys(rels, str(reason).strip()))
+        if self.on_rewrite is not None:
+            self.on_rewrite(rels, str(reason).strip())
+        return f"noted for QA: you may now rewrite or delete {', '.join(rels)}"
+
     def t_list_files(self, path: str = ".", depth: int = 3):
         base = self._path(path)
         lines = []
@@ -592,14 +590,9 @@ class ToolBox:
         self._check_write(full)
         full.parent.mkdir(parents=True, exist_ok=True)
         new = not full.exists()
-        if not new and self.mode == "builder":
-            before = full.read_text(errors="replace")
-            if self._original(self._rel(full), before) is not None:  # its own new files it may write again
-                err = _overwrite_error(self._rel(full), before) or _shrink_error(self._rel(full), before, content)
-                if err:
-                    return err
-        elif self.mode == "builder":
-            self._original(self._rel(full), None)
+        now = None if new else full.read_text(errors="replace")
+        if err := self._rewrite_error(self._rel(full), now, content):
+            return err
         full.write_text(content)
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""
         return f"wrote {self._rel(full)} ({len(content.splitlines())} lines){warn}"
@@ -616,25 +609,24 @@ class ToolBox:
         if n > 1:
             return f"error: `old` text occurs {n} times; include more surrounding lines to make it unique."
         result = text.replace(old, new, 1)
-        if self.mode == "builder":
-            err = self._builder_edit_error(self._rel(full), text, old, new, result)
-            if err:
-                return err
+        if err := self._rewrite_error(self._rel(full), text, result):
+            return err
         full.write_text(result)
         return f"edited {self._rel(full)}"
 
-    def _builder_edit_error(self, rel: str, text: str, old: str, new: str, result: str) -> str:
-        """The builder's limits on one edit of code that was there when its run started (see REWRITE_SHARE). What
-        counts for the run is how much of that code is gone, not how often it edited: correcting its own lines is
-        free, and so is an edit that takes away nothing more."""
-        original = self._original(rel, text)
-        if original is None:
+    def _rewrite_error(self, rel: str, now: str | None, result: str) -> str:
+        """An error when this change leaves less than half of the code `rel` had when the run started, else "". What
+        counts is what is gone, not how often the run edited; a change that takes away nothing more is free. Only for
+        builders. `now`: its current text, None when the file is new."""
+        if self.mode != "builder":
             return ""
-        gone = treeguard.lost_lines(original, result)
-        budget = _budget_error(rel, len(original.splitlines()), gone) \
-            if gone > treeguard.lost_lines(original, text) else ""
-        return (_rewrite_error(rel, text, old) or _big_edit_error(rel, changed_lines(old, new)) or budget
-                or _shrink_error(rel, text, result))
+        original = self._original(rel, now)
+        if original is None or rel in self.rewrites or len(original.splitlines()) < REWRITE_MIN_LINES:
+            return ""
+        gone = treeguard.lost_share(original, result)
+        if gone <= REWRITE_SHARE or gone <= treeguard.lost_share(original, now or ""):
+            return ""
+        return f"error: refused, {gone:.0%} of the code {rel} had when you started would be gone. {REWRITE_HINT}"
 
     def t_search(self, pattern: str, path: str = "."):
         rx = re.compile(pattern)

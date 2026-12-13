@@ -550,14 +550,14 @@ def test_workers_use_the_task_tools_on_their_ticket(project, monkeypatch):
     p = store.load(project)
     t = tickets.add(p, "F1", "a")
     store.save(p)
-    tb, _ = builder_agent.toolbox(project, "builder:TKT-1", ("ticket", t["id"]))
+    tb = builder_agent.toolbox(project, "builder:TKT-1", ("ticket", t["id"]))
     assert {"read_task", "read_comments", "write_comment"} <= set(tb.names) and tb.remind is not None
     assert tb.remind() is None  # just started: no status update due yet
     out, _ = tb.execute("write_comment", {"text": "used Decimal as asked"})
     assert out == "comment 1 added to TKT-1"
     assert tb.execute("read_comments", {})[0].endswith("[1] builder:TKT-1: used Decimal as asked")
     assert tb.execute("read_task", {})[0].startswith("TICKET TKT-1 (task, priority B): a")
-    tb, _ = builder_agent.toolbox(project, "fixer:REQ-1", ("story", "REQ-1"))
+    tb = builder_agent.toolbox(project, "fixer:REQ-1", ("story", "REQ-1"))
     assert not {"read_task", "read_comments", "write_comment"} & set(tb.names) and tb.remind is None
 
 

@@ -347,6 +347,44 @@ def add(p: dict, feature: str, title: str, kind: str = "task", description: str 
     return t
 
 
+SPLIT_MAX = 4  # follow-up tickets of one split
+
+
+def split(p: dict, tid: str, keep: list[str], rest: list[str], by: str) -> list[dict]:
+    """The worker of `tid` keeps a part of it (`keep`, its new "done when" notes) and hands the rest to follow-up
+    tickets ("Title: what to do"), built in order after it. They serve the same requirements, so those are verified
+    once the last of them is done (ticket_qa.completes), and whatever depended on `tid` depends on the last one."""
+    t = _need(p, tid)
+    keep, rest = [k.strip() for k in keep if k.strip()], [r.strip() for r in rest if r.strip()]
+    if t.get("split") or t.get("split_from"):
+        raise ValueError(f"{tid} was split already: finish it, or load the skill `debugging` if it keeps failing")
+    if not is_leaf(p, t) or t.get("key", "").startswith("gate:"):
+        raise ValueError(f"{tid} cannot be split: a failing gate is fixed as a whole")
+    if not keep or not rest:
+        raise ValueError("say what this ticket keeps (keep) and name at least one follow-up ticket (rest)")
+    if len(rest) > SPLIT_MAX:
+        raise ValueError(f"at most {SPLIT_MAX} follow-up tickets: combine some")
+    waiting = [x for x in all_(p) if tid in x["depends_on"]]
+    made: list[dict] = []
+    for part in rest:
+        title, _, what = part.partition(":")
+        about = f"{what.strip() or title.strip()}\n\n(Split off {tid}: {t['title']})"
+        new = add(p, t["feature"], title, t["type"], about, requirements=t["requirements"],
+                  depends_on=[(made or [t])[-1]["id"]], by=by, story=t["story"], parent=t["parent"],
+                  links=[{"type": "relates_to", "ticket": tid}], priority=t["priority"])
+        new["split_from"] = tid
+        made.append(new)
+    for x in waiting:
+        set_depends(p, x["id"], [*x["depends_on"], made[-1]["id"]], by)
+    ids = ", ".join(m["id"] for m in made)
+    t["split"] = [m["id"] for m in made]
+    t["acceptance"] = keep
+    t["description"] += f"\n\nSPLIT: this ticket now covers only its \"done when\" notes. The rest is in {ids}."
+    comment(p, tid, by, "Split: this ticket keeps:\n" + "\n".join(f"- {k}" for k in keep) + f"\nThe rest: {ids}.")
+    refresh(p, t["feature"])
+    return made
+
+
 def set_depends(p: dict, tid: str, deps: list[str], by: str = "user") -> dict:
     """Replace the ticket's dependencies. Unknown tickets and cycles are refused; indirect ones are dropped."""
     t = _need(p, tid)

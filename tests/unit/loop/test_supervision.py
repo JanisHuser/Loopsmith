@@ -2,9 +2,9 @@ import threading
 
 import pytest
 
-from app.agents import devops, supervisor
+from app.agents import builder, supervisor
 from app.core import config, store
-from app.loop import environment, supervision
+from app.loop import supervision
 from app.project import tickets
 
 
@@ -55,15 +55,12 @@ def test_a_stuck_ticket_gets_a_diagnosis_its_next_worker_reads(project, monkeypa
     assert supervision.before_work(pid, threading.Event(), tid) is True and len(calls) == 1  # not again right away
 
 
-def test_an_environment_diagnosis_goes_to_devops(project, monkeypatch):
+def test_the_next_worker_starts_with_the_skill_the_diagnosis_asks_for(project, monkeypatch):
     pid, tid = project
     diagnosis(monkeypatch, {"category": "environment", "cause": "sqlalchemy is not installed"})
-    monkeypatch.setattr(environment, "mode_on", lambda: True)
-    asked = []
-    monkeypatch.setattr(devops, "fix_dev", lambda pid_, failure, **kw: (asked.append(failure) or ({}, ["dev"])))
     fail(pid, tid, 3, "ModuleNotFoundError: No module named 'sqlalchemy'")
     assert supervision.before_work(pid, threading.Event(), tid) is True
-    assert asked and "sqlalchemy is not installed" in asked[0]
+    assert builder.start_skills(store.load(pid), f"builder:{tid}", ("ticket", tid)) == ["implement", "environment"]
 
 
 def test_a_question_for_the_user_blocks_the_ticket(project, monkeypatch):

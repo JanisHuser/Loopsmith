@@ -46,6 +46,23 @@ def write_check(pid: str, req: dict, extra: str = "", should_stop=lambda: False,
                 ) -> dict | None:
     """Write (or revise) the acceptance test of `req`. Returns the registered {command, description}, or None
     when the verifier registered none (the requirement is then judged by review only)."""
+    registered, said = _write(pid, req, extra, should_stop, meter)
+    if registered or should_stop():
+        return registered or None
+    store.emit(pid, "warn", f"{req['id']}: verifier registered no check ({said[:200]}); it will be judged by "
+                            f"review only")
+    return None
+
+
+def review_dispute(pid: str, req: dict, reason: str, should_stop=lambda: False, meter: dict | None = None
+                   ) -> tuple[dict | None, str]:
+    """The verifier's answer to a disputed check: (the check it registered again, its words), or (None, why the
+    check stays)."""
+    registered, said = _write(pid, req, dispute_note(req, reason), should_stop, meter)
+    return registered or None, said
+
+
+def _write(pid: str, req: dict, extra: str, should_stop, meter: dict | None) -> tuple[dict, str]:
     p = store.load(pid)
     registered: dict = {}
 
@@ -62,10 +79,4 @@ def write_check(pid: str, req: dict, extra: str = "", should_stop=lambda: False,
             f"REMINDER: write ONLY the test under {PROTECTED}/acceptance/ (never implementation code; it is expected "
             f"to be missing), run it once, register_check for {req['id']}, then finish.")
     res = run_agent(pid, f"verifier:{req['id']}", SYSTEM, task, tb, should_stop=should_stop, meter=meter)
-    if should_stop():
-        return None
-    if not registered:
-        store.emit(pid, "warn", f"{req['id']}: verifier registered no check ({res['result'][:200]}); "
-                                f"it will be judged by review only")
-        return None
-    return registered
+    return registered, str(res["result"] or "")

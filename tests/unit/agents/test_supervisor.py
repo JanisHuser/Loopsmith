@@ -37,7 +37,7 @@ def test_the_supervisor_diagnoses_read_only_with_the_failure_history(project, mo
     assert "You are the supervisor of an autonomous software team" in seen["system"]  # the mock LLM matches on this
     assert "keeps failing on: tests/test_v.py::test_get" in seen["task"] and "1. qa: tests/test_v.py::test_get" in \
         seen["task"] and "static methods, db first" in seen["task"]
-    assert not {"write_file", "edit_file", "write_comment", "remove_duplicate_test"} & set(seen["tools"])
+    assert not {"write_file", "edit_file", "write_comment", "allow_rewrite"} & set(seen["tools"])
 
 
 def test_without_a_diagnosis_the_category_is_unknown(project, monkeypatch):
