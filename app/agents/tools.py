@@ -269,6 +269,8 @@ def _str_list(v) -> list[str]:
 # refused until the agent says why (allow_rewrite). The same rule for write_file, edit_file and shell commands; small
 # files and the run's own new ones are free.
 REWRITE_MIN_LINES = 10
+PLAN_HINT = (" If a command of the plan is wrong (setup, test, start, ready, smoke), load the skill `run-commands` and "
+             "correct it with set_run_commands.")
 REWRITE_SHARE = 0.5  # the most of an existing file's words that may go without a reason
 REWRITE_HINT = ("If the code really has to go, call allow_rewrite with the path and the reason, then do it again. "
                 "Otherwise keep it and change only what your task needs.")
@@ -393,9 +395,7 @@ class ToolBox:
         if self.mode == "builder" and in_protected:
             if rel.startswith(PROTECTED + "/acceptance"):
                 raise PermissionError(f"{rel} is a locked acceptance file. If a check is wrong, use dispute_check.")
-            raise PermissionError(f"{rel} is only Loopsmith's copy: changing it changes nothing. If a command of the "
-                                  f"plan is wrong (setup, test, start, ready, smoke), load the skill `run-commands` "
-                                  f"and correct it with set_run_commands.")
+            raise PermissionError(f"{rel} is only Loopsmith's copy: changing it changes nothing.{PLAN_HINT}")
         if self.mode == "verifier" and not rel.startswith(PROTECTED + "/acceptance/"):
             raise PermissionError(
                 f"not allowed: {rel}. You write ONLY acceptance tests, never implementation code. The implementation "
@@ -639,8 +639,12 @@ class ToolBox:
         server = longrun.looks_like_server(command)
         if server:
             limit = min(limit, longrun.PROBE_SECONDS)
+        own = treeguard.own_folder(self.root) if self.guard else None
         code, out = run_shell(command, self.root, limit)
         note = longrun.probe_note(command, limit) if server and code == 124 else ""
+        if own and (undone := treeguard.tidy_own_folder(self.root, own, command)):
+            note += (f"\n[undone in {PROTECTED}/: {', '.join(undone)}. These files only show Loopsmith's state; "
+                     f"changing or copying them changes nothing.{PLAN_HINT if self.mode == 'builder' else ''}]")
         return f"exit code: {code}\n{_truncate(out)}{note}{self._undo_forbidden(before)}"
 
     def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,

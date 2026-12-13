@@ -93,3 +93,31 @@ def lost_share(original: str, now: str) -> float:
     file but keeps its words."""
     words = Counter(re.findall(r"\w+", original))
     return sum((words - Counter(re.findall(r"\w+", now))).values()) / max(1, sum(words.values()))
+
+
+# Loopsmith's own folder: what it keeps at the top level. Commands may read it, but what they add there is no part of
+# the project: copies of plan.json left by one worker sent the next one, and QA, looking for a fault that was gone.
+KEPT = {"requirements.json", "REQUIREMENTS.md", "tickets.json", "DECISIONS.md", "CONCEPT.md", "plan.json",
+        "CONTRACT.md", "guidance.json", "REPORT.md"}
+PLAN = "plan.json"
+
+
+def own_folder(ws: Path) -> tuple[set[str], str]:
+    """The files at the top level of .loopsmith/, and its copy of the plan."""
+    d = ws / PROTECTED
+    plan = d / PLAN
+    return ({f.name for f in d.iterdir() if f.is_file()} if d.is_dir() else set(),
+            plan.read_text(errors="replace") if plan.is_file() else "")
+
+
+def tidy_own_folder(ws: Path, before: tuple[set[str], str], command: str) -> list[str]:
+    """Undo what `command` did there since `before`: files it added go, an edited plan.json is put back (only when the
+    command names it: Loopsmith writes it too). Returns the names."""
+    names, plan = own_folder(ws)
+    added = sorted(names - before[0] - KEPT)
+    for name in added:
+        (ws / PROTECTED / name).unlink(missing_ok=True)
+    if before[1] and plan != before[1] and PLAN in command:
+        (ws / PROTECTED / PLAN).write_text(before[1])
+        added.append(PLAN)
+    return added

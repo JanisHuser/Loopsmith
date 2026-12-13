@@ -37,9 +37,18 @@ def test_the_ticket_qa_agent_judges_one_ticket_read_only(project, monkeypatch):
     assert {"read_task", "read_comments"} <= seen["tools"] and "write_comment" not in seen["tools"]
 
 
-def test_no_verdict_is_a_fail(project, monkeypatch):
-    monkeypatch.setattr(base, "run_agent", lambda *a, **k: {"tool": None, "result": "step limit"})
+def test_without_a_verdict_it_runs_once_more_and_then_the_user_decides(project, monkeypatch):
+    boxes = []
+    monkeypatch.setattr(base, "run_agent", lambda *a, **k: boxes.append(a[4]) or {"tool": None, "result": "step limit"})
     v = TicketQA(project, "TKT-1", []).verdict()
     assert v["passed"] is False and "did not reach a verdict" in v["evidence"]
+    assert v["no_verdict"] and v["outcome"] == "NEEDS_REVIEW" and "no verdict in 2 runs" in v["missing"]
+    assert len(boxes) == 2 and boxes[0] is not boxes[1]
     with pytest.raises(KeyError):
         TicketQA(project, "TKT-9", []).verdict()
+
+
+def test_the_second_run_may_still_decide(project, monkeypatch):
+    ends = [{"tool": None, "result": "step limit"}, {"tool": "submit_verdict", "result": '{"passed": true}'}]
+    monkeypatch.setattr(base, "run_agent", lambda *a, **k: ends.pop(0))
+    assert TicketQA(project, "TKT-1", []).verdict() == {"passed": True} and ends == []

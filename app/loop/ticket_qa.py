@@ -18,6 +18,11 @@ from ..workspace import phases
 from . import acceptance, fixing, runner, verify
 
 
+class NoVerdict(Exception):
+    """Every check the ticket owes passed, but the QA agent gave no verdict: no failure of the worker's. The message is
+    the question for the user."""
+
+
 def _feature(p: dict, t: dict) -> dict | None:
     return next((s for s in (p.get("plan") or {}).get("features") or [] if s["id"] == t["feature"]), None)
 
@@ -83,7 +88,7 @@ def round_info(results: list[dict], gates: dict, not_owed: list[str] | None = No
 
 def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[str]]:
     """QA of ticket `tid` on the checked-out branch. Returns (passed, findings): one finding per failing
-    requirement or gate, or the QA agent's evidence and fix instructions."""
+    requirement or gate, or the QA agent's evidence and fix instructions. Raises NoVerdict."""
     p = store.load(pid)
     t = tickets.get(p, tid)
     if t is None:
@@ -111,6 +116,8 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
     runner.check(stop_ev)
     if verdict.get("passed"):
         return True, []
+    if verdict.get("no_verdict"):
+        raise NoVerdict(verdict["missing"])
     text = "\n".join(x for x in (verdict.get("evidence", ""),
                                  f"Fix: {verdict['fix_instructions']}" if verdict.get("fix_instructions") else "",
                                  f"Missing: {verdict['missing']}" if verdict.get("missing") else "",

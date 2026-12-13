@@ -40,7 +40,7 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
     cmd = (((plan or {}).get("test") or {}).get("command") or "").strip()
     if not cmd:
         return {"skipped": True, "passed": None, "command": "", "output": "no test command in the plan"}
-    if target:
+    if target.strip() not in ("", cmd, "pytest"):  # agents also pass the command itself: that is the whole suite
         cmd = targeted(cmd, target, ws)
     tmp, kind = _tmp(), None
     full = cmd

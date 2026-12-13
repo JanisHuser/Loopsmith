@@ -323,3 +323,41 @@ def test_a_run_ends_as_failed_once_finish_was_refused_too_often(monkeypatch, tmp
     tb.max_refusals = 2
     res = runtime.loop("p", "builder:TKT-8", [{"role": "user", "content": "t"}], tb)
     assert not res["ok"] and res["result"].startswith("finish refused 2 times in this run")
+
+
+PASSED = call("submit_verdict", '{"passed": true, "evidence": "it runs"}')
+
+
+def judge(monkeypatch, tmp_path, replies, **kw):
+    """A judge's run: its result, the tools offered on each call, and its conversation."""
+    offered = recorded(monkeypatch, replies)
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}]
+    res = runtime.loop("p", "qa:TKT-1", messages, ToolBox(tmp_path, "reviewer", ["read_file", "submit_verdict"]),
+                       terminal="submit_verdict", verdict=True, **kw)
+    return res, offered, messages
+
+
+def test_a_judge_out_of_steps_gives_its_verdict(monkeypatch, tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    reads = [tool_call("read_file", '{"path": "a.py"}', f"r{i}") for i in range(4)]
+    silent = {"role": "assistant", "content": "It looks fine to me."}
+    res, offered, messages = judge(monkeypatch, tmp_path, [*reads, silent, PASSED], max_steps=4)
+    assert res["tool"] == "submit_verdict" and '"passed": true' in res["result"] and res["step_limit"]
+    assert offered[-2:] == [["submit_verdict"]] * 2  # asked again when it only talked
+    assert not any("make what you changed work" in str(m["content"]) for m in messages)
+
+
+def test_a_judge_whose_context_is_full_again_decides_instead_of_starting_over(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONTEXT_BUDGET", "2500")
+    (tmp_path / "a.py").write_text("x = 1\n" * 1000)
+    notes = {"role": "assistant", "content": "Question: done?\nChecked: a.py\nStill to check: nothing"}
+    read = [tool_call("read_file", '{"path": "a.py"}', f"r{i}") for i in range(2)]
+    res, offered, messages = judge(monkeypatch, tmp_path, [read[0], notes, read[1], notes, PASSED], max_steps=30)
+    assert res["tool"] == "submit_verdict" and offered[-1] == ["submit_verdict"] and len(offered) == 5
+    assert "Do not start over" in messages[2]["content"] and "you fix nothing" in messages[2]["content"]
+
+
+def test_a_judge_that_never_decides_has_no_verdict(monkeypatch, tmp_path):
+    silent = {"role": "assistant", "content": "hm"}
+    res, offered, _ = judge(monkeypatch, tmp_path, [dict(silent) for _ in range(4 + runtime.VERDICT_CALLS)])
+    assert res["tool"] is None and not res["ok"] and len(offered) == 4 + runtime.VERDICT_CALLS

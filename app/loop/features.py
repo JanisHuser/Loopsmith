@@ -33,7 +33,7 @@ from functools import partial
 from ..agents.scrum_master import ScrumMaster
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
-from ..project import tickets
+from ..project import clarify, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, ready, scope, summary,
                                    task_instruction)
 from ..workspace import branches, clones
@@ -216,7 +216,14 @@ def _qa(pid: str, stop_ev, t: dict, changed: list[str]) -> bool:
     tid = t["id"]
     store.mutate(pid, lambda p: tickets.qa_start(p, tid))
     runner.phase(pid, "verifying", f"QA of {tid}: {t['title']}")
-    passed, findings = ticket_qa.check(pid, stop_ev, tid, changed)
+    try:
+        passed, findings = ticket_qa.check(pid, stop_ev, tid, changed)
+    except ticket_qa.NoVerdict as e:
+        question = str(e)
+        c = store.mutate(pid, lambda p: clarify.ask(p, "ticket", tid, question, f"qa:{tid}"))
+        store.git_commit(pid, f"{tid}: QA needs the user")
+        store.emit(pid, "clarification", f"{c['id']} {tid}: its checks pass, but QA gave no verdict: waits for you")
+        return False
     qa_label = f"QA of {tid}"
     if passed:
         store.mutate(pid, lambda p: tickets.qa_pass(p, tid, qa_label))

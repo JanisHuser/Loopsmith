@@ -43,6 +43,37 @@ STEPS_LEFT = "{left} tool steps left: this summary is handed to whoever continue
 COMPACTED = ("Your conversation was compacted to save context. Your own checkpoint of the work so far:\n\n"
              "{summary}\n\nContinue from it with the next step. Read a file again only when you need its exact "
              "lines.")
+
+
+@dataclass(frozen=True)
+class Texts:
+    """What a run is told when its steps or its context run out."""
+    checkpoint: str = CHECKPOINT
+    compacted: str = COMPACTED
+    wrap_up: str = WRAP_UP
+    last_call: str = LAST_CALL
+
+
+WORK = Texts()
+# A judge changes nothing and nobody continues its run: with the worker's texts above it took the ticket for its own
+# work, started over after every compaction and ended without a verdict.
+VERDICT = Texts(
+    checkpoint=("CHECKPOINT ({why}). Do not call a tool now. Reply in plain text, short and concrete, under these "
+                "headings:\n"
+                "Question: what you have to decide, in one line.\n"
+                "Checked: what you read and ran, and what it showed (files, lines, results).\n"
+                "Speaks for it: the evidence that it is right.\n"
+                "Speaks against it: the evidence that it is not, or \"nothing found\".\n"
+                "Still to check: only what could change your decision, or \"nothing\"."),
+    compacted=("Your conversation was compacted to save context. Your own notes so far:\n\n{summary}\n\nDo not start "
+               "over: you have read the task and its thread, and nothing has changed since. You judge, you fix "
+               "nothing. Check only what is still open in your notes, then give your decision. Your context will not "
+               "be compacted again: when it is full, you decide on what you know."),
+    wrap_up=("{left} tool steps left before your step limit. Look at nothing new: decide on what you know and call "
+             "`{term}`."),
+    last_call=("You have no steps left. Decide now on what you have seen and call `{term}`, the only tool you have. "
+               "What you could not check, say in the evidence; it is no reason to reject work whose checks pass."))
+VERDICT_CALLS = 3  # how often a judge is asked for its verdict at the end
 COMPACT_AT = 0.9  # share of the context budget (llm.context_budget) at which a task summarises and drops its history
 MIN_FREED = 0.25  # ... only when that frees at least this share of it (else it would compact at every step)
 REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "read_task", "read_comments",
@@ -79,10 +110,10 @@ def _compact(messages, budget: int | None = None):
 COMPACTED_MARK = COMPACTED.split(".")[0]
 
 
-def _compacted(summary: str, tools: ToolBox) -> dict:
+def _compacted(summary: str, tools: ToolBox, texts: Texts = WORK) -> dict:
     """The message that replaces the history: the agent's checkpoint, and the skills it loaded on the way."""
     skills = tools.loaded_text()
-    return {"role": "user", "content": COMPACTED.format(summary=summary) + (f"\n\n{skills}" if skills else "")}
+    return {"role": "user", "content": texts.compacted.format(summary=summary) + (f"\n\n{skills}" if skills else "")}
 
 
 def _head(messages) -> int:
@@ -93,11 +124,11 @@ def _head(messages) -> int:
 
 
 def _checkpoint(pid: str, role: str, tag: dict, messages: list[dict], tools: ToolBox, model, meter: dict,
-                why: str) -> str:
+                why: str, texts: Texts = WORK) -> str:
     """Ask the agent for its checkpoint in plain text; '' when it gave none. Its tools stay offered, so the prompt
     prefix (and the server's prompt cache) stays the same, but a tool call in the reply is not run. The prompt and
     the reply stay in the conversation."""
-    messages.append({"role": "user", "content": CHECKPOINT.format(why=why)})
+    messages.append({"role": "user", "content": texts.checkpoint.format(why=why)})
     reply = _chat(pid, role, tag, messages, tools, model, meter)
     text = (reply.get("content") or "").strip()
     messages.append({"role": "assistant", "content": text or "(no checkpoint)"})
@@ -107,7 +138,7 @@ def _checkpoint(pid: str, role: str, tag: dict, messages: list[dict], tools: Too
 
 
 def _compact_with_summary(pid: str, role: str, tag: dict, messages: list[dict], tools: ToolBox, model,
-                          meter: dict, budget: int | None = None) -> str:
+                          meter: dict, budget: int | None = None, texts: Texts = WORK) -> str:
     """Once a task's conversation reaches COMPACT_AT of the context budget, the agent writes its checkpoint and the
     history after the task is replaced by it. Returns the checkpoint ('' when nothing was compacted)."""
     head, budget = _head(messages), _budget(budget)
@@ -115,11 +146,11 @@ def _compact_with_summary(pid: str, role: str, tag: dict, messages: list[dict], 
         return ""
     if _estimate_tokens(messages[head:]) < budget * MIN_FREED:
         return ""  # the task itself fills the context: a checkpoint frees too little (_compact elides outputs)
-    summary = _checkpoint(pid, role, tag, messages, tools, model, meter, CONTEXT_FULL)
+    summary = _checkpoint(pid, role, tag, messages, tools, model, meter, CONTEXT_FULL, texts)
     if not summary:
         del messages[-2:]  # no summary: _compact elides old outputs instead
         return ""
-    messages[head:] = [_compacted(summary, tools)]
+    messages[head:] = [_compacted(summary, tools, texts)]
     store.emit(pid, "info", "context compacted to the agent's checkpoint", role=role, **tag)
     return summary
 
@@ -267,7 +298,7 @@ def _chat(pid, role, tag, messages, tools: ToolBox, model, meter, only: str = ""
 def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str = "task",
          model: str | None = None, max_steps: int | None = None, should_stop=lambda: False,
          terminal: str = "finish", meter: dict | None = None, on_step=None, tag: dict | None = None,
-         lean: bool = False, remind=None, last_call: bool = False) -> dict:
+         lean: bool = False, remind=None, last_call: bool = False, verdict: bool = False) -> dict:
     """Mutates `messages` in place. Returns {'ok', 'tool', 'result'} (and 'step_limit' when the run got there, and
     'checkpoint' when the agent wrote one).
     Checkpoints (tasks only): at COMPACT_AT of the context budget the agent summarises its work and the summary
@@ -277,12 +308,14 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
     remind(): called after every step; text it returns is put to the agent as a user message (e.g. a status update
     that is due). A task is told when its last steps begin (WRAP_UP); last_call: at the step limit it gets one more
     call that offers only the terminal tool, so the work so far is reported (and checked) instead of thrown away.
+    verdict: the run is a judge's: it ends with its terminal tool whatever happens. Out of steps, out of context for the
+    second time or no longer calling tools, it is offered only that tool (VERDICT_CALLS times).
     The run is a sandbox holder: its first command requests the sandbox of its workspace, which it keeps until the
     run ends (app/workspace/leases.py)."""
     with leases.acting_as(pid, role, should_stop):
         return _loop(pid, role, messages, tools, mode=mode, model=model, max_steps=max_steps, should_stop=should_stop,
                      terminal=terminal, meter=meter, on_step=on_step, tag=tag, lean=lean, remind=remind,
-                     last_call=last_call)
+                     last_call=last_call, verdict=verdict)
 
 
 def wrap_up_at(limit: int) -> int:
@@ -308,20 +341,37 @@ def _repeat(seen: dict, name: str, args: dict, out: str, message: dict) -> str:
 class _Run:
     """What one run carries across its rounds."""
     reports: bool  # it reports at its step limit (last_call): it writes checkpoints for the next run
+    texts: Texts = WORK
     checkpoint: str = ""  # the agent's latest checkpoint
+    compactions: int = 0
     nudges: int = 0
     seen: dict[str, dict] = field(default_factory=dict)  # read-only outputs already sent (_repeat)
+
+    def compacted(self, summary: str) -> None:
+        self.checkpoint = summary
+        self.compactions += 1
+        self.seen.clear()  # the outputs it pointed to are gone
+
+    def must_decide(self) -> bool:
+        """A judge that filled its context twice would only read the same things again: its verdict now."""
+        return self.texts is VERDICT and self.compactions > 1
+
+    def silent(self, said: str) -> dict | None:
+        """It stopped calling tools: the end of the run, but a judge is still asked for its verdict (None)."""
+        if self.texts is VERDICT:
+            return None
+        return {"ok": False, "tool": None, "result": said or "agent stopped calling tools"}
 
 
 def _loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str, model: str | None,
           max_steps: int | None, should_stop, terminal: str, meter: dict | None, on_step, tag: dict | None,
-          lean: bool, remind, last_call: bool) -> dict:
+          lean: bool, remind, last_call: bool, verdict: bool) -> dict:
     tag = tag or {}
     meter = {"pid": pid, "role": role, **(meter or {})}
     limit = max_steps or config.MAX_AGENT_STEPS
     reports = last_call and mode == "task" and terminal in tools.names
     rounds = max(1, int(config.AGENT_STEP_ROUNDS)) if reports else 1
-    state = _Run(reports)
+    state = _Run(reports, VERDICT if verdict else WORK)
     for rnd in range(1, rounds + 1):
         done = _round(pid, role, messages, tools, mode=mode, model=model, limit=limit, should_stop=should_stop,
                       terminal=terminal, meter=meter, on_step=on_step, tag=tag, lean=lean, remind=remind,
@@ -330,8 +380,10 @@ def _loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: st
             return _with(state.checkpoint, done)
         if rnd < rounds and not should_stop():
             _next_round(pid, role, tag, messages, tools, model, meter, state, rnd, rounds, limit, terminal)
-    if reports and not should_stop():
-        final = _last_call(pid, role, tag, messages, tools, model, meter, terminal)
+    for _ in range(VERDICT_CALLS if verdict else int(reports)):
+        if should_stop():
+            break
+        final = _last_call(pid, role, tag, messages, tools, model, meter, terminal, state.texts)
         if final is not None:
             return _with(state.checkpoint, {**final, "step_limit": True})
     return _with(state.checkpoint, {"ok": False, "tool": None, "result": f"step limit ({limit * rounds}) reached",
@@ -368,14 +420,15 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
             if state.reports:  # its next run continues from the checkpoint
                 state.checkpoint = (_checkpoint(pid, role, tag, messages, tools, model, meter,
                                                    STEPS_LEFT.format(left=left)) or state.checkpoint)
-            messages.append({"role": "user", "content": WRAP_UP.format(left=left, term=terminal)})
+            messages.append({"role": "user", "content": state.texts.wrap_up.format(left=left, term=terminal)})
         if lean:
             _lean(messages, budget=budget)
         if mode == "task" and (summary := _compact_with_summary(pid, role, tag, messages, tools, model, meter,
-                                                                 budget)):
-            state.checkpoint = summary
-            state.seen.clear()  # the outputs it pointed to are gone
+                                                                 budget, state.texts)):
+            state.compacted(summary)
         _compact(messages, budget)
+        if state.must_decide():
+            return None
         reply = _chat(pid, role, tag, messages, tools, model, meter)
         calls = reply.get("tool_calls") or []
         if reply["content"]:
@@ -388,7 +441,7 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
                 return {"ok": True, "tool": None, "result": reply["content"]}
             state.nudges += 1
             if state.nudges > 3:
-                return {"ok": False, "tool": None, "result": reply["content"] or "agent stopped calling tools"}
+                return state.silent(reply["content"])
             messages.append({"role": "user", "content": NUDGE.format(term=terminal)})
             continue
         state.nudges = 0
@@ -440,10 +493,10 @@ def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], t
 
 
 def _last_call(pid: str, role: str, tag: dict, messages: list[dict], tools: ToolBox, model: str | None,
-               meter: dict, terminal: str) -> dict | None:
+               meter: dict, terminal: str, texts: Texts = WORK) -> dict | None:
     """The step limit is reached: one call offering only the terminal tool. Its result, or None when the model
     did not call it."""
-    messages.append({"role": "user", "content": LAST_CALL.format(term=terminal)})
+    messages.append({"role": "user", "content": texts.last_call.format(term=terminal)})
     reply = _chat(pid, role, tag, messages, tools, model, meter, only=terminal)
     messages.append(reply)
     call = next((c for c in reply.get("tool_calls") or [] if c["function"]["name"] == terminal), None)
@@ -452,7 +505,7 @@ def _last_call(pid: str, role: str, tag: dict, messages: list[dict], tools: Tool
     call.setdefault("id", uuid.uuid4().hex[:12])
     call.setdefault("type", "function")
     args = _parse_args(call["function"].get("arguments"))
-    if not args.get("summary") and (reply["content"] or "").strip():
+    if terminal == "finish" and not args.get("summary") and (reply["content"] or "").strip():
         args = {k: v for k, v in args.items() if k != "__invalid__"} | {"summary": reply["content"].strip()}
     out, done = tools.execute(terminal, args)
     store.emit(pid, "tool", f"{terminal}(…) at the step limit", role=role, tool=terminal, **tag)

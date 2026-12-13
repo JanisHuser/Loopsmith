@@ -142,3 +142,10 @@ def test_an_invalid_check_goes_to_the_verifier_not_to_the_worker(project, monkey
     monkeypatch.setattr(TicketQA, "verdict", lambda self: {"passed": True})
     assert ticket_qa.check(project, threading.Event(), "TKT-3", []) == (True, [])
     assert disputes == [{"req_id": "REQ-3", "reason": "Reviewer: set -e"}]
+
+
+def test_a_missing_verdict_is_no_finding_for_the_worker(project, monkeypatch):
+    fake_verify(monkeypatch)
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: {"passed": False, "no_verdict": True, "missing": "is it?"})
+    with pytest.raises(ticket_qa.NoVerdict, match="is it"):
+        ticket_qa.check(project, threading.Event(), "TKT-2", [])

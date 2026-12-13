@@ -118,3 +118,23 @@ def test_a_read_only_chat_is_judged_by_the_command(ws, command, allowed):
 
 def test_the_edit_chat_may_delete_what_the_user_asks_it_to(ws):
     assert "undone" not in run(box(ws, guard=False), "rm mod.py") and not (ws / "mod.py").exists()
+
+
+@pytest.mark.parametrize("mode", ["builder", "reviewer"])
+def test_commands_leave_nothing_behind_in_loopsmiths_folder(ws, mode):
+    own = ws / ".loopsmith"
+    own.mkdir()
+    (own / "plan.json").write_text('{"setup_command": "pip install sqlite3"}')
+    out = run(box(ws, mode), "cd .loopsmith && python3 -c \"import shutil;shutil.copy('plan.json','plan.json.bak');"
+                             "open('plan.json','w').write('{}')\"")
+    assert [f.name for f in own.iterdir()] == ["plan.json"] and "sqlite3" in (own / "plan.json").read_text()
+    assert "undone in .loopsmith/: plan.json.bak, plan.json" in out
+    assert ("set_run_commands" in out) is (mode == "builder")
+
+
+def test_what_loopsmith_writes_there_meanwhile_stays(ws):
+    own = ws / ".loopsmith"
+    own.mkdir()
+    (own / "plan.json").write_text("{}")
+    out = run(box(ws), "echo new > .loopsmith/plan.json.x; mv .loopsmith/plan.json.x .loopsmith/tickets.json")
+    assert (own / "tickets.json").exists() and "undone" not in out

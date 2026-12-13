@@ -610,3 +610,13 @@ def test_hardening_failures_become_priority_a_bugs_for_the_workers(project, monk
     bug = p["tickets"][0]
     assert (bug["feature"], bug["key"], bug["priority"], bug["status"]) == ("F1", "REQ-2", "A", "done")
     assert runs[0][1] == bug["branch"] == F1_BRANCH and on_dev(project, "TKT-1.txt")  # passed QA: merged
+
+
+def test_a_ticket_without_a_qa_verdict_waits_for_the_user_and_costs_no_attempt(project, monkeypatch):
+    def check(*a):
+        raise ticket_qa.NoVerdict("is it done?")
+    monkeypatch.setattr(ticket_qa, "check", check)
+    t = store.mutate(project, lambda p: tickets.add(p, "F1", "api"))
+    assert features._qa(project, threading.Event(), t, []) is False
+    t = tickets.get(store.load(project), t["id"])
+    assert t["status"] == "blocked" and t["waiting_on"] and tickets.failures_counted(t) == 0 and not t["reopens"]

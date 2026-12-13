@@ -135,7 +135,8 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
                            meter=runner.meter(p)).verdict()
         runner.check(stop_ev)
         passed = bool(verdict["passed"]) and (check is None or check["passed"])
-        if verdict.get("outcome") == "NEEDS_REVIEW":
+        unjudged = verdict.get("no_verdict") and check is not None and not check["passed"]
+        if verdict.get("outcome") == "NEEDS_REVIEW" and not unjudged:  # a failing check says enough
             escalate(pid, req, verdict)
         store.emit(pid, "verdict", f"{req['id']} review {'PASS' if verdict['passed'] else 'FAIL'}: "
                                    f"{verdict['evidence'][:400]}", req=req["id"], passed=passed)
