@@ -26,7 +26,7 @@ const board = { feature: "", picked: false, pid: "", open: "", q: "", kids: new 
 const COLUMNS = [[["backlog", "ready", "blocked"], "Up next", "idle", "Nothing waiting"],
   [["assigned", "in_progress", "review", "qa"], "In progress", "run", "Nothing being built"],
   [["reopened", "failed"], "Needs rework", "bad", "Nothing sent back"], [["done", "cancelled"], "Done", "ok", "Nothing done yet"]];
-const VIEW_TITLE = { board: "Board", features: "Stories by feature", history: "Task history" };
+const VIEW_TITLE = { board: "Tickets", features: "Stories by feature", history: "Task history" };
 const TERMINAL = ["done", "failed", "cancelled"];
 const WORKING = ["assigned", "in_progress", "reopened"];
 const TICKET_TYPES = ["task", "story", "chore", "bug"];
@@ -51,7 +51,6 @@ const topOnly = (list) => { const ids = new Set(list.map((t) => t.id)); return l
 const stLabel = (t) => TK_STATUS[t.status] || t.status;
 const pill = (t) => `<span class="wk-pill ${STATUS_TONE[t.status] || ""}">${esc(stLabel(t))}</span>`;
 const typeTag = (type) => `<span class="wk-type t-${esc(type)}">${esc(type.toUpperCase())}</span>`;
-const roleOf = (by) => String(by || "").split(":")[0];
 const when = (s) => new Date(s * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
 const tkClock = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 function subRows(all, t, level = 0, seen = new Set([t.id])) {
@@ -64,7 +63,7 @@ function matching(list) {
   return list.filter((t) => `${t.id} ${t.title} ${t.description} ${t.requirements.join(" ")}`.toLowerCase().includes(q));
 }
 
-function showFeature(id) { board.feature = id; board.picked = true; setView("board"); window.switchTab?.("features"); renderBoard(); }
+function showFeature(id) { board.feature = id; board.picked = true; setView("board"); window.switchTab?.("tickets"); renderBoard(); }
 function setView(v) {
   board.view = v;
   try { localStorage.setItem("overview-view", v); } catch (e) { /* storage blocked: keep it for this page */ }
@@ -86,15 +85,11 @@ function boardFeature(p, features) {
 function renderBoard(countOnly = false) {
   const p = state.project; if (!p) return;
   const tickets = p.tickets || [];
-  const open = tickets.filter((t) => !TERMINAL.includes(t.status)).length;
-  $("#board-count").hidden = !open; $("#board-count").textContent = open;
   if (countOnly) return;
   if (board.pid !== p.id) Object.assign(board, { feature: "", picked: false, pid: p.id, open: "", editing: "" });
   const features = p.plan?.features || [];
   board.feature = boardFeature(p, features);
-  setHtml($("#board-questions"), window.clarificationsHtml?.(p) || "");
-  window.bindClarifications?.("#board-questions");
-  window.renderOverview?.(p);
+  window.renderLaneMap?.(p);
   const sp = features.find((s) => s.id === board.feature);  // none (no plan yet): every ticket on one board
   const scoped = sp ? tickets.filter((t) => t.feature === sp.id) : tickets;
   renderToolbar(p, features);
@@ -167,8 +162,8 @@ function laneHtml(p, f) {
   let who;
   if (w) {
     const secs = Math.max(0, Date.now() / 1000 - (w.since || Date.now() / 1000));
-    const label = (typeof ORCH_STEPS !== "undefined" && ORCH_STEPS[w.step]?.[0]) || "Building";  // controls.js
-    who = `<span class="ov-dot run"></span><b>${esc(label)}</b>
+    const [label, agent] = ORCH_STEPS[w.step] || ["Building", "builder"];  // controls.js
+    who = `<span class="ov-dot run"></span>${agent ? agentAvatar(agent, "sm") : ""}<b>${esc(label)}</b>
       <span class="ov-lane-box" title="The feature's own clone and sandbox: nothing it runs touches the other features">${esc(sandboxOf(p, f.id))}</span>
       ${f.branch ? `<span class="ov-lane-box">${esc(f.branch)}</span>` : ""}
       <span class="ov-lane-detail">${esc(w.detail || "")}</span>${w.since ? `<span class="muted">${esc(dur(secs))}</span>` : ""}`;
@@ -220,7 +215,7 @@ function cardMeta(p, t) {
   else if (waits.length) bits.push(`waits for ${waits.join(", ")}`);
   if (t.reopens) bits.push(t.status === "done" ? (t.reopens === 1 ? "Reopened once" : `Reopened ${t.reopens}×`) : `Failed QA ${t.reopens}×`);
   if (blocks) bits.push(`blocks ${blocks} ticket${blocks === 1 ? "" : "s"}`);
-  if (WORKING.includes(t.status) && t.assignee) bits.push(roleOf(t.assignee));
+  if (WORKING.includes(t.status) && t.assignee) bits.push(agentLabel(t.assignee));
   if (["review", "qa"].includes(t.status)) bits.push(stLabel(t));
   if (["failed", "cancelled", "blocked"].includes(t.status)) bits.push(stLabel(t));
   if (t.story) bits.unshift(t.story);
@@ -231,12 +226,13 @@ function card(p, t) {
   const all = p.tickets || [];
   const desc = descOf(all, t.id), open = board.kids.has(t.id);
   const meta = cardMeta(p, t), notes = (t.comments || []).length;
+  const worker = WORKING.includes(t.status) && t.assignee ? agentAvatar(t.assignee, "sm") : "";
   const kids = desc.length ? `<button class="wk-kids" data-kids="${esc(t.id)}" aria-expanded="${open}">${open ? "▾" : "▸"}
       ${desc.filter((c) => c.status === "done").length}/${desc.length} sub-tasks</button>${open ? `<div class="tk-subtree">${subRows(all, t)}</div>` : ""}` : "";
   return `<article class="ov-tk s-${esc(t.status)} ${t.id === board.open ? "sel" : ""}" data-tid="${esc(t.id)}" tabindex="0" role="button" aria-label="${esc(`${t.id}: ${t.title}`)}">
     <span class="ov-tk-head"><span class="ov-tk-id">${esc(t.id)}</span>${typeTag(t.type)}${prioTag(t)}<span class="ov-tk-f">${esc(t.feature || "")}</span></span>
     <span class="ov-tk-title">${esc(t.title)}</span>
-    ${meta || notes ? `<span class="ov-tk-meta">${esc(meta)}${notes ? `${meta ? " · " : ""}${notes} comment${notes === 1 ? "" : "s"}` : ""}</span>` : ""}${kids}</article>`;
+    ${meta || notes ? `<span class="ov-tk-meta">${worker}${esc(meta)}${notes ? `${meta ? " · " : ""}${notes} comment${notes === 1 ? "" : "s"}` : ""}</span>` : ""}${kids}</article>`;
 }
 
 function bindTickets(root) {
@@ -309,7 +305,7 @@ function featureSection(p, x, tickets) {
   const [cls, label] = FEATURE_STATE[x.status] || FEATURE_STATE.todo;
   const shut = board.shut.has(x.id) || (x.status === "done" && !board.shut.has(`open:${x.id}`));
   const lane = p.running && (p.lanes || {})[x.id];  // being built right now, in its own clone and sandbox
-  const laneLine = lane ? `<div class="bl-lane"><span class="loop-dot"></span><span class="grow">${esc(lane.detail || lane.step || "working")}</span>
+  const laneLine = lane ? `<div class="bl-lane"><span class="loop-dot"></span>${ORCH_STEPS[lane.step]?.[1] ? agentAvatar(ORCH_STEPS[lane.step][1], "sm") : ""}<span class="grow">${esc(lane.detail || lane.step || "working")}</span>
       <span class="muted small mono" title="This feature's own sandbox">sandbox ${esc(x.id.toLowerCase())}</span>
       ${x.branch ? `<span class="muted small mono">${ICO_BRANCH} ${esc(x.branch)}</span>` : ""}</div>` : "";
   // Without stories (older plans, the architecture) the feature's own tickets / requirements are the rows.
@@ -445,7 +441,6 @@ function reportHtml(text) {
 }
 
 function commentHtml(c) {
-  const [name, ini, cls] = author(c.by);
   const [tag, tone] = COMMENT_TAG[c.kind] || [];
   let body;
   if (c.kind === "finding") {
@@ -459,17 +454,14 @@ function commentHtml(c) {
       <div class="td-report-body ${r.long ? "clamp" : ""}">${r.html}</div>${r.long ? `<details class="td-more"><summary></summary></details>` : ""}</div></div>`;
   } else body = `<p class="td-text">${esc(c.text)}</p>`;
   const sub = c.kind === "finding" ? parseFinding(c.text).label : "";
-  return `<li id="td-c-${esc(c.id)}"><span class="td-ava lg ${cls}" title="${esc(c.by)}">${esc(ini)}</span><div class="td-tl-body">
-    <div class="who">${esc(name)} <span class="muted">· ${esc(when(c.t))}${sub ? ` · ${esc(sub)}` : ""}</span>${tag ? `<span class="td-tag ${tone}">${tag}</span>` : ""}</div>
+  return `<li id="td-c-${esc(c.id)}">${authorAvatar(c.by, "lg")}<div class="td-tl-body">
+    <div class="who" title="${esc(c.by)}">${authorName(c.by)} <span class="muted">· ${esc(when(c.t))}${sub ? ` · ${esc(sub)}` : ""}</span>${tag ? `<span class="td-tag ${tone}">${tag}</span>` : ""}</div>
     ${body}</div></li>`;
 }
 
-function author(by) {
-  if (by === "user") return ["you", "YOU", "is-me"];
-  const role = roleOf(by);
-  const ini = role.split(/[-_ ]+/).filter(Boolean).map((x) => x[0]).join("").slice(0, 2).toUpperCase() || "?";
-  return [role, ini, role.startsWith("fixer") || role === "qa" ? "is-qa" : ""];
-}
+// Who wrote or holds something on a ticket: you, or an agent in its own look (agents.js).
+const authorAvatar = (by, size) => by === "user" ? `<span class="td-ava ${size}" aria-hidden="true">YOU</span>` : agentAvatar(by, size);
+const authorName = (by) => by === "user" ? "you" : agentNameHtml(by);
 
 function reqCard(p, rid) {
   const r = p.requirements.find((x) => x.id === rid);
@@ -574,15 +566,13 @@ function detailHistory(t) {
 function propsHtml(p, t) {
   const st = storyOf(p, t), [pl, pt] = PRIO[t.priority || "B"] || PRIO.B;
   const feat = (p.plan?.features || []).find((x) => x.id === t.feature);
-  const [an, ai, ac] = t.assignee ? author(t.assignee) : [];
-  const [rn, ri, rc] = author(t.created_by);
   const stories = storyChoices(p, t);
   return `<dl class="td-props">
     <dt>Feature</dt><dd>${t.feature ? `<a href="#" class="td-prop-link" data-feature-open="${esc(t.feature)}" title="${esc(feat?.goal || "")}">${esc(t.feature)}${feat ? ` · ${esc(feat.goal.slice(0, 40))}` : ""}</a>` : `<span class="muted">Backlog</span>`}</dd>
     <dt>Priority</dt><dd><details class="td-pop"><summary class="td-prop-btn"><span class="td-prio ${pt}">${esc(t.priority || "B")}</span>${pl}<span class="caret">▾</span></summary>
       <div class="td-menu">${Object.entries(PRIO).map(([k, [l, tone]]) => `<button data-prio="${k}"><span class="td-prio ${tone}">${k}</span>${l}</button>`).join("")}</div></details></dd>
-    <dt>Assignee</dt><dd>${t.assignee ? `<span class="td-ava ${ac}">${esc(ai)}</span>${esc(an)}` : `<span class="muted">Nobody yet</span>`}</dd>
-    <dt>Reporter</dt><dd><span class="td-ava ${rc}">${esc(ri)}</span>${esc(rn)}</dd>
+    <dt>Assignee</dt><dd>${t.assignee ? `${authorAvatar(t.assignee, "sm")}${authorName(t.assignee)}` : `<span class="muted">Nobody yet</span>`}</dd>
+    <dt>Reporter</dt><dd>${authorAvatar(t.created_by, "sm")}${authorName(t.created_by)}</dd>
     <dt>Story</dt><dd class="wide">${stories.length ? `<details class="td-pop"><summary class="td-prop-btn ${t.story ? "" : "muted"}">${t.story ? `<span class="mono">${esc(t.story)}</span> ${esc(st?.title || "")}` : "＋ Link a user story"}<span class="caret">▾</span></summary>
       <div class="td-menu wide">${stories.map((s) => `<button data-story-set="${esc(s.id)}" class="${s.id === t.story ? "on" : ""}"><span class="mono">${esc(s.id)}</span> ${esc(s.title.slice(0, 70))}</button>`).join("")}
         ${t.story ? `<hr><button data-story-open="${esc(t.story)}">Open ${esc(t.story)} →</button>` : ""}</div></details>` : `<span class="muted">No user stories yet</span>`}</dd>
@@ -777,7 +767,8 @@ $("#board-new").onclick = guard(async () => {
   board.open = state.project.tickets.at(-1)?.id || ""; board.editing = board.open; board.focusTitle = board.open;  // straight into the details
   renderBoard();
 });
-function openTicket(feature, id) { board.open = id; showFeature(feature); }
+// The ticket opens over the tab you are on.
+function openTicket(feature, id) { Object.assign(board, { feature, picked: true, open: id }); renderBoard(); }
 window.openTicket = openTicket;
 window.renderBoard = renderBoard;
 window.showFeature = showFeature;

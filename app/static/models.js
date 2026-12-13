@@ -11,15 +11,15 @@ const RECOMMENDED = [
 ];
 const ms = { tab: "host", host: null, runModel: null, timer: null, repo: null };
 
-const ROLE_HINT = { MODEL_REQUIREMENTS: "chat + drafts", MODEL_PLANNING: "few calls, use the strongest",
-  MODEL_BUILDER: "most tokens, fast + good at code", MODEL_TESTS: "strong and thorough", MODEL_REVIEW: "ideally different from the builder",
-  MODEL_ASK: "anything fast" };
+// A role: what it needs from its model, and the agents that use it.
+const ROLE_INFO = { MODEL_REQUIREMENTS: ["chat and drafts", ["thinker", "realist"]], MODEL_PLANNING: ["few calls, use the strongest", ["architect", "scrum"]],
+  MODEL_BUILDER: ["most tokens, fast and good at code", ["builder", "devops"]], MODEL_TESTS: ["strong and thorough", ["verifier"]],
+  MODEL_REVIEW: ["ideally different from the builder", ["reviewer", "qa"]], MODEL_ASK: ["anything fast", ["analyst"]] };
 const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
-// Extra model servers that take a role (key MODEL_BUILDER -> group "builder"), as "+ model on host" lines.
-function extraServers(servers, key, effective) {
+// The servers that take a role (key MODEL_BUILDER -> group "builder"); a server without roles takes every one.
+function serversFor(servers, key) {
   const group = key.replace(/^MODEL_/, "").toLowerCase();
-  return (servers || []).slice(1).filter((w) => !w.roles.length || w.roles.includes(group))
-    .map((w) => `<br><span class="muted">+ ${esc(w.model || effective)} on ${esc(hostOf(w.url))}</span>`).join("");
+  return servers.filter((w, i) => !i || !w.roles.length || w.roles.includes(group));
 }
 async function loadRoleModels() {
   const [r, h, oll, q] = await Promise.all([api("/api/models/roles"), api("/api/health").catch(() => null),
@@ -28,57 +28,57 @@ async function loadRoleModels() {
   const names = new Set([...(h?.llm?.available || []), ...((oll?.models || []).map((m) => m.name))]);
   r.roles.forEach((x) => x.model && names.add(x.model));
   const opts = [...names].sort();
-  $("#role-models").innerHTML = `<table><tr><th>Role</th><th>Model</th><th class="muted">Used now</th></tr>` + r.roles.map((x) => `<tr>
-      <td><b>${esc(x.label)}</b><br><span class="muted small">${esc(ROLE_HINT[x.key] || "")}</span></td>
-      <td><select data-role="${x.key}"><option value="">Default (${esc(r.default)})</option>
-        ${opts.map((n) => `<option ${n === x.model ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></td>
-      <td class="mono small">${esc(x.effective)}${extraServers(servers, x.key, x.effective)}</td></tr>`).join("") + "</table>";
+  $("#m-current").innerHTML = `Default: <span class="mono">${esc(r.default)}</span>. A change applies to the next model call.`;
+  $("#role-models").innerHTML = `<div><div class="role-row head"><span>Role</span><span>Agents</span><span>Model</span><span>Runs on</span></div>${r.roles.map((x) => {
+    const [hint, agents] = ROLE_INFO[x.key] || ["", []], on = serversFor(servers, x.key);
+    return `<div class="role-row"><span class="role-name"><b>${esc(x.label)}</b><small>${esc(hint)}</small></span>
+      <span class="role-agents">${agents.map((a) => `<span class="ag ag-${agentKey(a)}"><i class="sq ag-${agentKey(a)}"></i>${esc(agentLabel(a))}</span>`).join("")}</span>
+      <select data-role="${esc(x.key)}" data-label="${esc(x.label)}" aria-label="Model for ${esc(x.label)}"><option value="">Default · ${esc(r.default)}</option>
+        ${opts.map((n) => `<option ${n === x.model ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+      <span class="role-on">${on.map((w) => `<span title="${esc(w.url)}">${esc(hostOf(w.url))}</span>`).join("") || "no server"}</span></div>`;
+  }).join("")}</div>`;
   $$("#role-models [data-role]").forEach((sel) => sel.onchange = guard(async () => {
     sel.disabled = true;
     try {
       const res = await api("/api/models/roles", { method: "PUT", body: { role: sel.dataset.role, model: sel.value } });
-      toast(`${sel.closest("tr").querySelector("b").textContent}: ${res.model || "default model"}`);
+      toast(`${sel.dataset.label}: ${res.model || "default model"}`);
     } finally { sel.disabled = false; loadRoleModels(); }
   }));
 }
 
-// Every model server (LLM_BASE_URL + LLM_WORKERS), checked live: reachable, its models per role, its load.
-const GROUP_LABEL = { requirements: "Requirements", planning: "Planning", builder: "Builder", tests: "Test-writer",
-  review: "Reviewer", ask: "Ask chats" };
-function serverRow(w) {
-  const state = !w.ok ? `<span class="badge fail" title="${esc(w.error)}">unreachable</span>`
-    : w.down ? `<span class="badge fail">skipped</span>` : `<span class="badge pass">reachable</span>`;
+// Every model server (LLM_BASE_URL + LLM_WORKERS), checked live: reachable, the models its roles use, its load.
+const GROUP_LABEL = { requirements: "Requirements", planning: "Planning", builder: "Builder", tests: "Tests",
+  review: "Review", ask: "Ask chats" };
+function serverCard(w) {
+  const [tone, state_] = !w.ok ? ["bad", "Unreachable"] : w.down ? ["warn", "Skipped"] : ["ok", "Reachable"];
   const byModel = {};
   Object.entries(w.models).forEach(([g, m]) => (byModel[m] ||= []).push(GROUP_LABEL[g] || g));
-  const win = (m) => (w.windows || {})[m] ? ` <span class="muted">· ${Math.round(w.windows[m] / 1024)}k context</span>` : "";
-  const models = Object.entries(byModel).map(([m, gs]) => `<span class="mono">${esc(m)}</span>${win(m)}`
-    + ` <span class="muted">(${w.roles.length || Object.keys(byModel).length > 1 ? esc(gs.join(", ")) : "all roles"})</span>`).join("<br>");
-  const missing = w.ok && w.missing?.length
-    ? `<br><span class="small" style="color:var(--bad)">not on this server: ${esc(w.missing.join(", "))}</span>` : "";
-  return `<tr><td><span class="mono small">${esc(w.url)}</span>${w.default ? ` <span class="badge">default</span>` : ""}
-      ${w.provider && w.provider !== "openai" ? ` <span class="badge">${esc(w.provider)}</span>` : ""}
-      ${!w.ok ? `<br><span class="muted small">${esc(w.error)}</span>` : ""}</td><td>${state}</td>
-    <td class="small">${models}${missing}</td>
-    <td class="num small">${w.busy}/${w.slots || "∞"}</td></tr>`;
+  const all = Object.keys(byModel).length === 1 && !w.roles.length;
+  const rows = Object.entries(byModel).map(([m, gs]) => {
+    const missing = w.ok && (w.missing || []).includes(m), win = (w.windows || {})[m];
+    return `<div class="srv-model"><b class="mono" title="${esc(m)}">${esc(m)}</b>${win ? `<span>${Math.round(win / 1024)}k</span>` : ""}
+      <em class="${missing ? "bad" : ""}" title="${esc(missing ? "not on this server" : gs.join(", "))}">${missing ? "not on this server" : all ? "all roles" : esc(gs.length > 2 ? `${gs.length} roles` : gs.join(", "))}</em></div>`;
+  }).join("");
+  return `<div class="srv"><div class="srv-head"><i class="sdot ${tone}"></i><b>${esc(hostOf(w.url))}</b>${w.default ? `<span class="srv-tag">Default</span>` : ""}${
+      w.provider && w.provider !== "openai" ? `<span class="srv-tag">${esc(w.provider)}</span>` : ""}<span class="srv-st ${tone}">${state_}</span></div>
+    <span class="mono srv-url">${esc(w.url)}</span>${w.ok ? "" : `<span class="srv-err">${esc(w.error)}</span>`}<div class="srv-models">${rows}</div>
+    <div class="srv-load"><span>${w.slots ? `${w.busy} of ${w.slots} slot${w.slots === 1 ? "" : "s"} busy` : `${w.busy} call(s) now`}</span><span class="srv-bar"><i style="width:${w.slots ? Math.min(100, w.busy / w.slots * 100) : 0}%"></i></span></div></div>`;
 }
 async function loadModelServers() {
   const r = await api("/api/models/servers").catch((e) => ({ servers: [], error: e.message }));
-  $("#model-servers").innerHTML = (r.error ? `<p class="small" style="color:var(--bad)">More model servers: ${esc(r.error)}</p>` : "")
-    + (!r.servers.length ? "" : `<table><tr><th>Server</th><th>State</th><th>Model per role</th><th class="num">Calls now</th></tr>${
-      r.servers.map(serverRow).join("")}</table>`);
+  setHtml($("#model-servers"), (r.error ? `<p class="small bad-text">More model servers: ${esc(r.error)}</p>` : "") + r.servers.map(serverCard).join(""));
 }
+// More servers are lines of the LLM_WORKERS setting.
+$("#btn-add-server").onclick = () => window.openSetting("LLM_WORKERS");
 
 async function loadModelsPage() {
   loadRoleModels();
   loadModelServers();
-  const h = await api("/api/health").catch(() => null);
-  if (h) $("#m-current").innerHTML = `Loopsmith uses <b class="mono">${esc(h.llm.model)}</b> at <span class="mono">${esc(h.llm.base_url)}</span>
-    <span class="badge ${h.llm.ok ? "pass" : "fail"}">${h.llm.ok ? "reachable" : "unreachable"}</span>`;
   $("#recommended").innerHTML = RECOMMENDED.map((r) => `<button class="chip" data-repo="${esc(r.repo)}">${esc(r.repo.split("/")[1].replace(/-GGUF$/, ""))} <small>${esc(r.note)}</small></button>`).join("");
   $$("#recommended [data-repo]").forEach((b) => b.onclick = () => showFiles(b.dataset.repo));
   switchModelTab(ms.tab);
   clearInterval(ms.timer);
-  ms.timer = setInterval(() => { if (state.page === "models") refreshModels(); else clearInterval(ms.timer); }, 2500);
+  ms.timer = setInterval(() => { if (state.page === "models") { refreshModels(); loadModelServers(); } else clearInterval(ms.timer); }, 4000);
 }
 window.loadModelsPage = loadModelsPage;
 
@@ -87,7 +87,7 @@ function switchModelTab(t) {
   ms.tab = t === "ollama" ? "ollama" : "host";
   t = ms.tab;
   window.syncHash?.();
-  $$("#m-tabs button").forEach((b) => b.classList.toggle("active", b.dataset.mt === t));
+  $$("#m-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.mt === t));
   $("#mt-host").hidden = t !== "host"; $("#mt-ollama").hidden = t !== "ollama";
   refreshModels(true);
 }

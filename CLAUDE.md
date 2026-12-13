@@ -56,7 +56,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          .loopsmith/sessions/files/, linked to messages or with #name),
                          implementation (the Implementation progress chat), realist_review (the batch
                          Realist's questions as a card from @realist in the chat)
-  static/                vanilla JS UI, no build step (app.js core, one file per page/area)
+  static/                vanilla JS UI, no build step (app.js core, one file per page/area; agents.js: each agent's
+                         colour, shape and icon; lanes.js: the Lanes page, which shows the lane map and nothing else;
+                         requirements.js: the read-only Requirements page, stories and requirements are edited on Stories)
 sandbox/               per-project sandbox image (analyzers are installed here)
 model-host/            stdlib-only helper that runs on the GPU PC
 tests/unit/            pytest suite, mirrors app/ (tests/unit/<package>/test_<module>.py)
@@ -130,9 +132,10 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081
   a setup command that fails (plan repair corrects it) and builds a calculator with a deliberate bug and a deliberately
   broken check: the finish gate refuses the worker's finish, it
   fixes the bug and disputes the check, so the fix and dispute paths both run.
-- After UI changes, check the page in the browser (Settings → Development guidance; project tabs Overview, Requirements,
-  Chat (answer a question card; open a screen under Mockups in the chat sidebar, draw a box in the
-  full-screen studio, send markups), Guidance, Quality incl. the requirement matrix, Code, More → Sandboxes, Usage; Workspace → Debug) and the browser console for errors.
+- After UI changes, check the page in the browser (Settings → Development guidance; New project (`#/new`); project tabs
+  Lanes, Requirements (open one), Chat (answer a question card; open a screen under Mockups in the chat sidebar,
+  draw a box in the full-screen studio, send markups), Code, Sandboxes, More → Tickets, Stories, Guidance, Quality incl. the
+  requirement matrix, Usage; Workspace → Models, Debug; light and dark) and the browser console for errors.
 - Project notes are markdown files in the project's `docs/notes/` (`app/project/notes.py`); there is no separate knowledge store.
 - Stop the servers afterwards.
 

@@ -68,7 +68,7 @@ async function loadGuidance() {
     });
   });
   $$("#guidance-form input[type=checkbox][data-key]").forEach((c) => c.addEventListener("change", () => {
-    c.nextSibling.textContent = c.checked ? " on" : " off";
+    c.previousElementSibling.textContent = c.checked ? "On" : "Off";
   }));
   const errs = guidanceData.rule_errors || [];
   $("#guidance-rules").textContent = `# preset: ${guidanceData.preset}\n${guidanceData.rules || "(no rules)"}` +

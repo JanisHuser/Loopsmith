@@ -1,11 +1,9 @@
-// Sandboxes tab (More → Sandboxes): every sandbox of the project and who uses it, the user's own demo sandbox, and a
-// live desktop of the one picked (the demo: you control it; a worker's: watch only).
-// Uses helpers from app.js ($, esc, api, guard, toast, state).
+// Sandboxes tab: the user's own demo and the sandbox of every lane on the left, the live desktop of the one picked on the
+// right (the demo: you control it; a worker's: watch only) with the commands that ran in it.
+// Uses helpers from app.js ($, esc, api, guard, toast, state, setHtml), agents.js and lanes.js (laneStage).
 // The embedded desktop holds a VNC connection, so it only exists while this tab is open.
 
 const demo = { pid: null, sel: "demo:dev", screen: null, data: null, timer: null };
-
-const SBX_DOT = { run: "var(--accent)", wait: "var(--warn)", ok: "var(--ok)", idle: "var(--muted)", err: "var(--bad)" };
 
 async function loadDemo() {
   const pid = state.pid;
@@ -33,57 +31,64 @@ const sbxAgo = (t) => {
 };
 const sbxTime = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-function sbxCard(b, d) {
-  const st = sbxState(b), on = b.key === demo.sel;
-  const meta = b.kind === "demo"
-    ? (d.demo.source ? `${d.demo.source === "main" ? "latest verified" : d.demo.source + " work in progress"} @ ${d.demo.commit}` : "no code yet")
-    : [b.branch, b.state].filter(Boolean).join(" · ");
-  const doing = b.kind === "demo" ? (d.app.running ? "App running" : "App not running") : b.doing;
-  return `<button class="sbx-card${on ? " on" : ""}" data-sbx="${esc(b.key)}">
-    <span class="sbx-card-head"><span class="sbx-dot${st === "run" ? " pulse" : ""}" style="background:${SBX_DOT[st]}"></span>
-      <b>${esc(b.title)}</b><span class="sbx-tag">${esc(b.tag)}</span></span>
-    <span class="sbx-doing">${esc(doing)}</span>
-    <span class="sbx-meta mono">${esc(meta)}</span></button>`;
+// The agent in a box: the one that works in its lane, else whoever ran the last command.
+function sbxAgent(b) {
+  const f = b.kind === "feature" && featuresOf(state.project).find((x) => x.id === b.box);
+  return (f && laneStage(state.project, f).agent) || (b.holders[0] && agentKey(b.holders[0].label)) || "";
+}
+function sbxNote(b) {
+  if (b.waiting.length && !b.holders.length) return ["Waiting for a free sandbox", "warn"];
+  if (b.holders.length || b.lane) return [b.doing, ""];
+  return [b.history[0] ? `Idle since ${sbxTime(b.history[0].t)}` : b.state === "off" ? "Not used yet" : b.doing || b.state, "idle"];
+}
+function sbxRow(b) {
+  const a = sbxAgent(b), live = sbxState(b) === "run", [note, tone] = sbxNote(b);
+  return `<button class="sbx-row ${b.key === demo.sel ? "on" : ""}" data-sbx="${esc(b.key)}"><span class="sbx-mark ag-${a || "none"} ${live ? "live" : ""}">${live ? `<i class="halo"></i>` : ""}<i></i></span>
+    <span><span class="sbx-id"><b>${esc(b.kind === "feature" ? b.box : b.title)}</b>${b.kind === "feature" ? `<em>lane-${esc(b.box.toLowerCase())}</em>` : ""}</span><small class="${tone}">${esc(note)}</small></span></button>`;
+}
+function demoCard(d) {
+  const a = d.app, box = d.boxes.find((b) => b.kind === "demo");
+  return `<div class="sbx-demo ${demo.sel === box?.key ? "on" : ""}"><div><b>Your demo</b><span class="sbx-app ${a.running ? "run" : ""}"><i></i>${a.running ? "App running" : "Not running"}</span></div>
+    <p>${d.demo.source ? `${d.demo.source === "main" ? "Latest verified code" : `${esc(d.demo.source)}, work in progress`} · <span class="mono">${esc(d.demo.source)} @ ${esc(d.demo.commit)}</span>` : "Gets the latest verified code when you start the app."}</p>
+    <div class="sbx-btns"><button class="hbtn small" data-demo="open">Open</button><button class="hbtn small" data-demo="start">${a.running ? "Restart" : "Start"}</button>${
+      a.running ? `<button class="hbtn small danger" data-demo="stop">Stop</button>` : ""}</div></div>`;
 }
 
 function renderSandboxes() {
   const d = demo.data;
-  if (!d) { $("#sbx-list").innerHTML = `<div class="muted">Sandbox status not available.</div>`; return; }
-  $("#sbx-list").innerHTML = d.boxes.map((b) => sbxCard(b, d)).join("");
-  $$("#sbx-list [data-sbx]").forEach((el) => el.onclick = () => { demo.sel = el.dataset.sbx; renderSandboxes(); });
+  if (!d) { $("#sbx-list").innerHTML = `<p class="sbx-policy">Sandbox status not available.</p>`; return; }
+  const lanes = d.boxes.filter((b) => b.kind === "feature"), other = d.boxes.filter((b) => !["feature", "demo"].includes(b.kind));
+  const group = (title, list) => list.length ? `<span class="cap">${title}</span>${list.map(sbxRow).join("")}` : "";
+  if (setHtml($("#sbx-demo"), demoCard(d))) wireDemoCard();
+  if (setHtml($("#sbx-list"), (group("Lanes", lanes) || `<span class="cap">Lanes</span><p class="sbx-policy">A lane gets its sandbox with the first command an agent runs in it.</p>`) + group("Project", other)))
+    $$("#sbx-list [data-sbx]").forEach((el) => el.onclick = () => { demo.sel = el.dataset.sbx; renderSandboxes(); });
   const b = d.boxes.find((x) => x.key === demo.sel) || d.boxes[0];
   renderSbxHead(b, d);
   renderDemoScreen(b, d);
-  const panel = $("#sbx-panel"), html = b.kind === "demo" ? demoPanel(d) : watchPanel(b, d);
+  const panel = $("#sbx-panel"), html = (b.kind === "demo" ? demoPanel(d) : "") + commandsPanel(b);
   // Refreshes leave the panel alone while it is the same, or while the user is typing in it.
   const typing = panel.dataset.key === b.key && panel.contains(document.activeElement) && document.activeElement !== document.body;
   if (!typing && (panel.dataset.key !== b.key || panel.dataset.html !== html)) {
     panel.innerHTML = html; panel.dataset.key = b.key; panel.dataset.html = html;
     wireSbxPanel(b);
   }
-  const n = d.limit ? `${d.in_use} of ${d.limit} max` : `${d.in_use} (no limit)`;
-  $("#sbx-policy").innerHTML = `<b>Sandbox policy</b>
-    <span>One sandbox per feature, requested by its agents</span>
-    <span class="muted">In use now: ${n}, over all projects</span>
-    <span class="muted">A feature's sandbox is removed when the feature ends, a run gate's after each run, the main workspace's when idle${d.idle_minutes ? ` for ${d.idle_minutes} min` : " (off)"}; yours is made afresh on every Start app and removed on Stop app.</span>
-    ${d.enabled ? "" : `<span class="state wait">Sandboxes are off${d.problem ? ": " + esc(d.problem) : ""}: commands run on this machine and there are no desktops.</span>`}`;
+  $("#sbx-policy").innerHTML = `${d.limit ? `${d.in_use} of ${d.limit} sandboxes` : `${d.in_use} sandbox(es)`} in use, over all projects. One per feature; removed when the feature ends.
+    ${d.enabled ? "" : `<b>Sandboxes are off${d.problem ? `: ${esc(d.problem)}` : ""}</b>: commands run on this machine and there are no desktops. <a href="#" data-goto="settings">Settings</a>`}`;
 }
 
 function renderSbxHead(b, d) {
-  const st = sbxState(b);
-  $("#sbx-host").textContent = b.name;
-  $("#sbx-mode").textContent = b.kind === "demo" ? "You control" : "Watching · read-only";
-  $("#sbx-status").textContent = b.kind === "demo" ? (d.app.running ? "App running" : b.desktop ? "Desktop idle" : "No sandbox until you start the app")
-    : b.holders.length ? `In use by ${b.holders.map((h) => h.label).join(", ")} · ${sbxAgo(b.holders[0].since)}`
-    : st === "wait" ? "Waiting for a free sandbox"
-    : b.history[0] ? `Idle since ${sbxTime(b.history[0].t)}` : b.state;
+  const a = sbxAgent(b), mine = b.kind === "demo", held = b.holders[0];
+  const doing = mine ? (d.app.running ? "App running" : "Start the app to see it here") : b.holders.length || b.lane
+    ? `${b.lane?.detail || b.doing}${held ? ` · ${sbxAgo(held.since)}` : ""}` : sbxNote(b)[0];
+  setHtml($("#sbx-head"), `${a ? agentAvatar(a) : ""}<h2>${esc(b.kind === "feature" ? `${b.box} · lane-${b.box.toLowerCase()}` : b.title)}</h2><span class="sbx-doing">${esc(doing)}</span><span class="spacer"></span>
+    <span class="sbx-mode">${mine ? "You control it" : `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${AGENT_ID.reviewer[1]}"/></svg>Watching · read-only`}</span>
+    ${b.desktop ? `<a class="hbtn small" target="_blank" rel="noopener" href="${esc(desktopUrl(b))}">Open in window</a>` : ""}`);
+  $("#sbx-host").textContent = mine && d.app.running && d.app.url ? d.app.url : b.name;
 }
+const desktopUrl = (b) => `/desktop/${encodeURIComponent(state.pid)}?box=${encodeURIComponent(b.key.replace(":dev", ""))}${b.kind === "demo" ? "" : "&view=1"}`;
 
 function renderDemoScreen(b, d) {
-  const box = $("#demo-screen"), pid = state.pid;
-  const src = `/desktop/${encodeURIComponent(pid)}?box=${encodeURIComponent(b.key.replace(":dev", ""))}${b.kind === "demo" ? "" : "&view=1"}`;
-  $("#demo-open").hidden = !b.desktop;
-  $("#demo-open").href = src;
+  const box = $("#demo-screen"), src = desktopUrl(b);
   if (b.desktop) {
     if (demo.screen === src && box.querySelector("iframe")) return;  // keep the running VNC session
     demo.screen = src;
@@ -103,9 +108,8 @@ function demoPanel(d) {
   const keep = (el, v) => el && el.dataset.touched ? el.value : v;  // keep what the user is typing across refreshes
   const wip = d.boxes.filter((b) => b.kind === "feature");
   const cur = keep(src, d.demo.source || "main");
-  return `<div class="sbx-panel-head"><b>Your demo</b><span class="muted small">${d.demo.source
-      ? `runs ${d.demo.source === "main" ? "the latest verified code" : esc(d.demo.source) + "'s work in progress"} @ <span class="mono">${esc(d.demo.commit)}</span> ${esc(d.demo.subject || "")}`
-      : "gets the latest verified code when you start the app"}</span></div>
+  return `<section class="sbx-card"><div class="sbx-card-head"><span class="cap">What your demo runs</span>
+      <button class="hbtn small" id="app-reset" title="Plan default: ${esc(a.defaults.command || "(none)")}">Reset to plan</button></div>
     <div class="sbx-form">
       <label>Start command<input id="app-cmd" class="mono" spellcheck="false" value="${esc(keep(cmd, a.command))}"></label>
       <label>Open in sandbox browser<input id="app-url" class="mono" spellcheck="false" placeholder="http://localhost:8000/" value="${esc(keep(url, a.url))}"></label>
@@ -114,29 +118,29 @@ function demoPanel(d) {
         ${wip.map((b) => `<option value="${esc(b.box)}"${cur === b.box ? " selected" : ""}>Builder's work in progress (${esc(b.box)})</option>`).join("")}
       </select></label>
     </div>
-    <div class="sbx-actions">
-      <button class="btn primary" id="app-start">${a.running ? "↻ Restart app" : "▶ Start app"}</button>
-      ${a.running ? `<button class="btn" id="app-stop">■ Stop app</button>` : ""}
-      <button class="btn" id="app-reset" title="Plan default: ${esc(a.defaults.command || "(none)")}">Reset to plan</button>
-    </div>`;
+    <div class="sbx-foot"><button class="hbtn primary" id="app-start">${a.running ? "Restart app" : "Start app"}</button>
+      ${a.running ? `<button class="hbtn danger" id="app-stop">Stop app</button>` : ""}<span class="muted small">Every start makes a new sandbox; the loop goes on meanwhile.</span></div></section>`;
 }
 
-function watchPanel(b, d) {
-  const steps = b.history.length ? b.history.map((h) => `<li><span class="mono muted">${sbxTime(h.t)}</span>
-      <span><b>${esc(h.by)}</b> ${esc(h.cmd)}${h.exit === null ? "" : h.exit ? ` <span class="state fail">exit ${h.exit}</span>` : ` <span class="muted">exit 0</span>`}</span></li>`).join("")
-    : `<li class="muted">No commands yet.</li>`;
-  const holder = b.holders.length
-    ? `You are watching. ${esc(b.holders.map((h) => h.label).join(", "))} keeps control of this sandbox until its run ends.`
-    : b.waiting.length ? `${esc(b.waiting.join(", "))} waits for a free sandbox (${d.in_use} of ${d.limit} in use).`
-    : "Nobody uses this sandbox right now.";
+function commandsPanel(b) {
   const copy = !b.copyable ? "" : b.kind === "feature" ? b.box : "main";
-  return `<div class="sbx-panel-head"><b>${esc(b.title)}</b><span class="sbx-tag">${esc(b.tag)}</span></div>
-    <p class="muted small">${holder}${b.lane ? ` Step: ${esc(b.lane.step || "")}${b.lane.detail ? " · " + esc(b.lane.detail) : ""}.` : ""}</p>
-    <ul class="sbx-steps">${steps}</ul>
-    <div class="sbx-actions">
-      ${copy ? `<button class="btn" id="sbx-copy" data-src="${esc(copy)}">Copy into my demo</button>` : ""}
-      ${b.stoppable ? `<button class="btn danger" id="sbx-stop">Stop worker</button>` : ""}
-    </div>`;
+  return `<section class="sbx-card"><div class="sbx-card-head"><span class="cap">Commands in this sandbox</span>
+      ${copy ? `<button class="hbtn small" id="sbx-copy" data-src="${esc(copy)}">Copy into my demo</button>` : ""}
+      ${b.stoppable ? `<button class="hbtn small danger" id="sbx-stop">Stop worker</button>` : ""}</div>
+    ${b.history.map((h) => `<div class="sbx-cmd"><span class="mono">${sbxTime(h.t)}</span>${agentNameHtml(h.by)}<span class="mono" title="${esc(h.cmd)}">${esc(h.cmd)}</span>
+      <span class="sbx-exit ${h.exit === null ? "" : h.exit ? "bad" : "ok"}">${h.exit === null ? "running" : `exit ${h.exit}`}</span></div>`).join("") || `<p class="sbx-none">No commands yet.</p>`}</section>`;
+}
+
+const startDemo = async (body) => {
+  demo.data = await api(`/api/projects/${state.pid}/sandboxes/demo/app/start`, { method: "POST", body });
+  demo.sel = "demo:dev"; renderSandboxes();
+  toast(body.url ? "App starting on a new sandbox: it opens in the sandbox browser when ready." : "App started on a new demo sandbox.");
+};
+const stopDemo = async () => { demo.data = await api(`/api/projects/${state.pid}/sandboxes/demo/app/stop`, { method: "POST" }); renderSandboxes(); };
+function wireDemoCard() {
+  const act = { open: () => { demo.sel = "demo:dev"; renderSandboxes(); }, stop: stopDemo,
+    start: () => startDemo({ command: demo.data.app.command, url: demo.data.app.url, source: demo.data.demo.source || "main" }) };
+  $$("#sbx-demo [data-demo]").forEach((b) => b.onclick = guard(async () => { b.disabled = true; try { await act[b.dataset.demo](); } finally { b.disabled = false; } }));
 }
 
 function wireSbxPanel(b) {
@@ -144,12 +148,8 @@ function wireSbxPanel(b) {
   ["#app-cmd", "#app-url", "#demo-src"].forEach((s) => { const el = $(s); if (el) el.oninput = () => el.dataset.touched = "1"; });
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = guard(async () => { el.disabled = true; try { await fn(); } finally { el.disabled = false; } }); };
   const put = (r) => { demo.data = r; renderSandboxes(); };
-  on("#app-start", async () => {
-    const body = { command: $("#app-cmd").value, url: $("#app-url").value, source: $("#demo-src").value };
-    put(await api(`/api/projects/${pid}/sandboxes/demo/app/start`, { method: "POST", body }));
-    toast($("#app-url").value ? "App starting on a new sandbox: it opens in the sandbox browser when ready." : "App started on a new demo sandbox.");
-  });
-  on("#app-stop", async () => put(await api(`/api/projects/${pid}/sandboxes/demo/app/stop`, { method: "POST" })));
+  on("#app-start", () => startDemo({ command: $("#app-cmd").value, url: $("#app-url").value, source: $("#demo-src").value }));
+  on("#app-stop", stopDemo);
   on("#app-reset", async () => {
     ["#app-cmd", "#app-url", "#demo-src"].forEach((s) => { $(s).dataset.touched = ""; });
     $("#app-cmd").value = d().app.defaults.command; $("#app-url").value = d().app.defaults.url; $("#demo-src").value = "main";
