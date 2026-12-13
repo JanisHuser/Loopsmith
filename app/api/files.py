@@ -3,21 +3,28 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..core import store
 from ..project import notes
+from ..workspace import clones
 from ..workspace.shell import IGNORE_DIRS
 from .deps import guard
 
 router = APIRouter()
 
 
+@router.get("/api/projects/{pid}/workspaces")
+def workspaces(pid: str):
+    """What the Code tab can show: main and each feature's clone (its work before it is collected into main)."""
+    return guard(clones.listing, pid)
+
+
 @router.get("/api/projects/{pid}/tree")
-def tree(pid: str):
+def tree(pid: str, ws: str = ""):
+    """The files of main ('' / 'main') or of feature `ws`'s clone."""
     notes.migrate(pid)  # older projects: notes move into the code, where this listing shows them
-    ws = store.workspace(pid)
+    root = guard(clones.code_workspace, pid, ws)
     out = []
-    for f in sorted(ws.rglob("*")):
-        rel = f.relative_to(ws)
+    for f in sorted(root.rglob("*")):
+        rel = f.relative_to(root)
         if any(part in IGNORE_DIRS for part in rel.parts) or not f.is_file():
             continue
         out.append(str(rel).replace("\\", "/"))
@@ -27,10 +34,10 @@ def tree(pid: str):
 
 
 @router.get("/api/projects/{pid}/file")
-def file(pid: str, path: str):
-    ws = store.workspace(pid).resolve()
-    f = (ws / path).resolve()
-    if ws not in f.parents or not f.is_file():
+def file(pid: str, path: str, ws: str = ""):
+    root = guard(clones.code_workspace, pid, ws).resolve()
+    f = (root / path).resolve()
+    if root not in f.parents or not f.is_file():
         raise HTTPException(404, "not found")
     if f.stat().st_size > 2_000_000:
         return {"path": path, "content": "(file too large to display)"}

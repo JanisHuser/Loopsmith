@@ -11,7 +11,27 @@ const cxStore = {
 const cxIcon = (id) => `<svg class="ico"><use href="#i-${id}"/></svg>`;
 const OLD_SIDE = { commits: "history" };
 const cx = { mode: OLD_SIDE[cxStore.get("code-side", "history")] || cxStore.get("code-side", "history"), files: [], expanded: new Set(),
-  showInternal: false, hist: false, content: null, pid: "" };
+  showInternal: false, hist: false, content: null, pid: "", ws: "", wsPid: "", wsList: [] };
+
+// Which checkout the tab shows: "" = the main workspace, else a feature's clone (its work before it reaches main).
+// cxUrl adds it to a URL of the tree, file and git read routes.
+const cxUrl = (url) => cx.ws ? `${url}${url.includes("?") ? "&" : "?"}ws=${encodeURIComponent(cx.ws)}` : url;
+async function loadCodeWorkspaces() {
+  if (cx.wsPid !== state.pid) Object.assign(cx, { ws: "", wsPid: state.pid });
+  const list = await api(`/api/projects/${state.pid}/workspaces`).catch(() => []);
+  cx.wsList = list;
+  if (cx.ws && !list.some((w) => w.id === cx.ws)) { toast(`${cx.ws} ended: showing the main workspace`); cx.ws = ""; }
+  $("#cx-ws-wrap").hidden = list.length < 2 && !cx.ws;
+  $("#cx-ws").innerHTML = list.map((w) => `<option value="${w.id === "main" ? "" : esc(w.id)}" ${(w.id === "main" ? "" : w.id) === cx.ws ? "selected" : ""}>${esc(w.label)}${w.feature ? " (in progress)" : ""}</option>`).join("");
+}
+$("#cx-ws").onchange = guard(async (e) => {
+  cx.ws = e.target.value;
+  state.file = null; cx.content = null;
+  $("#file-path").innerHTML = ""; $("#file-last").hidden = true; $("#file-history-n").textContent = ""; $("#file-history").innerHTML = "";
+  window.resetGitBrowser?.();
+  setCodeSide(cx.mode);
+  await Promise.all([window.loadFiles(), window.loadGitBrowser?.()]);
+});
 
 function setCodeSide(mode) {
   cx.mode = mode === "files" ? "files" : "history";
@@ -75,7 +95,7 @@ $("#cx-show-internal").onchange = (e) => { cx.showInternal = e.target.checked; r
 // ---- the file
 // Project notes are markdown files in docs/notes/ (see app/project/notes.py): they can be edited right here.
 const NOTES_DIR = "docs/notes/";
-const isNote = (path) => path.startsWith(NOTES_DIR) && path.endsWith(".md") && !path.slice(NOTES_DIR.length).includes("/");
+const isNote = (path) => !cx.ws && path.startsWith(NOTES_DIR) && path.endsWith(".md") && !path.slice(NOTES_DIR.length).includes("/");
 
 function showFile(r) {
   state.file = r.path; cx.content = r.content;
@@ -126,7 +146,7 @@ $("#btn-new-note").onclick = guard(async () => {
 // Like GitHub: the latest commit that touched the file in one bar; every commit that did behind "History".
 async function loadFileHistory(path) {
   const bar = $("#file-last");
-  const rows = await api(`/api/projects/${state.pid}/git/log?ref=HEAD&n=50&path=${encodeURIComponent(path)}`).catch(() => []);
+  const rows = await api(cxUrl(`/api/projects/${state.pid}/git/log?ref=HEAD&n=50&path=${encodeURIComponent(path)}`)).catch(() => []);
   if (state.file !== path) return;  // another file was opened meanwhile
   const c = rows[0];
   const ava = (x) => `<span class="cx-ava">${x.author && x.author !== "Loopsmith" ? esc(x.author.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()) : cxIcon("bot")}</span>`;
@@ -164,4 +184,4 @@ document.addEventListener("keydown", (e) => {
 
 setCodeSide(cx.mode);
 syncHistoryBtn();
-Object.assign(window, { showFile, showCodePane, renderCodeTree });
+Object.assign(window, { showFile, showCodePane, renderCodeTree, loadCodeWorkspaces });

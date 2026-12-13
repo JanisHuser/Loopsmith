@@ -165,3 +165,18 @@ def test_the_tools_of_a_worker_stay_small(ticket):
     skill that brings the tool, before raising this."""
     tb = box(ticket, dispute=lambda r, w: "")
     assert len(json.dumps(tb.schemas)) < 5600
+
+
+def test_a_worker_whose_finish_is_refused_too_often_gets_debugging_first_then_its_run_ends(ticket):
+    tb = box(ticket, finish_gate=lambda: (False, "REQ-1 check: FAIL"))
+    outs = [tb.execute("finish", {"summary": "s"})[0] for _ in range(3)]
+    assert tb.max_refusals == 3 and "WARNING" not in outs[0]
+    assert "SKILL: debugging" in outs[1] and "WARNING: your next refused finish" in outs[1]
+    assert tb.ended.startswith("finish refused 3 times in this run")
+
+
+def test_the_builder_is_told_it_may_update_a_unit_test_its_ticket_deliberately_changes(ticket):
+    # workers kept calling finish while a "not implemented" unit test failed, believing all tests were locked
+    text = builder.Builder(ticket[0]).system()
+    assert "Unit tests (outside `.loopsmith/`) are not locked" in text and "update it to the new behaviour" in text
+    assert "Never weaken, skip or remove a test" in text

@@ -210,6 +210,7 @@ class Builder(ToolAgent):
         tb.on_rewrite = self.note_rewrite
         tb.remind = self.clock.reminder(self.tid) if self.clock is not None else None
         tb.finish_gate = self.check_finish if self.finish_gate is not None else None
+        tb.max_refusals = int(config.FINISH_MAX_REFUSALS)
         return tb
 
     def build(self) -> tuple[dict, ToolBox]:

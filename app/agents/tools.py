@@ -362,6 +362,9 @@ class ToolBox:
         # builder on a ticket: QA's deterministic checks, run when it calls finish -> (passed, refusal or what passed)
         self.finish_gate: Callable[[], tuple[bool, str]] | None = None
         self.refused = ""  # the gate's last refusal of finish (what still failed)
+        self.refusals = 0  # how often the gate refused finish in this run
+        self.max_refusals = 0  # after this many the run ends as failed (0 = no limit)
+        self.ended = ""  # set when the run must end as failed: why (runtime ends it after this call)
 
     @property
     def schemas(self):
@@ -639,13 +642,29 @@ class ToolBox:
             passed, verified = self.finish_gate()
             if not passed:
                 self.refused = verified
-                return verified  # the refusal: what failed, with its output
+                self.refusals += 1
+                return verified + self._refusal_note()  # the refusal: what failed, with its output
         results = str(test_results)
         if verified:  # what Loopsmith ran, not only what the worker says it ran
             results = "\n".join(x for x in (results, f"Verified before QA (finish gate):\n{verified}") if x)
         self.report = {"summary": str(summary), "tests_run": _str_list(tests_run), "test_results": results,
                        "known_limitations": _str_list(known_limitations), "open_issues": _str_list(open_issues)}
         return summary
+
+    def _refusal_note(self) -> str:
+        """Bounds a worker that keeps calling finish while the same checks fail: it is warned once before its
+        last try, and then the run ends as failed (the ticket's failure, which the supervisor diagnoses)."""
+        if not self.max_refusals:
+            return ""
+        if self.refusals >= self.max_refusals:
+            self.ended = (f"finish refused {self.refusals} times in this run; the run ends here. Last refusal:\n"
+                          f"{self.refused}")
+            return (f"\n\nThis was refused finish number {self.refusals}: your run ends now and counts as a failure "
+                    f"of the ticket.")
+        if self.refusals == self.max_refusals - 1:
+            return ("\n\nWARNING: your next refused finish ends this run as a failure. Do not call finish again "
+                    "until run_tests shows the failing tests passing; change your approach instead of repeating it.")
+        return ""
 
     def t_submit_diagnosis(self, cause: str, category: str, plan: str, evidence: str = "", question: str = ""):
         if category not in DIAGNOSIS_CATEGORIES:

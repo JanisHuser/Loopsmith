@@ -314,3 +314,12 @@ def test_a_finish_refused_at_the_step_limit_ends_the_run_unfinished(monkeypatch,
     res = runtime.loop("p", "builder:TKT-1", [{"role": "user", "content": "t"}], tb, max_steps=5, last_call=True)
     assert not res["ok"] and res["step_limit"] and res["checkpoint"] == CHECKPOINT_TEXT["content"]
     assert tb.report == {}  # nothing goes to QA: the ticket is retried from its checkpoint
+
+
+def test_a_run_ends_as_failed_once_finish_was_refused_too_often(monkeypatch, tmp_path):
+    scripted(monkeypatch, [call("finish", '{"summary": "done"}')] * 2 + [call("finish", '{"summary": "never"}')])
+    tb = ToolBox(tmp_path, "builder", ["finish"])
+    tb.finish_gate = lambda: (False, "error: finish refused: tests: FAIL")
+    tb.max_refusals = 2
+    res = runtime.loop("p", "builder:TKT-8", [{"role": "user", "content": "t"}], tb)
+    assert not res["ok"] and res["result"].startswith("finish refused 2 times in this run")

@@ -434,6 +434,8 @@ def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], t
             on_step()
         if done:
             return {"ok": True, "tool": name, "result": out}
+        if getattr(tools, "ended", ""):  # the toolbox ended the run as failed (finish refused too often)
+            return {"ok": False, "tool": name, "result": tools.ended}
     return None
 
 

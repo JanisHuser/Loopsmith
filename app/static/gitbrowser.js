@@ -5,7 +5,7 @@
 
 const gitb = { branch: "", sha: "", pid: "", branches: [], commits: [], devSet: null, q: "", filter: "all", open: new Set(),
   showAuto: cxStore.get("code-auto", "0") === "1", diff: cxStore.get("code-diff", "unified"), commit: null };
-const gitUrl = (p) => `/api/projects/${state.pid}/git/${p}`;
+const gitUrl = (p, q = "") => cxUrl(`/api/projects/${state.pid}/git/${p}${q ? `?${q}` : ""}`);
 
 // Commit kinds: a ticket's work (TKT-n: …), a merge, Loopsmith's own saves (bookkeeping) and everything else.
 const AUTO = /^(save before|manual save|bookkeeping|.*: bookkeeping$|edit (requirements|user stories|product concept)|session[ :]|loopsmith: initialise|analysis:|plan \+ contract|environment:|guidance:|update project settings|verification (report|results)|acceptance checks|notes:|mockup:|comment on |ticket added:|clarification |approval requested|quality: baseline|feature \S+ (reopened|skipped)|feature \S+: |all \d+ requirements verified|dispute review|connect GitHub|TKT-\d+ |TKT-\d+: (passed|failed) QA$|\S+ (approved|rejected)$|.*: ended$)/i;
@@ -37,9 +37,13 @@ function dayOf(t) {
   return d.toLocaleDateString([], { dateStyle: "medium" });
 }
 
+function resetGitBrowser() {  // another project or another checkout (cx.ws)
+  Object.assign(gitb, { branch: "", sha: "", pid: state.pid, open: new Set(), devSet: null, commit: null });
+}
+
 async function loadGitBrowser() {
   if (!state.pid) return;
-  if (gitb.pid !== state.pid) Object.assign(gitb, { branch: "", sha: "", pid: state.pid, open: new Set(), devSet: null, commit: null });
+  if (gitb.pid !== state.pid) resetGitBrowser();
   const list = await api(gitUrl("branches"));
   gitb.branches = list;
   if (!list.length) {
@@ -67,9 +71,10 @@ function renderBranches() {
 
 async function loadGitLog() {
   renderBranches();
-  const hasDev = gitb.branches.some((x) => x.name === "development");
-  const [commits, dev] = await Promise.all([api(`${gitUrl("log")}?ref=${encodeURIComponent(gitb.branch)}`),
-    hasDev && gitb.branch !== "development" ? api(`${gitUrl("log")}?ref=development`).catch(() => []) : null]);
+  // In a feature's clone the commits are compared with main's development as the clone last fetched it.
+  const base = (cx.wsList.find((w) => w.id === cx.ws) || {}).base || (gitb.branches.some((x) => x.name === "development") ? "development" : "");
+  const [commits, dev] = await Promise.all([api(gitUrl("log", `ref=${encodeURIComponent(gitb.branch)}`)),
+    base && gitb.branch !== base ? api(gitUrl("log", `ref=${encodeURIComponent(base)}`)).catch(() => []) : null]);
   gitb.commits = commits.map((c) => ({ ...c, kind: commitKind(c) }));
   const ahead = dev ? gitb.commits.filter((c) => !new Set(dev.map((d) => d.hash)).has(c.hash) && c.kind !== "auto").length : 0;
   $("#cx-ahead").hidden = !ahead;
@@ -320,3 +325,4 @@ $("#cx-show-auto").onchange = (e) => { gitb.showAuto = e.target.checked; cxStore
 window.showCommit = (sha) => guard(() => openCommit(sha))();  // another name: a function declaration is window.<name>
 window.stepCommit = stepCommit;
 window.loadGitBrowser = loadGitBrowser;
+window.resetGitBrowser = resetGitBrowser;

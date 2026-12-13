@@ -149,3 +149,21 @@ def test_a_sandbox_mounts_only_its_workspace_read_write(monkeypatch):
     (m,) = sandbox._mounts("p", "F2")
     assert m["target"] == "/workspace" and m["subpath"] == "projects/p/features/F2/workspace"
     assert not m.get("read_only")
+
+
+def test_the_code_tab_can_show_main_or_a_features_clone_while_it_exists(project):
+    main = store.main_workspace(project)
+    features = [{"id": "F1", "goal": "Login", "status": "active"}, {"id": "F2", "goal": "Later", "status": "planned"}]
+    store.mutate(project, lambda p: p.update(plan={"contract": "", "features": features}))
+    assert clones.code_workspace(project) == main and clones.code_workspace(project, "main") == main
+    with pytest.raises(FileNotFoundError):
+        clones.code_workspace(project, "F1")  # no clone yet
+    assert [w["id"] for w in clones.listing(project)] == ["main"]
+    clone = clones.ensure(project, "F1", BRANCH)
+    assert clones.code_workspace(project, "F1") == clone
+    ws = clones.listing(project)
+    assert [w["id"] for w in ws] == ["main", "F1"]  # F2 has no clone
+    assert ws[1] == {"id": "F1", "label": "F1 · Login", "branch": BRANCH, "feature": True,
+                     "base": f"{clones.REMOTE}/development", "status": "active"}
+    clones.close(project, "F1")
+    assert [w["id"] for w in clones.listing(project)] == ["main"]

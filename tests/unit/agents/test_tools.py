@@ -131,3 +131,36 @@ def test_calling_a_skills_tool_loads_the_skill(tmp_path):
     tb = ToolBox(tmp_path, "builder", ["finish"], hooks={"run_quality": lambda: "clean"})
     tb.offer({"quality": skill("quality", ["run_quality"])}, {"run_quality"})
     assert tb.execute("run_quality", {})[0] == "clean" and "quality" in tb.loaded
+
+
+def test_a_run_may_update_many_tests_of_a_unit_test_file_but_not_gut_it(tmp_path):
+    n = 40  # a ticket that changes behaviour may have to update every test that pinned the old one
+    (tmp_path / "tests").mkdir()
+    test = tmp_path / "tests" / "test_recipes.py"
+    test.write_text("".join(f"def test_{i}():\n    assert f{i}() is None\n" for i in range(n)))
+    tb = box(tmp_path)
+    outs = [tb.execute("edit_file", {"path": "tests/test_recipes.py", "old": f"assert f{i}() is None\n",
+                                     "new": f"assert f{i}() == {i}\n"})[0] for i in range(n)]
+    assert outs == ["edited tests/test_recipes.py"] * n
+    gut = tb.execute("edit_file", {"path": "tests/test_recipes.py", "old": test.read_text()[40:], "new": ""})[0]
+    assert gut.startswith("error: refused")
+
+
+def test_a_worker_is_warned_before_its_last_refused_finish_and_then_its_run_ends(tmp_path):
+    tb = ToolBox(tmp_path, "builder", ["finish"])
+    tb.finish_gate = lambda: (False, "error: finish refused: tests: FAIL")
+    tb.max_refusals = 3
+    first = tb.execute("finish", {"summary": "done"})[0]
+    assert first == "error: finish refused: tests: FAIL" and not tb.ended
+    second = tb.execute("finish", {"summary": "done"})[0]
+    assert "WARNING: your next refused finish ends this run" in second and not tb.ended
+    third, done = tb.execute("finish", {"summary": "done"})
+    assert not done and "your run ends now" in third
+    assert tb.ended.startswith("finish refused 3 times") and "tests: FAIL" in tb.ended and tb.report == {}
+
+
+def test_without_a_limit_finish_may_be_refused_any_number_of_times(tmp_path):
+    tb = ToolBox(tmp_path, "builder", ["finish"])
+    tb.finish_gate = lambda: (False, "error: finish refused: tests: FAIL")
+    outs = [tb.execute("finish", {"summary": "done"})[0] for _ in range(5)]
+    assert outs == ["error: finish refused: tests: FAIL"] * 5 and not tb.ended

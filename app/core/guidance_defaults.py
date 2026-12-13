@@ -48,7 +48,8 @@ DEFAULT_STRUCTURE_POLICY = """- One responsibility per module; split files that 
 
 DEFAULT_TEST_POLICY = """- Write unit tests for every new module, in the location the structure rules define.
 - Acceptance tests under .loopsmith/acceptance/ are separate and locked; never copy or special-case them.
-- Never weaken, skip or delete a test to make it pass; fix the code.
+- Never weaken, skip or delete a test to make it pass; fix the code. When a ticket deliberately changes behaviour
+  a unit test pins (a placeholder "not implemented" test, an old interface), update the test to the new behaviour.
 - Tests are fast and deterministic: no network, no sleeps, no real time or randomness without seeding.
 - Run the full test suite before you finish."""
 

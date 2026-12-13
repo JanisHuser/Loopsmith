@@ -99,6 +99,10 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                             "every failure of a ticket counts: a worker run that does not finish, a QA failure, the "
                             "feature's QA sending it back. After this many the ticket is FAILED and waits for you; "
                             "nothing resets the count except you giving it to a worker (0 = no limit)"),
+    "FINISH_MAX_REFUSALS": ("Features", "Refused finishes per worker run", "int", 3,
+                            "a worker whose finish QA's checks refuse this many times in one run stops there: the "
+                            "run counts as a failure of the ticket (so a stuck ticket reaches the supervisor) instead "
+                            "of trying to finish again and again (0 = no limit)"),
     "TICKET_SUPERVISE_AFTER": ("Features", "Supervisor after same-reason failures", "int", 3,
                                "a ticket that fails this many times in a row for the same reason (the same tests, "
                                "checks, missing modules or gate) gets a supervisor's diagnosis before its next worker "

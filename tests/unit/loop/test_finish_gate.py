@@ -50,6 +50,10 @@ def test_a_failing_check_refuses_with_its_output_and_names_the_way_on(project):
     assert "regression: add is broken" in res["text"]
     msg = finish_gate.refusal(res["text"])
     assert msg.startswith("error: finish refused") and "`disputed-check`" in msg
+    assert "not locked" not in msg  # the unit tests did not fail: no word about updating them
+    msg = finish_gate.refusal("tests: FAIL (`pytest -v` exit 1)\nFAILED tests/unit/test_x.py::test_not_implemented")
+    assert "unit tests are not locked" in msg and "update that test" in msg and "fix the code instead" in msg
+    assert "not yours to implement" in msg  # another feature's placeholder: adapt its test, not the feature
 
 
 def test_the_unit_tests_block_only_when_the_ticket_owes_them(project):

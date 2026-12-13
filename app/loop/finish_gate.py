@@ -59,9 +59,20 @@ def check(pid: str, tid: str) -> dict:
     return {"passed": not failed, "text": "\n".join(lines) or "nothing to check for this ticket"}
 
 
+# Said when the unit tests failed: workers took "never the locked checks" to cover the unit tests too, and kept
+# calling finish while an old test pinned behaviour their ticket was meant to change.
+UNIT_TESTS_HINT = ("\nThe unit tests are not locked (only .loopsmith/acceptance/ is). If a failing unit test pins "
+                   "behaviour your ticket deliberately changes (a placeholder \"not implemented\" test, an old error "
+                   "type or interface), update that test with edit_file to assert what the ticket asks for, and say "
+                   "so in your report. Code another feature owns stays as it is: a placeholder raising \"not "
+                   "implemented yet (F4)\" is not yours to implement; adapt the test that checks it to the error "
+                   "it raises now. If a test fails on behaviour nobody asked to change, fix the code instead.")
+
+
 def refusal(text: str) -> str:
     """What the worker gets back when its finish is refused."""
     return ("error: finish refused: QA would fail this ticket. These are the checks QA runs on it, run now in "
             f"your workspace:\n{text}\n\nFix the code (never the locked checks), re-run what failed, then call "
             "finish again. If a locked check itself contradicts its requirement, load the skill `disputed-check`; "
-            "the verifier answers right away.")
+            "the verifier answers right away."
+            + (UNIT_TESTS_HINT if "tests: FAIL" in text else ""))

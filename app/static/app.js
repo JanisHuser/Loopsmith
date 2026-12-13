@@ -302,7 +302,7 @@ function switchTab(tab) {
   $("#tab-more").open = false;
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
   ({ history: renderHistory, features: () => { window.renderBoard?.(); renderLoop(); }, requirements: renderReqs, chat: () => { loadSessions(); window.loadMockupList?.(); },
-     code: () => { loadFiles(); loadRepo(); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
+     code: () => { window.loadCodeWorkspaces().then(() => { loadFiles(); loadRepo(); }); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
      quality: () => { window.loadQuality?.(); renderLoop(); } }[tab] || (() => {}))();
   syncHash();
@@ -1186,11 +1186,12 @@ document.addEventListener("click", (e) => {
 
 // --------------------------------------------------------------- files
 async function loadFiles() {
-  window.renderCodeTree(await api(`/api/projects/${state.pid}/tree`));
+  window.renderCodeTree(await api(cxUrl(`/api/projects/${state.pid}/tree`)));
 }
+window.loadFiles = loadFiles;
 window.openFile = guard(async (path) => {
   if (state.tab !== "code") switchTab("code");
-  const r = await api(`/api/projects/${state.pid}/file?path=${encodeURIComponent(path)}`);
+  const r = await api(cxUrl(`/api/projects/${state.pid}/file?path=${encodeURIComponent(path)}`));
   await loadFiles();  // the tree may have a new file (a new note)
   window.showFile(r);
 });

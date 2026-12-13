@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from ..core import store
 from ..loop import runner
-from ..workspace import branches, github, gitview
+from ..workspace import branches, clones, github, gitview
 from .deps import guard
 
 router = APIRouter()
@@ -18,18 +18,19 @@ def git_info(pid: str):
 
 
 @router.get("/api/projects/{pid}/git/branches")
-def git_branches(pid: str):
-    return guard(gitview.branches, store.workspace(pid))
+def git_branches(pid: str, ws: str = ""):
+    """ws: '' / 'main' for the main checkout, or a feature id for its clone (its commits before they reach main)."""
+    return guard(gitview.branches, guard(clones.code_workspace, pid, ws))
 
 
 @router.get("/api/projects/{pid}/git/log")
-def git_branch_log(pid: str, ref: str, n: int = 200, path: str = ""):
-    return guard(gitview.log, store.workspace(pid), ref, n, path)
+def git_branch_log(pid: str, ref: str, n: int = 200, path: str = "", ws: str = ""):
+    return guard(gitview.log, guard(clones.code_workspace, pid, ws), ref, n, path)
 
 
 @router.get("/api/projects/{pid}/git/commit/{ref}")
-def git_commit_diff(pid: str, ref: str):
-    return guard(gitview.commit, store.workspace(pid), ref)
+def git_commit_diff(pid: str, ref: str, ws: str = ""):
+    return guard(gitview.commit, guard(clones.code_workspace, pid, ws), ref)
 
 
 @router.post("/api/projects/{pid}/git/push")

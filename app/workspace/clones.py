@@ -61,6 +61,28 @@ def exists(pid: str, sid: str) -> bool:
     return (path(pid, sid) / ".git").exists()
 
 
+def code_workspace(pid: str, ws: str = "") -> Path:
+    """The checkout the Code tab shows: main ('' or 'main'), or a feature's clone, its work in progress."""
+    if ws in ("", "main"):
+        return store.main_workspace(pid)
+    if not exists(pid, ws):
+        raise FileNotFoundError(f"{ws} has no clone (it ended or never started)")
+    return path(pid, ws)
+
+
+def listing(pid: str) -> list[dict]:
+    """The checkouts the Code tab can show: main, then every feature that has a clone right now. `base` is the ref
+    the checkout's commits are compared with ("ahead of development"): in a clone, main's DEV_BRANCH as fetched."""
+    out = [{"id": "main", "label": "Main workspace", "branch": branches.DEV_BRANCH, "base": "", "feature": False}]
+    for f in (store.load(pid).get("plan") or {}).get("features") or []:
+        if exists(pid, f["id"]):
+            out.append({"id": f["id"], "label": f"{f['id']} · {f.get('goal', '')}".rstrip(" ·"),
+                        "branch": branches.current_branch(path(pid, f["id"])), "feature": True,
+                        "base": f"{REMOTE}/{branches.DEV_BRANCH}",
+                        "status": f.get("status", "")})
+    return out
+
+
 def _identity(src: Path, dst: Path) -> None:
     for key in ("user.name", "user.email"):
         value = _git(src, "config", "--get", key).stdout.strip()

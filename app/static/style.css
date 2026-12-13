@@ -1233,6 +1233,8 @@ a.file-chip:hover { border-color: var(--accent); }
 /* head */
 .cx-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
 .cx-head h2 { margin: 0; font-size: 17px; }
+.cx-ws { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+.cx-ws select { font-size: 12.5px; max-width: 280px; }
 .cx-repo { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
 .cx-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px; background: var(--panel2); color: var(--text); font: 12px var(--mono); }
 .cx-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--panel2); }
