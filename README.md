@@ -183,7 +183,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build  
 | Mechanism | Why |
 |---|---|
 | **Locked acceptance checks** | A separate *verifier* agent writes tests under `.loopsmith/acceptance/` from the acceptance criteria and the contract **before** any code exists. The builder can read them but gets a permission error if it tries to edit them. |
-| **Independent reviewer** | Each requirement is also judged by a read-only reviewer agent. It catches stubs, hard-coded outputs and criteria that tests miss. Set `REVIEW_MODEL` to use a different model as the judge. |
+| **Independent reviewer** | Each requirement is also judged by a read-only reviewer agent (changes its commands make to the code are undone). It catches stubs, hard-coded outputs and criteria that tests miss. Set `REVIEW_MODEL` to use a different model as the judge. |
 | **Disputes** | If a check is wrong, the builder can `dispute_check`. After a check fails 2 rounds in a row, the reviewer inspects the check itself. A check marked invalid goes back to the verifier, never to the builder. |
 | **Regression checks** | Every round re-runs **all** checks, not just the ones being fixed. |
 | **Stall handling** | If a round brings no progress, the builder is told to step back and find the root cause. Once the iteration budget is used up, the project goes to *needs attention*. |

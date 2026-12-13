@@ -40,7 +40,8 @@ def review_ticket(pid: str, tid: str, changed: list[str], round_info: str = "", 
     if t is None:
         raise KeyError(tid)
     hooks = {**phase_tool_hooks(pid), **task_tools.hooks(pid, f"qa:{tid}", tid)}
-    tb = ToolBox(store.workspace(pid), "reviewer", TOOLS, {k: hooks[k] for k in TOOLS if k in hooks})
+    tb = ToolBox(store.workspace(pid), "reviewer", TOOLS, {k: hooks[k] for k in TOOLS if k in hooks},
+                 guard=True)
     task = (f"Project: {p['name']}\nCONTRACT:\n{p['plan']['contract']}\n\nTICKET UNDER QA: {t['id']}: {t['title']}"
             f"\nRead it with read_task and read_comments first.\n\nFiles the worker changed:\n"
             + ("\n".join(f"- {f}" for f in changed) or "(none recorded)")

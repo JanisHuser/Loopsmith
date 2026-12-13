@@ -37,7 +37,8 @@ def review(pid: str, req: dict, check_out: str, round_info: str = "", should_sto
     repro_steps}. A run that ends without submit_verdict is a FAIL."""
     p = store.load(pid)
     hooks = phase_tool_hooks(pid)
-    tb = ToolBox(store.workspace(pid), "reviewer", TOOLS, {k: hooks[k] for k in ("run_tests", "run_app")})
+    tb = ToolBox(store.workspace(pid), "reviewer", TOOLS, {k: hooks[k] for k in ("run_tests", "run_app")},
+                 guard=True)
     task = (f"Project: {p['name']}\nCONTRACT:\n{p['plan']['contract']}\n\nREQUIREMENT UNDER REVIEW:\n"
             f"{req_brief(req)}\n\nAutomated check result:\n{check_out or '(no automated check)'}"
             f"\n\nTHIS ROUND (test / run / static analysis):\n{round_info or '(not available)'}"

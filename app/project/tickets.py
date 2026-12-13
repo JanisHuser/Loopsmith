@@ -523,14 +523,17 @@ def submit(p: dict, tid: str, worker: str, report: dict | None = None) -> dict:
     return t
 
 
-def retry(p: dict, tid: str, worker: str, reason: str, max_retries: int) -> dict:
+def retry(p: dict, tid: str, worker: str, reason: str, max_retries: int, supervise: bool = False) -> dict:
     """A worker run that did not finish: back to READY, or FAILED when out of retries. `reason` (what refused its
-    finish, or why it stopped) is recorded as the failure."""
+    finish, or why it stopped) is recorded as the failure. supervise: a ticket that is stuck gets a diagnosis and
+    one more run before it is FAILED (_needs_diagnosis)."""
     t = _need(p, tid)
     record_failure(t, "run", reason)
     reason = reason.strip().splitlines()[0][:200] if reason.strip() else "no result"
     t["attempts"] += 1
     if t["attempts"] > max_retries:
+        if supervise and _needs_diagnosis(t):
+            return set_status(p, tid, "ready", "scrum-master", f"out of retries, diagnosis first: {reason}")
         return set_status(p, tid, "failed", "scrum-master", f"gave up after {t['attempts']} attempts: {reason}")
     return set_status(p, tid, "ready", "scrum-master", f"retry {t['attempts']}/{max_retries}: {reason}")
 
@@ -567,8 +570,11 @@ def record_failure(t: dict, kind: str, text: str) -> dict:
 
 def stuck(t: dict, after: int) -> list[str]:
     """What the ticket's last `after` failures since its last diagnosis have in common: it keeps failing for the
-    same reason. [] when it does not (or `after` is 0)."""
+    same reason. [] when it does not (or `after` is 0). A ticket that would be FAILED before it gets that far is
+    diagnosed on fewer (_needs_diagnosis)."""
     recent = (t.get("failures") or [])[t.get("diagnosed", 0):]
+    if after > 0 and t.get("last_chance"):
+        after = min(after, LAST_CHANCE_FAILURES)
     if after <= 0 or len(recent) < after:
         return []
     common = set(recent[-after]["keys"])
@@ -577,11 +583,26 @@ def stuck(t: dict, after: int) -> list[str]:
     return sorted(common)
 
 
+LAST_CHANCE_FAILURES = 2  # the fewest failures that can show a pattern
+
+
+def _needs_diagnosis(t: dict) -> bool:
+    """Whether a ticket that is out of retries (or QA failures) goes to the supervisor instead of FAILED: its last
+    failures share a reason and nobody looked into it yet. The retry limits are lower than the supervisor's
+    threshold, so it would never get one otherwise. After the diagnosis it has one run left: the next failure is
+    alone since then, so the ticket is FAILED."""
+    if not stuck(t, LAST_CHANCE_FAILURES):
+        return False
+    t["last_chance"] = True
+    return True
+
+
 def diagnosed(p: dict, tid: str, by: str, text: str) -> dict:
     """The supervisor's diagnosis of a stuck ticket: posted to its thread; the count of same-reason failures starts
     again."""
     t = _need(p, tid)
     t["diagnosed"] = len(t.get("failures") or [])
+    t.pop("last_chance", None)
     return comment(p, tid, by, text, kind="diagnosis")
 
 
@@ -603,9 +624,11 @@ def qa_pass(p: dict, tid: str, label: str) -> dict:
     return t
 
 
-def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int = 0, by: str = "qa") -> dict:
+def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int = 0, by: str = "qa",
+            supervise: bool = False) -> dict:
     """QA failed: one comment per finding on the ticket, then back to the BACKLOG with priority A, so a worker takes
-    it before anything else. After `max_fails` failures in a row (0 = no limit) the ticket is FAILED instead."""
+    it before anything else. After `max_fails` failures in a row (0 = no limit) the ticket is FAILED instead;
+    supervise: a stuck one gets a diagnosis and one more run first."""
     t = _need(p, tid)
     record_failure(t, "qa", "\n".join(findings or []))
     for f in findings or ["QA failed without details"]:
@@ -614,7 +637,7 @@ def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int =
     t["qa_fails"] = t.get("qa_fails", 0) + 1
     t["priority"] = "A"
     t["attempts"] = 0
-    if max_fails and t["qa_fails"] > max_fails:
+    if max_fails and t["qa_fails"] > max_fails and not (supervise and _needs_diagnosis(t)):
         set_status(p, tid, "failed", by, f"FAIL ({label}): failed QA {t['qa_fails']} times in a row")
     else:
         set_status(p, tid, "backlog", by, f"FAIL ({label}): back to the backlog with priority A")
@@ -651,7 +674,7 @@ def file_bug(p: dict, sid: str, key: str, title: str, description: str, requirem
 
 
 def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: dict[str, list[str]],
-                     label: str, max_fails: int = 0) -> list[str]:
+                     label: str, max_fails: int = 0, supervise: bool = False) -> list[str]:
     """Feature verification failed: each failing requirement goes back to its done leaves (their worker built it;
     one comment each, priority A); a failure no ticket owns (a gate, an earlier feature's story) becomes a bug.
     Returns the tickets sent back."""
@@ -663,7 +686,7 @@ def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: 
             continue  # still being built: QA judges it again when it is done
         if mine:
             for t in mine:
-                qa_fail(p, t["id"], [text], label, max_fails)
+                qa_fail(p, t["id"], [text], label, max_fails, supervise=supervise)
                 out.append(t["id"])
             continue
         what = key.replace("gate:", "the ") + (" gate" if key.startswith("gate:") else "")

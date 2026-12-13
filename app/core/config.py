@@ -90,7 +90,7 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "TICKET_SUPERVISE_AFTER": ("Features", "Supervisor after same-reason failures", "int", 3,
                                "a ticket that fails this many times in a row for the same reason (the same tests, "
                                "checks, missing modules or gate) gets a supervisor's diagnosis before its next worker "
-                               "run (0 = never)"),
+                               "run; a stuck ticket about to be FAILED gets one first, and one more run (0 = never)"),
     "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
                               "a worker writes a short status update to its ticket at least this often (0 = off)"),
     "FEATURE_ON_FAIL": ("Features", "When a feature fails QA", "select", "stop",

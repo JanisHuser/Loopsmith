@@ -53,7 +53,8 @@ def diagnose(pid: str, tid: str, common: list[str], should_stop=lambda: False, m
     if t is None:
         raise KeyError(tid)
     hooks = {**phase_tool_hooks(pid), **task_tools.hooks(pid, f"supervisor:{tid}", tid)}
-    tb = ToolBox(store.workspace(pid), "reviewer", TOOLS, {k: hooks[k] for k in TOOLS if k in hooks})
+    tb = ToolBox(store.workspace(pid), "reviewer", TOOLS, {k: hooks[k] for k in TOOLS if k in hooks},
+                 guard=True)
     task = (f"Project: {p['name']}\nCONTRACT:\n{(p.get('plan') or {}).get('contract', '')}\n\n"
             f"STUCK TICKET: {t['id']}: {t['title']}\nIt keeps failing on: {', '.join(common)}\n\n"
             f"FAILURE HISTORY (oldest first):\n{history(t)}\n\n"

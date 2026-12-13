@@ -3,7 +3,7 @@ import threading
 import pytest
 
 from app.agents import devops, supervisor
-from app.core import store
+from app.core import config, store
 from app.loop import environment, supervision
 from app.project import tickets
 
@@ -81,3 +81,12 @@ def test_supervision_can_be_switched_off(project, monkeypatch):
     calls = diagnosis(monkeypatch, {"category": "code"})
     fail(pid, tid, 5)
     assert supervision.before_work(pid, threading.Event(), tid) is True and calls == []
+
+
+def test_with_the_default_limits_a_stuck_ticket_reaches_the_supervisor(project, monkeypatch):
+    pid, tid = project
+    calls = diagnosis(monkeypatch, {"category": "code"})
+    for _ in range(2):  # TASK_MAX_RETRIES is 1: the second unfinished run was the end of it
+        store.mutate(pid, lambda p: tickets.retry(p, tid, "builder", "tests: FAIL", config.TASK_MAX_RETRIES,
+                                                  supervise=supervision.enabled()))
+    assert supervision.before_work(pid, threading.Event(), tid) is True and calls == [["gate:tests"]]

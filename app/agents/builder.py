@@ -25,12 +25,13 @@ Work method (follow strictly):
    You only UPDATE and INSERT code: existing code is the base you build on. Change existing files with edit_file,
    touching only the lines your ticket needs; create new files with write_file. Never write an existing file again
    as a whole, never rewrite or restructure a module, the project layout or the solution, and never replace code
-   with a shorter stub, not even in an architecture or setup ticket. Do not delete or move files with
-   run_command. Code outside your ticket stays as it is.
+   with a shorter stub, not even in an architecture or setup ticket. run_command is no way around this: existing
+   code it deletes or rewrites is put back. Code outside your ticket stays as it is.
    Keep the change small: the smallest diff that does the ticket. One edit_file per place you change, a few
-   lines each (an edit that changes more than {EDIT_MAX_CHANGED} existing lines, or most of a file, is refused,
-   and so are edits that add up to most of a file in one run). No refactoring, renaming, reformatting or
-   reordering of code your ticket does not need.
+   lines each. For code that was there before your run, an edit that changes more than {EDIT_MAX_CHANGED}
+   lines or most of a file is refused, and so are edits that together replace most of a file. Files you made
+   yourself you may rework freely. No refactoring, renaming, reformatting or reordering of code your ticket does
+   not need.
 3. Follow the CONTRACT exactly (names, paths, signatures, commands). Acceptance tests depend on it.
 4. TEST and RUN are separate steps:
    - TEST: run_tests runs the project's own unit tests; run the relevant acceptance check command with
@@ -208,7 +209,7 @@ def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None,
                         "remove_duplicate_test": remove_duplicate_test_hook(pid, role, ref),
                         **ticket_hooks, **phases_hooks,
                         "set_run_commands": run_commands_hook(pid, role, phases_hooks["run_app"])},
-                 path_check=path_checker(pid))
+                 path_check=path_checker(pid), guard=True)
     tb.remind = clock.reminder(ref[1]) if clock is not None and ref is not None else None
     if finish_gate is not None:  # the checks it disputed are the Verifier's, not the gate's
         tb.finish_gate = lambda: finish_gate({d["req_id"] for d in disputes})

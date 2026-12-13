@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
-from ..workspace import longrun
+from ..workspace import longrun, structure, treeguard
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.stories import lines
 
@@ -311,6 +311,7 @@ def _shrink_error(rel: str, old: str, new: str) -> str:
 # either. New files and tiny ones are free. Insertions are free too: only existing lines that change or go count.
 REWRITE_MIN_LINES = 10
 REWRITE_SHARE = 0.5  # the most of an existing file one edit_file (or one run's edits together) may change
+# "Existing" means there when the run started: a worker may rework what it wrote itself as often as it needs.
 EDIT_MAX_CHANGED = 40  # the most existing lines one edit_file may change or remove
 
 
@@ -355,6 +356,22 @@ def _budget_error(rel: str, original: int, changed: int) -> str:
     return (f"error: refused, your edits would change {changed} of the {original} lines {rel} had when you started: "
             f"that is a rewrite in small steps. Existing code is the base you build on: keep it, and add or update "
             f"only what your ticket needs. If the file truly has to be restructured, say so in your report instead.")
+
+
+# Reviewers never change the repository's state; the files a command changed are put back (ToolBox guard).
+_GIT_WRITE = re.compile(r"\bgit(\s+-[cC]\s+\S+|\s+--?\S+)*\s+(commit|reset|checkout|switch|restore|stash|merge|rebase|"
+                        r"clean|add|apply|am|cherry-pick|revert|pull|push)\b")
+_FILE_WRITE = re.compile(r"(\brm\b|\bmv\b|\btee\b|\bsed\s+(-\S+\s+)*-\w*i)")
+_HARMLESS_REDIRECT = re.compile(r"\d*>&\d|(\d|&)?>>?\s*/dev/null\b")
+
+
+def _read_only_error(command: str, guarded: bool) -> str:
+    """An error when a read-only agent's command changes something, judged by its text, else "". guarded: its file
+    changes are put back, so only git's own state needs protection here."""
+    if _GIT_WRITE.search(command) or (not guarded and (_FILE_WRITE.search(command)
+                                                       or ">" in _HARMLESS_REDIRECT.sub("", command))):
+        return "error: reviewer may only run read-only commands (tests, builds, inspection)"
+    return ""
 
 
 def _loose_match(text: str, old: str) -> str:
@@ -406,10 +423,12 @@ def _truncate(s: str, limit: int | None = None) -> str:
 
 class ToolBox:
     """mode: 'builder' (cannot touch .loopsmith), 'verifier' (writes only in .loopsmith), 'reviewer' (read-only).
+    guard: the agent has the workspace to itself, so what its shell commands change is checked and put back where it
+    may not change it (app/workspace/treeguard.py): everything for a reviewer, rewritten or deleted code for a builder.
     writable: when given, the only files (workspace-relative) it may write, whatever the mode (the merge agent)."""
 
     def __init__(self, root: Path, mode: str, names: list[str], hooks: dict | None = None, path_check=None,
-                 writable: set[str] | None = None):
+                 writable: set[str] | None = None, guard: bool = False):
         self.root = root.resolve()
         self.writable = writable
         self.mode = mode
@@ -418,7 +437,10 @@ class ToolBox:
         self.path_check = path_check  # (rel_path) -> warning text or "", e.g. structure rules
         self.report: dict = {}  # structured finish report of the last run
         self.remind: Callable[[], str | None] | None = None  # runtime.loop's remind (a worker's status clock)
-        self.edits: dict[str, list[int]] = {}  # builder: rel path -> [lines when first edited, lines changed so far]
+        self.guard = guard
+        self._start: str | None = None  # builder: the workspace when the run first changed it (treeguard.snapshot)
+        self._moved: dict[str, str] = {}  # existing code the run moved: new path -> the path it had
+        self._originals: dict[str, str | None] = {}  # rel path -> its text at the start of the run, None: not there
         # builder on a ticket: QA's deterministic checks, run when it calls finish -> (passed, refusal or what passed)
         self.finish_gate: Callable[[], tuple[bool, str]] | None = None
         self.refused = ""  # the gate's last refusal of finish (what still failed)
@@ -452,6 +474,77 @@ class ToolBox:
                 f"test under {PROTECTED}/acceptance/, run it once (failing is expected), then call register_check.")
         if self.mode == "reviewer":
             raise PermissionError("reviewer is read-only")
+
+    def _snapshot(self) -> str:
+        """The workspace now ('' without guard). A builder's first one is the start of its run."""
+        tree = treeguard.snapshot(self.root) if self.guard else ""
+        if self._start is None:
+            self._start = tree
+        return tree
+
+    def _original(self, rel: str, now: str | None) -> str | None:
+        """The text of `rel` when the run started, None when the run made the file. Asked before every write; `now`
+        is its current text."""
+        if self._start is None:
+            self._snapshot()
+        if rel not in self._originals:
+            self._originals[rel] = treeguard.read(self.root, self._start, rel) if self._start else now
+        return self._originals[rel]
+
+    def _undo_forbidden(self, before: str) -> str:
+        """Put back what the last command may not have changed since snapshot `before`. Returns a note, or ""."""
+        if not before:
+            return ""
+        after = treeguard.snapshot(self.root)
+        done = treeguard.changes(self.root, before, after)
+        if not done:
+            return ""
+        if self.mode == "reviewer":
+            treeguard.restore(self.root, before, set().union(*(c.paths for c in done)))
+            known = sorted(c.old or c.path for c in done if c.kind != "A")
+            return (f"\n[you are read-only: the changes this command made to {', '.join(known[:10])} were undone]"
+                    if known else "")
+        return self._undo_rewrites(before, after, set().union(*(c.paths for c in done)))
+
+    def _undo_rewrites(self, before: str, after: str, touched: set[str]) -> str:
+        """A builder's command may create, move and format code, and change it a little; it may not delete or
+        rewrite code that was there when the run started, which edit_file refuses as well."""
+        touched = touched | {self._moved[p] for p in touched if p in self._moved}
+        bad: dict[str, str] = {}
+        undo: set[str] = set()
+        whole = treeguard.changes(self.root, self._start or "", after)
+        added = {c.path: treeguard.read(self.root, after, c.path) or "" for c in whole
+                 if c.kind == "A" and Path(c.path).suffix in structure.SOURCE_EXT} \
+            if any(c.kind == "D" for c in whole) else {}
+        for c in whole:
+            rel = c.old or c.path
+            if c.kind == "A" or not c.paths & touched or Path(rel).suffix not in structure.SOURCE_EXT:
+                continue
+            original = treeguard.read(self.root, self._start or "", rel) or ""
+            moved = c.path if c.kind == "R" else ""
+            if c.kind == "D":  # git does not see a move when the file was reformatted as well
+                moved = next((p for p, text in added.items()
+                              if treeguard.lost_share(original, text) <= REWRITE_SHARE), "")
+            if moved:
+                self._moved[moved], self._originals[moved] = rel, original  # its limits move along
+            if len(original.splitlines()) < REWRITE_MIN_LINES:
+                continue
+            if c.kind == "D":
+                if moved:
+                    continue
+                bad[rel] = "deleted"
+            elif treeguard.lost_share(original, treeguard.read(self.root, after, c.path) or "") > REWRITE_SHARE:
+                bad[rel] = "rewritten"
+            else:
+                continue
+            undo |= c.paths | {p for p in touched if self._moved.get(p) == rel}
+        if not bad:
+            return ""
+        treeguard.restore(self.root, before, undo)
+        return ("\nerror: undone, this command may not do that to existing code: "
+                + ", ".join(f"{rel} ({what})" for rel, what in bad.items())
+                + ". Change existing files with small edit_file steps. Moving a file (git mv) is fine. If code truly "
+                  "has to go, say so in your report instead.")
 
     def execute(self, name: str, args: dict) -> tuple[str, bool]:
         if name not in self.names:
@@ -501,9 +594,12 @@ class ToolBox:
         new = not full.exists()
         if not new and self.mode == "builder":
             before = full.read_text(errors="replace")
-            err = _overwrite_error(self._rel(full), before) or _shrink_error(self._rel(full), before, content)
-            if err:
-                return err
+            if self._original(self._rel(full), before) is not None:  # its own new files it may write again
+                err = _overwrite_error(self._rel(full), before) or _shrink_error(self._rel(full), before, content)
+                if err:
+                    return err
+        elif self.mode == "builder":
+            self._original(self._rel(full), None)
         full.write_text(content)
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""
         return f"wrote {self._rel(full)} ({len(content.splitlines())} lines){warn}"
@@ -528,14 +624,17 @@ class ToolBox:
         return f"edited {self._rel(full)}"
 
     def _builder_edit_error(self, rel: str, text: str, old: str, new: str, result: str) -> str:
-        """The builder's limits on one edit (see REWRITE_SHARE); records the edit when it is allowed."""
-        changed = changed_lines(old, new)
-        original, before = self.edits.get(rel, [len(text.splitlines()), 0])
-        err = (_rewrite_error(rel, text, old) or _big_edit_error(rel, changed)
-               or _budget_error(rel, original, before + changed) or _shrink_error(rel, text, result))
-        if not err:
-            self.edits[rel] = [original, before + changed]
-        return err
+        """The builder's limits on one edit of code that was there when its run started (see REWRITE_SHARE). What
+        counts for the run is how much of that code is gone, not how often it edited: correcting its own lines is
+        free, and so is an edit that takes away nothing more."""
+        original = self._original(rel, text)
+        if original is None:
+            return ""
+        gone = treeguard.lost_lines(original, result)
+        budget = _budget_error(rel, len(original.splitlines()), gone) \
+            if gone > treeguard.lost_lines(original, text) else ""
+        return (_rewrite_error(rel, text, old) or _big_edit_error(rel, changed_lines(old, new)) or budget
+                or _shrink_error(rel, text, result))
 
     def t_search(self, pattern: str, path: str = "."):
         rx = re.compile(pattern)
@@ -555,15 +654,16 @@ class ToolBox:
         return "\n".join(hits) or "no matches"
 
     def t_run_command(self, command: str, timeout: int | None = None):
-        if self.mode == "reviewer" and re.search(r"(\brm\b|>|\bmv\b|\bgit\s+(commit|reset|checkout))", command):
-            return "error: reviewer may only run read-only commands (tests, builds, inspection)"
+        before = self._snapshot()
+        if self.mode == "reviewer" and (err := _read_only_error(command, guarded=bool(before))):
+            return err
         limit = min(timeout or config.COMMAND_TIMEOUT, 1800)
         server = longrun.looks_like_server(command)
         if server:
             limit = min(limit, longrun.PROBE_SECONDS)
         code, out = run_shell(command, self.root, limit)
         note = longrun.probe_note(command, limit) if server and code == 124 else ""
-        return f"exit code: {code}\n{_truncate(out)}{note}"
+        return f"exit code: {code}\n{_truncate(out)}{note}{self._undo_forbidden(before)}"
 
     def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,
                  open_issues=None):

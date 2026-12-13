@@ -1,0 +1,100 @@
+"""What a shell command really changed in a workspace, and how to undo it (plain git, no LLM).
+
+Judging a command by its text never works (`sed -i`, a Python one-liner, a script of the project), so the files are
+compared instead: snapshot() stores the working tree as a git tree object, through an index of its own (the real
+index, HEAD and the branch stay untouched), changes() compares two of them, restore() puts files back.
+
+Only for agents that have their workspace to themselves (ToolBox(guard=True)): a chat beside a running job would
+undo the job's work. Files git ignores are not seen. Neither are Loopsmith's own (.loopsmith/) and the user's notes
+and mockups, which chats may write to the same checkout at any time.
+"""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from .shell import IGNORE_DIRS, PROTECTED
+
+PATHS = [".", *(f":(exclude){d}" for d in (PROTECTED, "docs/notes", "docs/mockups")),
+         *(f":(exclude,glob)**/{d}/**" for d in sorted(IGNORE_DIRS - {".git"}))]
+
+
+@dataclass(frozen=True)
+class Change:
+    kind: str  # A added, M modified, D deleted, R renamed (and perhaps modified)
+    path: str
+    old: str = ""  # R: the path it had
+
+    @property
+    def paths(self) -> set[str]:
+        return {self.path, self.old} - {""}
+
+
+def _git(ws: Path, *args: str, env: dict[str, str] | None = None) -> bytes | None:
+    r = subprocess.run(["git", *args], cwd=ws, capture_output=True, env={**os.environ, **(env or {})})
+    return r.stdout if r.returncode == 0 else None
+
+
+def snapshot(ws: Path) -> str:
+    """The working tree as a git tree id; '' when the workspace is no git repository of its own (no guard then)."""
+    if not (ws / ".git").exists():
+        return ""
+    where = _git(ws, "rev-parse", "--git-path", "index")
+    if where is None:
+        return ""
+    with tempfile.TemporaryDirectory(prefix="loopsmith-index-") as tmp:
+        index = Path(tmp) / "index"
+        real = ws / where.decode().strip()
+        if real.exists():  # starting from it, git hashes only what changed
+            shutil.copyfile(real, index)
+        env = {"GIT_INDEX_FILE": str(index)}
+        if _git(ws, "add", "-A", "--", *PATHS, env=env) is None:
+            return ""
+        return (_git(ws, "write-tree", env=env) or b"").decode().strip()
+
+
+def changes(ws: Path, before: str, after: str) -> list[Change]:
+    """The files that differ between two snapshots; a moved file is one change (R)."""
+    if not before or not after or before == after:
+        return []
+    out = _git(ws, "diff-tree", "-r", "-M", "--name-status", "-z", before, after, "--", *PATHS) or b""
+    fields = iter(out.decode(errors="surrogateescape").split("\0"))
+    found = []
+    for status in fields:
+        if not status:
+            continue
+        first = next(fields)
+        found.append(Change("R", next(fields), first) if status[0] == "R" else
+                     Change(status[0] if status[0] in "AD" else "M", first))
+    return found
+
+
+def read(ws: Path, tree: str, path: str) -> str | None:
+    """A file's text in a snapshot, None when it is not in it."""
+    out = _git(ws, "cat-file", "blob", f"{tree}:{path}") if tree else None
+    return None if out is None else out.decode(errors="replace")
+
+
+def restore(ws: Path, tree: str, paths: set[str]) -> None:
+    """Put `paths` back as they are in the snapshot: files it does not have are removed."""
+    for path in sorted(paths):
+        if _git(ws, "cat-file", "-e", f"{tree}:{path}") is None:
+            (ws / path).unlink(missing_ok=True)
+        else:
+            _git(ws, "--literal-pathspecs", "restore", f"--source={tree}", "--worktree", "--", path)
+
+
+def lost_lines(original: str, now: str) -> int:
+    """How many lines of `original` are gone. Added lines do not count, and neither do lines only moved."""
+    return sum((Counter(original.splitlines()) - Counter(now.splitlines())).values())
+
+
+def lost_share(original: str, now: str) -> float:
+    """The share of the words of `original` that are gone. Words, not lines: a formatter changes most lines of a
+    file but keeps its words."""
+    words = Counter(re.findall(r"\w+", original))
+    return sum((words - Counter(re.findall(r"\w+", now))).values()) / max(1, sum(words.values()))

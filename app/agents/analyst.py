@@ -42,7 +42,8 @@ def analyse(pid: str, inventory: str, should_stop=lambda: False, meter: dict | N
         saved["text"] = text
         return "saved; now call finish"
 
-    tb = ToolBox(store.workspace(pid), "reviewer", TOOLS, hooks={"save_analysis": save_analysis})
+    tb = ToolBox(store.workspace(pid), "reviewer", TOOLS, hooks={"save_analysis": save_analysis},
+                 guard=True)
     task = (f"Project: {p['name']}\n{p.get('description') or ''}\n\nRepository: {(p.get('repo') or {}).get('url')}"
             f"\n\nINVENTORY (every tracked file was counted):\n{inventory}\n\n"
             f"Read the codebase and save your analysis.")

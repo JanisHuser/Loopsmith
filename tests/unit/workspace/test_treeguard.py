@@ -1,0 +1,53 @@
+from app.workspace import treeguard
+from app.workspace.treeguard import Change
+from tests.unit.gitrepo import commit, git, init
+
+CODE = "".join(f"def f{i}():\n    return {i}\n\n\n" for i in range(20))
+
+
+def test_changes_between_two_snapshots_and_back_again(tmp_path):
+    ws = init(tmp_path)
+    commit(ws, {"a.py": CODE, "b.py": "b = 1\n", "gone.py": "g = 1\n", ".gitignore": "*.log\n"}, "start")
+    (ws / "b.py").write_text("b = 2\n")  # uncommitted work is part of the snapshot
+    status = git(ws, "status", "--porcelain")
+    before = treeguard.snapshot(ws)
+    assert git(ws, "status", "--porcelain") == status  # the real index is untouched
+    (ws / "pkg").mkdir()
+    (ws / "a.py").rename(ws / "pkg" / "a.py")
+    (ws / "b.py").write_text("b = 3\n")
+    (ws / "gone.py").unlink()
+    (ws / "new [1].py").write_text("n = 1\n")
+    (ws / "x.log").write_text("ignored\n")
+    found = treeguard.changes(ws, before, treeguard.snapshot(ws))
+    assert set(found) == {Change("R", "pkg/a.py", "a.py"), Change("M", "b.py"), Change("D", "gone.py"),
+                          Change("A", "new [1].py")}
+    treeguard.restore(ws, before, set().union(*(c.paths for c in found)))
+    assert treeguard.snapshot(ws) == before
+    assert (ws / "b.py").read_text() == "b = 2\n" and not (ws / "new [1].py").exists()
+
+
+def test_loopsmiths_files_and_the_users_notes_are_not_seen(tmp_path):
+    ws = init(tmp_path)
+    commit(ws, {"a.py": "a = 1\n", "docs/notes/n.md": "x\n"}, "start")
+    before = treeguard.snapshot(ws)
+    for rel in (".loopsmith/plan.json", "docs/notes/n.md", "docs/mockups/m.html", "web/node_modules/m/index.js"):
+        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ws / rel).write_text("new\n")
+    assert treeguard.snapshot(ws) == before
+
+
+def test_a_folder_that_is_no_repository_has_no_snapshot(tmp_path):
+    assert treeguard.snapshot(tmp_path) == "" and treeguard.changes(tmp_path, "", "") == []
+    assert treeguard.read(tmp_path, "", "a.py") is None
+
+
+def test_a_repository_without_commits_works(tmp_path):
+    ws = init(tmp_path)
+    (ws / "a.py").write_text("a = 1\n")
+    assert treeguard.read(ws, treeguard.snapshot(ws), "a.py") == "a = 1\n"
+
+
+def test_lost_lines_and_words():
+    assert treeguard.lost_lines("a\nb\nc\n", "c\nnew\na\n") == 1  # moved and added lines are free
+    assert treeguard.lost_share("x = {'a':1}", 'x = {\n    "a": 1,\n}') == 0  # formatting
+    assert treeguard.lost_share("a b c d", "a") == 0.75

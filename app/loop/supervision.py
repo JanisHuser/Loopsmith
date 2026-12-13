@@ -1,7 +1,8 @@
 """Supervision of stuck tickets: a ticket whose last TICKET_SUPERVISE_AFTER failures (QA's, or worker runs that did
 not finish) share a reason (the same failing tests, checks, missing modules or gate; tickets.stuck) gets a diagnosis
 from the supervisor agent (app/agents/supervisor.py) before its next worker run, instead of one more attempt at the
-symptoms.
+symptoms. A ticket that runs out of retries or QA failures before that is diagnosed too when its last two failures
+share a reason, and gets one more run (tickets.retry, tickets.qa_fail), instead of being FAILED undiagnosed.
 
 The diagnosis is posted to the ticket (kind "diagnosis") and leads the next worker's instruction
 (app/loop/features.py). By its category:
@@ -17,6 +18,10 @@ from ..project import clarify, tickets
 from . import environment, runner
 
 
+def enabled() -> bool:
+    return int(config.TICKET_SUPERVISE_AFTER) > 0
+
+
 def before_work(pid: str, stop_ev, tid: str) -> bool:
     """Diagnose ticket `tid` when it is stuck. False when it now waits for the user (no worker run)."""
     t = tickets.get(store.load(pid), tid)
@@ -25,7 +30,7 @@ def before_work(pid: str, stop_ev, tid: str) -> bool:
         return True
     role = f"supervisor:{tid}"
     runner.step(pid, "supervisor", f"Supervisor: why {tid} keeps failing ({', '.join(common)[:80]})")
-    store.emit(pid, "warn", f"{tid} failed {config.TICKET_SUPERVISE_AFTER} times on {', '.join(common)}: "
+    store.emit(pid, "warn", f"{tid} keeps failing on {', '.join(common)}: "
                             f"the supervisor looks for the root cause")
     d = supervisor.diagnose(pid, tid, common, should_stop=stop_ev.is_set, meter=runner.meter(store.load(pid)))
     runner.check(stop_ev)

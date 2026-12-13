@@ -488,3 +488,31 @@ def test_needing_rework_lists_the_failed_leaves(p):
     tickets.set_status(p, a["id"], "failed", "x")
     tickets.set_status(p, b["id"], "done", "x")
     assert tickets.needing_rework(p, "S1") == [a["id"]]
+
+
+def test_a_stuck_ticket_out_of_retries_is_diagnosed_before_it_fails(p):
+    a = tickets.add(p, "S1", "a")
+
+    def fail(text=GATE_TESTS):
+        return tickets.retry(p, a["id"], "w", text, 1, supervise=True)["status"]
+    assert fail() == "ready" and tickets.stuck(a, 3) == []
+    assert fail() == "ready" and "gate:tests" in tickets.stuck(a, 3)  # two are enough now
+    assert tickets.stuck(a, 0) == []
+    tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis")
+    assert tickets.stuck(a, 3) == [] and fail() == "failed"  # one more run, then it is over
+
+
+def test_a_ticket_failing_for_different_reasons_is_not_diagnosed_first(p):
+    a = tickets.add(p, "S1", "a")
+    tickets.retry(p, a["id"], "w", GATE_TESTS, 1, supervise=True)
+    assert tickets.retry(p, a["id"], "w", "step limit (180) reached", 1, supervise=True)["status"] == "failed"
+
+
+def test_a_stuck_ticket_out_of_qa_failures_is_diagnosed_before_it_fails(p):
+    a = tickets.add(p, "S1", "a")
+    for _ in range(2):
+        tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA", max_fails=1, supervise=True)
+    assert a["status"] == "ready" and tickets.stuck(a, 3)
+    tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis")
+    tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA", max_fails=1, supervise=True)
+    assert a["status"] == "failed"

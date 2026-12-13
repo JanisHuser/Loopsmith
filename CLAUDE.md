@@ -27,7 +27,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
                          (one per feature), commits (messages), gitview, github, structure (rules), phases (Test:
                          run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
-                         locked configs, baseline), screenshots, longrun
+                         locked configs, baseline), screenshots, longrun,
+                         treeguard (what an agent's shell command changed, and undoing it)
   agents/                every LLM agent: its system prompt, its tools and one run function; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,

@@ -361,6 +361,7 @@ def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, m
     monkeypatch.setattr(build, "run_builder", builder)
     monkeypatch.setattr(ticket_qa, "check", lambda *a: pytest.fail("an unfinished ticket is not QA'd"))
     monkeypatch.setenv("TASK_MAX_RETRIES", "1")
+    monkeypatch.setenv("TICKET_SUPERVISE_AFTER", "0")  # the retry limit alone
     p = store.load(project)
     tickets.add(p, "F1", "hard one", "story", requirements=["REQ-1"])
     store.save(p)
@@ -382,6 +383,7 @@ def test_a_worker_checkpoint_goes_to_the_thread_and_the_next_run_continues_from_
     monkeypatch.setattr(build, "run_builder", builder)
     monkeypatch.setattr(ticket_qa, "check", lambda *a: pytest.fail("an unfinished ticket is not QA'd"))
     monkeypatch.setenv("TASK_MAX_RETRIES", "1")
+    monkeypatch.setenv("TICKET_SUPERVISE_AFTER", "0")  # the retry limit alone
     p = store.load(project)
     tickets.add(p, "F1", "long one", "story", requirements=["REQ-1"])
     store.save(p)
@@ -393,6 +395,27 @@ def test_a_worker_checkpoint_goes_to_the_thread_and_the_next_run_continues_from_
     cps = [c for c in t["comments"] if c.get("kind") == "checkpoint"]
     assert [c["text"] for c in cps] == ["Checkpoint:\nNext steps:\n1. go on", "Checkpoint:\nNext steps:\n2. go on"]
     assert cps[0]["by"] == "builder:TKT-1"
+
+
+def test_a_stuck_ticket_gets_a_diagnosis_and_one_more_run_instead_of_failing(project, monkeypatch):
+    """With the default limits: one retry, the supervisor after three failures."""
+    from app.agents import supervisor
+    instructions = []
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        instructions.append(instruction)
+        return {"ok": False, "result": "no", "refused": "error: finish refused\ntests: FAIL"}
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(supervisor, "diagnose", lambda *a, **k: {
+        "cause": "two tests contradict", "category": "tests", "plan": "1. keep the newer one"})
+    p = store.load(project)
+    tickets.add(p, "F1", "hard one", "story", requirements=["REQ-1"])
+    store.save(p)
+    pipeline.to_development(project)
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
+    assert len(instructions) == 3 and "keep the newer one" in instructions[2]
+    assert store.load(project)["tickets"][0]["status"] == "failed"
 
 
 def test_a_stuck_ticket_is_diagnosed_and_its_next_worker_follows_the_diagnosis(project, monkeypatch):
