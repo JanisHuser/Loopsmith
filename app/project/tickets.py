@@ -35,6 +35,12 @@ Priority (`priority`): A, B (default) or C. READY tickets are taken by priority,
 - Once the feature's tickets are done, QA verifies the feature as a whole; what fails goes back to the done tickets
   that serve it (priority A) or, when no ticket owns it (a gate, a regression of an earlier feature), becomes a bug.
 - When the feature ends, whatever is not DONE is FAILED (it stays visible on the board).
+
+Failure budget: every failure of a ticket is recorded (`failures`: a worker run that did not finish, a QA failure, the
+feature's QA sending it back) and counts against its lifetime budget (TICKET_MAX_FAILURES). Nothing resets that count:
+not a QA pass, not a diagnosis. Out of budget, the ticket is FAILED and waits for the user; only the user handing it
+to a worker grants a new budget (`granted`, recorded in its history). A FAILED ticket never goes back to the backlog
+by itself.
 """
 import re
 import time
@@ -538,7 +544,8 @@ def take(p: dict, sid: str, worker: str) -> dict | None:
 def hand_over(p: dict, tid: str, worker: str) -> dict:
     """The user gives a ticket to a worker now. Only leaves (a ticket with open sub-tasks is built through them),
     only once its dependencies are DONE, and not while another ticket of its feature waits for QA. A question the
-    ticket waited on no longer holds it back; a FAILED ticket gets its retries and QA failures back."""
+    ticket waited on no longer holds it back; a FAILED ticket gets a new failure budget (its retries, QA failures and
+    diagnoses start again; the failures so far stay recorded)."""
     t = _need(p, tid)
     if not is_leaf(p, t):
         raise ValueError(f"{tid} has sub-tasks: give those to the worker")
@@ -551,6 +558,9 @@ def hand_over(p: dict, tid: str, worker: str) -> dict:
     t["waiting_on"] = ""
     if t["status"] == "failed":
         t["attempts"], t["qa_fails"] = 0, 0
+        t["granted"] = t["diagnosed"] = len(t.get("failures") or [])
+        t["diagnoses"] = []
+        return set_status(p, tid, "assigned", worker, "given to the worker by the user: a new failure budget")
     return set_status(p, tid, "assigned", worker, "given to the worker by the user")
 
 
@@ -561,13 +571,16 @@ def submit(p: dict, tid: str, worker: str, report: dict | None = None) -> dict:
     return t
 
 
-def retry(p: dict, tid: str, worker: str, reason: str, max_retries: int, supervise: bool = False) -> dict:
-    """A worker run that did not finish: back to READY, or FAILED when out of retries. `reason` (what refused its
-    finish, or why it stopped) is recorded as the failure. supervise: a ticket that is stuck gets a diagnosis and
-    one more run before it is FAILED (_needs_diagnosis)."""
+def retry(p: dict, tid: str, worker: str, reason: str, max_retries: int, max_failures: int = 0,
+          supervise: bool = False) -> dict:
+    """A worker run that did not finish: back to READY, or FAILED when out of retries or out of its failure budget.
+    `reason` (what refused its finish, or why it stopped) is recorded as the failure. supervise: a ticket that is
+    stuck gets a diagnosis and one more run before its retries end (_needs_diagnosis); the budget is final."""
     t = _need(p, tid)
     record_failure(t, "run", reason)
     reason = reason.strip().splitlines()[0][:200] if reason.strip() else "no result"
+    if out_of_budget(t, max_failures):
+        return give_up(p, tid, "scrum-master", f"{reason}; failed {failures_counted(t)} times in all")
     t["attempts"] += 1
     if t["attempts"] > max_retries:
         if supervise and _needs_diagnosis(t):
@@ -597,6 +610,23 @@ def failure_keys(text: str) -> list[str]:
         for m in rx.finditer(text or ""):
             keys.add(fmt.format(*m.groups()) if m.groups() else fmt)
     return sorted(keys)
+
+
+def failures_counted(t: dict) -> int:
+    """Failures that count against the ticket's budget: all of them since the user last granted it one."""
+    return len(t.get("failures") or []) - int(t.get("granted") or 0)
+
+
+def out_of_budget(t: dict, max_failures: int) -> bool:
+    """The ticket used up its failure budget (`max_failures` 0 = no limit)."""
+    return max_failures > 0 and failures_counted(t) >= max_failures
+
+
+def give_up(p: dict, tid: str, by: str, why: str) -> dict:
+    """FAILED for good: the ticket waits for the user (hand_over grants it a new budget)."""
+    t = set_status(p, tid, "failed", by, f"gave up: {why}. Waits for you: give it to a worker to try again")
+    refresh(p, t["feature"])
+    return t
 
 
 def record_failure(t: dict, kind: str, text: str) -> dict:
@@ -635,13 +665,20 @@ def _needs_diagnosis(t: dict) -> bool:
     return True
 
 
-def diagnosed(p: dict, tid: str, by: str, text: str) -> dict:
-    """The supervisor's diagnosis of a stuck ticket: posted to its thread; the count of same-reason failures starts
-    again."""
+def diagnosed(p: dict, tid: str, by: str, text: str, keys: list[str] | None = None) -> dict:
+    """The supervisor's diagnosis of a stuck ticket on `keys`: posted to its thread; the count of same-reason
+    failures starts again (the failure budget does not)."""
     t = _need(p, tid)
     t["diagnosed"] = len(t.get("failures") or [])
+    t["diagnoses"] = sorted({*(t.get("diagnoses") or []), *(keys or [])})
     t.pop("last_chance", None)
     return comment(p, tid, by, text, kind="diagnosis")
+
+
+def diagnosed_before(t: dict, keys: list[str]) -> list[str]:
+    """Which of `keys` the supervisor already diagnosed on this ticket: stuck on them again means its plan did not
+    work, and another diagnosis would not either."""
+    return sorted(set(keys) & set(t.get("diagnoses") or []))
 
 
 def latest_diagnosis(t: dict) -> str:
@@ -663,10 +700,11 @@ def qa_pass(p: dict, tid: str, label: str) -> dict:
 
 
 def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int = 0, by: str = "qa",
-            supervise: bool = False) -> dict:
+            max_failures: int = 0, supervise: bool = False) -> dict:
     """QA failed: one comment per finding on the ticket, then back to the BACKLOG with priority A, so a worker takes
-    it before anything else. After `max_fails` failures in a row (0 = no limit) the ticket is FAILED instead;
-    supervise: a stuck one gets a diagnosis and one more run first."""
+    it before anything else. After `max_fails` failures in a row, or once its failure budget (`max_failures`) is
+    used up, the ticket is FAILED instead (0 = no limit). supervise: a stuck one gets a diagnosis and one more run
+    before `max_fails` ends it; the budget is final."""
     t = _need(p, tid)
     record_failure(t, "qa", "\n".join(findings or []))
     for f in findings or ["QA failed without details"]:
@@ -675,7 +713,10 @@ def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int =
     t["qa_fails"] = t.get("qa_fails", 0) + 1
     t["priority"] = "A"
     t["attempts"] = 0
-    if max_fails and t["qa_fails"] > max_fails and not (supervise and _needs_diagnosis(t)):
+    if out_of_budget(t, max_failures):
+        set_status(p, tid, "failed", by, f"FAIL ({label}): failed {failures_counted(t)} times in all. Waits for "
+                                         f"you: give it to a worker to try again")
+    elif max_fails and t["qa_fails"] > max_fails and not (supervise and _needs_diagnosis(t)):
         set_status(p, tid, "failed", by, f"FAIL ({label}): failed QA {t['qa_fails']} times in a row")
     else:
         set_status(p, tid, "backlog", by, f"FAIL ({label}): back to the backlog with priority A")
@@ -692,10 +733,11 @@ def owners(p: dict, sid: str, key: str) -> list[dict]:
 
 
 def file_bug(p: dict, sid: str, key: str, title: str, description: str, requirements: list[str],
-             label: str) -> dict:
+             label: str, max_fails: int = 0, max_failures: int = 0, supervise: bool = False) -> dict:
     """A failure no open ticket of the feature owns (a gate, a regression of an earlier feature): one bug per
-    failure key per feature, priority A, sent back again while it keeps failing. A regression links the latest
-    earlier ticket that served it."""
+    failure key per feature, priority A, sent back again while it keeps failing, within the same limits as any
+    ticket. A FAILED bug stays FAILED (the finding is added to its thread). A regression links the latest earlier
+    ticket that served it."""
     t = next((t for t in for_feature(p, sid) if t["type"] == "bug" and t["key"] == key), None)
     if t is None:
         earlier = [x for x in all_(p) if x["feature"] != sid and key in x["requirements"]]
@@ -706,16 +748,19 @@ def file_bug(p: dict, sid: str, key: str, title: str, description: str, requirem
         refresh(p, sid)
         return t
     t["description"] = description.strip()
-    if t["status"] in ("done", "failed", "review", "qa"):
-        return qa_fail(p, t["id"], [description], label)
+    if t["status"] == "failed":
+        comment(p, t["id"], "qa", f"QA ({label}): still FAILS.\n{description.strip()}", kind="finding")
+    elif t["status"] in ("done", "review", "qa"):
+        return qa_fail(p, t["id"], [description], label, max_fails, max_failures=max_failures,
+                       supervise=supervise)
     return t
 
 
 def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: dict[str, list[str]],
-                     label: str, max_fails: int = 0, supervise: bool = False) -> list[str]:
+                     label: str, max_fails: int = 0, max_failures: int = 0, supervise: bool = False) -> list[str]:
     """Feature verification failed: each failing requirement goes back to its done leaves (their worker built it;
     one comment each, priority A); a failure no ticket owns (a gate, an earlier feature's story) becomes a bug.
-    Returns the tickets sent back."""
+    Returns the tickets sent back (not those that are FAILED now: they wait for the user)."""
     out: list[str] = []
     for key in sorted(failures):
         text = failures[key]
@@ -724,11 +769,15 @@ def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: 
             continue  # still being built: QA judges it again when it is done
         if mine:
             for t in mine:
-                qa_fail(p, t["id"], [text], label, max_fails, supervise=supervise)
-                out.append(t["id"])
+                if qa_fail(p, t["id"], [text], label, max_fails, max_failures=max_failures,
+                           supervise=supervise)["status"] != "failed":
+                    out.append(t["id"])
             continue
         what = key.replace("gate:", "the ") + (" gate" if key.startswith("gate:") else "")
-        out.append(file_bug(p, sid, key, f"{what} fails QA", text, requirements.get(key) or [], label)["id"])
+        bug = file_bug(p, sid, key, f"{what} fails QA", text, requirements.get(key) or [], label, max_fails,
+                       max_failures, supervise)
+        if bug["status"] != "failed":
+            out.append(bug["id"])
     return list(dict.fromkeys(out))
 
 

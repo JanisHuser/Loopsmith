@@ -147,6 +147,8 @@ def _run_realist(pid: str, turn: dict | None, decision: str, by: str) -> str:
     if runner.is_running(pid):
         return "error: a job is already running for this project; try again when it has finished."
     lifecycle.log(p, "decision", decision, by)
+    if turn is not None and turn.get("session"):  # the Realist's questions come back to this chat
+        p["realist_session"] = turn["session"]  # (app/chat/realist_review.py)
     store.save(p)
     actions.refine_requirements(pid)  # the Realist runs in the background
     if turn is not None:  # nothing left to answer here: the next step is the Realist's

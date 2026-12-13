@@ -50,11 +50,13 @@ function serverRow(w) {
     : w.down ? `<span class="badge fail">skipped</span>` : `<span class="badge pass">reachable</span>`;
   const byModel = {};
   Object.entries(w.models).forEach(([g, m]) => (byModel[m] ||= []).push(GROUP_LABEL[g] || g));
-  const models = Object.entries(byModel).map(([m, gs]) => `<span class="mono">${esc(m)}</span>`
+  const win = (m) => (w.windows || {})[m] ? ` <span class="muted">· ${Math.round(w.windows[m] / 1024)}k context</span>` : "";
+  const models = Object.entries(byModel).map(([m, gs]) => `<span class="mono">${esc(m)}</span>${win(m)}`
     + ` <span class="muted">(${w.roles.length || Object.keys(byModel).length > 1 ? esc(gs.join(", ")) : "all roles"})</span>`).join("<br>");
   const missing = w.ok && w.missing?.length
     ? `<br><span class="small" style="color:var(--bad)">not on this server: ${esc(w.missing.join(", "))}</span>` : "";
   return `<tr><td><span class="mono small">${esc(w.url)}</span>${w.default ? ` <span class="badge">default</span>` : ""}
+      ${w.provider && w.provider !== "openai" ? ` <span class="badge">${esc(w.provider)}</span>` : ""}
       ${!w.ok ? `<br><span class="muted small">${esc(w.error)}</span>` : ""}</td><td>${state}</td>
     <td class="small">${models}${missing}</td>
     <td class="num small">${w.busy}/${w.slots || "∞"}</td></tr>`;

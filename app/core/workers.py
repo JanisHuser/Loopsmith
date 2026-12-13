@@ -7,8 +7,9 @@ the next one. Each LLM_WORKERS line is one worker:
     http://macbook.local:8080/v1  model=qwen2.5-coder-7b  roles=ask,review  slots=1  key=secret
 
 model = the model that worker serves (empty: the model the role asks for); roles = Models-per-role groups it takes
-(requirements, planning, builder, tests, review, ask; empty: all); slots = calls it runs at once; key = API key.
-The default endpoint takes every role, with LLM_PARALLEL slots (0 = no limit).
+(requirements, planning, builder, tests, review, ask; empty: all); slots = calls it runs at once; key = API key;
+provider = the kind of AI system it is (app/core/providers: openai, anthropic; default openai).
+The default endpoint (LLM_PROVIDER) takes every role, with LLM_PARALLEL slots (0 = no limit).
 """
 import threading
 import time
@@ -17,11 +18,11 @@ from dataclasses import dataclass
 
 import httpx
 
-from . import config
+from . import config, providers
 
 COOLDOWN = 60  # seconds an unreachable worker is skipped
 GROUPS = ("requirements", "planning", "builder", "tests", "review", "ask")
-_OPTIONS = ("model", "roles", "slots", "key")
+_OPTIONS = ("model", "roles", "slots", "key", "provider")
 
 _lock = threading.Lock()
 _busy: dict[str, int] = {}
@@ -35,6 +36,7 @@ class Worker:
     key: str = ""
     roles: tuple[str, ...] = ()
     slots: int = 1  # 0 = no limit
+    provider: str = providers.DEFAULT
 
     def accepts(self, role: str | None) -> bool:
         return not self.roles or group_of(role) in self.roles
@@ -60,6 +62,10 @@ def _option(w: dict, line: str, token: str) -> None:
         if bad:
             raise ValueError(f"worker {line!r}: unknown role {', '.join(bad)} (use {', '.join(GROUPS)})")
         w["roles"] = roles
+    elif name == "provider":
+        if val not in providers.NAMES:
+            raise ValueError(f"worker {line!r}: unknown provider {val!r} (use {', '.join(providers.NAMES)})")
+        w["provider"] = val
     else:
         w[name] = val
 
@@ -82,7 +88,8 @@ def parse(text: str) -> list[Worker]:
 
 
 def _default() -> Worker:
-    return Worker(url=config.LLM_BASE_URL, key=config.LLM_API_KEY, slots=max(0, int(config.LLM_PARALLEL or 0)))
+    return Worker(url=config.LLM_BASE_URL.rstrip("/"), key=config.LLM_API_KEY,
+                  slots=max(0, int(config.LLM_PARALLEL or 0)), provider=config.LLM_PROVIDER or providers.DEFAULT)
 
 
 def _extra() -> list[Worker]:
@@ -152,7 +159,7 @@ def status() -> dict:
     except ValueError as e:
         error = str(e)
     with _lock:
-        rows = [{"url": w.url, "model": w.model, "roles": list(w.roles), "slots": w.slots,
+        rows = [{"url": w.url, "provider": w.provider, "model": w.model, "roles": list(w.roles), "slots": w.slots,
                  "busy": _busy.get(w.url, 0), "down": _down.get(w.url, 0) > now} for w in pool()]
     return {"workers": rows, "error": error}
 
@@ -163,17 +170,31 @@ def _served_model(w: Worker, role: str) -> str:
 
 def _probe_one(w: Worker, timeout: float) -> dict:
     """Ask one server for its models: reachable or not, and whether it has the models its roles will ask for."""
+    key = w.key or config.LLM_API_KEY
     try:
-        r = httpx.get(f"{w.url}/models", headers={"Authorization": f"Bearer {w.key or config.LLM_API_KEY}"},
-                      timeout=timeout)
-        if r.status_code != 200:
-            return {"ok": False, "error": f"HTTP {r.status_code}", "available": []}
-        available = [m.get("id") for m in r.json().get("data", []) if m.get("id")]
-    except (httpx.HTTPError, ValueError) as e:
+        available = providers.get(w.provider).models(w, key, timeout)
+    except (httpx.HTTPError, ValueError, providers.LLMError) as e:
         return {"ok": False, "error": str(e)[:200], "available": []}
     groups = w.roles or GROUPS
     wanted = {_served_model(w, _role_of(g)) for g in groups}
-    return {"ok": True, "error": "", "available": available, "missing": sorted(m for m in wanted if m not in available)}
+    windows = {m: _window(w, key, m, timeout) for m in sorted(wanted)}
+    return {"ok": True, "error": "", "available": available, "missing": sorted(m for m in wanted if m not in available),
+            "windows": windows}
+
+
+def _window(w: Worker, key: str, model: str, timeout: float) -> int | None:
+    """The window `w` gives `model`; None when unknown or when servers are not asked (CONTEXT_FROM_SERVER)."""
+    if not config.CONTEXT_FROM_SERVER:
+        return None
+    try:
+        return providers.window(w.provider, w, key, model, timeout)
+    except (httpx.HTTPError, ValueError, providers.LLMError):
+        return None
+
+
+def windows(role: str | None) -> list[int | None]:
+    """The context windows of the servers that take `role`, for the model each gives it (None: unknown)."""
+    return [_window(w, w.key or config.LLM_API_KEY, _served_model(w, role or ""), 3) for w in able(role)]
 
 
 def _role_of(group: str) -> str:
@@ -200,3 +221,4 @@ def reset() -> None:
     with _lock:
         _busy.clear()
         _down.clear()
+    providers.forget()

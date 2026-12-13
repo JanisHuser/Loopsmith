@@ -14,13 +14,18 @@ SETTINGS_FILE = DATA_DIR / "settings.json"
 # key: (group, label, type, default, help[, options])
 # types: str, int, float, secret, text (multi-line), bool, select (options = allowed values)
 FIELDS: dict[str, tuple[Any, ...]] = {
-    "LLM_BASE_URL": ("Model", "OpenAI-compatible base URL", "str", "http://localhost:8080/v1",
+    "LLM_PROVIDER": ("Model", "Provider", "select", "openai",
+                     "the kind of AI system at the base URL: openai = anything OpenAI-compatible (llama-server, "
+                     "Ollama, vLLM, LM Studio, OpenAI); anthropic = Claude (base URL https://api.anthropic.com/v1). "
+                     "Your project's code is sent to a hosted provider", ["openai", "anthropic"]),
+    "LLM_BASE_URL": ("Model", "Base URL", "str", "http://localhost:8080/v1",
                      "llama-server, Ollama (…:11434/v1), LM Studio, vLLM or a paid API"),
     "LLM_MODEL": ("Model", "Model name", "str", "local-model", "the name the server expects"),
     "LLM_API_KEY": ("Model", "API key", "secret", "local", "llama-server --api-key, or the provider's key"),
     "LLM_WORKERS": ("Model", "More model servers (workers)", "text", "",
                     "one per line: base URL, then optional model=<name> roles=builder,review,… slots=<calls at once> "
-                    "key=<api key>, e.g. http://macbook.local:8080/v1 model=qwen2.5-coder-7b roles=ask slots=1. "
+                    "key=<api key> provider=openai|anthropic, e.g. http://macbook.local:8080/v1 "
+                    "model=qwen2.5-coder-7b roles=ask slots=1. "
                     "Each model call goes to the least busy server that takes its role; an unreachable one is skipped "
                     "for a minute. Roles: requirements, planning, builder, tests, review, ask"),
     "REVIEW_MODEL": ("Models per role", "Legacy: reviewer + test-writer model", "str", "",
@@ -32,6 +37,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
     "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "", "ideally a different model than the builder"),
     "MODEL_ASK": ("Models per role", "Ask chats", "str", "", "anything fast"),
+    "CONTEXT_FROM_SERVER": ("Model", "Fit the context budget to the server", "bool", True,
+                            "ask each model server how large its context window is and never plan for more than it "
+                            "keeps (a server cuts off the start of a longer prompt without telling)"),
     "LLM_TEMPERATURE": ("Model", "Temperature", "float", 0.3, ""),
     "LLM_MAX_TOKENS": ("Model", "Max output tokens per call", "int", 8192, ""),
     "LLM_TIMEOUT": ("Model", "Request timeout (s)", "int", 900, "slow local models need a long timeout"),
@@ -87,6 +95,10 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "TICKET_QA_MAX_FAILS": ("Features", "QA failures per ticket", "int", 3,
                             "a ticket that fails QA goes back to the backlog with priority A; after this many failures "
                             "in a row it is FAILED instead (0 = no limit)"),
+    "TICKET_MAX_FAILURES": ("Features", "Failures per ticket (in all)", "int", 8,
+                            "every failure of a ticket counts: a worker run that does not finish, a QA failure, the "
+                            "feature's QA sending it back. After this many the ticket is FAILED and waits for you; "
+                            "nothing resets the count except you giving it to a worker (0 = no limit)"),
     "TICKET_SUPERVISE_AFTER": ("Features", "Supervisor after same-reason failures", "int", 3,
                                "a ticket that fails this many times in a row for the same reason (the same tests, "
                                "checks, missing modules or gate) gets a supervisor's diagnosis before its next worker "

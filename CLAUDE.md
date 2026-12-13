@@ -14,7 +14,9 @@ app/                   FastAPI backend, one package per layer, one module per co
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
                          events, sessions), llm, workers (the model servers a call
-                         can go to: LLM_BASE_URL + LLM_WORKERS), livecalls + resources + usage (Debug page), models
+                         can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider), providers (one adapter per
+                         AI system: openai-compatible, anthropic; context windows), livecalls + resources + usage
+                         (Debug page), models
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          lifecycle, notes (docs/notes/*.md), mockups (docs/mockups/*.html + .json markups), board,
@@ -50,7 +52,8 @@ app/                   FastAPI backend, one package per layer, one module per co
   chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,
                          blocking question cards), questions (card parsing), files (uploads in
                          .loopsmith/sessions/files/, linked to messages or with #name),
-                         implementation (the Implementation progress chat)
+                         implementation (the Implementation progress chat), realist_review (the batch
+                         Realist's questions as a card from @realist in the chat)
   static/                vanilla JS UI, no build step (app.js core, one file per page/area)
 sandbox/               per-project sandbox image (analyzers are installed here)
 model-host/            stdlib-only helper that runs on the GPU PC
@@ -66,8 +69,8 @@ docs/                  design specs
 - A new role is a skill in `app/skills/` and a subclass of `ToolAgent`, `OneShot`, `Judge` or `ChatAgent` in `agents/`
   (class attributes for what differs, `task()`, its tools as methods named in `hooks()`); it returns its result. The
   loop decides when it runs, what is saved, and raises `runner.Stopped`. Prompt text lives in skills, not in Python.
-- A skill gives knowledge and tools; the run gives permission (`access`, `guard` and `grants()` of its class). Checking stays a
-  run of its own: the agent that wrote the code never judges it, whatever skill it loads.
+- A skill gives knowledge and tools; the run gives permission (`access`, `guard` and `grants()` of its class).
+  Checking stays a run of its own: the agent that wrote the code never judges it, whatever skill it loads.
 - No dead ends: every refusal a worker gets names what it can do next in the same run (a tool or a skill).
 - Background work goes through the work queue (`loop/workqueue.py`): loop jobs via `runner.launch`, chat turns via
   `chat/sessions.py`. Never start a thread for LLM work yourself. Chats are picked before tasks; a chat that writes
@@ -79,6 +82,8 @@ docs/                  design specs
 - Settings are declared once in `config.FIELDS` (guidance ones in `guidance_defaults.GUIDANCE_FIELDS`); the
   Settings page renders them automatically. Types: str, int, float, secret, text, bool, select.
 - Everything an agent writes into a project goes through `ToolBox`; `.loopsmith/` stays locked for the builder.
+- A new AI system is a module in `core/providers/` (complete, models, window; calls stay in the OpenAI chat shape)
+  listed in `providers.ALL`; never call a model server with httpx outside `core/providers/`.
 - Keep the mock LLM (`tests/fakes/mock_llm.py`) in step with prompt changes: it matches on phrases in the
   system prompts ("implementation plan", "senior software engineer", "FAILS verification", "UI designer", …); the
   requirements chat's mock asks its questions with ask_user, so the question card shows up in a manual run.

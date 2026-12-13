@@ -18,6 +18,7 @@ def isolated_settings(tmp_path, monkeypatch):
     config._cache["data"] = {}
     for k in config.FIELDS:
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("CONTEXT_FROM_SERVER", "false")  # offline: no asking model servers for their window
     workers.reset()  # model-server busy counts and down marks are process-wide
     yield
     config._cache["mtime"] = None

@@ -86,7 +86,8 @@ class Realist(OneShot):
         user = (f"Project name: {p['name']}\n\nIdea:\n{p['description']}\n\n"
                 f"PRODUCT CONCEPT:\n{concept_text(p.get('concept')) or '(none: work from the idea)'}")
         if p.get("answers"):
-            user += f"\n\nAnswers to earlier questions:\n{p['answers']}"
+            user += ("\n\nDECIDED BY THE USER (answers to earlier questions: build them into the stories and "
+                     f"requirements, and never ask these questions again):\n{p['answers']}")
         return self.ask(user + _current(p) + notes.context(self.pid), validate_stories)
 
     def fold_changes(self, requests: list[str]) -> dict:

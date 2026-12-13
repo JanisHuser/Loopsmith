@@ -28,14 +28,21 @@ LEGACY_KEYS = ("story", "functional", "non_functional", "edge_cases", "depends_o
                "score", "ready", "missing")
 
 
+# What models write for an empty list: "None", "N/A", "-", "No open questions."
+_NOTHING = re.compile(r"(?:n/?a|null|nil|-+|—|(?:none|nothing|no(?: open| further| other)? (?:questions?|concerns?|"
+                      r"edge cases?))(?: (?:yet|at this time|so far))?)\.?", re.IGNORECASE)
+
+
 def lines(v: Any) -> list[str]:
-    """One entry per item; models sometimes send one bulleted text block."""
+    """One entry per item; models sometimes send one bulleted text block, or a placeholder for nothing."""
     items = v if isinstance(v, list) else [v or ""]
     out = []
     for item in items:
+        if item is None:
+            continue
         for line in str(item).splitlines():
             line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line).strip()
-            if line:
+            if line and not _NOTHING.fullmatch(line):
                 out.append(line)
     return out
 

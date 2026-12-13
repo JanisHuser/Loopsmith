@@ -224,10 +224,11 @@ def _qa(pid: str, stop_ev, t: dict, changed: list[str]) -> bool:
         store.emit(pid, "info", f"{tid} passed QA")
         return True
     t = store.mutate(pid, lambda p: tickets.qa_fail(p, tid, findings, qa_label, config.TICKET_QA_MAX_FAILS,
+                                                  max_failures=config.TICKET_MAX_FAILURES,
                                                   supervise=supervision.enabled()))
     store.git_commit(pid, f"{tid}: failed QA")
     store.emit(pid, "warn", f"{tid} failed QA ({len(findings)} finding(s)): "
-               + ("FAILED after too many QA failures" if t["status"] == "failed"
+               + ("FAILED: out of attempts, waits for you" if t["status"] == "failed"
                   else "back to the backlog with priority A"))
     return False
 
@@ -274,7 +275,7 @@ def _worker(pid: str, stop_ev, sid: str, t: dict, label: str) -> dict:
     else:
         reason = res.get("refused") or res["result"]
         store.mutate(pid, lambda p: tickets.retry(p, t["id"], role, reason, config.TASK_MAX_RETRIES,
-                                                 supervise=supervision.enabled()))
+                                                 config.TICKET_MAX_FAILURES, supervise=supervision.enabled()))
     return res
 
 
@@ -322,6 +323,7 @@ def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[st
     requirements = {r["id"]: [r["id"]] for r in failing}
     out = store.mutate(pid, lambda p: tickets.feature_findings(p, sid, failures, requirements, label,
                                                                 config.TICKET_QA_MAX_FAILS,
+                                                                config.TICKET_MAX_FAILURES,
                                                                 supervise=supervision.enabled()))
     if out:
         store.emit(pid, "warn", f"{label}: sent back to the workers with priority A: {', '.join(out)}")
