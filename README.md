@@ -184,7 +184,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build  
 |---|---|
 | **Locked acceptance checks** | A separate *verifier* agent writes tests under `.loopsmith/acceptance/` from the acceptance criteria and the contract **before** any code exists. The builder can read them but gets a permission error if it tries to edit them. |
 | **Independent reviewer** | Each requirement is also judged by a read-only reviewer agent (changes its commands make to the code are undone). It catches stubs, hard-coded outputs and criteria that tests miss. Set `REVIEW_MODEL` to use a different model as the judge. |
-| **Disputes** | If a check is wrong, the builder can `dispute_check`. After a check fails 2 rounds in a row, the reviewer inspects the check itself. A check marked invalid goes back to the verifier, never to the builder. |
+| **Disputes** | If a check is wrong, the builder can dispute it (skill `disputed-check`): the verifier reviews it right away, and the builder goes on with the answer. After a check fails 2 rounds in a row, the reviewer inspects the check itself. A check marked invalid goes back to the verifier, never to the builder. |
 | **Regression checks** | Every round re-runs **all** checks, not just the ones being fixed. |
 | **Stall handling** | If a round brings no progress, the builder is told to step back and find the root cause. Once the iteration budget is used up, the project goes to *needs attention*. |
 | **Traceability** | A requirement × iteration matrix in the UI, plus `.loopsmith/REPORT.md` in the repo. |
@@ -217,6 +217,7 @@ For cloned repos, existing findings become a baseline and only new ones count. D
   sessions/*.json                      chat sessions
   REPORT.md                            latest verification report + token usage
 docs/notes/*.md                        project notes all agents read
+.loopsmith/skills/<name>/SKILL.md      the project's own agent skills (see Skills)
 docs/mockups/                          UI mockups and markups
 ```
 
@@ -242,6 +243,24 @@ The sandbox runs a virtual desktop with a window manager, Chromium and xterm, sh
 VNC traffic goes through Loopsmith and `docker exec`, so no port is opened.
 
 ---
+
+### Skills
+
+Every agent is the same base agent. What it is for comes from its skills: folders in `app/skills/` with a `SKILL.md`
+(when to use it, the tools it needs, the instructions). A run starts with the skills for its job and loads others
+when it gets stuck, e.g. `environment` for a missing package or `split-ticket` for a ticket that is too big. What an
+agent may change is set by its run, never by a skill: reviewers stay read-only and locked checks stay locked.
+
+Add your own in the project repo, `.loopsmith/skills/<name>/SKILL.md`; with the name of a built-in skill it replaces
+that skill's text:
+
+```markdown
+---
+description: When you add or change an API route
+jobs: work, review
+---
+Routes are plural nouns. Every route has a test for its error cases.
+```
 
 ## ⚙️ Configuration
 

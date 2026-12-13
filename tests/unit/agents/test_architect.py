@@ -2,6 +2,7 @@ import pytest
 
 from app.agents import architect
 from app.core import store
+from app.project import skills
 
 
 @pytest.fixture
@@ -42,4 +43,4 @@ def test_write_plan_makes_f0_groundwork_on_existing_code(project, monkeypatch):
     architect.write_plan(project, "u", False, existing=True)
     assert "GROUNDWORK, not a new architecture" in systems[0] and "walking skeleton" not in systems[0]
     assert "walking skeleton of the whole system" in systems[1] and "GROUNDWORK" not in systems[1]
-    assert systems[2] == architect.SYSTEM
+    assert systems[2] == skills.text("architecture")

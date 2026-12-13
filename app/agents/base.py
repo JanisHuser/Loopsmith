@@ -16,7 +16,8 @@ skills below say what this run is for and how to do it.
 - A result that starts with "error:" says what to do instead: do that and go on. Never repeat a call that failed
   unchanged, and never stop because one way is closed.
 - When something blocks you, solve it yourself if you have a tool or a skill for it.
-- End the run with the tool your skill names. Say plainly what is done, what you verified and what is still open."""
+- End a run with the tool your skill names; in a chat, answer the user in plain text. Say plainly
+  what is done, what you verified and what is still open."""
 
 
 def system(pid: str, names: str | Iterable[str], tb: ToolBox | None = None, **values: str) -> str:

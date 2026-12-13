@@ -111,7 +111,7 @@ def test_posts_during_a_chat_turn_wait_for_its_save(project, builds, monkeypatch
 
 def test_thinker_starts_the_implementation(project, builds):
     names = [x["function"]["name"] for x in chat_agent.toolbox(project, "requirements").schemas]
-    assert "start_implementation" in names and "start_implementation" in chat_agent.REQ_CHAT
+    assert "start_implementation" in names and "start_implementation" in chat_agent.system("requirements")
     out = chat_agent.req_hooks(project)["start_implementation"](note="user said go")
     assert out.startswith("Implementation started") and builds == [project]
     assert "user said go" in store.load(project)["decisions"][-1]["text"]

@@ -2,6 +2,7 @@ import pytest
 
 from app.agents import analyst
 from app.core import store
+from app.project import skills
 
 ANALYSIS = "## Purpose\nA calculator.\n" + "## Layout\n- calc.py: the CLI\n" * 20
 
@@ -37,6 +38,7 @@ def test_analyst_returns_nothing_when_it_never_saved(pid, monkeypatch):
 
 
 def test_the_prompt_asks_for_facts_not_a_new_architecture():
-    assert "Do not propose a new architecture" in analyst.SYSTEM
+    text = skills.text("codebase-analysis")
+    assert "Do not propose a new architecture" in text
     for section in ("## Architecture", "## Tests", "## Conventions", "## Where new code goes"):
-        assert section in analyst.SYSTEM
+        assert section in text

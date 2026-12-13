@@ -186,6 +186,15 @@ def path_checker(pid: str):
     return check
 
 
+def skill_tools(pid: str, role: str) -> dict[str, Callable[..., str]]:
+    """The tools that skills bring along for everyone who builds: workers and the build chat."""
+    hooks = phase_tool_hooks(pid)
+    out = {"run_quality": hooks["run_quality"], "set_run_commands": run_commands_hook(pid, role, hooks["run_app"])}
+    if devops.on():
+        out["write_playbook"] = devops.write_playbook_hook(store.workspace(pid))
+    return out
+
+
 def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None,
             finish_gate: Callable[[], tuple[bool, str]] | None = None,
             dispute: Callable[[str, str], str] | None = None) -> ToolBox:
@@ -203,13 +212,9 @@ def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None,
                 f"{c['id']} sent to the user; this {ref[0]} waits for the answer. Call finish now.")
 
     phases_hooks = phase_tool_hooks(pid)
-    grants: dict[str, Callable[..., str]] = {
-        "run_quality": phases_hooks["run_quality"],
-        "set_run_commands": run_commands_hook(pid, role, phases_hooks["run_app"])}
+    grants = skill_tools(pid, role)
     if dispute is not None:
         grants["dispute_check"] = dispute_hook(dispute)
-    if devops.on():
-        grants["write_playbook"] = devops.write_playbook_hook(store.workspace(pid))
     names = list(TOOLS)
     ticket_hooks = {}
     clock = None

@@ -21,7 +21,7 @@ def project(monkeypatch, tmp_path):
 def test_thinker_has_the_handover_tool(project):
     names = [s["function"]["name"] for s in chat_agent.toolbox(project, "requirements").schemas]
     assert "hand_over_to_realist" in names and "update_concept" in names
-    assert "hand_over_to_realist" in chat_agent.REQ_CHAT
+    assert "hand_over_to_realist" in chat_agent.system("requirements")
 
 
 def test_handover_needs_a_concept(project, monkeypatch):
@@ -52,7 +52,7 @@ def test_thinker_sees_the_realists_concerns(project):
     ctx = chat_agent.context(store.load(project))
     assert "REALIST'S CONCERNS:\n1. Integer-only input may surprise users\n2. No limit on input size" in ctx
     names = [s["function"]["name"] for s in chat_agent.toolbox(project, "requirements").schemas]
-    assert "resolve_concern" in names and "resolve_concern" in chat_agent.REQ_CHAT
+    assert "resolve_concern" in names and "resolve_concern" in chat_agent.system("requirements")
 
 
 def test_resolve_concern_records_the_decision_and_removes_it(project):

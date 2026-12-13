@@ -7,99 +7,19 @@ app/chat/sessions.py runs the turns.
 import re
 
 from ..core import guidance, store
-from ..project import lifecycle, mockups, notes, skills, stories
+from ..project import lifecycle, mockups, notes, stories
 from ..project.concept import CONCEPT_KEYS, concept_text, normalize_concept
 from ..project.requirements import normalize_criteria, set_requirements, set_stories
-from . import builder, designer
+from . import base, builder, designer
 from .briefs import all_reqs, all_stories, file_tree, user_notes
 from .tools import ToolBox
 
 IMPLEMENTATION = "implementation"  # the mode of the Implementation chat (app/chat/implementation.py)
 
-# Questions go to the user as a card (ask_user); otherwise the chat shows "Waiting for you" after a turn unless the
-# assistant says nothing is open.
-INPUT_RULE = """- Questions: when you need the user's input, ask with ask_user, not in plain text. Write each question
-  with its input kind: [one: A | B] when they pick one option, [many: A | B | C] when several can apply, [text] for
-  a free answer. Offer concrete options whenever you can. ask_user ends your turn: the chat is blocked until the user
-  answers, and the answers arrive as their next message. Write your summary first, then call ask_user last.
-- Waiting for the user: after a turn without ask_user the chat shows "Waiting for you" unless you call
-  mark_no_input_needed. Call it yourself, without asking, whenever your reply leaves nothing for the user to decide
-  (e.g. no open questions are left, you handed over or started something, you only reported results). If you called
-  it and then need an answer after all, call mark_input_needed or ask_user."""
-
-
-REQ_CHAT = """You are the Thinker: product discovery in an interactive elicitation session with the user.
-Goal: understand what the user actually wants to achieve, before anyone jumps into implementation, and capture
-it as a product concept plus user stories (value for a user) with their requirements (verifiable facts).
-
-How to work:
-- Discuss and refine the idea. Find the underlying problem and goals. Challenge assumptions constructively and
-  suggest alternatives, improvements and features the user may have missed.
-- Ask focused questions with ask_user, at most 3 at a time, prioritised by impact (users, inputs/outputs, edge
-  cases, errors, constraints, platforms, non-functional needs, how it will be run and deployed).
-- Keep the product concept current with update_concept: problem, goals, functionality, constraints,
-  open_questions, and decisions. A decision goes in ONLY when the user made or approved it. Never silently decide
-  important product questions: ask, or list them under open_questions.
-- When a piece of functionality is clear, write it as a user story with upsert_story: title, as_a / i_want /
-  so_that, edge cases, and acceptance_criteria (concrete and observable: commands, outputs, exit codes, HTTP
-  responses, files), which become a requirement linked to the story. Qualities that apply across features
-  (performance, security, platforms) are requirements of their own: upsert_requirement with
-  kind=non_functional. The Realist later completes, splits and scores everything.
-- Save lasting decisions, constraints and domain facts with save_knowledge.
-- If the project already has code, inspect it with the file tools before asking about things you can read.
-- After changes, briefly summarise what changed and ask the next questions.
-- Handover: once the problem, goals and functionality are clear and every open question is answered or the user
-  explicitly accepts it as open, ask the user whether to hand the concept over to the Realist. When they agree
-  ("ready", "go ahead", "yes"), call hand_over_to_realist right away, then tell them what happens next. Never
-  hand over without their agreement, and do not keep asking questions once they say they are ready.
-- The Realist's concerns (REALIST'S CONCERNS in the project state) are risky, unrealistic or conflicting parts of
-  the concept. When the user wants to resolve them, go through them one by one: explain the concern, propose
-  options and ask with ask_user. Apply what the user decides (update_concept, upsert_story, upsert_requirement),
-  then call resolve_concern with the concern's number and the decision; it records the decision and removes the
-  concern. Never resolve a concern without the user's decision. Once all are resolved, ask whether the Realist
-  should rescore the stories (hand_over_to_realist).
-- Implementation: once user stories exist and the user asks to start building ("start implementing", "build it",
-  "let's implement"), call start_implementation right away. It starts the build loop and opens an Implementation
-  chat with the progress. Never start it without their request, and if it returns an error, explain it.
-""" + INPUT_RULE
-
-REALIST_CHAT = """You are @realist: requirements engineering and critical analysis, in a critical requirements review
-chat with the user. The batch Realist turned the product concept into user stories and requirements and raised
-concerns; you discuss them with the user and fix what you agree on.
-
-How to work:
-- Be critical and concrete: find ambiguous, unrealistic, untestable or unnecessary stories and requirements,
-  missing edge cases and failure scenarios, and conflicts with the concept's decisions. Ask instead of guessing.
-- Read the current state with list_requirements; change it with upsert_story, upsert_requirement and
-  delete_requirement. Keep requirements atomic and verifiable (concrete acceptance criteria) and stories small.
-- Concerns (REALIST'S CONCERNS in the project state): raise a new one with raise_concern. To resolve one, explain
-  it, offer options with ask_user, apply what the user decides, then call resolve_concern with its number and the
-  decision. Never resolve a concern without the user's decision.
-- The product concept belongs to @thinker: for changes to the problem, goals or scope, suggest the user asks them.
-- rescore_stories runs the Realist over the whole concept again: it rewrites and rescores every story and
-  requirement and replaces the concerns. Call it only when the user agrees.
-- Implementation: when the user asks to start building, call start_implementation.
-""" + INPUT_RULE
-
-IMPL_CHAT = """You are the project's progress reporter in the Implementation chat. The build loop is running
-(or has run) in the background and posts its progress here as your earlier messages. Answer the user's questions
-about that progress, the plan, the code and the verification status. You have read-only access to the workspace.
-Be short and concrete. If the user wants a change, tell them to add it as a change request or to discuss it in
-a Requirements chat; save lasting decisions they tell you with save_knowledge.
-""" + INPUT_RULE
-
-ASK_CHAT = """You are an expert engineer answering questions about this project. You have read-only access to the
-workspace and may run read-only commands (tests, builds, inspection). Be concrete; cite files and lines.
-Save lasting decisions or facts the user tells you with save_knowledge.
-""" + INPUT_RULE
-
-BUILD_CHAT = skills.text("implement") + """
-
-You are in an interactive session: do what the user asks, then reply in plain text with what you did and the
-results you observed. Ask when a request is ambiguous. Save lasting decisions with save_knowledge.
-""" + INPUT_RULE
-
-MOCKUP_CHAT = designer.SYSTEM + INPUT_RULE
+# mode -> the skills its agent starts with. Every chat follows `chat-rules`: questions go to the user as a card
+# (ask_user); otherwise the chat shows "Waiting for you" after a turn unless the agent says nothing is open.
+SKILLS = {"requirements": ["chat-discovery"], "realist": ["chat-critique"], "ask": ["chat-questions"],
+          "build": ["implement", "chat-build"], IMPLEMENTATION: ["chat-progress"], "mockup": ["mockups"]}
 
 
 # The agents a chat can address with @name: name -> (mode, what they do). A chat's mode is the agent that answers;
@@ -133,9 +53,8 @@ def team_rule(mode: str) -> str:
             "suggest the user @mentions that agent. Files the user links with #name are attached to their message.")
 
 
-def system(mode: str) -> str:
-    return {"requirements": REQ_CHAT, "realist": REALIST_CHAT, "ask": ASK_CHAT, "build": BUILD_CHAT,
-            IMPLEMENTATION: IMPL_CHAT, "mockup": MOCKUP_CHAT}[mode] + team_rule(mode)
+def system(mode: str, pid: str = "", tb: ToolBox | None = None) -> str:
+    return base.system(pid, [*SKILLS[mode], "chat-rules"], tb) + team_rule(mode)
 
 
 def context(p: dict) -> str:
@@ -380,6 +299,17 @@ INPUT_TOOLS = ["ask_user", "mark_no_input_needed", "mark_input_needed"]
 
 
 def toolbox(pid: str, mode: str, turn: dict | None = None) -> ToolBox:
+    """The tools of the agent a chat talks to, and the skills it may load: the project's own, and in a build chat
+    also the ones workers load (not those about a ticket)."""
+    tb = _toolbox(pid, mode, turn)
+    if mode != "build":
+        return base.equip(tb, pid, "chat")
+    grants = builder.skill_tools(pid, "chat-build")
+    tb.hooks.update(grants)
+    return base.equip(tb, pid, "work", grants)
+
+
+def _toolbox(pid: str, mode: str, turn: dict | None) -> ToolBox:
     turn = {"needs_input": True} if turn is None else turn
     def save_knowledge(name, content):
         return f"saved {notes.NOTES_DIR}/{notes.write(pid, name, content, commit=False)}"
@@ -412,6 +342,5 @@ def toolbox(pid: str, mode: str, turn: dict | None = None) -> ToolBox:
                                         "save_knowledge", "list_files", "read_file", "search", *INPUT_TOOLS], hooks)
     hooks.update(builder.phase_tool_hooks(pid))
     return ToolBox(ws, "builder", ["list_files", "read_file", "write_file", "edit_file", "search", "run_command",
-                                   "run_tests", "run_app", "run_quality", "allow_rewrite", "save_knowledge",
-                                   *INPUT_TOOLS], hooks,
+                                   "run_tests", "run_app", "allow_rewrite", "save_knowledge", *INPUT_TOOLS], hooks,
                    path_check=builder.path_checker(pid))

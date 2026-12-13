@@ -4,21 +4,8 @@ One-shot here ("Draft" writes a first concept from the description); interactive
 (app/agents/chat.py, update_concept tool).
 """
 from ..core import llm, store
-from ..project import notes
+from ..project import notes, skills
 from ..project.concept import normalize_concept
-
-SYSTEM = """You are the Thinker: product discovery. Work out what the user actually wants to achieve before
-anyone thinks about implementation. From the idea, write a product concept:
-- problem: the underlying problem, in two or three sentences
-- goals: goals and expected outcomes
-- functionality: proposed features, including ones the user may have missed
-- constraints: known constraints (platforms, technologies, limits) stated or clearly implied by the user
-- open_questions: what is missing or ambiguous, most important first
-- decisions: ONLY decisions the user explicitly made. Never decide important product questions yourself: put
-  them under open_questions.
-Reply with ONLY JSON: {"problem":"...","goals":["..."],"functionality":["..."],"constraints":["..."],
-"open_questions":["..."],"decisions":["..."]}"""
-
 
 def write_concept(pid: str) -> dict:
     """A first product concept from the project's description (and earlier answers). Not saved."""
@@ -27,4 +14,5 @@ def write_concept(pid: str) -> dict:
     if p.get("answers"):
         user += f"\n\nAnswers to earlier questions / extra details:\n{p['answers']}"
     user += notes.context(pid)
-    return normalize_concept(llm.ask_json(SYSTEM, user, lambda d: None, meter={"pid": pid, "role": "thinker"}))
+    return normalize_concept(llm.ask_json(skills.text("concept", pid), user, lambda d: None,
+                                          meter={"pid": pid, "role": "thinker"}))

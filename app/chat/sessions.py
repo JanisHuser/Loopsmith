@@ -295,7 +295,8 @@ def _turn(pid: str, sid: str, ev: threading.Event):
     turn: dict = {"needs_input": True}
     try:
         p = store.load(pid)
-        system = agent.system(s["mode"])
+        tools = agent.toolbox(pid, s["mode"], turn)
+        system = agent.system(s["mode"], pid, tools)
         messages = [{"role": "system", "content": f"{system}\n\n=== CURRENT PROJECT STATE ===\n{agent.context(p)}"}]
         messages += [_for_model(pid, m) for m in s["messages"]]
         start, name = len(s["messages"]), agent.agent_name(s["mode"])
@@ -304,7 +305,7 @@ def _turn(pid: str, sid: str, ev: threading.Event):
             s["messages"] = _tag(_keep_answers(s["messages"], messages[1:]), start, name)
             _save(pid, s)
 
-        res = loop(pid, f"chat-{s['mode']}", messages, agent.toolbox(pid, s["mode"], turn), mode="chat",
+        res = loop(pid, f"chat-{s['mode']}", messages, tools, mode="chat",
                    max_steps=40, should_stop=ev.is_set, meter={"session": sid}, on_step=persist,
                    tag={"session": sid})
         if not res["ok"]:

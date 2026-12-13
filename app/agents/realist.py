@@ -8,50 +8,10 @@ returned; app/loop/discovery.py saves them.
 import re
 
 from ..core import config, llm, store
-from ..project import notes, stories
+from ..project import notes, skills, stories
 from ..project.concept import concept_text
 from ..project.requirements import normalize_criteria, validate_reqs
 from .briefs import all_reqs, all_stories
-
-SYSTEM = """You are the Realist: requirements engineering and critical analysis. Take the product concept
-and turn it into REQUIREMENTS (what the system must do or be; each one verifiable) and USER STORIES (value for a
-user, the units features are planned in). Be critical: drop or flag unrealistic, ambiguous or unnecessary
-functionality, find edge cases and failure scenarios, and ask instead of guessing.
-
-Requirements (numbered REQ-1, REQ-2, ... in the order of your list):
-- title; kind: "functional" (behaviour) or "non_functional" (performance, security, usability, compatibility, ...)
-- description (one or two sentences); acceptance_criteria: concrete and observable (commands, outputs, exit
-  codes, HTTP responses, files, measured limits). Each requirement is checked by one automated test or a reviewer.
-- verification: "automated" when a script can check it, "review" only for judgement calls
-- priority: must | should | could
-User stories (numbered US-1, US-2, ... in the order of your list):
-- title; story {"as_a","i_want","so_that"}; description
-- requirements: ids of the requirements this story delivers (a requirement may serve several stories; a
-  non-functional requirement usually serves many)
-- edge_cases; depends_on: ids of stories it needs; priority; complexity: story points 1, 2, 3, 5, 8 or 13
-- scores 1-5 for: {criteria}  (clarity = how complete and unambiguous the story is; complexity and risk: 5 = hard)
-- dod: story-specific Definition of Done items (may be empty; a global one applies)
-Every functional requirement belongs to at least one story. Keep stories small and independent, requirements
-atomic. Keep what is good in the current stories and requirements and their order.
-Reply with ONLY JSON:
-{"requirements":[{"title":"...","kind":"functional","description":"...","acceptance_criteria":["..."],
-  "verification":"automated","priority":"must"}],
- "stories":[{"title":"...","story":{"as_a":"...","i_want":"...","so_that":"..."},"description":"...",
-  "requirements":["REQ-1"],"edge_cases":["..."],"depends_on":[],"priority":"must","complexity":3,
-  "scores":{"clarity":4},"dod":[]}],
- "questions":["what the user must clarify"],"concerns":["unrealistic or risky parts of the concept"]}"""
-
-CHANGE_SYSTEM = """You are the Realist. The user requested changes while the software is being built. Update the
-user stories and requirements so they include the changes, as precisely as possible:
-- Keep the id of everything that stays. Leave its text exactly unchanged when the change does not touch it: changed
-  requirement text means its acceptance test is rewritten.
-- Change what the request changes; add new requirements and stories with new ids (the next free REQ-n / US-n);
-  drop only what the request removes. Keep links between stories and requirements consistent.
-- Same fields as always: requirements {id,title,kind,description,acceptance_criteria,verification,priority};
-  stories {id,title,story{as_a,i_want,so_that},description,requirements,edge_cases,depends_on,priority,complexity,
-  scores{{criteria}},dod}.
-Reply with ONLY JSON: {"requirements":[...all of them...],"stories":[...all of them...],
- "summary":"one sentence: what changed"}"""
 
 
 def criteria() -> list[str]:
@@ -92,7 +52,7 @@ def write_stories(pid: str) -> dict:
     if p.get("answers"):
         user += f"\n\nAnswers to earlier questions:\n{p['answers']}"
     user += _current(p) + notes.context(pid)
-    return llm.ask_json(SYSTEM.replace("{criteria}", ", ".join(criteria())), user, validate_stories,
+    return llm.ask_json(skills.text("stories", pid, criteria=", ".join(criteria())), user, validate_stories,
                         meter={"pid": pid, "role": "realist"})
 
 
@@ -131,5 +91,5 @@ def fold_changes(pid: str, requests: list[str]) -> dict:
     user = (f"Project: {p['name']}\n{p['description']}\n\nCURRENT USER STORIES:\n{all_stories(p) or '(none)'}\n\n"
             f"CURRENT REQUIREMENTS:\n{all_reqs(p) or '(none)'}\n\nCHANGE REQUESTS FROM THE USER:\n"
             + "\n".join(f"- {t}" for t in requests))
-    return llm.ask_json(CHANGE_SYSTEM.replace("{criteria}", ", ".join(criteria())), user, validate_changes,
+    return llm.ask_json(skills.text("story-changes", pid, criteria=", ".join(criteria())), user, validate_changes,
                         meter={"pid": pid, "role": "realist"})
