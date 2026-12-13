@@ -14,7 +14,7 @@ from typing import ClassVar
 from ..core import config, guidance, store
 from ..project import clarify, mockups, notes, plan_commands, tickets
 from ..project.stories import lines
-from ..workspace import phases, plancheck, quality, sandbox, structure, testfiles
+from ..workspace import phases, plancheck, quality, sandbox, structure, testfiles, ticketwork
 from . import devops, task_tools
 from .base import ToolAgent
 from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
@@ -205,7 +205,7 @@ class Builder(ToolAgent):
         return f"{context(self.project, self.focus)}\n\n=== YOUR TASK ===\n{self.instruction}"
 
     def tool_names(self) -> list[str]:
-        return [*self.tools[:-1], *(task_tools.NAMES if self.tid else []), self.tools[-1]]
+        return [*self.tools[:-1], *(["undo_changes", *task_tools.NAMES] if self.tid else []), self.tools[-1]]
 
     def hooks(self) -> dict[str, Callable[..., str]]:
         ticket = task_tools.hooks(self.pid, self.role, self.tid, self.clock) if self.tid else {}
@@ -222,6 +222,8 @@ class Builder(ToolAgent):
     def make_toolbox(self, **limits) -> ToolBox:
         tb = super().make_toolbox(path_check=path_checker(self.pid), **limits)
         tb.on_rewrite = self.note_rewrite
+        if self.tid:
+            tb.ticket, tb.ticket_start = self.tid, ticketwork.start(self.workspace(), self.tid)
         tb.remind = self.clock.reminder(self.tid) if self.clock is not None else None
         tb.finish_gate = self.check_finish if self.finish_gate is not None else None
         tb.max_refusals = int(config.FINISH_MAX_REFUSALS)

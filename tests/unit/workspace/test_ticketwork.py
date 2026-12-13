@@ -1,0 +1,44 @@
+import pytest
+
+from app.workspace import ticketwork
+from tests.unit.gitrepo import commit, init
+
+
+@pytest.fixture
+def ws(tmp_path):
+    """TKT-2 was worked on in two runs; the first one filled in a placeholder of another feature."""
+    ws = init(tmp_path)
+    commit(ws, {"vendor.py": "stub\n", "recipe.py": "a\n", ".loopsmith/plan.json": "{}"}, "TKT-1: the skeleton")
+    commit(ws, {"vendor.py": "built\n", "new.py": "n\n"}, "TKT-2: import recipes")
+    commit(ws, {"recipe.py": "a\nb\n", ".loopsmith/plan.json": "{1}"}, "TKT-2: import recipes")
+    return ws
+
+
+def test_a_ticket_started_before_its_first_run(ws):
+    base = ticketwork.start(ws, "TKT-2")
+    assert ticketwork.changed(ws, base) == ["A new.py (+1 -0)", "M recipe.py (+1 -0)", "M vendor.py (+1 -1)"]
+    (ws / "vendor.py").write_text("stub\n")  # what is not committed yet counts
+    assert "vendor.py" not in " ".join(ticketwork.changed(ws, base))
+    assert ticketwork.changed(ws, ticketwork.start(ws, "TKT-3")) == ["M vendor.py (+1 -1)"]  # no run yet: since HEAD
+
+
+def test_a_file_goes_back_to_before_the_ticket(ws):
+    base = ticketwork.start(ws, "TKT-2")
+    assert ticketwork.undo(ws, "TKT-2", base, "vendor.py") == "vendor.py: back as it was before your ticket"
+    assert (ws / "vendor.py").read_text() == "stub\n"
+    assert "already" in ticketwork.undo(ws, "TKT-2", base, "vendor.py")
+    assert "removed" in ticketwork.undo(ws, "TKT-2", base, "new.py") and not (ws / "new.py").exists()
+    for path in ("nope.py", ".loopsmith/plan.json"):
+        assert ticketwork.undo(ws, "TKT-2", base, path).startswith("error:")
+
+
+def test_another_tickets_work_on_the_file_stays(ws):
+    commit(ws, {"vendor.py": "built\nmore\n"}, "TKT-3: more")
+    out = ticketwork.undo(ws, "TKT-2", ticketwork.start(ws, "TKT-2"), "vendor.py")
+    assert out.startswith("error: TKT-3 changed vendor.py too") and "edit_file" in out
+    assert (ws / "vendor.py").read_text() == "built\nmore\n"
+
+
+def test_without_a_repository_there_is_nothing_to_compare(tmp_path):
+    assert ticketwork.start(tmp_path, "TKT-1") == "" and ticketwork.changed(tmp_path, "") == []
+    assert ticketwork.undo(tmp_path, "TKT-1", "", "a.py").startswith("error:")

@@ -50,7 +50,8 @@ def gate_instruction(kind: str, gates: dict, stalled: bool, p: dict) -> str:
             "quality": "The project FAILS verification on the quality gate: these quality goals are not met."}[kind]
     if kind in ("tests", "run"):
         body = phases.summary(kind, gates[kind])
-        tail = ("Fix the code (not the tests), then call run_tests until they pass." if kind == "tests" else
+        tail = ("Fix the cause, then call run_tests until they pass. Never weaken a test; update one only when it "
+                "pins behaviour that was changed on purpose." if kind == "tests" else
                 "Find out why with run_app and the log, fix it, then call run_app until it passes. If the plan's "
                 "commands themselves are wrong (setup installs a package that does not exist, the ready probe asks "
                 "for a URL the app does not serve, the port does not match), correct them with set_run_commands "

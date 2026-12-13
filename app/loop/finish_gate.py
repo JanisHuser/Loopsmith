@@ -16,11 +16,14 @@ worker's own claim in its report. A ticket waiting on the user's answer is not c
 from ..agents import builder
 from ..core import config, guidance, store
 from ..project import tickets
-from ..workspace import clones, phases, sandbox
+from ..workspace import clones, phases, sandbox, ticketwork
 from ..workspace.shell import run_shell
 from . import acceptance, ticket_qa, verify
 
 OUTPUT_TAIL = 1500
+CHANGED_SHOWN = 30
+
+
 def check(pid: str, tid: str) -> dict:
     """{passed, text}: text lists every check and gate that ran, with the output of the failing ones."""
     p = store.load(pid)
@@ -46,7 +49,9 @@ def check(pid: str, tid: str) -> dict:
     if "tests" in owed:
         tests = phases.run_tests(ws, plan, timeout=900)
         lines.append(phases.summary("tests", tests) + builder.missing_hint(tests.get("output", ""), ws))
-        failed = failed or tests["passed"] is False
+        if tests["passed"] is False:
+            failed = True
+            lines.append(broken_by(pid, t))
     g = guidance.effective(p)
     if "run" in owed and g["RUN_IN_VERIFY"]:
         with sandbox.fresh_prod(ws, "finish gate"):
@@ -56,7 +61,21 @@ def check(pid: str, tid: str) -> dict:
         lines.append(phases.summary("run", run) + builder.setup_hint(run))
         failed = failed or run.get("passed") is False
     store.emit(pid, "check", f"{tid} finish gate: {'FAIL' if failed else 'PASS'}", passed=not failed)
-    return {"passed": not failed, "text": "\n".join(lines) or "nothing to check for this ticket"}
+    return {"passed": not failed, "text": "\n".join(x for x in lines if x) or "nothing to check for this ticket"}
+
+
+def broken_by(pid: str, t: dict) -> str:
+    """Said when the unit tests fail that passed before the ticket started: workers take what an earlier run of their
+    ticket broke for an old problem, "not related to my implementation", and call finish again. '' otherwise."""
+    if (t.get("gate_baseline") or {}).get("tests") is not True:
+        return ""
+    ws = store.workspace(pid)
+    files = ticketwork.changed(ws, ticketwork.start(ws, t["id"]))
+    if not files:
+        return ""
+    return ("These failures are NOT old: all unit tests passed before this ticket started. Something it changed since, "
+            "in this run or an earlier one, causes them:\n" + "\n".join(files[:CHANGED_SHOWN]) + "\n"
+            "undo_changes puts a file of this list back when the ticket does not need its change.")
 
 
 # Said when the unit tests failed: workers took "never the locked checks" to cover the unit tests too, and kept
@@ -64,9 +83,11 @@ def check(pid: str, tid: str) -> dict:
 UNIT_TESTS_HINT = ("\nThe unit tests are not locked (only .loopsmith/acceptance/ is). If a failing unit test pins "
                    "behaviour your ticket deliberately changes (a placeholder \"not implemented\" test, an old error "
                    "type or interface), update that test with edit_file to assert what the ticket asks for, and say "
-                   "so in your report. Code another feature owns stays as it is: a placeholder raising \"not "
-                   "implemented yet (F4)\" is not yours to implement; adapt the test that checks it to the error "
-                   "it raises now. If a test fails on behaviour nobody asked to change, fix the code instead.")
+                   "so in your report. So does a test whose mock does not know a call your code now makes: set the "
+                   "mock up for it. Code another feature owns stays as it is: a placeholder raising \"not "
+                   "implemented yet (F4)\" is not yours to implement. If your ticket replaced one, in this run or an "
+                   "earlier one, put the file back with undo_changes and leave its test alone. If a test fails on "
+                   "behaviour nobody asked to change, fix the code instead.")
 
 
 def refusal(text: str) -> str:

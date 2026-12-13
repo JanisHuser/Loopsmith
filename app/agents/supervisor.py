@@ -4,6 +4,7 @@ supervisor steps back: it reads the ticket's failures, its thread (QA findings, 
 the tests, runs them, and names the root cause and a plan. The diagnosis is posted to the ticket and leads the next
 worker's instruction.
 """
+from ..workspace import ticketwork
 from . import task_tools
 from .judge import TicketJudge
 
@@ -46,8 +47,21 @@ class Supervisor(TicketJudge):
         plan = p.get("plan") or {}
         return (f"Project: {p['name']}\nCONTRACT:\n{plan.get('contract', '')}\n\n"
                 f"STUCK TICKET: {t['id']}: {t['title']}\nIt keeps failing on: {', '.join(self.common)}\n\n"
-                f"FAILURE HISTORY (oldest first):\n{history(t)}\n\n"
+                f"FAILURE HISTORY (oldest first):\n{history(t)}\n\n{self.changes()}"
                 f"Test command: {(plan.get('test') or {}).get('command') or '(none)'}{self.rules()}")
+
+    def changes(self) -> str:
+        """What the ticket changed over all its runs: an earlier run's mistake looks like old code to the workers."""
+        ws = self.workspace()
+        base = ticketwork.start(ws, self.tid)
+        files = ticketwork.changed(ws, base)
+        if not files:
+            return ""
+        passed = (self.ticket.get("gate_baseline") or {}).get("tests") is True
+        return (f"WHAT THIS TICKET CHANGED, all runs together (`git diff {base[:10]} -- <file>` shows a file's):\n"
+                + "\n".join(files[:40])
+                + ("\nAll unit tests PASSED before this ticket started: an older test that fails now fails because of "
+                   "one of these changes." if passed else "") + "\n\n")
 
     def no_verdict(self, said: str) -> dict:
         return {"cause": f"the supervisor reached no diagnosis: {said}", "category": "unknown", "plan": "",

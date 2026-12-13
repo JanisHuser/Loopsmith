@@ -2,6 +2,7 @@
 import pytest
 
 from app.agents.tools import ToolBox
+from app.workspace import ticketwork
 from tests.unit.gitrepo import commit, init
 
 CODE = "".join(f"def f{i}():\n    return {i}\n\n\n" for i in range(20))
@@ -138,3 +139,49 @@ def test_what_loopsmith_writes_there_meanwhile_stays(ws):
     (own / "plan.json").write_text("{}")
     out = run(box(ws), "echo new > .loopsmith/plan.json.x; mv .loopsmith/plan.json.x .loopsmith/tickets.json")
     assert (own / "tickets.json").exists() and "undone" not in out
+
+
+STUB = "".join(f"def f{i}():\n    raise Todo('not implemented yet (F4)')\n\n\n" for i in range(10))
+
+
+@pytest.fixture
+def later_run(tmp_path):
+    """The second run of TKT-2, whose first one filled in the placeholders of another feature."""
+    ws = init(tmp_path)
+    commit(ws, {"vendor.py": STUB}, "TKT-1: skeleton")
+    commit(ws, {"vendor.py": CODE}, "TKT-2: too much")
+
+    def make():
+        tb = ToolBox(ws, "builder", ["write_file", "edit_file", "run_command", "undo_changes"], guard=True)
+        tb.ticket, tb.ticket_start = "TKT-2", ticketwork.start(ws, "TKT-2")
+        return tb
+    return ws, make
+
+
+def test_a_ticket_may_take_back_what_its_earlier_run_did(later_run):
+    ws, make = later_run
+    for act in (lambda tb: tb.execute("write_file", {"path": "vendor.py", "content": STUB})[0],
+                lambda tb: run(tb, "git show HEAD~1:vendor.py > vendor.py"),
+                lambda tb: tb.execute("undo_changes", {"paths": "vendor.py"})[0]):
+        (ws / "vendor.py").write_text(CODE)
+        assert "error" not in act(make()) and (ws / "vendor.py").read_text() == STUB
+
+
+def test_a_ticket_may_not_drop_its_earlier_work_for_something_new(later_run):
+    ws, make = later_run
+    out = make().execute("write_file", {"path": "vendor.py", "content": "class Other: pass\n"})[0]
+    assert out.startswith("error: refused") and "undo_changes" in out
+    assert "undo_changes" in run(make(), "echo 'class Other: pass' > vendor.py")
+    assert (ws / "vendor.py").read_text() == CODE
+
+
+def test_undo_changes_keeps_to_what_the_builder_may_write(later_run):
+    _, make = later_run
+    assert make().execute("undo_changes", {"paths": ".loopsmith/plan.json"})[0].startswith("error")
+    assert make().execute("undo_changes", {"paths": ""})[0].startswith("error: give the files")
+
+
+def test_a_ticket_may_drop_what_it_only_added(later_run):
+    ws, make = later_run
+    commit(ws, {"vendor.py": STUB + CODE}, "TKT-2: more than asked")
+    assert edit(make(), "vendor.py", CODE, "").startswith("edited")

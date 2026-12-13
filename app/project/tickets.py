@@ -282,9 +282,10 @@ def comment(p: dict, tid: str, by: str, text: str, kind: str = "") -> dict:
 
 
 def latest_checkpoint(t: dict) -> str:
-    """The text of the ticket's latest checkpoint comment, '' when it has none."""
-    c = next((c for c in reversed(t.get("comments") or []) if c.get("kind") == "checkpoint"), None)
-    return c["text"].removeprefix("Checkpoint:").strip() if c else ""
+    """The text of the ticket's latest checkpoint comment, '' when it has none or a diagnosis came after it: its next
+    steps are what the supervisor found to be wrong."""
+    c = next((c for c in reversed(t.get("comments") or []) if c.get("kind") in ("checkpoint", "diagnosis")), None)
+    return c["text"].removeprefix("Checkpoint:").strip() if c and c["kind"] == "checkpoint" else ""
 
 
 def report_text(rep: dict | None) -> str:

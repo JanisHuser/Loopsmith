@@ -4,6 +4,7 @@ import pytest
 
 from app.agents import base
 from app.agents.qa import TicketQA
+from app.agents.reviewer import Reviewer
 from app.core import store
 from app.project import tickets
 
@@ -52,3 +53,15 @@ def test_the_second_run_may_still_decide(project, monkeypatch):
     ends = [{"tool": None, "result": "step limit"}, {"tool": "submit_verdict", "result": '{"passed": true}'}]
     monkeypatch.setattr(base, "run_agent", lambda *a, **k: ends.pop(0))
     assert TicketQA(project, "TKT-1", []).verdict() == {"passed": True} and ends == []
+
+
+def test_other_features_are_out_of_scope_for_the_judges(project):
+    def features(p):
+        p["plan"]["features"] = [
+            {"id": "F0", "goal": "skeleton", "requirements": [], "status": "done"},
+            {"id": "F1", "goal": "recipes", "requirements": ["REQ-1"], "status": "active"},
+            {"id": "F4", "goal": "vendors", "requirements": ["REQ-4"], "status": "todo"}]
+    store.mutate(project, features)
+    req = {"id": "REQ-1", "title": "recipes", "description": "", "acceptance_criteria": [], "priority": "must"}
+    for task in (TicketQA(project, "TKT-1", []).task(), Reviewer(project, req, "").task()):
+        assert "- F4: vendors (REQ-4)" in task and "- F1:" not in task and "- F0:" not in task

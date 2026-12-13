@@ -63,3 +63,17 @@ def test_the_diagnosis_as_the_workers_read_it():
                             "question": ""}, ["gate:tests"])
     assert text.startswith("Diagnosis (tests): this ticket kept failing on gate:tests.")
     assert "Root cause: two files" in text and "Evidence: ran it" in text and "Plan:\n1. remove one" in text
+
+
+def test_it_sees_what_the_ticket_changed_over_all_its_runs(project):
+    pid, tid = project
+    ws = store.workspace(pid)
+    (ws / "vendor.py").write_text("stub\n")
+    store.git_commit(pid, "TKT-9: before")
+    assert supervisor.Supervisor(pid, tid, []).changes() == ""
+    (ws / "vendor.py").write_text("built\n")
+    store.git_commit(pid, f"{tid}: an earlier run")
+    text = supervisor.Supervisor(pid, tid, []).task()
+    assert "M vendor.py (+1 -1)" in text and "PASSED before" not in text
+    store.mutate(pid, lambda p: tickets.get(p, tid).update(gate_baseline={"tests": True}))
+    assert "All unit tests PASSED before this ticket started" in supervisor.Supervisor(pid, tid, []).task()

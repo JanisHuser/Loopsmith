@@ -88,6 +88,8 @@ def test_the_latest_checkpoint_of_a_ticket(p):
     tickets.comment(p, a["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. new", kind="checkpoint")
     tickets.comment(p, a["id"], "qa", "QA: FAIL", kind="finding")
     assert tickets.latest_checkpoint(a) == "Next steps:\n1. new"
+    tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis (code): do something else")
+    assert tickets.latest_checkpoint(a) == ""  # its next steps did not work
 
 
 def test_migrate_moves_old_reports_and_findings_into_the_thread(p):

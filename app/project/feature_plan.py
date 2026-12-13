@@ -206,6 +206,19 @@ def scope(plan: dict, feature: dict) -> set[str]:
     return out
 
 
+def others_work(plan: dict, requirements: list[str]) -> str:
+    """The unfinished features that do not own `requirements`, as a judge reads them: their work is not missing, it
+    comes later. '' when there are none. Without it a reviewer took a "not implemented yet (F4)" for a gap of the
+    feature it judged, and the worker built F4 and broke the tests of its placeholders."""
+    own = set(requirements)
+    rows = [f"- {s['id']}: {s['goal']} ({', '.join(s['requirements']) or 'no requirement of its own'})"
+            for s in pending(plan) if not own & set(s["requirements"])]
+    if not rows:
+        return ""
+    return ("\n\nOTHER FEATURES, NOT BUILT YET (a \"not implemented yet (Fn)\" placeholder of one of them is right as "
+            "it is: never a reason to fail, and never ask to implement it here):\n" + "\n".join(rows))
+
+
 def pending(plan: dict) -> list[dict]:
     return [s for s in plan.get("features") or [] if s["status"] not in FINISHED]
 

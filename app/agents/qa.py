@@ -4,6 +4,7 @@ It runs right after the deterministic part of the ticket's QA (app/loop/ticket_q
 requirements the ticket completes, unit tests, run phase) passed, and judges what those cannot: the ticket's own
 "Done when" notes, its description and the remarks in its thread. Its findings become QA's comments on the ticket.
 """
+from ..project import feature_plan
 from . import task_tools
 from .judge import TicketJudge
 
@@ -25,4 +26,10 @@ class TicketQA(TicketJudge):
                 f"\nRead it with read_task and read_comments first.\n\nFiles the worker changed:\n"
                 + ("\n".join(f"- {f}" for f in self.changed) or "(none recorded)")
                 + f"\n\nTHIS QA ROUND (acceptance checks / tests / run):\n{self.round_info or '(not available)'}"
-                + self.rules())
+                + feature_plan.others_work(p["plan"], self.own_requirements(p, t)) + self.rules())
+
+    @staticmethod
+    def own_requirements(p: dict, t: dict) -> list[str]:
+        """The requirements of the ticket's feature: what the other features do is not the ticket's."""
+        feature = next((s for s in p["plan"].get("features") or [] if s["id"] == t["feature"]), None)
+        return [*(feature["requirements"] if feature else []), *t["requirements"]]

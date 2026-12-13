@@ -1,5 +1,6 @@
 """The Reviewer: a strict, read-only QA engineer who decides whether one requirement is met (PASS / FAIL /
 NEEDS REVIEW), with evidence and fix instructions for the builder."""
+from ..project import feature_plan
 from .briefs import req_brief
 from .judge import Judge
 
@@ -17,6 +18,7 @@ class Reviewer(Judge):
 
     def task(self) -> str:
         p = self.project
+        others = feature_plan.others_work(p["plan"], [self.req["id"]])
         return (f"Project: {p['name']}\nCONTRACT:\n{p['plan']['contract']}\n\nREQUIREMENT UNDER REVIEW:\n"
-                f"{req_brief(self.req)}\n\nAutomated check result:\n{self.check_out or '(no automated check)'}"
+                f"{req_brief(self.req)}{others}\n\nAutomated check result:\n{self.check_out or '(no automated check)'}"
                 f"\n\nTHIS ROUND (test / run / static analysis):\n{self.round_info or '(not available)'}{self.rules()}")

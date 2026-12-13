@@ -92,3 +92,22 @@ def test_a_missing_package_is_the_workers_to_add(project, monkeypatch):
         monkeypatch.setattr(devops, "on", lambda on=on: on)
         res = finish_gate.check(project, "TKT-1")
         assert not res["passed"] and "NOT INSTALLED: sqlalchemy" in res["text"] and what in res["text"]
+
+
+def test_tests_the_ticket_broke_are_not_an_old_problem(project):
+    ws = store.workspace(project)
+    (ws / "vendor.py").write_text("stub\n")
+    store.git_commit(project, "TKT-9: before")
+    (ws / "vendor.py").write_text("built\n")
+    store.git_commit(project, "TKT-1: an earlier run")
+
+    def change(p, was):
+        p["plan"]["test"] = {"command": "echo 'FAILED tests/test_v.py::test_x'; exit 1"}
+        tickets.get(p, "TKT-1")["gate_baseline"] = {"tests": was, "run": None}
+        return p
+    store.mutate(project, lambda p: change(p, True))
+    text = finish_gate.check(project, "TKT-1")["text"]
+    assert "failures are NOT old" in text and "M vendor.py (+1 -1)" in text and "undo_changes" in text
+    assert set(tickets.failure_keys(text)) == {"gate:tests", "tests/test_v.py::test_x"}
+    store.mutate(project, lambda p: change(p, None))  # never verified before: nobody knows who broke them
+    assert "NOT old" not in finish_gate.check(project, "TKT-1")["text"]

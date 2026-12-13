@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
-from ..workspace import longrun, structure, treeguard
+from ..workspace import longrun, structure, ticketwork, treeguard
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
 from ..project.stories import lines
@@ -94,6 +94,9 @@ DEFS = {
                          {"paths": _lines("files"),
                           "reason": {"type": "string", "description": "why the code cannot stay"}},
                          ["paths", "reason"]),
+    "undo_changes": _fn("undo_changes",
+                        "Put files back as they were before your ticket's first run.",
+                        {"paths": _lines("files")}, ["paths"]),
     "split_ticket": _fn("split_ticket", "Keep a part of your ticket; the rest becomes follow-up tickets.",
                         {"keep": _lines("this ticket's new 'done when' notes"),
                          "rest": _lines("follow-up tickets in build order, 'Title: what to do'")},
@@ -271,9 +274,11 @@ def _str_list(v) -> list[str]:
 REWRITE_MIN_LINES = 10
 PLAN_HINT = (" If a command of the plan is wrong (setup, test, start, ready, smoke), load the skill `run-commands` and "
              "correct it with set_run_commands.")
+INTACT_SHARE = 0.1  # with no more than this gone, a file still has what it had before the ticket
 REWRITE_SHARE = 0.5  # the most of an existing file's words that may go without a reason
 REWRITE_HINT = ("If the code really has to go, call allow_rewrite with the path and the reason, then do it again. "
                 "Otherwise keep it and change only what your task needs.")
+UNDO_HINT = " To take back all your ticket changed in it, call undo_changes."
 
 
 # Reviewers never change the repository's state; the files a command changed are put back (ToolBox guard).
@@ -362,6 +367,8 @@ class ToolBox:
         self.loaded: dict[str, Skill] = {}  # the ones it loaded on the way
         self.rewrites: dict[str, str] = {}  # existing files it may rewrite or delete -> the reason (allow_rewrite)
         self.on_rewrite: Callable[[list[str], str], None] | None = None
+        self.ticket = ""  # builder on a ticket: its id, and the commit it started from (ticketwork.start)
+        self.ticket_start = ""
         self._start: str | None = None  # builder: the workspace when the run first changed it (treeguard.snapshot)
         self._moved: dict[str, str] = {}  # existing code the run moved: new path -> the path it had
         self._originals: dict[str, str | None] = {}  # rel path -> its text at the start of the run, None: not there
@@ -462,7 +469,8 @@ class ToolBox:
                 if moved:
                     continue
                 bad[rel] = "deleted"
-            elif treeguard.lost_share(original, treeguard.read(self.root, after, c.path) or "") > REWRITE_SHARE:
+            elif self._rewrites(rel, original, treeguard.read(self.root, before, c.path) or "",
+                                treeguard.read(self.root, after, c.path) or ""):
                 bad[rel] = "rewritten"
             else:
                 continue
@@ -472,7 +480,19 @@ class ToolBox:
         treeguard.restore(self.root, before, undo)
         return ("\nerror: undone, this command may not do that to existing code: "
                 + ", ".join(f"{rel} ({what})" for rel, what in bad.items())
-                + f". {REWRITE_HINT}")
+                + f". {REWRITE_HINT}{UNDO_HINT if self.ticket_start else ''}")
+
+    def _rewrites(self, rel: str, original: str, now: str, result: str) -> bool:
+        """Whether a change from `now` to `result` leaves too little of `original`, the text when the run started.
+        Not when it brings back code from before the ticket, or keeps all of that: then only what an earlier run of
+        the same ticket wrote goes, and a mistake of that run needs no protection."""
+        if treeguard.lost_share(original, result) <= REWRITE_SHARE:
+            return False
+        before = treeguard.read(self.root, self.ticket_start, rel)
+        if before is None:
+            return True
+        gone = treeguard.lost_share(before, result)
+        return gone > INTACT_SHARE and gone >= treeguard.lost_share(before, now)
 
     def execute(self, name: str, args: dict) -> tuple[str, bool]:
         if name not in self.names and name in self.grants:  # it knows the tool but did not load its skill
@@ -546,6 +566,17 @@ class ToolBox:
             self.on_rewrite(rels, str(reason).strip())
         return f"noted for QA: you may now rewrite or delete {', '.join(rels)}"
 
+    def t_undo_changes(self, paths):
+        rels = []
+        for p in lines(paths):
+            full = self._path(p)
+            self._check_write(full)
+            rels.append(self._rel(full))
+        if not rels:
+            return "error: give the files to put back"
+        self._snapshot()  # the start of the run, if this is its first change
+        return "\n".join(ticketwork.undo(self.root, self.ticket, self.ticket_start, rel) for rel in rels)
+
     def t_list_files(self, path: str = ".", depth: int = 3):
         base = self._path(path)
         lines = []
@@ -610,9 +641,10 @@ class ToolBox:
         if original is None or rel in self.rewrites or len(original.splitlines()) < REWRITE_MIN_LINES:
             return ""
         gone = treeguard.lost_share(original, result)
-        if gone <= REWRITE_SHARE or gone <= treeguard.lost_share(original, now or ""):
+        if gone <= treeguard.lost_share(original, now or "") or not self._rewrites(rel, original, now or "", result):
             return ""
-        return f"error: refused, {gone:.0%} of the code {rel} had when you started would be gone. {REWRITE_HINT}"
+        return (f"error: refused, {gone:.0%} of the code {rel} had when you started would be gone. {REWRITE_HINT}"
+                f"{UNDO_HINT if self.ticket_start else ''}")
 
     def t_search(self, pattern: str, path: str = "."):
         rx = re.compile(pattern)
