@@ -22,10 +22,10 @@ CHECK_TIMEOUT = 120
 
 DEFS.setdefault("write_playbook", _fn(
     "write_playbook",
-    "Save one of the project's Ansible playbooks (ansible/<kind>.yml): base (OS packages, runtimes), dev (test, "
-    "build and lint tools, test databases, browser drivers) or prod (only what the app needs to run). Targets "
-    "localhost with connection: local. Refused when `ansible-playbook --syntax-check` fails.",
-    {"kind": {"type": "string", "enum": list(KINDS), "description": "base, dev or prod"},
+    "Save one of the project's Ansible playbooks (hosts: localhost, connection: local). base: OS packages, runtimes; "
+    "dev: test, build and lint tools, test databases, browser drivers; prod: only what the app needs to run. Refused "
+    "when the syntax check fails.",
+    {"kind": {"type": "string", "enum": list(KINDS)},
      "content": {"type": "string", "description": "the whole playbook (YAML)"}},
     ["kind", "content"]))
 
@@ -77,8 +77,8 @@ def write_playbook_hook(ws: Path, written: dict | None = None,
 
 DEFS.setdefault("check_prod", _fn(
     "check_prod",
-    "Build a fresh prod sandbox from the playbooks as they are now (base + prod) and start the app in it (start -> "
-    "ready -> stop). Returns PASS, or where it failed with the app log and any playbook errors.",
+    "Build a fresh prod sandbox from the current playbooks (base + prod) and start the app in it. Returns PASS, or "
+    "where it failed with the app log and playbook errors.",
     {}, []))
 
 

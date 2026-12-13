@@ -1,3 +1,4 @@
+import json
 import pytest
 
 from app.agents import base, builder, devops
@@ -157,3 +158,10 @@ def test_a_worker_is_the_base_agent_with_skills(ticket, monkeypatch):
     assert "SKILL: run-commands" in start and "- run-commands:" not in more and "- debugging:" in more
     assert "set_run_commands" in seen["names"]  # it starts with the tools of the skills it starts with
     assert len(seen["system"]) < 6500 and "YOUR TASK" in seen["task"]  # the base stays small
+
+
+def test_the_tools_of_a_worker_stay_small(ticket):
+    """They are sent with every step, and local models often have a small context: say it shorter, or move it to the
+    skill that brings the tool, before raising this."""
+    tb = box(ticket, dispute=lambda r, w: "")
+    assert len(json.dumps(tb.schemas)) < 5600
