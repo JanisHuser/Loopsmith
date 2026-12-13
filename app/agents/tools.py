@@ -28,7 +28,8 @@ def _fn(name, description, props, required):
         "type": "object", "properties": props, "required": required}}}
 
 
-DIAGNOSIS_CATEGORIES = ("code", "tests", "environment", "requirement", "too_big", "needs_user")
+DIAGNOSIS_CATEGORIES = ("code", "tests", "environment", "requirement", "too_big", "plan",
+                        "needs_user")
 
 DEFS = {
     "list_files": _fn("list_files", "List the workspace's files as a tree.",
@@ -62,11 +63,14 @@ DEFS = {
                    "a test.",
                    {}, []),
     "set_run_commands": _fn("set_run_commands",
-                            "Correct the plan's run commands when they are wrong for the app (e.g. wrong port or "
-                            "ready URL); give only those to change. Never to hide a broken app: a command cannot be "
-                            "removed or made a no-op. Runs run_app right away.",
+                            "Correct the plan's commands when they are wrong (a package that does not exist, a "
+                            "wrong port); give only those to change. A command cannot be removed or made a no-op. "
+                            "Runs run_app right away.",
                             {"reason": {"type": "string", "description": "why the current one is wrong"},
-                             "start": {"type": "string"}, "ready": {"type": "string"}, "smoke": {"type": "string"}},
+                             "setup": {"type": "string", "description": "installs the packages"},
+                             "test": {"type": "string", "description": "only when it runs no tests at all"},
+                             "start": {"type": "string", "description": "runs the app"},
+                             "ready": {"type": "string"}, "smoke": {"type": "string"}},
                             ["reason"]),
     "run_quality": _fn("run_quality", "Check the quality goals and structure rules (lint, format, types, "
                        "complexity, length, duplication, security, secrets, suppressions).", {}, []),
@@ -98,11 +102,11 @@ DEFS = {
         "submit_diagnosis", "Submit why the ticket keeps failing. The next worker follows it.",
         {"cause": {"type": "string", "description": "root cause: files, functions, tests"},
          "category": {"type": "string", "enum": ["code", "tests", "environment", "requirement", "too_big",
-                                                 "needs_user"],
+                                                 "plan", "needs_user"],
                       "description": "code: implementation wrong; tests: unit tests contradict each other or the "
                                      "contract; environment: package or tool missing; requirement: the ticket "
-                                     "contradicts the contract; too_big: not doable in one run; needs_user: only "
-                                     "the user can decide"},
+                                     "contradicts the contract; too_big: not doable in one run; plan: a command "
+                                     "of the plan is wrong; needs_user: only the user can decide"},
          "plan": {"type": "string", "description": "numbered steps: what to change where, what to leave alone"},
          "evidence": {"type": "string", "description": "what you ran or read that shows it"},
          "question": {"type": "string", "description": "needs_user only: what the user must answer"}},
@@ -387,7 +391,11 @@ class ToolBox:
             return
         in_protected = rel == PROTECTED or rel.startswith(PROTECTED + "/")
         if self.mode == "builder" and in_protected:
-            raise PermissionError(f"{rel} is a locked acceptance file. If a check is wrong, use dispute_check.")
+            if rel.startswith(PROTECTED + "/acceptance"):
+                raise PermissionError(f"{rel} is a locked acceptance file. If a check is wrong, use dispute_check.")
+            raise PermissionError(f"{rel} is only Loopsmith's copy: changing it changes nothing. If a command of the "
+                                  f"plan is wrong (setup, test, start, ready, smoke), load the skill `run-commands` "
+                                  f"and correct it with set_run_commands.")
         if self.mode == "verifier" and not rel.startswith(PROTECTED + "/acceptance/"):
             raise PermissionError(
                 f"not allowed: {rel}. You write ONLY acceptance tests, never implementation code. The implementation "

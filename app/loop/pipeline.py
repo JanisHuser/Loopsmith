@@ -16,8 +16,8 @@ from ..core import config, guidance, store
 from ..project import lifecycle, feature_plan
 from ..project.concept import concept_text
 from ..workspace import branches
-from . import (acceptance, analysis, build, changes, delivery, discovery, environment, fixing, planning, report, runner,
-               features, verify)
+from . import (acceptance, analysis, build, changes, delivery, discovery, environment, fixing, plan_repair,
+               planning, report, runner, features, verify)
 
 
 def start_build(pid: str) -> None:
@@ -107,6 +107,7 @@ def run(pid: str, stop_ev) -> None:
     if not _approved_until_build(pid, stop_ev):
         return
     environment.configure(pid, stop_ev, runner.meter(store.load(pid)))  # DevOps: sandbox ready for the plan
+    plan_repair.heal(pid, stop_ev)  # commands that cannot work are corrected before anyone builds on them
     p = store.load(pid)
     lifecycle.set_stage(p, "implementation", "building", "orchestrator")
     store.save(p)

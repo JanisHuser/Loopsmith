@@ -4,7 +4,7 @@ times), features are normalized (ordered by what they need), and the plan is sav
 from ..agents.architect import Architect
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
-from ..project import architecture, lifecycle, feature_plan
+from ..project import architecture, lifecycle, feature_plan, plan_commands
 from ..workspace import structure, survey
 from . import runner
 
@@ -15,6 +15,8 @@ def plan_violations(p: dict, plan: dict, existing_top: list[str] | None = None) 
     """Structure rules the planned layout breaks (gate 'off' = no check; layout missing = nothing to check), and on an
     existing codebase (`existing_top`: its top level) how the plan breaks the existing architecture."""
     out = architecture.findings(plan, existing_top) if existing_top is not None else []
+    out += [{"file": "run.start", "category": "plan", "rule": "commands", "message": x}
+            for x in plan_commands.problems(plan)]
     g = guidance.effective(p)
     if not guidance.gate_active(g, "STRUCTURE_GATE") or not plan["structure"]["layout"]:
         return out

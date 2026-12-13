@@ -49,7 +49,8 @@ STORIES = {"requirements": [{**r, "kind": "functional"} for r in REQS["requireme
                          "Do you need multiplication or division? [many: Multiplication | Division]"],
            "concerns": ["Integer-only input may surprise users"]}
 
-PLAN = {"stack": "Python 3 standard library", "setup_command": "true",
+# The setup command is deliberately wrong: Loopsmith tries it before building and asks for a correction (plan repair).
+PLAN = {"stack": "Python 3 standard library", "setup_command": "python3 -m a_package_that_does_not_exist",
         "test": {"command": ""},
         "run": {"start": "", "ready": "", "smoke": "python3 calc.py add 1 1"},
         "structure": {"preset": "custom", "layout": ["README.md", "calc.py"]},
@@ -361,6 +362,8 @@ async def chat(req: Request):
         features = EXISTING_PLAN if "GROUNDWORK" in system else FEATURE_PLAN
         plan = features if "BUILD FEATURE BY FEATURE" in system else PLAN
         return reply(json.dumps(plan), prompt=prompt)
+    if "You repair the plan" in system:  # app/agents/architect.py: PlanRepair
+        return reply(json.dumps({"cause": "nothing has to be installed", "commands": {"setup": "true"}}), prompt=prompt)
     if "does not start in a FRESH prod sandbox" in system:
         seq = [tc("check_prod"), tc("finish", summary="the app starts in a fresh prod sandbox; nothing to change")]
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)

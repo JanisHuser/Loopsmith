@@ -1,10 +1,10 @@
 """The Architect: the implementation plan and its contract (layout, interfaces, commands, tasks, features).
 
 Architect.write_plan() asks once and returns the validated plan; app/loop/planning.py checks it against the structure
-rules, asks again with the findings, and saves it.
+rules, asks again with the findings, and saves it. PlanRepair corrects its commands when they turn out wrong.
 """
 from ..core import guidance
-from ..project import mockups, notes
+from ..project import mockups, notes, plan_commands
 from .base import OneShot
 from .briefs import all_reqs, all_stories, existing_code, existing_note, file_tree, user_notes
 
@@ -60,3 +60,30 @@ class Architect(OneShot):
         groundwork within its architecture). Not saved."""
         variant = "architecture-groundwork" if existing else "architecture-features"
         return self.ask(user, validate_plan, *self.skills, *([variant] if in_features else []))
+
+
+def validate_commands(d) -> None:
+    assert isinstance(d, dict) and isinstance(d.get("commands"), dict), "need 'commands' (an object, may be empty)"
+    unknown = set(d["commands"]) - set(plan_commands.KEYS)
+    assert not unknown, f"unknown commands {sorted(unknown)}; use {', '.join(plan_commands.KEYS)}"
+    d["commands"] = {k: str(v or "").strip() for k, v in d["commands"].items()}
+    d["cause"] = str(d.get("cause") or "")
+
+
+class PlanRepair(OneShot):
+    """Corrects the plan's commands; app/loop/plan_repair.py tries the correction out and decides."""
+    name = "planning"
+    skills = ("repair-plan",)
+
+    def correct(self, plan: dict, failure: str, why: str, tried: list[str]) -> dict:
+        """{cause, commands}. `failure`: how the plan fails; `why`: the supervisor's diagnosis; `tried`: corrections
+        that did not help."""
+        now = "\n".join(f"{k}: {v or '(none)'}" for k, v in plan_commands.of(plan).items())
+        user = (f"Project: {self.project['name']}\nStack: {plan.get('stack', '')}\n\nTHE PLAN'S COMMANDS:\n{now}\n\n"
+                f"HOW THEY FAIL:\n{failure}\n\nCONTRACT:\n{plan.get('contract', '')}\n\n"
+                f"FILES:\n{file_tree(self.pid)}")
+        if why:
+            user += f"\n\nDIAGNOSIS:\n{why}"
+        if tried:
+            user += "\n\nALREADY TRIED (give a different correction):\n" + "\n".join(f"- {x}" for x in tried)
+        return self.ask(user, validate_commands)

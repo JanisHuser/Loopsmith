@@ -180,3 +180,30 @@ def test_the_builder_is_told_it_may_update_a_unit_test_its_ticket_deliberately_c
     text = builder.Builder(ticket[0]).system()
     assert "Unit tests (outside `.loopsmith/`) are not locked" in text and "update it to the new behaviour" in text
     assert "Never weaken, skip or remove a test" in text
+
+
+def test_a_worker_corrects_the_setup_command_and_it_is_tried_first(project):
+    out = hook(project)("no such package", setup="echo not found; exit 1")
+    assert out.startswith("error: the new setup command fails too") and "not found" in out
+    assert not store.load(project)["plan"].get("setup_command")
+    out = hook(project)("sqlite3 is part of python", setup="true")
+    assert out.startswith("run commands changed (setup: `` -> `true`)") and out.endswith("run: PASS")
+    assert store.load(project)["plan"]["setup_command"] == "true"
+
+
+def test_the_start_command_cannot_become_an_install(project):
+    out = hook(project)("setup is broken", start="cd /workspace && pip install fastapi")
+    assert "Packages belong in `setup`" in out and store.load(project)["plan"]["run"] == RUN
+
+
+def test_a_test_command_is_only_replaced_when_it_runs_no_tests(project):
+    store.mutate(project, lambda p: p["plan"].update(test={"command": "exit 1"}))
+    assert "the test command works" in hook(project)("they fail", test="exit 0 # fewer")
+    store.mutate(project, lambda p: p["plan"].update(test={"command": "no-such-runner"}))
+    assert "was not saved" in hook(project)("typo", test="no-such-runner-either")
+    assert hook(project)("typo", test="exit 1 # the suite").startswith("run commands changed (test:")
+
+
+def test_a_failed_setup_names_the_way_out():
+    assert "set_run_commands(setup=...)" in builder.setup_hint({"stage": "setup", "passed": False})
+    assert builder.setup_hint({"stage": "start", "passed": False}) == builder.setup_hint({"skipped": True}) == ""

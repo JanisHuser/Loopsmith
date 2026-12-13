@@ -541,6 +541,13 @@ def take(p: dict, sid: str, worker: str) -> dict | None:
     return set_status(p, r[0]["id"], "assigned", worker) if r else None
 
 
+def _new_budget(t: dict) -> None:
+    """Its retries, QA failures and diagnoses start again; the failures so far stay recorded."""
+    t["attempts"], t["qa_fails"] = 0, 0
+    t["granted"] = t["diagnosed"] = len(t.get("failures") or [])
+    t["diagnoses"] = []
+
+
 def hand_over(p: dict, tid: str, worker: str) -> dict:
     """The user gives a ticket to a worker now. Only leaves (a ticket with open sub-tasks is built through them),
     only once its dependencies are DONE, and not while another ticket of its feature waits for QA. A question the
@@ -557,11 +564,22 @@ def hand_over(p: dict, tid: str, worker: str) -> dict:
         raise ValueError(f"{', '.join(busy)} of the same feature waits for QA: try again once QA decided")
     t["waiting_on"] = ""
     if t["status"] == "failed":
-        t["attempts"], t["qa_fails"] = 0, 0
-        t["granted"] = t["diagnosed"] = len(t.get("failures") or [])
-        t["diagnoses"] = []
+        _new_budget(t)
         return set_status(p, tid, "assigned", worker, "given to the worker by the user: a new failure budget")
     return set_status(p, tid, "assigned", worker, "given to the worker by the user")
+
+
+def revive(p: dict, key: str, why: str) -> list[str]:
+    """What failed on `key` was not the tickets' fault and is corrected now: those FAILED on it go back to READY with a
+    new failure budget. Returns them."""
+    out = []
+    for t in all_(p):
+        last = (t.get("failures") or [{}])[-1]
+        if t["status"] == "failed" and key in {t.get("key"), *last.get("keys", [])}:
+            _new_budget(t)
+            set_status(p, t["id"], "ready", "scrum-master", f"{why}: a new failure budget")
+            out.append(t["id"])
+    return out
 
 
 def submit(p: dict, tid: str, worker: str, report: dict | None = None) -> dict:

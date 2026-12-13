@@ -164,3 +164,10 @@ def test_without_a_limit_finish_may_be_refused_any_number_of_times(tmp_path):
     tb.finish_gate = lambda: (False, "error: finish refused: tests: FAIL")
     outs = [tb.execute("finish", {"summary": "done"})[0] for _ in range(5)]
     assert outs == ["error: finish refused: tests: FAIL"] * 5 and not tb.ended
+
+
+def test_editing_loopsmiths_copy_of_the_plan_is_refused_with_the_way_out(tmp_path):
+    (tmp_path / ".loopsmith").mkdir()
+    (tmp_path / ".loopsmith" / "plan.json").write_text("{}")
+    out = box(tmp_path).execute("edit_file", {"path": ".loopsmith/plan.json", "old": "{}", "new": "{1}"})[0]
+    assert "changes nothing" in out and "set_run_commands" in out and "dispute_check" not in out

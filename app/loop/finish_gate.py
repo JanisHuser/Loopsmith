@@ -53,7 +53,7 @@ def check(pid: str, tid: str) -> dict:
             run = phases.run_app(ws, plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
                                  setup=plan.get("setup_command") or "")
         run = verify.smoke_not_blocking(run)
-        lines.append(phases.summary("run", run))
+        lines.append(phases.summary("run", run) + builder.setup_hint(run))
         failed = failed or run.get("passed") is False
     store.emit(pid, "check", f"{tid} finish gate: {'FAIL' if failed else 'PASS'}", passed=not failed)
     return {"passed": not failed, "text": "\n".join(lines) or "nothing to check for this ticket"}

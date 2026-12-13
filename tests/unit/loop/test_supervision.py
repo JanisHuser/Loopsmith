@@ -108,3 +108,15 @@ def test_stuck_on_a_new_reason_gets_a_new_diagnosis(project, monkeypatch):
     fail(pid, tid, 3, "FAILED tests/test_v.py::test_post - KeyError")  # progress: a different failure
     assert supervision.before_work(pid, threading.Event(), tid) is True
     assert calls == [["tests/test_v.py::test_get"], ["tests/test_v.py::test_post"]]
+
+
+@pytest.mark.parametrize("done, said", [("setup: `a` -> `b`", "were corrected: setup"),
+                                        ("", "set_run_commands")])
+def test_when_the_plan_is_at_fault_it_is_repaired_before_the_next_worker(project, monkeypatch, done, said):
+    pid, tid = project
+    diagnosis(monkeypatch, {"category": "plan", "cause": "wrong port"})
+    why = []
+    monkeypatch.setattr(supervision.plan_repair, "repair", lambda pid, ev, w: why.append(w) or done)
+    fail(pid, tid, 3)
+    assert supervision.before_work(pid, threading.Event(), tid) is True and "wrong port" in why[0]
+    assert said in tickets.get(store.load(pid), tid)["comments"][-1]["text"]

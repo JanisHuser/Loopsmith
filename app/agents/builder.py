@@ -2,8 +2,8 @@
 
 A worker tests and runs its work with the same phases the verify loop uses. What blocks it, it solves in the same run
 with the skill for it: a missing package (environment), a wrong check (disputed-check, the verifier answers at once),
-a wrong run command, a ticket that is too big (split-ticket). It is never sent away with a refusal that does not name
-what it can do next. app/loop/build.py commits each run.
+a wrong command of the plan, a ticket that is too big (split-ticket). It is never sent away with a refusal that does
+not name what it can do next. app/loop/build.py commits each run.
 """
 import re
 from collections import Counter
@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import ClassVar
 
 from ..core import config, guidance, store
-from ..project import clarify, mockups, notes, tickets
+from ..project import clarify, mockups, notes, plan_commands, tickets
 from ..project.stories import lines
-from ..workspace import phases, quality, sandbox, structure, testfiles
+from ..workspace import phases, plancheck, quality, sandbox, structure, testfiles
 from . import devops, task_tools
 from .base import ToolAgent
 from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
@@ -57,7 +57,7 @@ def phase_tool_hooks(pid: str) -> dict:
             r = phases.run_app(store.workspace(pid), plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
                                setup=plan.get("setup_command") or "")
         if r["skipped"] or not r["passed"]:
-            return phases.summary("run", r)
+            return phases.summary("run", r) + setup_hint(r)
         return f"run: PASS: {r['detail']}\nsmoke output:\n{r['output'][-2000:]}"
 
     def run_quality():
@@ -69,42 +69,56 @@ def phase_tool_hooks(pid: str) -> dict:
     return {"run_tests": run_tests, "run_app": run_app, "run_quality": run_quality}
 
 
-RUN_KEYS = ("start", "ready", "smoke")
-NO_OP = re.compile(r"^\s*(true|:|exit\s+0|echo\b[^;&|]*|sleep\s+\S+)\s*;?\s*$")
+SETUP_FAILED = ("\nThis is the plan's setup command, not your code. Files in .loopsmith/ only show the plan: load the "
+                "skill `run-commands` and correct it with set_run_commands(setup=...).")
+
+
+def setup_hint(run: dict) -> str:
+    """What to do when a run failed at the plan's setup command, '' when it did not."""
+    return SETUP_FAILED if run.get("stage") == "setup" and not run.get("passed") else ""
 
 
 def run_commands_hook(pid: str, role: str, run_app):
-    """set_run_commands: a worker corrects the plan's run commands (the Architect may have guessed a probe the app
-    does not serve). It cannot drop a command or swap it for a no-op, so the run gate cannot be switched off."""
-    def set_run_commands(reason: str, start: str | None = None, ready: str | None = None,
-                         smoke: str | None = None) -> str:
-        given = {k: str(v).strip() for k, v in zip(RUN_KEYS, (start, ready, smoke), strict=True) if v is not None}
+    """set_run_commands: a worker corrects the plan's commands (the Architect guessed them before the code existed).
+    plan_commands.refuse keeps every gate on; a setup or test command is tried out before it is saved."""
+    def trial(plan: dict, given: dict[str, str]) -> str:
+        ws = store.workspace(pid)
+        if "setup" in given and (err := plancheck.setup_error(ws, given["setup"])):
+            return f"the new setup command fails too, so it was not saved:\n{err}"
+        if "test" not in given:
+            return ""
+        if not plancheck.test_error(ws, plan) and plan_commands.of(plan)["test"]:
+            return "the test command works: make the tests pass (skill `debugging`), or keep it and change the others"
+        err = plancheck.test_error(ws, plan_commands.changed(plan, given))
+        return f"the new test command was not saved:\n{err}" if err else ""
+
+    def set_run_commands(reason: str, setup: str | None = None, test: str | None = None, start: str | None = None,
+                         ready: str | None = None, smoke: str | None = None) -> str:
+        asked = zip(plan_commands.KEYS, (setup, test, start, ready, smoke), strict=True)
+        given = {k: str(v).strip() for k, v in asked if v is not None}
         if not str(reason).strip():
             return "error: say why the current command is wrong (reason)"
         if not given:
-            return "error: give the command(s) to change: start, ready and/or smoke"
-        p = store.load(pid)
-        old = {k: str(((p.get("plan") or {}).get("run") or {}).get(k) or "") for k in RUN_KEYS}
-        for k, v in given.items():
-            if old[k] and not v:
-                return f"error: the {k} command cannot be removed, only corrected"
-            if v and NO_OP.match(v):
-                return f"error: `{v}` checks nothing; give a {k} command that exercises the app"
-        new = {**old, **given}
-        if new == old:
+            return f"error: give the command(s) to change: {', '.join(plan_commands.KEYS)}"
+        plan = store.load(pid).get("plan") or {}
+        old = plan_commands.of(plan)
+        given = {k: v for k, v in given.items() if v != old[k]}
+        if not given:
             return "the run commands are unchanged\n\n" + run_app()
-        p["plan"]["run"] = new
-        store.save(p)
-        changed = ", ".join(f"{k}: `{old[k]}` -> `{new[k]}`" for k in given if new[k] != old[k])
-        store.emit(pid, "info", f"{role} changed the run commands ({changed}): {reason}")
-        return f"run commands changed ({changed})\n\n" + run_app()
+        if err := plan_commands.refuse(old, given) or trial(plan, given):
+            return f"error: {err}"
+        store.mutate(pid, lambda p: p.update(plan=plan_commands.changed(p["plan"], given)))
+        done = plan_commands.diff(old, given)
+        store.emit(pid, "info", f"{role} changed the run commands ({done}): {reason}")
+        return f"run commands changed ({done})\n\n" + run_app()
 
     return set_run_commands
 
 
 # The skill a ticket's worker starts with, next to `implement`: by the supervisor's diagnosis, by the gate the ticket
 # or fix is about, else debugging once QA sent the ticket back twice.
-DIAGNOSED = {"environment": "environment", "too_big": "split-ticket", "code": "debugging", "tests": "debugging"}
+DIAGNOSED = {"environment": "environment", "too_big": "split-ticket", "code": "debugging", "tests": "debugging",
+             "plan": "run-commands"}
 GATES = {"run": "run-commands", "quality": "quality", "structure": "quality", "tests": "debugging"}
 
 

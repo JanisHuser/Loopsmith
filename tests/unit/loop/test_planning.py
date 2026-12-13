@@ -48,3 +48,9 @@ def test_the_planner_is_asked_again_until_it_keeps_the_architecture(cloned, monk
     assert plan["tasks"][-1]["title"] == "Add calc/history.py"
     assert plan["features"][0]["goal"] == feature_plan.EXISTING_GOAL
     assert plan["tasks"][0]["title"] == feature_plan.EXISTING_TASK
+
+
+def test_a_plan_whose_start_only_installs_is_sent_back(cloned):
+    plan = {**_plan([], "x"), "run": {"start": "pip install fastapi"}}
+    found = planning.plan_violations(store.load(cloned), plan)
+    assert [x["category"] for x in found] == ["plan"] and "never starts the app" in found[0]["message"]
