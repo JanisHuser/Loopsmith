@@ -14,7 +14,7 @@ from app.loop import build
 from app.agents import builder as builder_agent
 from app.loop import ticket_qa
 from app.project import tickets
-from app.agents import scrum_master
+from app.agents import base
 from app.loop import verify
 from app.workspace import clones, github
 from app.loop import runner, workqueue
@@ -265,7 +265,7 @@ def test_run_builds_features_in_order_on_feature_branches(project, monkeypatch):
     monkeypatch.setattr(build, "run_builder", builder)
     monkeypatch.setattr(ticket_qa, "check", lambda *a: (True, []))
     monkeypatch.setattr(acceptance, "ensure_checks", lambda *a, **k: None)
-    monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
+    monkeypatch.setattr(base, "run_agent", lambda *a, **k: {"result": "use the plan"})
     monkeypatch.setattr(github, "push", push)
     monkeypatch.setattr(pipeline, "after_features", lambda pid, ev: hardened.append(pid))
     scripted_verify(monkeypatch, [[], []])
@@ -335,7 +335,7 @@ def test_a_feature_waiting_for_the_user_stays_off_development_and_is_not_pushed(
     pipeline.to_development(project)
     ws = store.workspace(project)
     scripted_workers(monkeypatch)
-    monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "use the plan"})
+    monkeypatch.setattr(base, "run_agent", lambda *a, **k: {"result": "use the plan"})
     scripted_verify(monkeypatch, [["REQ-2"]])
     assert features.run_feature(project, threading.Event(), "F1") is False
     p = store.load(project)
@@ -407,7 +407,7 @@ def test_a_stuck_ticket_gets_a_diagnosis_and_one_more_run_instead_of_failing(pro
         return {"ok": False, "result": "no", "refused": "error: finish refused\ntests: FAIL"}
 
     monkeypatch.setattr(build, "run_builder", builder)
-    monkeypatch.setattr(supervisor, "diagnose", lambda *a, **k: {
+    monkeypatch.setattr(supervisor.Supervisor, "verdict", lambda self: {
         "cause": "two tests contradict", "category": "tests", "plan": "1. keep the newer one"})
     p = store.load(project)
     tickets.add(p, "F1", "hard one", "story", requirements=["REQ-1"])
@@ -427,13 +427,13 @@ def test_a_stuck_ticket_is_diagnosed_and_its_next_worker_follows_the_diagnosis(p
         return {"ok": False, "result": "step limit (180) reached",
                 "refused": "error: finish refused\nFAILED tests/test_v.py::test_get - TypeError"}
 
-    def diagnose(pid, tid, common, **kw):
-        diagnosed.append((tid, common))
+    def diagnose(self):
+        diagnosed.append((self.tid, self.common))
         return {"cause": "two test files contradict", "category": "tests", "plan": "1. remove the duplicate",
                 "evidence": "", "question": ""}
 
     monkeypatch.setattr(build, "run_builder", builder)
-    monkeypatch.setattr(supervisor, "diagnose", diagnose)
+    monkeypatch.setattr(supervisor.Supervisor, "verdict", diagnose)
     monkeypatch.setattr(ticket_qa, "check", lambda *a: pytest.fail("an unfinished ticket is not QA'd"))
     monkeypatch.setenv("TASK_MAX_RETRIES", "3")
     monkeypatch.setenv("TICKET_SUPERVISE_AFTER", "3")
@@ -550,14 +550,14 @@ def test_workers_use_the_task_tools_on_their_ticket(project, monkeypatch):
     p = store.load(project)
     t = tickets.add(p, "F1", "a")
     store.save(p)
-    tb = builder_agent.toolbox(project, "builder:TKT-1", ("ticket", t["id"]))
+    tb = builder_agent.Builder(project, "builder:TKT-1", ref=("ticket", t["id"])).toolbox
     assert {"read_task", "read_comments", "write_comment"} <= set(tb.names) and tb.remind is not None
     assert tb.remind() is None  # just started: no status update due yet
     out, _ = tb.execute("write_comment", {"text": "used Decimal as asked"})
     assert out == "comment 1 added to TKT-1"
     assert tb.execute("read_comments", {})[0].endswith("[1] builder:TKT-1: used Decimal as asked")
     assert tb.execute("read_task", {})[0].startswith("TICKET TKT-1 (task, priority B): a")
-    tb = builder_agent.toolbox(project, "fixer:REQ-1", ("story", "REQ-1"))
+    tb = builder_agent.Builder(project, "fixer:REQ-1", ref=("story", "REQ-1")).toolbox
     assert not {"read_task", "read_comments", "write_comment"} & set(tb.names) and tb.remind is None
 
 

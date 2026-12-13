@@ -30,7 +30,7 @@ ticket rules in app/project/tickets.py. This module drives the features (kept as
 import threading
 from functools import partial
 
-from ..agents import scrum_master
+from ..agents.scrum_master import ScrumMaster
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
 from ..project import tickets
@@ -157,7 +157,7 @@ def _plan(pid: str, stop_ev, feature: dict, label: str) -> str:
     if not tickets.for_feature(p, sid):
         runner.phase(pid, "planning", f"{label} · planning")
         runner.step(pid, "feature_planning", f"Scrum Master: planning feature {sid} into tickets")
-        scrum_master.plan_feature(pid, stop_ev, feature, runner.meter(p))
+        ScrumMaster(pid, feature, should_stop=stop_ev.is_set, meter=runner.meter(p)).plan()
         if stop_ev.is_set():
             raise runner.Stopped()
     return feature_branch(feature)

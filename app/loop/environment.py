@@ -65,7 +65,7 @@ def configure(pid: str, stop_ev, meter: dict | None = None, force: bool = False)
         return p.get("environment") or {}
     runner.phase(pid, "planning", "DevOps: setting up the sandbox for the plan")  # status, not a stale "stopped"
     runner.step(pid, "environment", "DevOps: setting up the sandbox for the plan")
-    res, written = devops.set_up(pid, should_stop=stop_ev.is_set, meter=meter)
+    res, written = devops.EnvironmentSetup(pid, should_stop=stop_ev.is_set, meter=meter).work()
     runner.check(stop_ev)
     ws = store.workspace(pid)
     books = playbooks(ws)

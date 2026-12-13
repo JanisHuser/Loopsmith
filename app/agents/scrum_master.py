@@ -4,10 +4,9 @@ from ..core import store
 from ..project import stories, tickets
 from ..project.feature_plan import ARCH_ID
 from ..project.stories import lines
-from . import base
+from .base import ToolAgent
 from .briefs import existing_code, existing_note, file_tree, req_brief
-from .runtime import run_agent
-from .tools import ToolBox
+
 
 def _arch_label(p: dict, feature: dict) -> str:
     if feature["id"] != ARCH_ID:
@@ -44,20 +43,43 @@ def _context(p: dict, feature: dict) -> str:
         f"CURRENT FILES:\n{tree}"])
 
 
-def plan_feature(pid: str, stop_ev, feature: dict, meter: dict) -> list[str]:
-    """Let the Scrum Master write the feature's backlog. Falls back to one ticket per planned task, each depending
-    on the one before."""
-    sid = feature["id"]
-    created: list[str] = []
+def _fallback(pid: str, feature: dict) -> list[str]:
+    p = store.load(pid)
+    out: list[str] = []
+    for t in p["plan"]["tasks"]:
+        if t.get("feature") == feature["id"]:
+            kind = "task" if feature["id"] == ARCH_ID or not t["requirements"] else "story"
+            out.append(tickets.add(p, feature["id"], t["title"], kind, t.get("details", ""),
+                                   requirements=t["requirements"], depends_on=out[-1:], by="planner")["id"])
+    store.save(p)
+    return out
 
-    def create_ticket(title, description="", acceptance=None, requirements=None, depends_on=None, story="",
-                      parent="", **kw):
-        p = store.load(pid)
+
+class ScrumMaster(ToolAgent):
+    """Writes the backlog of `feature`."""
+    name = "scrum"
+    skills = ("plan-feature",)
+    tools = ("list_files", "read_file", "search", "create_ticket", "list_tickets", "finish")
+    max_steps = 40
+
+    def __init__(self, pid: str, feature: dict, **kw):
+        super().__init__(pid, **kw)
+        self.feature, self.sid = feature, feature["id"]
+        self.role = f"{self.name}:{self.sid}"
+        self.created: list[str] = []
+
+    def hooks(self):
+        return {"create_ticket": self.create_ticket, "list_tickets": self.list_tickets}
+
+    def create_ticket(self, title, description="", acceptance=None, requirements=None, depends_on=None, story="",
+                      parent="", **kw) -> str:
+        sid = self.sid
+        p = store.load(self.pid)
         kind = str(kw.get("type") or "task")  # the tool argument is called `type`
         parent = str(parent or "").strip()
-        if parent and parent not in created:
+        if parent and parent not in self.created:
             return (f"error: parent {parent} is not a ticket you created in this feature "
-                    f"({', '.join(created) or 'none'})")
+                    f"({', '.join(self.created) or 'none'})")
         story = str(story or "").strip().upper()
         own = tickets.feature_stories(p, sid)
         if own and not story and parent:
@@ -73,7 +95,7 @@ def plan_feature(pid: str, stop_ev, feature: dict, meter: dict) -> list[str]:
         t = tickets.add(p, sid, str(title), kind, str(description), lines(acceptance), stories.ids(requirements),
                         wanted, story=story if own else "", parent=parent)
         store.save(p)
-        created.append(t["id"])
+        self.created.append(t["id"])
         dropped = [d for d in wanted if d not in t["depends_on"]]
         return (f"created {t['id']}" + (f" under {parent}" if parent else "")
                 + (f" for {t['story']}" if t["story"] else "")
@@ -81,33 +103,22 @@ def plan_feature(pid: str, stop_ev, feature: dict, meter: dict) -> list[str]:
                 + (f" (dropped indirect dependencies {', '.join(dropped)}: they come through the others)"
                    if dropped else ""))
 
-    def list_tickets():
-        return tickets.listing(store.load(pid), sid)
+    def list_tickets(self) -> str:
+        return tickets.listing(store.load(self.pid), self.sid)
 
-    tb = ToolBox(store.workspace(pid), "reviewer",
-                 ["list_files", "read_file", "search", "create_ticket", "list_tickets", "finish"],
-                 hooks={"create_ticket": create_ticket, "list_tickets": list_tickets})
-    res = run_agent(pid, f"scrum:{sid}", base.system(pid, "plan-feature"),
-                    _context(store.load(pid), feature), tb, should_stop=stop_ev.is_set,
-                    meter=meter, max_steps=40)
-    if stop_ev.is_set():
-        return created
-    if not created:
-        created = _fallback(pid, feature)
-        store.emit(pid, "warn", f"Scrum Master created no tickets for {sid} ({res['result'][:200]}); "
-                                f"using the planned tasks instead")
-    store.emit(pid, "feature", f"Feature {sid} planned: {len(created)} tickets\n"
-                              f"{tickets.listing(store.load(pid), sid)}", feature=sid)
-    return created
+    def task(self) -> str:
+        return _context(self.project, self.feature)
 
-
-def _fallback(pid: str, feature: dict) -> list[str]:
-    p = store.load(pid)
-    out: list[str] = []
-    for t in p["plan"]["tasks"]:
-        if t.get("feature") == feature["id"]:
-            kind = "task" if feature["id"] == ARCH_ID or not t["requirements"] else "story"
-            out.append(tickets.add(p, feature["id"], t["title"], kind, t.get("details", ""),
-                                   requirements=t["requirements"], depends_on=out[-1:], by="planner")["id"])
-    store.save(p)
-    return out
+    def plan(self) -> list[str]:
+        """The ids of the tickets it wrote. Falls back to one ticket per planned task, each depending on the one
+        before."""
+        res = self.run()
+        if self.should_stop():
+            return self.created
+        if not self.created:
+            self.created = _fallback(self.pid, self.feature)
+            store.emit(self.pid, "warn", f"Scrum Master created no tickets for {self.sid} ({res['result'][:200]}); "
+                                         f"using the planned tasks instead")
+        store.emit(self.pid, "feature", f"Feature {self.sid} planned: {len(self.created)} tickets\n"
+                                        f"{self.list_tickets()}", feature=self.sid)
+        return self.created

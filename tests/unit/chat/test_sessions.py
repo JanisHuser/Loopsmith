@@ -19,9 +19,9 @@ def project(monkeypatch, tmp_path):
 
 
 def test_thinker_has_the_handover_tool(project):
-    names = [s["function"]["name"] for s in chat_agent.toolbox(project, "requirements").schemas]
+    names = [s["function"]["name"] for s in chat_agent.CHATS["requirements"](project).toolbox.schemas]
     assert "hand_over_to_realist" in names and "update_concept" in names
-    assert "hand_over_to_realist" in chat_agent.system("requirements")
+    assert "hand_over_to_realist" in chat_agent.CHATS["requirements"](project).system()
 
 
 def test_handover_needs_a_concept(project, monkeypatch):
@@ -51,8 +51,8 @@ def test_thinker_sees_the_realists_concerns(project):
     store.update(project, concerns=["Integer-only input may surprise users", "No limit on input size"])
     ctx = chat_agent.context(store.load(project))
     assert "REALIST'S CONCERNS:\n1. Integer-only input may surprise users\n2. No limit on input size" in ctx
-    names = [s["function"]["name"] for s in chat_agent.toolbox(project, "requirements").schemas]
-    assert "resolve_concern" in names and "resolve_concern" in chat_agent.system("requirements")
+    names = [s["function"]["name"] for s in chat_agent.CHATS["requirements"](project).toolbox.schemas]
+    assert "resolve_concern" in names and "resolve_concern" in chat_agent.CHATS["requirements"](project).system()
 
 
 def test_resolve_concern_records_the_decision_and_removes_it(project):
@@ -78,10 +78,11 @@ def test_resolve_concern_rejects_bad_input(project):
 
 def test_realist_is_a_chat_agent(project):
     assert chat_agent.addressed("@realist is US-2 testable?") == "realist" and "realist" in chat.MODES
-    assert "you are @realist" in chat_agent.system("realist") and "@thinker (" in chat_agent.system("realist")
+    realist = chat_agent.CHATS["realist"](project)
+    assert "you are @realist" in realist.system() and "@thinker (" in realist.system()
     # the batch Realist's prompt marker: the mock model and the chat must not mix them up
-    assert "You are the Realist" not in chat_agent.system("realist")
-    names = {s["function"]["name"] for s in chat_agent.toolbox(project, "realist").schemas}
+    assert "You are the Realist" not in realist.system()
+    names = {s["function"]["name"] for s in realist.toolbox.schemas}
     assert {"list_requirements", "upsert_story", "upsert_requirement", "raise_concern", "resolve_concern",
             "rescore_stories", "ask_user"} <= names
     assert not names & {"update_concept", "hand_over_to_realist", "write_file", "run_command"}
@@ -188,7 +189,7 @@ def _status(project, sid):
 
 def test_every_chat_mode_can_clear_waiting(project):
     for mode in chat.MODES:
-        names = [s["function"]["name"] for s in chat_agent.toolbox(project, mode).schemas]
+        names = [s["function"]["name"] for s in chat_agent.CHATS[mode](project).toolbox.schemas]
         assert {"mark_no_input_needed", "mark_input_needed"} <= set(names), mode
 
 
@@ -536,12 +537,13 @@ def _send_files(project, monkeypatch, sid, text, names):
 
 
 # --------------------------------------------------------------------------- @agents
-def test_mentions_name_known_agents_only():
+def test_mentions_name_known_agents_only(project):
     assert chat_agent.addressed("@builder add a test") == "build"
     assert chat_agent.addressed("ask @Analyst why, then @builder") == "ask"
     assert chat_agent.addressed("mail me@builder.com or @nobody") is None
-    assert chat_agent.agent_name("mockup") == "designer" and chat_agent.agent_name("implementation") == "reporter"
-    assert "you are @analyst" in chat_agent.system("ask") and "@builder (" in chat_agent.system("ask")
+    assert chat_agent.CHATS["mockup"].handle == "designer" and chat_agent.CHATS["implementation"].handle == "reporter"
+    text = chat_agent.CHATS["ask"](project).system()
+    assert "you are @analyst" in text and "@builder (" in text
 
 
 def test_a_mention_hands_the_chat_to_that_agent_until_another_is_named(project, monkeypatch):

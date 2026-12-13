@@ -1,6 +1,7 @@
 import pytest
 
-from app.agents import analyst
+from app.agents import base
+from app.agents.analyst import Analyst
 from app.core import store
 from app.project import skills
 
@@ -24,8 +25,8 @@ def test_analyst_reads_read_only_and_returns_what_it_saved(pid, monkeypatch):
         assert tb.execute("save_analysis", {"content": ANALYSIS})[0].startswith("saved")
         return {"ok": True, "result": "analysed"}
 
-    monkeypatch.setattr(analyst, "run_agent", agent)
-    res, text = analyst.analyse(pid, "- Files: 1")
+    monkeypatch.setattr(base, "run_agent", agent)
+    res, text = Analyst(pid, "- Files: 1").analyse()
     assert (res["result"], text) == ("analysed", ANALYSIS.strip())
     assert seen["role"] == "analyst" and seen["mode"] == "reviewer"
     assert "write_file" not in seen["tools"] and "edit_file" not in seen["tools"]
@@ -33,8 +34,8 @@ def test_analyst_reads_read_only_and_returns_what_it_saved(pid, monkeypatch):
 
 
 def test_analyst_returns_nothing_when_it_never_saved(pid, monkeypatch):
-    monkeypatch.setattr(analyst, "run_agent", lambda *a, **k: {"ok": False, "result": "gave up"})
-    assert analyst.analyse(pid, "") == ({"ok": False, "result": "gave up"}, "")
+    monkeypatch.setattr(base, "run_agent", lambda *a, **k: {"ok": False, "result": "gave up"})
+    assert Analyst(pid, "").analyse() == ({"ok": False, "result": "gave up"}, "")
 
 
 def test_the_prompt_asks_for_facts_not_a_new_architecture():

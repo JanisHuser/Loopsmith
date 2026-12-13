@@ -1,8 +1,8 @@
-import threading
 
 import pytest
 
-from app.agents import scrum_master
+from app.agents import base
+from app.agents.scrum_master import ScrumMaster
 from app.core import store
 from app.project import feature_plan
 
@@ -33,9 +33,9 @@ def test_scrum_master_tickets_are_stored(project, monkeypatch):
                                      "depends_on": [out.split()[-1]]})
         return {"result": "planned"}
 
-    monkeypatch.setattr(scrum_master, "run_agent", agent)
+    monkeypatch.setattr(base, "run_agent", agent)
     p = store.load(project)
-    ids = scrum_master.plan_feature(project, threading.Event(), p["plan"]["features"][1], {})
+    ids = ScrumMaster(project, p["plan"]["features"][1]).plan()
     t = store.load(project)["tickets"]
     assert ids == ["TKT-1", "TKT-2"] and t[1]["depends_on"] == ["TKT-1"] and t[0]["feature"] == "F1"
     assert seen["role"] == "scrum:F1" and "create_ticket" in seen["tools"]
@@ -53,8 +53,8 @@ def test_dependencies_must_exist_and_only_direct_ones_are_kept(project, monkeypa
             outs.append(tb.execute("create_ticket", {"type": "task", "description": "x", **args})[0])
         return {"result": "planned"}
 
-    monkeypatch.setattr(scrum_master, "run_agent", agent)
-    scrum_master.plan_feature(project, threading.Event(), store.load(project)["plan"]["features"][1], {})
+    monkeypatch.setattr(base, "run_agent", agent)
+    ScrumMaster(project, store.load(project)["plan"]["features"][1]).plan()
     assert outs[2] == ("created TKT-3, depends on TKT-2 (dropped indirect dependencies TKT-1: they come through "
                        "the others)")
     assert outs[3].startswith("error: depends_on names unknown tickets TKT-9")
@@ -62,10 +62,10 @@ def test_dependencies_must_exist_and_only_direct_ones_are_kept(project, monkeypa
 
 
 def test_without_tickets_the_planned_tasks_become_tickets(project, monkeypatch):
-    monkeypatch.setattr(scrum_master, "run_agent", lambda *a, **k: {"result": "confused"})
+    monkeypatch.setattr(base, "run_agent", lambda *a, **k: {"result": "confused"})
     p = store.load(project)
-    scrum_master.plan_feature(project, threading.Event(), p["plan"]["features"][0], {})
-    scrum_master.plan_feature(project, threading.Event(), p["plan"]["features"][1], {})
+    ScrumMaster(project, p["plan"]["features"][0]).plan()
+    ScrumMaster(project, p["plan"]["features"][1]).plan()
     t = store.load(project)["tickets"]
     assert [(x["feature"], x["type"], x["title"]) for x in t] == [("F0", "task", "Skeleton"),
                                                                  ("F1", "story", "Addition")]
@@ -83,27 +83,27 @@ def test_scrum_master_builds_a_ticket_tree(project, monkeypatch):
                                             "parent": "TKT-99"})[0].startswith("error: parent TKT-99")
         return {"result": "planned"}
 
-    monkeypatch.setattr(scrum_master, "run_agent", agent)
-    scrum_master.plan_feature(project, threading.Event(), store.load(project)["plan"]["features"][1], {})
+    monkeypatch.setattr(base, "run_agent", agent)
+    ScrumMaster(project, store.load(project)["plan"]["features"][1]).plan()
     t = store.load(project)["tickets"]
     assert [(x["id"], x["parent"]) for x in t] == [("TKT-1", ""), ("TKT-2", "TKT-1"), ("TKT-3", "TKT-2")]
 
 
 def test_an_imported_repository_is_planned_as_existing_code(project, monkeypatch):
     seen = {}
-    monkeypatch.setattr(scrum_master, "run_agent", lambda pid, role, system, task, tb, **kw: seen.update(task=task)
+    monkeypatch.setattr(base, "run_agent", lambda pid, role, system, task, tb, **kw: seen.update(task=task)
                         or {"result": "x"})
     p = store.load(project)
-    scrum_master.plan_feature(project, threading.Event(), p["plan"]["features"][0], {})
+    ScrumMaster(project, p["plan"]["features"][0]).plan()
     assert "EXISTING CODEBASE" not in seen["task"] and "skeleton of the whole system" in seen["task"]
     p["repo"]["mode"] = "clone"
     store.save(p)
-    scrum_master.plan_feature(project, threading.Event(), p["plan"]["features"][0], {})
+    ScrumMaster(project, p["plan"]["features"][0]).plan()
     assert "EXISTING CODEBASE" in seen["task"] and "inside the existing architecture" in seen["task"]
     assert "ARCHITECTURE IS FIXED" in seen["task"]
     p["repo"]["mode"] = "fork"
     store.save(p)
-    scrum_master.plan_feature(project, threading.Event(), p["plan"]["features"][0], {})
+    ScrumMaster(project, p["plan"]["features"][0]).plan()
     assert "ARCHITECTURE IS FIXED" in seen["task"]
 
 
@@ -122,8 +122,8 @@ def test_every_ticket_names_a_user_story_of_its_feature(project, monkeypatch):
             outs.append(tb.execute("create_ticket", {"type": "task", "description": "x", **args})[0])
         return {"result": "planned"}
 
-    monkeypatch.setattr(scrum_master, "run_agent", agent)
-    scrum_master.plan_feature(project, threading.Event(), store.load(project)["plan"]["features"][1], {})
+    monkeypatch.setattr(base, "run_agent", agent)
+    ScrumMaster(project, store.load(project)["plan"]["features"][1]).plan()
     assert "EVERY TICKET BELONGS TO A USER STORY" in seen["system"]
     assert "PLANNED TASK T2: Addition: add (REQ-1) · story US-1" in seen["task"]
     assert outs[0].startswith("error: story is missing") and "one of US-1" in outs[0]

@@ -32,7 +32,7 @@ class AnswerIn(BaseModel):
 @router.get("/api/chat-agents")
 def agents():
     """The agents a chat can address with @name."""
-    return [{"name": n, "mode": m, "hint": hint} for n, (m, hint) in chat_agents.AGENTS.items()]
+    return [{"name": a.handle, "mode": a.mode, "hint": a.does} for a in chat_agents.CHATS.values()]
 
 
 @router.get("/api/projects/{pid}/sessions")

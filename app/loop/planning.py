@@ -1,7 +1,7 @@
 """Planning: the Architect writes the plan, the structure rules check its layout and, on an existing codebase, the
 architecture rules check that it keeps the existing architecture (it is asked again with the findings, up to three
 times), features are normalized (ordered by what they need), and the plan is saved and committed."""
-from ..agents import architect
+from ..agents.architect import Architect
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
 from ..project import architecture, lifecycle, feature_plan
@@ -25,13 +25,14 @@ def make_plan(pid: str, stop_ev) -> None:
     p = store.load(pid)
     runner.phase(pid, "planning", "Planning architecture and contract")
     runner.step(pid, "architect", "Architect: planning architecture, contract and features")
-    user = architect.brief(pid)
+    architect = Architect(pid)
+    user = architect.brief()
     in_features = config.BUILD_MODE == "features"
     existing = existing_code(p)
     top = survey.top_level(survey.tracked_files(store.workspace(pid))) if existing else None
     feedback = ""
     for attempt in range(ATTEMPTS):
-        plan = architect.write_plan(pid, user + feedback, in_features, existing)
+        plan = architect.write_plan(user + feedback, in_features, existing)
         violations = plan_violations(p, plan, top)
         if not violations:
             break

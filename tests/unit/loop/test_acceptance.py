@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from app.agents import verifier
+from app.agents.verifier import Verifier
 from app.core import store
 from app.loop import acceptance
 
@@ -23,14 +23,14 @@ def settle(pid, rid="REQ-1"):
 
 
 def test_an_upheld_check_stays_and_the_worker_reads_why(pid, monkeypatch):
-    monkeypatch.setattr(verifier, "review_dispute", lambda *a, **k: (None, "criterion 2 asks for exit code 2"))
+    monkeypatch.setattr(Verifier, "review_dispute", lambda self, reason: (None, "criterion 2 asks for exit code 2"))
     out = settle(pid)
     assert out.startswith("UPHELD") and "exit code 2" in out
     assert store.load(pid)["requirements"][0]["check"] == {"command": "bash old.sh"}
 
 
 def test_a_revised_check_counts_at_once(pid, monkeypatch):
-    monkeypatch.setattr(verifier, "review_dispute", lambda *a, **k: ({"command": "bash new.sh"}, "dropped set -e"))
+    monkeypatch.setattr(Verifier, "review_dispute", lambda self, reason: ({"command": "bash new.sh"}, "dropped set -e"))
     assert settle(pid).startswith("REVISED: run the new check of REQ-1: `bash new.sh`")
     r = store.load(pid)["requirements"][0]
     assert r["check"] == {"command": "bash new.sh"} and r["fail_streak"] == 0

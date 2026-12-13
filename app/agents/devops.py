@@ -1,6 +1,6 @@
 """The DevOps engineer: makes the project's sandbox ready for the plan and records what it installed as three Ansible
 playbooks in the project repo (ansible/base.yml, dev.yml, prod.yml). Feature sandboxes are provisioned with
-base+dev, the run gate's sandbox with base+prod (apply_command). Before QA, fix_prod repairs the playbooks when the app
+base+dev, the run gate's sandbox with base+prod (apply_command). Before QA, ProdRepair fixes the playbooks when the app
 does not start in a fresh prod sandbox (app/loop/prod_check.py). A package that is missing while code is written, the
 worker adds itself with write_playbook (skill `environment`)."""
 import re
@@ -11,18 +11,14 @@ from ..core import config, store
 from ..workspace import sandbox
 from ..workspace.playbooks import KINDS, PLAYBOOK_DIR, apply_command, playbook_paths
 from ..workspace.shell import run_shell
-from . import base
+from .base import ToolAgent
 from .briefs import commands
-from .runtime import run_agent
-from .tools import DEFS, ToolBox, _fn
+from .tools import DEFS, _fn
 
 SCRIPT = "sandbox/setup.sh"  # under .loopsmith/: the old single setup script, still honoured until playbooks exist
-__all__ = ["KINDS", "PLAYBOOK_DIR", "apply_command", "fix_prod", "playbook_paths", "set_up",
+__all__ = ["KINDS", "PLAYBOOK_DIR", "EnvironmentSetup", "ProdRepair", "apply_command", "playbook_paths",
            "write_playbook_hook"]
 CHECK_TIMEOUT = 120
-
-# builder mode: any shell command (apt-get, ansible-playbook); no file tools, so the playbooks are its only output
-TOOLS = ["list_files", "read_file", "run_command", "write_playbook", "finish"]
 
 DEFS.setdefault("write_playbook", _fn(
     "write_playbook",
@@ -79,29 +75,6 @@ def write_playbook_hook(ws: Path, written: dict | None = None,
     return write_playbook
 
 
-def set_up(pid: str, should_stop=lambda: False, meter: dict | None = None) -> tuple[dict, list[str]]:
-    """One DevOps run for the current plan. Returns the agent result and the playbook kinds it wrote."""
-    p = store.load(pid)
-    ws = store.workspace(pid)
-    written: dict = {}
-    tb = ToolBox(ws, "builder", TOOLS, hooks={"write_playbook": write_playbook_hook(ws, written)})
-    plan = p["plan"]
-    existing = "\n".join(f"--- {PLAYBOOK_DIR}/{k}.yml ---\n{path.read_text()}"
-                         for k, path in playbook_paths(ws).items() if path.exists()) or "(none yet)"
-    old = store.lsdir(pid) / SCRIPT
-    legacy = (f"\n\nOld setup script (.loopsmith/{SCRIPT}; move what it installs into the playbooks):\n"
-              f"{old.read_text()}" if old.exists() else "")
-    task = (f"Project: {p['name']}\n{p['description']}\n\nStack: {plan.get('stack')}\n"
-            f"Setup command: {plan.get('setup_command') or '(none)'}\n{commands(plan)}\n\n"
-            f"Existing playbooks:\n{existing}{legacy}")
-    system = base.system(pid, "environment-setup", apply_dev=apply_command(("base", "dev")),
-                         apply_prod=apply_command(("base", "prod")))
-    res = run_agent(pid, "devops", system, task, tb, should_stop=should_stop, meter=meter, max_steps=40)
-    return res, [k for k in KINDS if k in written]
-
-
-PROD_TOOLS = ["list_files", "read_file", "search", "run_command", "write_playbook", "check_prod", "finish"]
-
 DEFS.setdefault("check_prod", _fn(
     "check_prod",
     "Build a fresh prod sandbox from the playbooks as they are now (base + prod) and start the app in it (start -> "
@@ -109,22 +82,68 @@ DEFS.setdefault("check_prod", _fn(
     {}, []))
 
 
-def fix_prod(pid: str, failure: str, check_prod: Callable[[], str], should_stop=lambda: False,
-             meter: dict | None = None) -> tuple[dict, list[str]]:
-    """One DevOps run that makes the app start in a fresh prod sandbox (app/loop/prod_check.py decides when).
-    `check_prod` is the loop's check, as a tool. Returns the agent result and the playbook kinds it wrote."""
-    p = store.load(pid)
-    ws = store.workspace(pid)
-    written: dict = {}
-    tb = ToolBox(ws, "builder", PROD_TOOLS,
-                 hooks={"write_playbook": write_playbook_hook(ws, written), "check_prod": check_prod})
-    plan = p["plan"]
-    books = "\n".join(f"--- {PLAYBOOK_DIR}/{k}.yml ---\n{path.read_text()}"
-                      for k, path in playbook_paths(ws).items() if path.exists()) or "(none yet)"
-    task = (f"Project: {p['name']}\n\nStack: {plan.get('stack')}\n"
-            f"Setup command (dev only, not run in prod): {plan.get('setup_command') or '(none)'}\n{commands(plan)}\n\n"
-            f"THE FRESH PROD SANDBOX:\n{failure}\n\nPlaybooks:\n{books}")
-    with sandbox.fresh_prod(ws, "devops"):
-        res = run_agent(pid, "devops", base.system(pid, "environment-prod"),
-                        task, tb, should_stop=should_stop, meter=meter, max_steps=30)
-    return res, [k for k in KINDS if k in written]
+class DevOps(ToolAgent):
+    """Works on the project's playbooks and nothing else: it may run any command (apt-get, ansible-playbook) but has
+    no file tools, so the playbooks are its only output."""
+    name = "devops"
+    access = "builder"
+
+    def __init__(self, pid: str, **kw):
+        super().__init__(pid, **kw)
+        self.written: dict = {}
+
+    def hooks(self):
+        return {"write_playbook": write_playbook_hook(self.workspace(), self.written)}
+
+    def books(self) -> str:
+        return "\n".join(f"--- {PLAYBOOK_DIR}/{k}.yml ---\n{path.read_text()}"
+                         for k, path in playbook_paths(self.workspace()).items() if path.exists()) or "(none yet)"
+
+    def work(self) -> tuple[dict, list[str]]:
+        """The agent result and the playbook kinds it wrote."""
+        res = self.run()
+        return res, [k for k in KINDS if k in self.written]
+
+
+class EnvironmentSetup(DevOps):
+    """Makes the sandbox ready for the current plan."""
+    skills = ("environment-setup",)
+    tools = ("list_files", "read_file", "run_command", "write_playbook", "finish")
+    max_steps = 40
+
+    def skill_values(self) -> dict[str, str]:
+        return {"apply_dev": apply_command(("base", "dev")), "apply_prod": apply_command(("base", "prod"))}
+
+    def task(self) -> str:
+        p, plan = self.project, self.project["plan"]
+        old = store.lsdir(self.pid) / SCRIPT
+        legacy = (f"\n\nOld setup script (.loopsmith/{SCRIPT}; move what it installs into the playbooks):\n"
+                  f"{old.read_text()}" if old.exists() else "")
+        return (f"Project: {p['name']}\n{p['description']}\n\nStack: {plan.get('stack')}\n"
+                f"Setup command: {plan.get('setup_command') or '(none)'}\n{commands(plan)}\n\n"
+                f"Existing playbooks:\n{self.books()}{legacy}")
+
+
+class ProdRepair(DevOps):
+    """Makes the app start in a fresh prod sandbox (app/loop/prod_check.py decides when). failure: how it failed;
+    check_prod: the loop's check, as a tool."""
+    skills = ("environment-prod",)
+    tools = ("list_files", "read_file", "search", "run_command", "write_playbook", "check_prod", "finish")
+    max_steps = 30
+
+    def __init__(self, pid: str, failure: str, check_prod: Callable[[], str], **kw):
+        super().__init__(pid, **kw)
+        self.failure, self.check_prod = failure, check_prod
+
+    def hooks(self):
+        return {**super().hooks(), "check_prod": self.check_prod}
+
+    def task(self) -> str:
+        p, plan = self.project, self.project["plan"]
+        return (f"Project: {p['name']}\n\nStack: {plan.get('stack')}\nSetup command (dev only, not run in prod): "
+                f"{plan.get('setup_command') or '(none)'}\n{commands(plan)}\n\n"
+                f"THE FRESH PROD SANDBOX:\n{self.failure}\n\nPlaybooks:\n{self.books()}")
+
+    def run(self) -> dict:
+        with sandbox.fresh_prod(self.workspace(), self.name):
+            return super().run()

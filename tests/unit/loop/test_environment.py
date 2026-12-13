@@ -6,7 +6,7 @@ from app.loop import environment
 from app.workspace import sandbox
 from app.core import store
 from app.loop import actions
-from app.agents import devops
+from app.agents import base, devops
 
 
 @pytest.fixture
@@ -53,7 +53,7 @@ def test_configure_writes_the_playbooks_and_records_them(project, monkeypatch, c
             tb.execute("write_playbook", {"kind": kind, "content": BOOK})
         return {"ok": True, "result": "installed graphviz"}
 
-    monkeypatch.setattr(devops, "run_agent", agent)
+    monkeypatch.setattr(base, "run_agent", agent)
     assert environment.needed(store.load(project))
     env = environment.configure(project, threading.Event())
     books = ["ansible/base.yml", "ansible/dev.yml", "ansible/prod.yml"]
@@ -77,14 +77,14 @@ def test_missing_playbooks_mean_failed(project, monkeypatch, checked):
         tb.execute("write_playbook", {"kind": "base", "content": BOOK})
         return {"ok": True, "result": "done"}
 
-    monkeypatch.setattr(devops, "run_agent", agent)
+    monkeypatch.setattr(base, "run_agent", agent)
     env = environment.configure(project, threading.Event())
     assert env["status"] == "failed" and env["summary"].startswith("missing playbook(s): ansible/dev.yml")
 
 
 def test_no_playbooks_mean_failed(project, monkeypatch):
     monkeypatch.setenv("SANDBOX_ENV_AGENT", "always")
-    monkeypatch.setattr(devops, "run_agent", lambda *a, **k: {"ok": True, "result": "done"})
+    monkeypatch.setattr(base, "run_agent", lambda *a, **k: {"ok": True, "result": "done"})
     env = environment.configure(project, threading.Event())
     assert env["status"] == "failed" and env["summary"].startswith("the DevOps agent wrote no playbooks")
 

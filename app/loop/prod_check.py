@@ -6,7 +6,7 @@ start in a FRESH prod sandbox, made from the base image and the project's base +
      while the sandbox was created count as a failure too.
   2. when that fails, the same start in the dev sandbox (setup command first) tells who owns the failure: the app
      does not start there either -> its code, QA's to report; it does -> the prod environment lacks something.
-  3. an environment gap goes to the DevOps agent (devops.fix_prod), which fixes the playbooks with check_prod as its
+  3. an environment gap goes to the DevOps agent (devops.ProdRepair), which fixes the playbooks with check_prod as its
      tool, then the probe runs again; up to PROD_CHECK_FIXES times.
 
 It never blocks QA: when DevOps cannot fix it, QA runs anyway and the run gate's result carries the reason. Only with
@@ -107,8 +107,9 @@ def check(pid: str, stop_ev) -> dict:
                                    f"{res.get('detail')}", role="devops")
     for attempt in range(1, max(0, config.PROD_CHECK_FIXES) + 1):
         runner.step(pid, "prod_check", f"DevOps: fixing the prod playbooks ({attempt}/{config.PROD_CHECK_FIXES})")
-        agent, written = devops.fix_prod(pid, describe(res), lambda: describe(probe(pid)), should_stop=stop_ev.is_set,
-                                         meter=runner.meter(store.load(pid)))
+        agent, written = devops.ProdRepair(pid, describe(res), lambda: describe(probe(pid)),
+                                           should_stop=stop_ev.is_set,
+                                           meter=runner.meter(store.load(pid))).work()
         runner.check(stop_ev)
         if written:
             store.git_commit(pid, f"environment: prod playbooks fixed ({', '.join(written)})")

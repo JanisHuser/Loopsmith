@@ -6,12 +6,8 @@ can read these tests but never change them. It also reviews checks the builder d
 from ..core import store
 from ..project import notes
 from ..workspace.shell import PROTECTED
-from . import base
+from .base import ToolAgent
 from .briefs import req_brief, user_notes
-from .runtime import run_agent
-from .tools import ToolBox
-
-TOOLS = ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "register_check", "finish"]
 
 
 def dispute_note(req: dict, reason: str) -> str:
@@ -22,42 +18,48 @@ def dispute_note(req: dict, reason: str) -> str:
             f"builder can fix the code instead.")
 
 
-def write_check(pid: str, req: dict, extra: str = "", should_stop=lambda: False, meter: dict | None = None
-                ) -> dict | None:
-    """Write (or revise) the acceptance test of `req`. Returns the registered {command, description}, or None
-    when the verifier registered none (the requirement is then judged by review only)."""
-    registered, said = _write(pid, req, extra, should_stop, meter)
-    if registered or should_stop():
-        return registered or None
-    store.emit(pid, "warn", f"{req['id']}: verifier registered no check ({said[:200]}); it will be judged by "
-                            f"review only")
-    return None
+class Verifier(ToolAgent):
+    """The author of the acceptance test of `req`. extra: what it is told besides, e.g. why a check is disputed."""
+    name = "verifier"
+    skills = ("acceptance-tests",)
+    tools = ("list_files", "read_file", "write_file", "edit_file", "search", "run_command", "register_check", "finish")
+    access = "verifier"
 
+    def __init__(self, pid: str, req: dict, extra: str = "", **kw):
+        super().__init__(pid, **kw)
+        self.role = f"{self.name}:{req['id']}"
+        self.req, self.extra = req, extra
+        self.registered: dict = {}
 
-def review_dispute(pid: str, req: dict, reason: str, should_stop=lambda: False, meter: dict | None = None
-                   ) -> tuple[dict | None, str]:
-    """The verifier's answer to a disputed check: (the check it registered again, its words), or (None, why the
-    check stays)."""
-    registered, said = _write(pid, req, dispute_note(req, reason), should_stop, meter)
-    return registered or None, said
+    def hooks(self):
+        return {"register_check": self.register_check}
 
-
-def _write(pid: str, req: dict, extra: str, should_stop, meter: dict | None) -> tuple[dict, str]:
-    p = store.load(pid)
-    registered: dict = {}
-
-    def register_check(req_id, command, description=""):
-        if req_id != req["id"]:
-            return f"error: you are working on {req['id']} only"
-        registered.update(command=command, description=description)
+    def register_check(self, req_id, command, description="") -> str:
+        if req_id != self.req["id"]:
+            return f"error: you are working on {self.req['id']} only"
+        self.registered = {"command": command, "description": description}
         return f"check registered for {req_id}: {command}"
 
-    tb = ToolBox(store.workspace(pid), "verifier", TOOLS, hooks={"register_check": register_check})
-    task = (f"Project: {p['name']}\nStack: {p['plan']['stack']}\nSetup command: {p['plan']['setup_command']}\n\n"
-            f"CONTRACT:\n{p['plan']['contract']}\n\nWrite the acceptance check for this requirement:\n\n"
-            f"{req_brief(req)}{extra}{notes.context(pid)}{user_notes(p)}\n\n"
-            f"REMINDER: write ONLY the test under {PROTECTED}/acceptance/ (never implementation code; it is expected "
-            f"to be missing), run it once, register_check for {req['id']}, then finish.")
-    res = run_agent(pid, f"verifier:{req['id']}", base.system(pid, "acceptance-tests"),
-                    task, tb, should_stop=should_stop, meter=meter)
-    return registered, str(res["result"] or "")
+    def task(self) -> str:
+        p = self.project
+        return (f"Project: {p['name']}\nStack: {p['plan']['stack']}\nSetup command: {p['plan']['setup_command']}\n\n"
+                f"CONTRACT:\n{p['plan']['contract']}\n\nWrite the acceptance check for this requirement:\n\n"
+                f"{req_brief(self.req)}{self.extra}{notes.context(self.pid)}{user_notes(p)}\n\n"
+                f"REMINDER: write ONLY the test under {PROTECTED}/acceptance/ (never implementation code; it is "
+                f"expected to be missing), run it once, register_check for {self.req['id']}, then finish.")
+
+    def write_check(self) -> dict | None:
+        """Write (or revise) the test. Returns the registered {command, description}, or None when it registered
+        none (the requirement is then judged by review only)."""
+        said = str(self.run()["result"] or "")
+        if not self.registered and not self.should_stop():
+            store.emit(self.pid, "warn", f"{self.req['id']}: verifier registered no check ({said[:200]}); it will be "
+                                         f"judged by review only")
+        return self.registered or None
+
+    def review_dispute(self, reason: str) -> tuple[dict | None, str]:
+        """Its answer to a disputed check: (the check it registered again, its words), or (None, why the check
+        stays)."""
+        self.extra = dispute_note(self.req, reason)
+        said = str(self.run()["result"] or "")
+        return self.registered or None, said

@@ -1,6 +1,6 @@
 import pytest
 
-from app.agents import devops
+from app.agents import base, devops
 from app.agents.tools import ToolBox
 
 BOOK = "- hosts: localhost\n  connection: local\n  gather_facts: false\n  tasks: []\n"
@@ -53,7 +53,7 @@ def test_without_ansible_the_playbook_is_kept_unchecked(tmp_path):
 
 
 def test_the_tool_is_offered_and_a_refusal_is_not_terminal(tmp_path):
-    tb = ToolBox(tmp_path, "builder", devops.TOOLS,
+    tb = ToolBox(tmp_path, "builder", list(devops.EnvironmentSetup.tools),
                  hooks={"write_playbook": devops.write_playbook_hook(tmp_path, shell=ok_shell([]))})
     assert "write_playbook" in [s["function"]["name"] for s in tb.schemas]
     assert tb.execute("write_playbook", {"kind": "nope", "content": BOOK}) == (
@@ -91,8 +91,8 @@ def test_fix_prod_works_in_the_prod_sandbox_with_check_prod_as_a_tool(tmp_path, 
                                                                  "  tasks: [{pip: {name: [uvicorn]}}]\n"})
         return {"ok": True, "result": "uvicorn was missing in prod"}
 
-    monkeypatch.setattr(devops, "run_agent", agent)
-    res, written = devops.fix_prod(p["id"], "FAIL at start: No module named uvicorn", lambda: "PASS: started")
+    monkeypatch.setattr(base, "run_agent", agent)
+    res, written = devops.ProdRepair(p["id"], "FAIL at start: No module named uvicorn", lambda: "PASS: started").work()
     assert written == ["prod"] and res["result"] == "uvicorn was missing in prod"
     assert seen["profile"] == "prod" and seen["check"] == "PASS: started"
     assert "No module named uvicorn" in seen["task"] and "not run in prod" in seen["task"]

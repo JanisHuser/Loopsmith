@@ -31,8 +31,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
                          locked configs, baseline), screenshots, longrun,
                          treeguard (what an agent's shell command changed, and undoing it)
-  agents/                one base agent (base.py: its prompt, and which skills a run may load); the other modules are its
-                         jobs: the skills a run starts with, its tools and permissions; no run control
+  agents/                one base agent (base.py: Agent, with ToolAgent for runs with tools and OneShot for one JSON
+                         answer); a role is a subclass that declares its skills, tools, permissions and task; judge.py
+                         is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
                          supervisor (why a ticket keeps failing),
@@ -62,10 +63,10 @@ docs/                  design specs
   `api/` router. core, project and workspace never import agents, loop, chat or api; agents never
   import loop or chat at module level. Where an agent tool must start loop work (the Thinker's handover,
   start_implementation), import the loop module inside the tool.
-- A new role is a skill in `app/skills/` and a module in `agents/` (tools, run function returning its result, prompt
-  from `base.system`); the loop decides when it runs, what is saved, and raises `runner.Stopped`. Prompt text lives
-  in skills, not in Python. Structured calls without tools use `skills.text` alone.
-- A skill gives knowledge and tools; the run gives permission (ToolBox mode, grants in `base.equip`). Checking stays a
+- A new role is a skill in `app/skills/` and a subclass of `ToolAgent`, `OneShot`, `Judge` or `ChatAgent` in `agents/`
+  (class attributes for what differs, `task()`, its tools as methods named in `hooks()`); it returns its result. The
+  loop decides when it runs, what is saved, and raises `runner.Stopped`. Prompt text lives in skills, not in Python.
+- A skill gives knowledge and tools; the run gives permission (`access`, `guard` and `grants()` of its class). Checking stays a
   run of its own: the agent that wrote the code never judges it, whatever skill it loads.
 - No dead ends: every refusal a worker gets names what it can do next in the same run (a tool or a skill).
 - Background work goes through the work queue (`loop/workqueue.py`): loop jobs via `runner.launch`, chat turns via

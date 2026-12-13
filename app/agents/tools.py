@@ -387,9 +387,10 @@ class ToolBox:
         self.report: dict = {}  # structured finish report of the last run
         self.remind: Callable[[], str | None] | None = None  # runtime.loop's remind (a worker's status clock)
         self.guard = guard
-        self.offered: dict[str, Skill] = {}  # the skills this run may load (base.equip)
+        self.offered: dict[str, Skill] = {}  # the skills this run may load (base.ToolAgent)
         self.grants: set[str] = set()  # the tools those may bring along
-        self.loaded: dict[str, Skill] = {}  # the ones it loaded
+        self.started: set[str] = set()  # the skills in its system prompt (start_with)
+        self.loaded: dict[str, Skill] = {}  # the ones it loaded on the way
         self.rewrites: dict[str, str] = {}  # existing files it may rewrite or delete -> the reason (allow_rewrite)
         self.on_rewrite: Callable[[list[str], str], None] | None = None
         self._start: str | None = None  # builder: the workspace when the run first changed it (treeguard.snapshot)
@@ -523,12 +524,23 @@ class ToolBox:
         if skills and "use_skill" not in self.names:
             self.names = [*self.names[:-1], "use_skill", self.names[-1]]
 
-    def _load(self, skill: Skill) -> list[str]:
+    def start_with(self, names: list[str]) -> None:
+        """The run starts with these skills: their text is in its prompt, and their tools are there from the first
+        step (adding them later costs the model server a prompt reload)."""
+        self.started = set(names)
+        for name in names:
+            if name in self.offered:
+                self._bring(self.offered[name])
+
+    def _bring(self, skill: Skill) -> list[str]:
         """Offer the skill's tools from now on; the new ones. The tool that ends the run stays last."""
         new = [t for t in skill.tools if t in self.grants and t not in self.names]
         self.names = [*self.names[:-1], *new, self.names[-1]]
-        self.loaded[skill.name] = skill
         return new
+
+    def _load(self, skill: Skill) -> list[str]:
+        self.loaded[skill.name] = skill
+        return self._bring(skill)
 
     def loaded_text(self) -> str:
         """The skills loaded on the way: they go along when the conversation is compacted."""

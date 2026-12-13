@@ -7,10 +7,11 @@ returned; app/loop/discovery.py saves them.
 """
 import re
 
-from ..core import config, llm, store
-from ..project import notes, skills, stories
+from ..core import config
+from ..project import notes, stories
 from ..project.concept import concept_text
 from ..project.requirements import normalize_criteria, validate_reqs
+from .base import OneShot
 from .briefs import all_reqs, all_stories
 
 
@@ -43,19 +44,6 @@ def _current(p: dict) -> str:
     return ("\n\n" + "\n\n".join(out) + "\n(improve them, keep what is good)") if out else ""
 
 
-def write_stories(pid: str) -> dict:
-    """Requirements + user stories from the concept (and what exists so far):
-    {"requirements", "stories", "questions", "concerns"}, validated. Not saved."""
-    p = store.load(pid)
-    user = (f"Project name: {p['name']}\n\nIdea:\n{p['description']}\n\n"
-            f"PRODUCT CONCEPT:\n{concept_text(p.get('concept')) or '(none: work from the idea)'}")
-    if p.get("answers"):
-        user += f"\n\nAnswers to earlier questions:\n{p['answers']}"
-    user += _current(p) + notes.context(pid)
-    return llm.ask_json(skills.text("stories", pid, criteria=", ".join(criteria())), user, validate_stories,
-                        meter={"pid": pid, "role": "realist"})
-
-
 def keep_ids(items: list, prefix: str) -> None:
     """Keep the model's REQ-n / US-n ids when they are valid and unique; give the rest the next free ones."""
     seen: set[str] = set()
@@ -84,12 +72,28 @@ def validate_changes(d) -> None:
     keep_ids(d["stories"], "US")
 
 
-def fold_changes(pid: str, requests: list[str]) -> dict:
-    """The stories and requirements with the user's change requests folded in:
-    {"requirements", "stories", "summary"}, validated. Not saved."""
-    p = store.load(pid)
-    user = (f"Project: {p['name']}\n{p['description']}\n\nCURRENT USER STORIES:\n{all_stories(p) or '(none)'}\n\n"
-            f"CURRENT REQUIREMENTS:\n{all_reqs(p) or '(none)'}\n\nCHANGE REQUESTS FROM THE USER:\n"
-            + "\n".join(f"- {t}" for t in requests))
-    return llm.ask_json(skills.text("story-changes", pid, criteria=", ".join(criteria())), user, validate_changes,
-                        meter={"pid": pid, "role": "realist"})
+class Realist(OneShot):
+    name = "realist"
+    skills = ("stories",)
+
+    def skill_values(self) -> dict[str, str]:
+        return {"criteria": ", ".join(criteria())}
+
+    def write_stories(self) -> dict:
+        """Requirements + user stories from the concept (and what exists so far):
+        {"requirements", "stories", "questions", "concerns"}, validated. Not saved."""
+        p = self.project
+        user = (f"Project name: {p['name']}\n\nIdea:\n{p['description']}\n\n"
+                f"PRODUCT CONCEPT:\n{concept_text(p.get('concept')) or '(none: work from the idea)'}")
+        if p.get("answers"):
+            user += f"\n\nAnswers to earlier questions:\n{p['answers']}"
+        return self.ask(user + _current(p) + notes.context(self.pid), validate_stories)
+
+    def fold_changes(self, requests: list[str]) -> dict:
+        """The stories and requirements with the user's change requests folded in:
+        {"requirements", "stories", "summary"}, validated. Not saved."""
+        p = self.project
+        user = (f"Project: {p['name']}\n{p['description']}\n\nCURRENT USER STORIES:\n{all_stories(p) or '(none)'}\n\n"
+                f"CURRENT REQUIREMENTS:\n{all_reqs(p) or '(none)'}\n\nCHANGE REQUESTS FROM THE USER:\n"
+                + "\n".join(f"- {t}" for t in requests))
+        return self.ask(user, validate_changes, "story-changes")

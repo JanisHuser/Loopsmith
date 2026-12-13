@@ -47,7 +47,7 @@ def test_a_reason_is_required(project):
 
 
 def test_the_tool_comes_with_its_skill(project):
-    tb = builder.toolbox(project)
+    tb = builder.Builder(project).toolbox
     assert "set_run_commands" not in tb.names and tb.names[-1] == "finish"
     tb.execute("use_skill", {"name": "run-commands"})
     assert "set_run_commands" in tb.names and tb.names[-1] == "finish"
@@ -79,7 +79,7 @@ def ticket(project, monkeypatch):
 
 def box(ticket, **kw):
     pid, tid = ticket
-    return builder.toolbox(pid, f"builder:{tid}", ("ticket", tid), **kw)
+    return builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid), **kw).toolbox
 
 
 def test_a_worker_is_offered_only_skills_whose_tools_it_may_use(ticket, monkeypatch):
@@ -87,7 +87,7 @@ def test_a_worker_is_offered_only_skills_whose_tools_it_may_use(ticket, monkeypa
     assert set(box(ticket).offered) == {"debugging", "split-ticket", "run-commands", "quality"}
     monkeypatch.setattr(devops, "on", lambda: True)
     assert {"environment", "disputed-check"} <= set(box(ticket, dispute=lambda r, w: "").offered)
-    assert "split-ticket" not in builder.toolbox(ticket[0]).offered  # no ticket to split
+    assert "split-ticket" not in builder.Builder(ticket[0]).toolbox.offered  # no ticket to split
 
 
 def test_rewriting_existing_code_is_posted_to_the_ticket_for_qa(ticket):
@@ -150,8 +150,8 @@ def test_a_worker_is_the_base_agent_with_skills(ticket, monkeypatch):
     def agent(pid, role, system, task, tb, **kw):
         seen.update(system=system, names=list(tb.names), task=task)
         return {"ok": True, "result": "done"}
-    monkeypatch.setattr(builder, "run_agent", agent)
-    builder.build(pid, f"builder:{tid}", "do it", ref=("ticket", tid))
+    monkeypatch.setattr(base, "run_agent", agent)
+    builder.Builder(pid, f"builder:{tid}", "do it", ref=("ticket", tid)).build()
     assert seen["system"].startswith(base.BASE) and "senior software engineer" in seen["system"]
     start, more = seen["system"].split("MORE SKILLS.")
     assert "SKILL: run-commands" in start and "- run-commands:" not in more and "- debugging:" in more

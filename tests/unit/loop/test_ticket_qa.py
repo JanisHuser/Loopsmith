@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from app.agents import qa
+from app.agents.qa import TicketQA
 from app.core import store
 from app.loop import acceptance, ticket_qa, verify
 from app.project import feature_plan, tickets
@@ -56,7 +56,7 @@ def fake_verify(monkeypatch, failing=(), gates=None, verdict=None):
 
 def test_a_failing_requirement_is_a_finding_and_the_agent_is_not_asked(project, monkeypatch):
     seen = fake_verify(monkeypatch, failing=["REQ-2"])
-    monkeypatch.setattr(qa, "review_ticket", lambda *a, **k: pytest.fail("not needed"))
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: pytest.fail("not needed"))
     passed, findings = ticket_qa.check(project, threading.Event(), "TKT-2", ["ui.py"])
     assert not passed and len(findings) == 1 and "Requirement REQ-2 FAILS verification" in findings[0]
     assert seen == {"scope": {"REQ-1", "REQ-2"}, "label": "TKT-2 QA", "smoke_blocks": False}
@@ -101,7 +101,7 @@ def test_a_run_gate_that_failed_before_the_ticket_does_not_fail_it(project, monk
     started_with(project, "TKT-3", RUN_FAILS)
     fake_verify(monkeypatch, gates=RUN_FAILS)
     infos = []
-    monkeypatch.setattr(qa, "review_ticket", lambda pid, tid, changed, info, **k: infos.append(info) or
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: infos.append(self.round_info) or
                         {"passed": True})
     assert ticket_qa.check(project, threading.Event(), "TKT-3", []) == (True, [])
     assert "Failing gate(s) run: not this ticket's to fix" in infos[0]
@@ -110,7 +110,7 @@ def test_a_run_gate_that_failed_before_the_ticket_does_not_fail_it(project, monk
 def test_a_ticket_that_breaks_a_passing_run_gate_fails(project, monkeypatch):
     started_with(project, "TKT-3", {"run": {**RUN_FAILS["run"], "passed": True}})
     fake_verify(monkeypatch, gates=RUN_FAILS)
-    monkeypatch.setattr(qa, "review_ticket", lambda *a, **k: pytest.fail("not needed"))
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: pytest.fail("not needed"))
     passed, findings = ticket_qa.check(project, threading.Event(), "TKT-3", [])
     assert not passed and findings[0].startswith("The app FAILS verification in the run phase")
 
@@ -129,7 +129,7 @@ def test_when_everything_passes_the_qa_agent_decides(project, monkeypatch):
     fake_verify(monkeypatch)
     verdicts = [{"passed": False, "evidence": "no error message", "fix_instructions": "print to stderr",
                  "repro_steps": ["calc add x 1"]}, {"passed": True, "evidence": "ok"}]
-    monkeypatch.setattr(qa, "review_ticket", lambda pid, tid, changed, info, **k: verdicts.pop(0))
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: verdicts.pop(0))
     passed, findings = ticket_qa.check(project, threading.Event(), "TKT-3", ["calc.py"])
     assert not passed and findings == ["no error message\nFix: print to stderr\n- calc add x 1"]
     assert ticket_qa.check(project, threading.Event(), "TKT-3", ["calc.py"]) == (True, [])
@@ -139,6 +139,6 @@ def test_an_invalid_check_goes_to_the_verifier_not_to_the_worker(project, monkey
     fake_verify(monkeypatch, failing=["REQ-3"], verdict={"check_is_wrong": True, "evidence": "set -e"})
     disputes = []
     monkeypatch.setattr(acceptance, "resolve_disputes", lambda pid, ev, d: disputes.extend(d))
-    monkeypatch.setattr(qa, "review_ticket", lambda *a, **k: {"passed": True})
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: {"passed": True})
     assert ticket_qa.check(project, threading.Event(), "TKT-3", []) == (True, [])
     assert disputes == [{"req_id": "REQ-3", "reason": "Reviewer: set -e"}]

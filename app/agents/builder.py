@@ -9,19 +9,20 @@ import re
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
+from typing import ClassVar
 
 from ..core import config, guidance, store
 from ..project import clarify, mockups, notes, tickets
 from ..project.stories import lines
 from ..workspace import phases, quality, sandbox, structure, testfiles
-from . import base, devops, task_tools
+from . import devops, task_tools
+from .base import ToolAgent
 from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
-from .runtime import run_agent
 from .tools import ToolBox
 
-# What every worker has from the start. The rest comes with the skills it loads (GRANTS: base.equip).
-TOOLS = ["list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
-         "allow_rewrite", "ask_clarification", "finish"]
+# What every worker has from the start. The rest comes with the skills it loads (Builder.grants).
+TOOLS = ("list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
+         "allow_rewrite", "ask_clarification", "finish")
 DISPUTES = 2  # per requirement and run
 
 
@@ -101,42 +102,6 @@ def run_commands_hook(pid: str, role: str, run_app):
     return set_run_commands
 
 
-def rewrite_note(pid: str, role: str, ref: tuple[str, str] | None) -> Callable[[list[str], str], None]:
-    """What happens when the worker says it will rewrite or delete existing code: QA reads it on the ticket."""
-    def note(paths: list[str], reason: str) -> None:
-        names = ", ".join(f"{x} (a unit test)" if testfiles.is_test_file(x) else x for x in paths)
-        text = f"Rewrites or deletes existing code: {names}. Reason: {reason}"
-        if ref is not None and ref[0] == "ticket":
-            store.mutate(pid, lambda p: tickets.comment(p, ref[1], role, text))
-        store.emit(pid, "warn", text, role=role)
-    return note
-
-
-def split_hook(pid: str, role: str, tid: str) -> Callable[..., str]:
-    def split_ticket(keep, rest) -> str:
-        try:
-            made = store.mutate(pid, lambda p: tickets.split(p, tid, lines(keep), lines(rest), role))
-        except ValueError as e:
-            return f"error: {e}"
-        ids = ", ".join(t["id"] for t in made)
-        store.emit(pid, "info", f"{tid} split by its worker: the rest is in {ids}", role=role)
-        return f"{tid} now covers only what you keep; follow-up tickets: {ids}. Finish your part."
-    return split_ticket
-
-
-def dispute_hook(settle: Callable[[str, str], str]) -> Callable[..., str]:
-    asked: Counter[str] = Counter()
-
-    def dispute_check(req_id, reason) -> str:
-        rid = str(req_id).strip().upper()
-        if asked[rid] >= DISPUTES:
-            return (f"error: the check of {rid} was reviewed {DISPUTES} times. Change the code so it passes; if the "
-                    f"requirement itself is unclear, call ask_clarification with the assumption you go on with")
-        asked[rid] += 1
-        return settle(rid, str(reason))
-    return dispute_check
-
-
 # The skill a ticket's worker starts with, next to `implement`: by the supervisor's diagnosis, by the gate the ticket
 # or fix is about, else debugging once QA sent the ticket back twice.
 DIAGNOSED = {"environment": "environment", "too_big": "split-ticket", "code": "debugging", "tests": "debugging"}
@@ -154,24 +119,6 @@ def start_skills(p: dict, role: str, ref: tuple[str, str] | None) -> list[str]:
         if t.get("reopens", 0) >= 2 and not any(found):
             found.append("debugging")
     return ["implement", *dict.fromkeys(x for x in found if x)]
-
-
-def _gate_hook(tb: ToolBox, gate: Callable[[], tuple[bool, str]], started: list[str]) -> Callable[[], tuple[bool, str]]:
-    """The finish gate, and the skill `debugging` along with a refusal that repeats the last one's reason: small
-    models rarely notice by themselves that they are going in circles."""
-    last: set[str] = set()
-
-    def run() -> tuple[bool, str]:
-        passed, text = gate()
-        keys = set() if passed else set(tickets.failure_keys(text))
-        again = keys & last
-        last.clear()
-        last.update(keys)
-        if again and "debugging" not in started and "debugging" not in tb.loaded and "debugging" in tb.offered:
-            text += (f"\n\nThis is the same failure as last time ({', '.join(sorted(again))}). Follow this now:\n"
-                     + tb.t_use_skill("debugging"))
-        return passed, text
-    return run
 
 
 def path_checker(pid: str):
@@ -195,45 +142,6 @@ def skill_tools(pid: str, role: str) -> dict[str, Callable[..., str]]:
     return out
 
 
-def toolbox(pid: str, role: str = "builder", ref: tuple[str, str] | None = None,
-            finish_gate: Callable[[], tuple[bool, str]] | None = None,
-            dispute: Callable[[str, str], str] | None = None) -> ToolBox:
-    """A worker's tools, and the skills it may load.
-    ref: what it works on, ('ticket', id) or ('story', id). dispute(requirement, reason) -> the verifier's answer."""
-    def ask_clarification(question, assumption=""):
-        if ref is None:
-            return "noted, but there is no ticket or story to attach it to: state your assumption in finish"
-        p = store.load(pid)
-        c = clarify.ask(p, ref[0], ref[1], str(question), role, str(assumption or ""))
-        store.save(p)
-        store.emit(pid, "clarification", f"{c['id']} {ref[1]}: {c['question']}"
-                   + (f" (assuming: {c['assumption']})" if c["assumption"] else " (waiting for the user)"))
-        return (f"{c['id']} recorded; continue on your assumption." if c["assumption"] else
-                f"{c['id']} sent to the user; this {ref[0]} waits for the answer. Call finish now.")
-
-    phases_hooks = phase_tool_hooks(pid)
-    grants = skill_tools(pid, role)
-    if dispute is not None:
-        grants["dispute_check"] = dispute_hook(dispute)
-    names = list(TOOLS)
-    ticket_hooks = {}
-    clock = None
-    if ref is not None and ref[0] == "ticket":
-        names[-1:-1] = task_tools.NAMES
-        clock = task_tools.StatusClock(config.WORKER_STATUS_MINUTES)
-        ticket_hooks = task_tools.hooks(pid, role, ref[1], clock)
-        grants["split_ticket"] = split_hook(pid, role, ref[1])
-    tb = ToolBox(store.workspace(pid), "builder", names,
-                 hooks={"ask_clarification": ask_clarification, **ticket_hooks, **phases_hooks, **grants},
-                 path_check=path_checker(pid), guard=True)
-    base.equip(tb, pid, "work", grants)
-    tb.on_rewrite = rewrite_note(pid, role, ref)
-    tb.remind = clock.reminder(ref[1]) if clock is not None and ref is not None else None
-    if finish_gate is not None:
-        tb.finish_gate = _gate_hook(tb, finish_gate, start_skills(store.load(pid), role, ref))
-    return tb
-
-
 def context(p: dict, focus: list[str] | None = None) -> str:
     """Full text for the requirements this task serves; one-line titles for the rest (they are still verified)."""
     wanted = set(focus or [])
@@ -253,20 +161,108 @@ def context(p: dict, focus: list[str] | None = None) -> str:
             f"{guidance.prompt(p, 'builder')}")
 
 
-def build(pid: str, role: str, instruction: str, focus: list[str] | None = None, ref: tuple[str, str] | None = None,
-          should_stop=lambda: False, meter: dict | None = None,
-          finish_gate: Callable[[], tuple[bool, str]] | None = None,
-          dispute: Callable[[str, str], str] | None = None) -> tuple[dict, ToolBox]:
-    """One worker run. Returns the agent result and its toolbox (tb.report holds the finish report).
-    finish_gate() -> (passed, refusal or what passed) runs when it calls finish."""
-    p = store.load(pid)
-    tb = toolbox(pid, role, ref, finish_gate, dispute)
-    skills = start_skills(p, role, ref)
-    for name in skills[1:]:  # their tools are there from the start: adding them later costs a prompt reload
-        if name in tb.offered:
-            tb.t_use_skill(name)
-    system = base.system(pid, [n for n in skills if n == "implement" or n in tb.offered], tb)
-    task = f"{context(p, focus)}\n\n=== YOUR TASK ===\n{instruction}"
-    res = run_agent(pid, role, system, task, tb, should_stop=should_stop, meter=meter, lean=True, remind=tb.remind,
-                    last_call=True)  # at the step limit the work is reported and checked, not thrown away
-    return res, tb
+class Builder(ToolAgent):
+    """A worker. role: "builder:TKT-3", "fixer:REQ-1"; ref: what it works on, ("ticket", id) or ("story", id).
+    finish_gate() -> (passed, refusal or what passed) runs when it calls finish.
+    dispute(requirement, reason) -> the verifier's answer."""
+    name = "builder"
+    skills = ("implement",)
+    tools = TOOLS
+    access, guard, job = "builder", True, "work"
+    options: ClassVar = {"lean": True, "last_call": True}  # at the step limit the work is reported and checked
+
+    def __init__(self, pid: str, role: str = "builder", instruction: str = "", focus: list[str] | None = None,
+                 ref: tuple[str, str] | None = None, *, finish_gate: Callable[[], tuple[bool, str]] | None = None,
+                 dispute: Callable[[str, str], str] | None = None, **kw):
+        super().__init__(pid, **kw)
+        self.role, self.instruction, self.focus, self.ref = role, instruction, focus, ref
+        self.tid = ref[1] if ref is not None and ref[0] == "ticket" else ""
+        self.clock = task_tools.StatusClock(config.WORKER_STATUS_MINUTES) if self.tid else None
+        self.finish_gate, self.dispute = finish_gate, dispute
+        self.disputes: Counter[str] = Counter()
+        self.last_failure: set[str] = set()  # what the finish gate refused last
+
+    # ---- its prompt and tools
+    def first_skills(self) -> list[str]:
+        return [n for n in start_skills(self.project, self.role, self.ref)
+                if n in self.skills or n in self.toolbox.offered]
+
+    def task(self) -> str:
+        return f"{context(self.project, self.focus)}\n\n=== YOUR TASK ===\n{self.instruction}"
+
+    def tool_names(self) -> list[str]:
+        return [*self.tools[:-1], *(task_tools.NAMES if self.tid else []), self.tools[-1]]
+
+    def hooks(self) -> dict[str, Callable[..., str]]:
+        ticket = task_tools.hooks(self.pid, self.role, self.tid, self.clock) if self.tid else {}
+        return {"ask_clarification": self.ask_clarification, **ticket, **phase_tool_hooks(self.pid)}
+
+    def grants(self) -> dict[str, Callable[..., str]]:
+        out = skill_tools(self.pid, self.role)
+        if self.dispute is not None:
+            out["dispute_check"] = self.dispute_check
+        if self.tid:
+            out["split_ticket"] = self.split_ticket
+        return out
+
+    def make_toolbox(self, **limits) -> ToolBox:
+        tb = super().make_toolbox(path_check=path_checker(self.pid), **limits)
+        tb.on_rewrite = self.note_rewrite
+        tb.remind = self.clock.reminder(self.tid) if self.clock is not None else None
+        tb.finish_gate = self.check_finish if self.finish_gate is not None else None
+        return tb
+
+    def build(self) -> tuple[dict, ToolBox]:
+        """The agent result and its toolbox (report: the finish report, refused: what the gate still refused)."""
+        return self.run(), self.toolbox
+
+    # ---- its tools
+    def ask_clarification(self, question, assumption="") -> str:
+        if self.ref is None:
+            return "noted, but there is no ticket or story to attach it to: state your assumption in finish"
+        kind, xid = self.ref
+        p = store.load(self.pid)
+        c = clarify.ask(p, kind, xid, str(question), self.role, str(assumption or ""))
+        store.save(p)
+        store.emit(self.pid, "clarification", f"{c['id']} {xid}: {c['question']}"
+                   + (f" (assuming: {c['assumption']})" if c["assumption"] else " (waiting for the user)"))
+        return (f"{c['id']} recorded; continue on your assumption." if c["assumption"] else
+                f"{c['id']} sent to the user; this {kind} waits for the answer. Call finish now.")
+
+    def split_ticket(self, keep, rest) -> str:
+        try:
+            made = store.mutate(self.pid, lambda p: tickets.split(p, self.tid, lines(keep), lines(rest), self.role))
+        except ValueError as e:
+            return f"error: {e}"
+        ids = ", ".join(t["id"] for t in made)
+        store.emit(self.pid, "info", f"{self.tid} split by its worker: the rest is in {ids}", role=self.role)
+        return f"{self.tid} now covers only what you keep; follow-up tickets: {ids}. Finish your part."
+
+    def dispute_check(self, req_id, reason) -> str:
+        rid = str(req_id).strip().upper()
+        if self.dispute is None or self.disputes[rid] >= DISPUTES:
+            return (f"error: the check of {rid} was reviewed {DISPUTES} times. Change the code so it passes; if the "
+                    f"requirement itself is unclear, call ask_clarification with the assumption you go on with")
+        self.disputes[rid] += 1
+        return self.dispute(rid, str(reason))
+
+    def note_rewrite(self, paths: list[str], reason: str) -> None:
+        """It says it will rewrite or delete existing code: QA reads that on the ticket."""
+        names = ", ".join(f"{x} (a unit test)" if testfiles.is_test_file(x) else x for x in paths)
+        text = f"Rewrites or deletes existing code: {names}. Reason: {reason}"
+        if self.tid:
+            store.mutate(self.pid, lambda p: tickets.comment(p, self.tid, self.role, text))
+        store.emit(self.pid, "warn", text, role=self.role)
+
+    def check_finish(self) -> tuple[bool, str]:
+        """The finish gate, and the skill `debugging` along with a refusal that repeats the last one's reason: small
+        models rarely notice by themselves that they are going in circles."""
+        assert self.finish_gate is not None
+        passed, text = self.finish_gate()
+        keys = set() if passed else set(tickets.failure_keys(text))
+        again, self.last_failure = keys & self.last_failure, keys
+        tb = self.toolbox
+        if again and "debugging" in tb.offered.keys() - tb.started - tb.loaded.keys():
+            text += (f"\n\nThis is the same failure as last time ({', '.join(sorted(again))}). Follow this now:\n"
+                     + tb.t_use_skill("debugging"))
+        return passed, text

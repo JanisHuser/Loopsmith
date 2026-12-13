@@ -23,18 +23,18 @@ def fake_builder(monkeypatch, report, gates=None):
     class Box:
         pass
 
-    def run(pid, role, instruction, focus=None, ref=None, should_stop=None, meter=None, finish_gate=None, dispute=None):
+    def run(self):
         if gates is not None:
-            gates.append(finish_gate)
-        ws = store.workspace(pid)
+            gates.append(self.finish_gate)
+        ws = store.workspace(self.pid)
         (ws / "calc.py").write_text("def sub(a, b):\n    return a - b\n")
-        store.git_commit(pid, "wip")  # an agent's own commit is folded into the one commit of the run
+        store.git_commit(self.pid, "wip")  # an agent's own commit is folded into the one commit of the run
         (ws / "README.md").write_text("calc\n")
         tb = Box()
         tb.report = report
         return {"ok": True, "result": "done"}, tb
 
-    monkeypatch.setattr(builder, "build", run)
+    monkeypatch.setattr(builder.Builder, "build", run)
 
 
 def test_a_ticket_run_is_one_commit_named_after_the_ticket_with_the_summary_as_body(project, monkeypatch):
@@ -76,7 +76,7 @@ def test_a_run_whose_finish_was_refused_says_what_still_failed(project, monkeypa
 
     box = type("Box", (), {})()
     box.report, box.refused = {}, "error: finish refused: REQ-1 check: FAIL"
-    monkeypatch.setattr(builder, "build", lambda *a, **k: ({"ok": False, "result": "step limit (60) reached"},
-                                                            box))
+    monkeypatch.setattr(builder.Builder, "build", lambda self: (
+        {"ok": False, "result": "step limit (60) reached"}, box))
     res = build.run_builder(pid, threading.Event(), f"builder:{tid}", f"TICKET {tid}: x", ref=("ticket", tid))
     assert res["refused"] == "error: finish refused: REQ-1 check: FAIL"

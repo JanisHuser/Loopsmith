@@ -1,7 +1,7 @@
 """Acceptance checks: the Verifier writes a locked test per requirement before the code exists, and reviews the
 checks the builder (or a reviewer) disputes. Inside a feature's lane the Verifier works in the feature's clone, on
 the locked copy from main, and what it writes goes back to main at once (app/workspace/clones.py)."""
-from ..agents import verifier
+from ..agents.verifier import Verifier, dispute_note
 from ..core import store
 from ..workspace import clones
 from ..workspace.shell import run_shell
@@ -26,7 +26,7 @@ def run_setup(pid: str) -> None:
 
 
 def write_check(pid: str, stop_ev, req: dict, extra: str = "") -> dict | None:
-    chk = verifier.write_check(pid, req, extra, should_stop=stop_ev.is_set, meter=runner.meter(store.load(pid)))
+    chk = Verifier(pid, req, extra, should_stop=stop_ev.is_set, meter=runner.meter(store.load(pid))).write_check()
     runner.check(stop_ev)
     return chk
 
@@ -59,7 +59,7 @@ def resolve_disputes(pid: str, stop_ev, disputes: list[dict]) -> None:
             continue
         store.emit(pid, "dispute", f"{req['id']}: check disputed: {d['reason']}")
         runner.step(pid, "dispute", f"QA: reviewing the disputed acceptance test of {req['id']}")
-        chk = write_check(pid, stop_ev, req, verifier.dispute_note(req, d["reason"]))
+        chk = write_check(pid, stop_ev, req, dispute_note(req, d["reason"]))
         if chk and chk != req.get("check"):
             set_req(pid, req["id"], check=chk, fail_streak=0, passed_review=False)
             store.emit(pid, "dispute", f"{req['id']}: check revised by verifier")
@@ -75,8 +75,8 @@ def settle_dispute(pid: str, stop_ev, req_id: str, reason: str) -> str:
         return f"error: {req_id} has no locked check to dispute"
     clones.sync_checks(pid)
     store.emit(pid, "dispute", f"{req_id}: check disputed: {reason}")
-    chk, said = verifier.review_dispute(pid, req, reason, should_stop=stop_ev.is_set,
-                                        meter=runner.meter(store.load(pid)))
+    chk, said = Verifier(pid, req, should_stop=stop_ev.is_set,
+                         meter=runner.meter(store.load(pid))).review_dispute(reason)
     runner.check(stop_ev)
     if chk is None:
         store.emit(pid, "dispute", f"{req_id}: check upheld: {said[:300]}")

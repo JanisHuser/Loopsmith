@@ -29,10 +29,10 @@ def fail(pid, tid, n, text="FAILED tests/test_v.py::test_get - TypeError"):
 def diagnosis(monkeypatch, d):
     calls = []
 
-    def diagnose(pid, tid, common, **kw):
-        calls.append(common)
+    def diagnose(self):
+        calls.append(self.common)
         return {"cause": "c", "plan": "1. do it", "evidence": "", "question": "", **d}
-    monkeypatch.setattr(supervisor, "diagnose", diagnose)
+    monkeypatch.setattr(supervisor.Supervisor, "verdict", diagnose)
     return calls
 
 
