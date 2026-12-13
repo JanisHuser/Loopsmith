@@ -53,8 +53,8 @@ def gate_instruction(kind: str, gates: dict, stalled: bool, p: dict) -> str:
         tail = ("Fix the code (not the tests), then call run_tests until they pass." if kind == "tests" else
                 "Find out why with run_app and the log, fix it, then call run_app until it passes. If the plan's "
                 "run commands themselves are wrong (the ready probe asks for a URL the app does not serve, the "
-                "port does not match), correct them with set_run_commands. A port already in use is a process "
-                "an earlier command left running: stop it with run_command.")
+                "port does not match), correct them with set_run_commands (skill `run-commands`). A port already in "
+                "use is a process an earlier command left running: stop it with run_command.")
     else:
         try:
             analysis = json.loads((store.project_dir(p["id"]) / "quality.json").read_text())

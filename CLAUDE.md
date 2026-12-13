@@ -15,11 +15,14 @@ app/                   FastAPI backend, one package per layer, one module per co
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
                          events, sessions), llm, workers (the model servers a call
                          can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider), providers (one adapter per
-                         AI system: openai-compatible, anthropic; context windows), livecalls + resources + usage (Debug page), models
+                         AI system: openai-compatible, anthropic; context windows), livecalls + resources + usage
+                         (Debug page), models
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          lifecycle, notes (docs/notes/*.md), mockups (docs/mockups/*.html + .json markups), board,
-                         feature_plan (the feature plan's rules)
+                         feature_plan (the feature plan's rules), skills (loads SKILL.md files)
+  skills/<name>/SKILL.md what agents know: a description (when to use it), the tools it needs, the jobs that may
+                         load it, the instructions. A project's own are in its .loopsmith/skills/
   workspace/             the project's repo and sandboxes, no LLM: shell (run_shell), sandbox (one per workspace:
                          main, each feature's clone and the user's demo; prod ones live for one use, fresh_prod),
                          idle (removes the main sandbox when unused), leases (agents request a
@@ -28,10 +31,11 @@ app/                   FastAPI backend, one package per layer, one module per co
                          playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
                          (one per feature), commits (messages), gitview, github, structure (rules), phases (Test:
                          run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
-                         locked configs, baseline), screenshots, longrun
-  agents/                every LLM agent: its system prompt, its tools and one run function; no run control
-                         harness (Skill, Skillset, run: an agent = a skillset of skills), skills (the
-                         built-in skills),
+                         locked configs, baseline), screenshots, longrun,
+                         treeguard (what an agent's shell command changed, and undoing it)
+  agents/                one base agent (base.py: Agent, with ToolAgent for runs with tools and OneShot for one JSON
+                         answer); a role is a subclass that declares its skills, tools, permissions and task; judge.py
+                         is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
                          supervisor (why a ticket keeps failing),
@@ -62,9 +66,12 @@ docs/                  design specs
   `api/` router. core, project and workspace never import agents, loop, chat or api; agents never
   import loop or chat at module level. Where an agent tool must start loop work (the Thinker's handover,
   start_implementation), import the loop module inside the tool.
-- A new agent is a module in `agents/` with a SYSTEM prompt, a registered `harness.Skillset` (skills from
-  `agents/skills.py`, an outcome) and a run function calling `harness.run`; new capabilities are skills. The loop
-  decides when it runs, what is saved, and raises `runner.Stopped`.
+- A new role is a skill in `app/skills/` and a subclass of `ToolAgent`, `OneShot`, `Judge` or `ChatAgent` in `agents/`
+  (class attributes for what differs, `task()`, its tools as methods named in `hooks()`); it returns its result. The
+  loop decides when it runs, what is saved, and raises `runner.Stopped`. Prompt text lives in skills, not in Python.
+- A skill gives knowledge and tools; the run gives permission (`access`, `guard` and `grants()` of its class).
+  Checking stays a run of its own: the agent that wrote the code never judges it, whatever skill it loads.
+- No dead ends: every refusal a worker gets names what it can do next in the same run (a tool or a skill).
 - Background work goes through the work queue (`loop/workqueue.py`): loop jobs via `runner.launch`, chat turns via
   `chat/sessions.py`. Never start a thread for LLM work yourself. Chats are picked before tasks; a chat that writes
   to the project waits while the project's task runs, read-only chats run beside it. Feature jobs run in lanes

@@ -1,6 +1,6 @@
 import pytest
 
-from app.agents import devops
+from app.agents import base, devops
 from app.agents.tools import ToolBox
 
 BOOK = "- hosts: localhost\n  connection: local\n  gather_facts: false\n  tasks: []\n"
@@ -53,7 +53,7 @@ def test_without_ansible_the_playbook_is_kept_unchecked(tmp_path):
 
 
 def test_the_tool_is_offered_and_a_refusal_is_not_terminal(tmp_path):
-    tb = ToolBox(tmp_path, "builder", devops.TOOLS,
+    tb = ToolBox(tmp_path, "builder", list(devops.EnvironmentSetup.tools),
                  hooks={"write_playbook": devops.write_playbook_hook(tmp_path, shell=ok_shell([]))})
     assert "write_playbook" in [s["function"]["name"] for s in tb.schemas]
     assert tb.execute("write_playbook", {"kind": "nope", "content": BOOK}) == (
@@ -91,35 +91,10 @@ def test_fix_prod_works_in_the_prod_sandbox_with_check_prod_as_a_tool(tmp_path, 
                                                                  "  tasks: [{pip: {name: [uvicorn]}}]\n"})
         return {"ok": True, "result": "uvicorn was missing in prod"}
 
-    monkeypatch.setattr(devops, "run_agent", agent)
-    res, written = devops.fix_prod(p["id"], "FAIL at start: No module named uvicorn", lambda: "PASS: started")
+    monkeypatch.setattr(base, "run_agent", agent)
+    res, written = devops.ProdRepair(p["id"], "FAIL at start: No module named uvicorn", lambda: "PASS: started").work()
     assert written == ["prod"] and res["result"] == "uvicorn was missing in prod"
     assert seen["profile"] == "prod" and seen["check"] == "PASS: started"
     assert "No module named uvicorn" in seen["task"] and "not run in prod" in seen["task"]
     assert "does not start in a FRESH prod sandbox" in seen["system"]  # the mock LLM matches on this
     assert "check_prod" in seen["tools"] and "write_file" not in seen["tools"]  # never project code
-
-
-def test_fix_dev_works_in_the_dev_sandbox_and_writes_only_playbooks(tmp_path, monkeypatch):
-    from app.core import store
-    from app.workspace import sandbox
-    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
-    p = store.create_project("api", "an api")
-    p["plan"] = {"stack": "py", "contract": "c", "test": {"command": "pytest -q tests"}}
-    store.save(p)
-    monkeypatch.setattr(devops, "run_shell", lambda cmd, cwd, timeout: (0, "ok"))
-    seen = {}
-
-    def agent(pid, role, system, task, tb, **kw):
-        seen.update(profile=sandbox._profile.get(), task=task, system=system,
-                    tools=[s["function"]["name"] for s in tb.schemas])
-        tb.execute("write_playbook", {"kind": "dev", "content": "- hosts: localhost\n  connection: local\n"
-                                                                "  tasks: [{pip: {name: [sqlalchemy]}}]\n"})
-        return {"ok": True, "result": "sqlalchemy added to dev.yml"}
-
-    monkeypatch.setattr(devops, "run_agent", agent)
-    res, written = devops.fix_dev(p["id"], "tests: FAIL\nModuleNotFoundError: No module named 'sqlalchemy'")
-    assert written == ["dev"] and res["result"] == "sqlalchemy added to dev.yml"
-    assert seen["profile"] == "dev" and "No module named 'sqlalchemy'" in seen["task"]
-    assert "a module they import is not installed" in seen["system"]  # the mock LLM matches on this
-    assert "write_playbook" in seen["tools"] and "write_file" not in seen["tools"] and "edit_file" not in seen["tools"]

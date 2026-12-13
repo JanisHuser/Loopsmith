@@ -3,7 +3,7 @@ merge that conflicts in project code is resolved by the merge agent (app/agents/
 loop. Chats (.loopsmith/sessions/) and the bookkeeping mirror are settled by branches.py itself."""
 from pathlib import Path
 
-from ..agents import merger
+from ..agents.merger import Merger
 from ..core import store
 from ..workspace import branches
 from . import runner
@@ -19,8 +19,8 @@ def resolver(pid: str, stop_ev) -> branches.Resolver:
         runner.step(pid, "merge", f"Resolving merge conflicts: {source} into {target}")
         store.emit(pid, "info", f"Merging {source} into {target} conflicts in {', '.join(files)}: "
                                 f"the merge agent resolves them")
-        res = merger.resolve(pid, ws, source, target, files, should_stop=stop_ev.is_set,
-                             meter=runner.meter(store.load(pid)))
+        res = Merger(pid, ws, source, target, files, should_stop=stop_ev.is_set,
+                     meter=runner.meter(store.load(pid))).run()
         runner.check(stop_ev)
         left = branches.unresolved(ws, files)
         if left:

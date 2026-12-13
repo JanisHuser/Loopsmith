@@ -158,7 +158,7 @@ def test_delete_removes_both_files(project):
 def test_mockup_chat_mode_has_designer_tools_and_binds_its_session(project):
     s = store.create_session(project, "mockup")
     turn: dict = {}
-    tb = chat_agent.toolbox(project, "mockup", turn)
+    tb = chat_agent.CHATS["mockup"](project, turn).toolbox
     names = [x["function"]["name"] for x in tb.schemas]
     assert {"save_mockup", "read_mockup", "list_mockups"} <= set(names) and "write_file" not in names
     tb.execute("save_mockup", {"name": "home", "html": HTML})

@@ -198,3 +198,13 @@ def test_a_target_replaces_the_paths_the_test_command_ends_with(tmp_path):
     assert phases.targeted("tests", t, tmp_path) == f"tests {t}"  # the command itself stays
     r = phases.run_tests(tmp_path, {"test": {"command": "echo ran"}}, target=t)
     assert r["command"] == f"echo ran {t}"
+
+
+def test_packages_that_are_missing_but_not_the_projects_own_modules(tmp_path):
+    (tmp_path / "app").mkdir()
+    out = ("E   ModuleNotFoundError: No module named 'sqlalchemy'\n"
+           "ERROR tests/unit/x.py - ModuleNotFoundError: No module named 'sqlalchemy'\n"
+           "Error: Cannot find module 'express'\nError: Cannot find module './local'\n"
+           "ModuleNotFoundError: No module named 'app.services.x'")
+    assert phases.missing_modules(out, tmp_path) == ["sqlalchemy", "express"]
+    assert phases.missing_modules("", tmp_path) == []

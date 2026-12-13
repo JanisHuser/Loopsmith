@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from app.agents import analyst
+from app.agents.analyst import Analyst
 from app.core import store
 from app.loop import actions, analysis, discovery, pipeline, runner
 from app.project import notes
@@ -36,12 +36,12 @@ def agent(monkeypatch):
     """The analyst, scripted: `text` is what it saves; `runs` counts its runs."""
     state = {"text": TEXT, "runs": 0, "inventory": ""}
 
-    def analyse(pid, inventory, should_stop=None, meter=None):
+    def analyse(self):
         state["runs"] += 1
-        state["inventory"] = inventory
+        state["inventory"] = self.inventory
         return {"ok": bool(state["text"]), "result": "analysed"}, state["text"]
 
-    monkeypatch.setattr(analyst, "analyse", analyse)
+    monkeypatch.setattr(Analyst, "analyse", analyse)
     return state
 
 

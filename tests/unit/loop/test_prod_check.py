@@ -65,7 +65,7 @@ def test_a_fresh_prod_sandbox_that_starts_the_app_passes(project, fake):
 
 def test_the_app_failing_in_dev_too_is_a_code_problem_not_devops(project, fake, monkeypatch):
     fake["prod"], fake["dev"] = [NO_UVICORN], [NO_UVICORN]
-    monkeypatch.setattr(devops, "fix_prod", lambda *a, **k: pytest.fail("DevOps must not touch the playbooks"))
+    monkeypatch.setattr(devops.ProdRepair, "work", lambda self: pytest.fail("DevOps must not touch the playbooks"))
     rec = prod_check.check(project, threading.Event())
     assert rec["status"] == "code" and prod_check.gate_note(rec) == ""
     assert fake["runs"][1] == ("dev", {"start": RUN["start"], "ready": RUN["ready"]}, "pip install fastapi uvicorn")
@@ -75,10 +75,10 @@ def test_devops_fixes_the_prod_playbooks_when_only_prod_fails(project, fake, mon
     fake["prod"], fake["dev"] = [NO_UVICORN, OK], [OK]
     calls = []
 
-    def fix_prod(pid, failure, check_prod, should_stop, meter):
-        calls.append(failure)
+    def work(self):
+        calls.append(self.failure)
         return {"ok": True, "result": "added uvicorn to prod.yml"}, ["prod"]
-    monkeypatch.setattr(devops, "fix_prod", fix_prod)
+    monkeypatch.setattr(devops.ProdRepair, "work", work)
     rec = prod_check.check(project, threading.Event())
     assert rec["status"] == "fixed" and rec["written"] == ["prod"] and "uvicorn" in rec["summary"]
     assert "No module named uvicorn" in calls[0]
@@ -89,7 +89,7 @@ def test_devops_gives_up_after_the_configured_fixes_and_qa_runs_anyway(project, 
     fake["prod"], fake["dev"] = [NO_UVICORN], [OK]
     monkeypatch.setenv("PROD_CHECK_FIXES", "2")
     calls = []
-    monkeypatch.setattr(devops, "fix_prod", lambda *a, **k: (calls.append(1), ({"ok": True, "result": ""}, []))[1])
+    monkeypatch.setattr(devops.ProdRepair, "work", lambda self: (calls.append(1), ({"ok": True, "result": ""}, []))[1])
     rec = prod_check.check(project, threading.Event())
     assert rec["status"] == "failed" and len(calls) == 2
     assert "DevOps could not fix" in prod_check.gate_note(rec)

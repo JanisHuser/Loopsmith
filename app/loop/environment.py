@@ -15,16 +15,14 @@ import time
 from pathlib import Path
 
 from ..agents import devops
-from ..core import config, store
+from ..core import store
 from . import runner
 
 SCRIPT = devops.SCRIPT  # the old single setup script (fallback while a project has no playbooks)
 
 
 def mode_on() -> bool:
-    from ..workspace import sandbox
-    mode = config.SANDBOX_ENV_AGENT
-    return mode == "always" or (mode == "auto" and sandbox.enabled())
+    return devops.on()
 
 
 def playbooks(ws: Path) -> list[str]:
@@ -67,7 +65,7 @@ def configure(pid: str, stop_ev, meter: dict | None = None, force: bool = False)
         return p.get("environment") or {}
     runner.phase(pid, "planning", "DevOps: setting up the sandbox for the plan")  # status, not a stale "stopped"
     runner.step(pid, "environment", "DevOps: setting up the sandbox for the plan")
-    res, written = devops.set_up(pid, should_stop=stop_ev.is_set, meter=meter)
+    res, written = devops.EnvironmentSetup(pid, should_stop=stop_ev.is_set, meter=meter).work()
     runner.check(stop_ev)
     ws = store.workspace(pid)
     books = playbooks(ws)

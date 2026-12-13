@@ -490,6 +490,59 @@ def test_needing_rework_lists_the_failed_leaves(p):
     assert tickets.needing_rework(p, "S1") == [a["id"]]
 
 
+def test_a_stuck_ticket_out_of_retries_is_diagnosed_before_it_fails(p):
+    a = tickets.add(p, "S1", "a")
+
+    def fail(text=GATE_TESTS):
+        return tickets.retry(p, a["id"], "w", text, 1, supervise=True)["status"]
+    assert fail() == "ready" and tickets.stuck(a, 3) == []
+    assert fail() == "ready" and "gate:tests" in tickets.stuck(a, 3)  # two are enough now
+    assert tickets.stuck(a, 0) == []
+    tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis")
+    assert tickets.stuck(a, 3) == [] and fail() == "failed"  # one more run, then it is over
+
+
+def test_a_ticket_failing_for_different_reasons_is_not_diagnosed_first(p):
+    a = tickets.add(p, "S1", "a")
+    tickets.retry(p, a["id"], "w", GATE_TESTS, 1, supervise=True)
+    assert tickets.retry(p, a["id"], "w", "step limit (180) reached", 1, supervise=True)["status"] == "failed"
+
+
+def test_a_stuck_ticket_out_of_qa_failures_is_diagnosed_before_it_fails(p):
+    a = tickets.add(p, "S1", "a")
+    for _ in range(2):
+        tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA", max_fails=1, supervise=True)
+    assert a["status"] == "ready" and tickets.stuck(a, 3)
+    tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis")
+    tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA", max_fails=1, supervise=True)
+    assert a["status"] == "failed"
+
+
+def test_splitting_a_ticket_loses_nothing(p):
+    p["requirements"] = [{"id": "REQ-1"}]
+    a = tickets.add(p, "S1", "vendors", "story", "all of it", ["everything"], ["REQ-1"], priority="A")
+    after = tickets.add(p, "S1", "uses vendors", depends_on=[a["id"]])
+    tickets.set_status(p, a["id"], "in_progress", "w")
+    one, two = tickets.split(p, a["id"], ["models exist"], ["API: add the routes", "UI"], "w")
+    assert (one["title"], two["title"]) == ("API", "UI") and one["description"].startswith("add the routes")
+    assert one["depends_on"] == [a["id"]] and two["depends_on"] == [one["id"]]  # built in order, after the first part
+    assert after["depends_on"] == [two["id"]]  # waits for all of it
+    assert one["requirements"] == two["requirements"] == ["REQ-1"] and one["priority"] == "A"
+    assert a["acceptance"] == ["models exist"] and "only its" in a["description"] and a["status"] == "in_progress"
+    for tid in (a["id"], one["id"]):  # once: splitting is no way to put work off for ever
+        with pytest.raises(ValueError, match="split already"):
+            tickets.split(p, tid, ["x"], ["y"], "w")
+
+
+def test_what_cannot_be_split(p):
+    a, gate = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "g", "bug", key="gate:tests")
+    for tid, keep, rest, why in ((a["id"], [], ["x"], "keeps"), (a["id"], ["x"], [" "], "at least one"),
+                                 (a["id"], ["x"], ["y"] * 5, "at most"), (gate["id"], ["x"], ["y"], "gate")):
+        with pytest.raises(ValueError, match=why):
+            tickets.split(p, tid, keep, rest, "w")
+    assert len(p["tickets"]) == 2
+
+
 # --------------------------------------------------------------------------- failure budget: no endless loops
 def test_qa_failures_cannot_reset_the_retries_forever(p):
     """run fails, QA fails, run fails, ...: qa_fail resets the retries, the failure budget still runs out."""
@@ -560,3 +613,20 @@ def test_a_diagnosis_does_not_reset_the_budget_and_remembers_its_reason(p):
     tickets.diagnosed(p, a["id"], "supervisor:TKT-1", "plan", ["tests/t.py::test_x"])
     assert tickets.failures_counted(a) == 3 and tickets.stuck(a, 3) == []
     assert tickets.diagnosed_before(a, ["tests/t.py::test_x", "gate:run"]) == ["tests/t.py::test_x"]
+
+
+def test_the_failure_budget_is_final_even_for_a_stuck_ticket(p):
+    """A diagnosis buys one run past the retries, never one past the budget."""
+    a, b = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "b")
+    for _ in range(3):
+        tickets.retry(p, a["id"], "w", GATE_TESTS, 1, max_failures=3, supervise=True)
+        tickets.qa_fail(p, b["id"], [GATE_TESTS], "QA", max_fails=1, max_failures=3, supervise=True)
+    assert a["status"] == b["status"] == "failed"
+
+
+def test_a_stuck_bug_is_diagnosed_before_it_fails(p):
+    for n in range(3):
+        bug = tickets.file_bug(p, "S1", "gate:tests", "tests fail", GATE_TESTS, [], f"r{n}", 1, 9, True)
+        if n < 2:
+            tickets.set_status(p, bug["id"], "done", "qa")
+    assert bug["status"] == "ready" and tickets.stuck(bug, 3)

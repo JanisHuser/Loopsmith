@@ -45,7 +45,8 @@ COMPACTED = ("Your conversation was compacted to save context. Your own checkpoi
              "lines.")
 COMPACT_AT = 0.9  # share of the context budget (llm.context_budget) at which a task summarises and drops its history
 MIN_FREED = 0.25  # ... only when that frees at least this share of it (else it would compact at every step)
-REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "read_task", "read_comments"}
+REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "read_task", "read_comments",
+              "use_skill"}
 SAME = "[same output as your earlier {name} call above: nothing changed]"
 
 
@@ -76,6 +77,12 @@ def _compact(messages, budget: int | None = None):
 
 
 COMPACTED_MARK = COMPACTED.split(".")[0]
+
+
+def _compacted(summary: str, tools: ToolBox) -> dict:
+    """The message that replaces the history: the agent's checkpoint, and the skills it loaded on the way."""
+    skills = tools.loaded_text()
+    return {"role": "user", "content": COMPACTED.format(summary=summary) + (f"\n\n{skills}" if skills else "")}
 
 
 def _head(messages) -> int:
@@ -112,7 +119,7 @@ def _compact_with_summary(pid: str, role: str, tag: dict, messages: list[dict], 
     if not summary:
         del messages[-2:]  # no summary: _compact elides old outputs instead
         return ""
-    messages[head:] = [{"role": "user", "content": COMPACTED.format(summary=summary)}]
+    messages[head:] = [_compacted(summary, tools)]
     store.emit(pid, "info", "context compacted to the agent's checkpoint", role=role, **tag)
     return summary
 
@@ -149,7 +156,9 @@ def _current_reads(messages) -> set[int]:
             continue
         name, args = calls.get(m.get("tool_call_id", ""), ("", {}))
         path = _norm(args.get("path"))
-        if name == "read_file" and not m["content"].startswith("error"):
+        if name == "use_skill":  # instructions, not output: they stay
+            latest[(name, args.get("name"), None)] = i
+        elif name == "read_file" and not m["content"].startswith("error"):
             latest[(path, args.get("start_line"), args.get("end_line"))] = i
         elif name in FILE_WRITES and not m["content"].startswith("error"):
             for key in [k for k in latest if k[0] == path]:
@@ -336,7 +345,7 @@ def _next_round(pid: str, role: str, tag: dict, messages: list[dict], tools: Too
     summary = _checkpoint(pid, role, tag, messages, tools, model, meter, ROUND_END.format(n=rnd, rounds=rounds))
     if summary:
         state.checkpoint = summary
-        messages[_head(messages):] = [{"role": "user", "content": COMPACTED.format(summary=summary)}]
+        messages[_head(messages):] = [_compacted(summary, tools)]
         state.seen.clear()
     note = NEXT_ROUND.format(n=rnd + 1, rounds=rounds, limit=limit, term=terminal)
     messages.append({"role": "user", "content": note})

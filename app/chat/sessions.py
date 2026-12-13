@@ -295,17 +295,16 @@ def _turn(pid: str, sid: str, ev: threading.Event):
         s = store.load_session(pid, sid)
     turn: dict = {"needs_input": True, "session": sid}
     try:
-        p = store.load(pid)
-        system = agent.system(s["mode"])
-        messages = [{"role": "system", "content": f"{system}\n\n=== CURRENT PROJECT STATE ===\n{agent.context(p)}"}]
+        who = agent.CHATS[s["mode"]](pid, turn)
+        messages = [{"role": "system", "content": f"{who.system()}\n\n=== CURRENT PROJECT STATE ===\n{who.task()}"}]
         messages += [_for_model(pid, m) for m in s["messages"]]
-        start, name = len(s["messages"]), agent.agent_name(s["mode"])
+        start, name = len(s["messages"]), who.handle
 
         def persist():
             s["messages"] = _tag(_keep_answers(s["messages"], messages[1:]), start, name)
             _save(pid, s)
 
-        res = loop(pid, f"chat-{s['mode']}", messages, agent.toolbox(pid, s["mode"], turn), mode="chat",
+        res = loop(pid, who.role, messages, who.toolbox, mode="chat",
                    max_steps=40, should_stop=ev.is_set, meter={"session": sid}, on_step=persist,
                    tag={"session": sid})
         if not res["ok"]:

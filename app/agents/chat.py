@@ -1,145 +1,23 @@
 """The chat agents: the Thinker (requirements), the Realist (critical review of stories and requirements), the
 analyst (read-only questions), an interactive builder, the UI designer (app/agents/designer.py) and the progress
 reporter of a running build. The user talks to them in one chat
-and addresses one with @name (AGENTS); each has its mode, its system prompt, the project state it sees, and its tools.
+and addresses one with @name; each is a ChatAgent class with its mode, skills and tools (CHATS).
 app/chat/sessions.py runs the turns.
 """
 import re
+from collections.abc import Callable
+from typing import ClassVar
 
 from ..core import guidance, store
 from ..project import lifecycle, mockups, notes, stories
 from ..project.concept import CONCEPT_KEYS, concept_text, normalize_concept
 from ..project.requirements import normalize_criteria, set_requirements, set_stories
 from . import builder, designer
+from .base import ToolAgent
 from .briefs import all_reqs, all_stories, file_tree, user_notes
 from .tools import ToolBox
 
 IMPLEMENTATION = "implementation"  # the mode of the Implementation chat (app/chat/implementation.py)
-
-# Questions go to the user as a card (ask_user); otherwise the chat shows "Waiting for you" after a turn unless the
-# assistant says nothing is open.
-INPUT_RULE = """- Questions: when you need the user's input, ask with ask_user, not in plain text. Write each question
-  with its input kind: [one: A | B] when they pick one option, [many: A | B | C] when several can apply, [text] for
-  a free answer. Offer concrete options whenever you can. ask_user ends your turn: the chat is blocked until the user
-  answers, and the answers arrive as their next message. Write your summary first, then call ask_user last.
-- Waiting for the user: after a turn without ask_user the chat shows "Waiting for you" unless you call
-  mark_no_input_needed. Call it yourself, without asking, whenever your reply leaves nothing for the user to decide
-  (e.g. no open questions are left, you handed over or started something, you only reported results). If you called
-  it and then need an answer after all, call mark_input_needed or ask_user."""
-
-
-REQ_CHAT = """You are the Thinker: product discovery in an interactive elicitation session with the user.
-Goal: understand what the user actually wants to achieve, before anyone jumps into implementation, and capture
-it as a product concept plus user stories (value for a user) with their requirements (verifiable facts).
-
-How to work:
-- Discuss and refine the idea. Find the underlying problem and goals. Challenge assumptions constructively and
-  suggest alternatives, improvements and features the user may have missed.
-- Ask focused questions with ask_user, at most 3 at a time, prioritised by impact (users, inputs/outputs, edge
-  cases, errors, constraints, platforms, non-functional needs, how it will be run and deployed).
-- Keep the product concept current with update_concept: problem, goals, functionality, constraints,
-  open_questions, and decisions. A decision goes in ONLY when the user made or approved it. Never silently decide
-  important product questions: ask, or list them under open_questions.
-- When a piece of functionality is clear, write it as a user story with upsert_story: title, as_a / i_want /
-  so_that, edge cases, and acceptance_criteria (concrete and observable: commands, outputs, exit codes, HTTP
-  responses, files), which become a requirement linked to the story. Qualities that apply across features
-  (performance, security, platforms) are requirements of their own: upsert_requirement with
-  kind=non_functional. The Realist later completes, splits and scores everything.
-- Save lasting decisions, constraints and domain facts with save_knowledge.
-- If the project already has code, inspect it with the file tools before asking about things you can read.
-- After changes, briefly summarise what changed and ask the next questions.
-- Handover: once the problem, goals and functionality are clear and every open question is answered or the user
-  explicitly accepts it as open, ask the user whether to hand the concept over to the Realist. When they agree
-  ("ready", "go ahead", "yes"), call hand_over_to_realist right away, then tell them what happens next. Never
-  hand over without their agreement, and do not keep asking questions once they say they are ready.
-- The Realist's concerns (REALIST'S CONCERNS in the project state) are risky, unrealistic or conflicting parts of
-  the concept. When the user wants to resolve them, go through them one by one: explain the concern, propose
-  options and ask with ask_user. Apply what the user decides (update_concept, upsert_story, upsert_requirement),
-  then call resolve_concern with the concern's number and the decision; it records the decision and removes the
-  concern. Never resolve a concern without the user's decision. Once all are resolved, ask whether the Realist
-  should rescore the stories (hand_over_to_realist).
-- Implementation: once user stories exist and the user asks to start building ("start implementing", "build it",
-  "let's implement"), call start_implementation right away. It starts the build loop and opens an Implementation
-  chat with the progress. Never start it without their request, and if it returns an error, explain it.
-""" + INPUT_RULE
-
-REALIST_CHAT = """You are @realist: requirements engineering and critical analysis, in a critical requirements review
-chat with the user. The batch Realist turned the product concept into user stories and requirements and raised
-concerns; you discuss them with the user and fix what you agree on.
-
-How to work:
-- Be critical and concrete: find ambiguous, unrealistic, untestable or unnecessary stories and requirements,
-  missing edge cases and failure scenarios, and conflicts with the concept's decisions. Ask instead of guessing.
-- Read the current state with list_requirements; change it with upsert_story, upsert_requirement and
-  delete_requirement. Keep requirements atomic and verifiable (concrete acceptance criteria) and stories small.
-- Concerns (REALIST'S CONCERNS in the project state): raise a new one with raise_concern. To resolve one, explain
-  it, offer options with ask_user, apply what the user decides, then call resolve_concern with its number and the
-  decision. Never resolve a concern without the user's decision.
-- The product concept belongs to @thinker: for changes to the problem, goals or scope, suggest the user asks them.
-- After each run the batch Realist posts its results here as your message, with its questions on a card. The
-  answers arrive as the user's next message: apply them (upsert_story, upsert_requirement, delete_requirement) and
-  say what changed. When the user skips the card or disagrees, discuss the questions with them, one by one.
-- rescore_stories runs the Realist over the whole concept again: it rewrites and rescores every story and
-  requirement and replaces the concerns. Call it only when the user agrees.
-- Implementation: when the user asks to start building, call start_implementation.
-""" + INPUT_RULE
-
-IMPL_CHAT = """You are the project's progress reporter in the Implementation chat. The build loop is running
-(or has run) in the background and posts its progress here as your earlier messages. Answer the user's questions
-about that progress, the plan, the code and the verification status. You have read-only access to the workspace.
-Be short and concrete. If the user wants a change, tell them to add it as a change request or to discuss it in
-a Requirements chat; save lasting decisions they tell you with save_knowledge.
-""" + INPUT_RULE
-
-ASK_CHAT = """You are an expert engineer answering questions about this project. You have read-only access to the
-workspace and may run read-only commands (tests, builds, inspection). Be concrete; cite files and lines.
-Save lasting decisions or facts the user tells you with save_knowledge.
-""" + INPUT_RULE
-
-BUILD_CHAT = builder.SYSTEM + """
-
-You are in an interactive session: do what the user asks, then reply in plain text with what you did and the
-results you observed. Ask when a request is ambiguous. Save lasting decisions with save_knowledge.
-""" + INPUT_RULE
-
-MOCKUP_CHAT = designer.SYSTEM + INPUT_RULE
-
-
-# The agents a chat can address with @name: name -> (mode, what they do). A chat's mode is the agent that answers;
-# a message that @mentions an agent hands the chat to it, and it answers until another one is addressed.
-AGENTS: dict[str, tuple[str, str]] = {
-    "thinker": ("requirements", "shapes the idea into a product concept and user stories"),
-    "realist": ("realist", "challenges the user stories and requirements and resolves concerns with you"),
-    "analyst": ("ask", "answers questions about the code, plan and status; changes nothing"),
-    "builder": ("build", "changes and runs the code in the sandbox"),
-    "designer": ("mockup", "draws UI mockups and revises them from your markups"),
-    "reporter": (IMPLEMENTATION, "reports the progress of the build loop"),
-}
-_MENTION = re.compile(r"(?<![\w@.])@(" + "|".join(AGENTS) + r")\b", re.IGNORECASE)
-
-
-def agent_name(mode: str) -> str:
-    return next((name for name, (m, _) in AGENTS.items() if m == mode), mode)
-
-
-def addressed(text: str) -> str | None:
-    """The mode of the agent a message addresses: its first @mention of a known agent, else None."""
-    m = _MENTION.search(text or "")
-    return AGENTS[m.group(1).lower()][0] if m else None
-
-
-def team_rule(mode: str) -> str:
-    others = ", ".join(f"@{n} ({what})" for n, (m, what) in AGENTS.items() if m != mode)
-    return (f"\n\nTeam chat: you are @{agent_name(mode)}. The user addresses agents with @name, and the agent named "
-            f"last answers until another one is named. The others are {others}. Earlier replies in this chat may "
-            "come from them: build on what they said. If a request belongs to another agent's role, say so and "
-            "suggest the user @mentions that agent. Files the user links with #name are attached to their message.")
-
-
-def system(mode: str) -> str:
-    return {"requirements": REQ_CHAT, "realist": REALIST_CHAT, "ask": ASK_CHAT, "build": BUILD_CHAT,
-            IMPLEMENTATION: IMPL_CHAT, "mockup": MOCKUP_CHAT}[mode] + team_rule(mode)
-
 
 def context(p: dict) -> str:
     tree = file_tree(p["id"])
@@ -381,41 +259,119 @@ def start_hook(pid: str, turn: dict | None = None):
     return start_implementation
 
 
-INPUT_TOOLS = ["ask_user", "mark_no_input_needed", "mark_input_needed"]
+class ChatAgent(ToolAgent):
+    """An agent the user talks to. The user addresses it as @handle; a chat's mode is the agent that answers. turn: what
+    this turn tells the chat (needs_input, question, mockup). app/chat/sessions.py runs it.
+    Every chat follows the skill `chat-rules`: questions go to the user as a card (ask_user); otherwise the chat shows
+    "Waiting for you" after a turn unless the agent says nothing is open."""
+    handle: ClassVar[str] = ""
+    does: ClassVar[str] = ""  # for the user and the other agents
+    mode: ClassVar[str] = ""
+    job = "chat"
+
+    def __init__(self, pid: str, turn: dict | None = None, **kw):
+        super().__init__(pid, **kw)
+        self.role = f"chat-{self.mode}"
+        self.turn = {"needs_input": True} if turn is None else turn
+
+    def first_skills(self) -> list[str]:
+        return [*self.skills, "chat-rules"]
+
+    def tool_names(self) -> list[str]:
+        return [*self.tools, "save_knowledge", "list_files", "read_file", "search", "ask_user", "mark_no_input_needed",
+                "mark_input_needed"]
+
+    def hooks(self) -> dict[str, Callable[..., str]]:
+        return {"save_knowledge": self.save_knowledge, **input_hooks(self.turn)}
+
+    def save_knowledge(self, name, content) -> str:
+        return f"saved {notes.NOTES_DIR}/{notes.write(self.pid, name, content, commit=False)}"
+
+    def team_rule(self) -> str:
+        others = ", ".join(f"@{a.handle} ({a.does})" for a in CHATS.values() if a.mode != self.mode)
+        return (f"Team chat: you are @{self.handle}. The user addresses agents with @name, and the agent named last "
+                f"answers until another one is named. The others are {others}. Earlier replies in this chat may come "
+                "from them: build on what they said. If a request belongs to another agent's role, say so and suggest "
+                "the user @mentions that agent. Files the user links with #name are attached to their message.")
+
+    def system(self) -> str:
+        return f"{super().system()}\n\n{self.team_rule()}"
+
+    def task(self) -> str:
+        return context(self.project)
 
 
-def toolbox(pid: str, mode: str, turn: dict | None = None) -> ToolBox:
-    turn = {"needs_input": True} if turn is None else turn
-    def save_knowledge(name, content):
-        return f"saved {notes.NOTES_DIR}/{notes.write(pid, name, content, commit=False)}"
-    hooks = {"save_knowledge": save_knowledge, **input_hooks(turn)}
-    ws = store.workspace(pid)
-    if mode == "requirements":
-        hooks.update(req_hooks(pid, turn))
-        return ToolBox(ws, "reviewer", ["update_concept", "resolve_concern", "hand_over_to_realist",
-                                        "start_implementation",
-                                        "list_requirements",
-                                        "upsert_story", "upsert_requirement", "delete_requirement", "save_knowledge",
-                                        "list_files", "read_file", "search", *INPUT_TOOLS], hooks)
-    if mode == "realist":
-        hooks.update(req_hooks(pid, turn, by="realist"))
-        return ToolBox(ws, "reviewer", ["list_requirements", "upsert_story", "upsert_requirement",
-                                        "delete_requirement", "raise_concern", "resolve_concern", "rescore_stories",
-                                        "start_implementation", "save_knowledge", "list_files", "read_file",
-                                        "search", *INPUT_TOOLS], hooks)
-    if mode == IMPLEMENTATION:  # the loop may be running: read-only, no commands
-        return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "save_knowledge", *INPUT_TOOLS], hooks)
-    if mode == "ask":
-        return ToolBox(ws, "reviewer", ["list_files", "read_file", "search", "run_command", "save_knowledge",
-                                        *INPUT_TOOLS], hooks)
-    if mode == "mockup":
-        def bind(name: str) -> None:  # a new mockup chat belongs to the first mockup it saves (see _turn)
-            turn.setdefault("mockup", name)
-        hooks.update(designer.tool_hooks(pid, on_save=bind))
-        hooks["list_requirements"] = req_hooks(pid)["list_requirements"]
-        return ToolBox(ws, "reviewer", ["list_mockups", "read_mockup", "save_mockup", "list_requirements",
-                                        "save_knowledge", "list_files", "read_file", "search", *INPUT_TOOLS], hooks)
-    hooks.update(builder.phase_tool_hooks(pid))
-    return ToolBox(ws, "builder", ["list_files", "read_file", "write_file", "edit_file", "search", "run_command",
-                                   "run_tests", "run_app", "run_quality", "save_knowledge", *INPUT_TOOLS], hooks,
-                   path_check=builder.path_checker(pid))
+class ThinkerChat(ChatAgent):
+    handle, mode = "thinker", "requirements"
+    does = "shapes the idea into a product concept and user stories"
+    skills = ("chat-discovery",)
+    tools = ("update_concept", "resolve_concern", "hand_over_to_realist", "start_implementation", "list_requirements",
+             "upsert_story", "upsert_requirement", "delete_requirement")
+
+    def hooks(self) -> dict[str, Callable[..., str]]:
+        return {**super().hooks(), **req_hooks(self.pid, self.turn, by=self.handle)}
+
+
+class RealistChat(ThinkerChat):
+    handle, mode = "realist", "realist"
+    does = "challenges the user stories and requirements and resolves concerns with you"
+    skills = ("chat-critique",)
+    tools = ("list_requirements", "upsert_story", "upsert_requirement", "delete_requirement", "raise_concern",
+             "resolve_concern", "rescore_stories", "start_implementation")
+
+
+class AnalystChat(ChatAgent):
+    handle, mode = "analyst", "ask"
+    does = "answers questions about the code, plan and status; changes nothing"
+    skills = ("chat-questions",)
+    tools = ("run_command",)
+
+
+class BuilderChat(ChatAgent):
+    """It also loads the skills of the workers, except those about a ticket."""
+    handle, mode = "builder", "build"
+    does = "changes and runs the code in the sandbox"
+    skills = ("implement", "chat-build")
+    tools = ("write_file", "edit_file", "run_command", "run_tests", "run_app", "allow_rewrite")
+    access, job = "builder", "work"
+
+    def hooks(self) -> dict[str, Callable[..., str]]:
+        return {**super().hooks(), **builder.phase_tool_hooks(self.pid)}
+
+    def grants(self) -> dict[str, Callable[..., str]]:
+        return builder.skill_tools(self.pid, self.role)
+
+    def make_toolbox(self, **limits) -> ToolBox:
+        return super().make_toolbox(path_check=builder.path_checker(self.pid), **limits)
+
+
+class DesignerChat(ChatAgent):
+    handle, mode = "designer", "mockup"
+    does = "draws UI mockups and revises them from your markups"
+    skills = ("mockups",)
+    tools = ("list_mockups", "read_mockup", "save_mockup", "list_requirements")
+
+    def hooks(self) -> dict[str, Callable[..., str]]:
+        def bind(name: str) -> None:  # a new mockup chat belongs to the first mockup it saves (sessions._turn)
+            self.turn.setdefault("mockup", name)
+        return {**super().hooks(), **designer.tool_hooks(self.pid, on_save=bind),
+                "list_requirements": _story_hooks(self.pid)["list_requirements"]}
+
+
+class ReporterChat(ChatAgent):
+    """The loop may be running: read-only, no commands."""
+    handle, mode = "reporter", IMPLEMENTATION
+    does = "reports the progress of the build loop"
+    skills = ("chat-progress",)
+
+
+CHATS: dict[str, type[ChatAgent]] = {a.mode: a for a in (
+    ThinkerChat, RealistChat, AnalystChat, BuilderChat, DesignerChat, ReporterChat)}
+_MENTION = re.compile(r"(?<![\w@.])@(" + "|".join(a.handle for a in CHATS.values()) + r")\b", re.IGNORECASE)
+
+
+def addressed(text: str) -> str | None:
+    """The mode of the agent a message addresses: its first @mention of a known agent, else None. That agent answers
+    until another one is addressed."""
+    m = _MENTION.search(text or "")
+    return next(a.mode for a in CHATS.values() if a.handle == m.group(1).lower()) if m else None

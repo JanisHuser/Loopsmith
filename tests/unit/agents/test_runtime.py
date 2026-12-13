@@ -207,6 +207,15 @@ def test_at_90_percent_of_the_context_budget_a_task_compacts_to_its_checkpoint(m
     assert not any(m["role"] == "tool" and "x = 1" in m["content"] for m in messages)
 
 
+def test_a_loaded_skill_survives_the_compaction(tmp_path):
+    from app.project.skills import Skill
+    tb = ToolBox(tmp_path, "builder", ["finish"])
+    tb.offer({"debugging": Skill("debugging", "when stuck", "Find the root cause.")}, set())
+    tb.execute("use_skill", {"name": "debugging"})
+    content = runtime._compacted("Goal: x", tb)["content"]
+    assert content.startswith(runtime.COMPACTED_MARK) and "Goal: x" in content and "Find the root cause." in content
+
+
 def test_a_second_compaction_replaces_the_first_checkpoint(monkeypatch, tmp_path):
     monkeypatch.setenv("CONTEXT_BUDGET", "2000")
     (tmp_path / "a.py").write_text("x = 1\n" * 1000)

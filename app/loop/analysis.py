@@ -9,7 +9,7 @@ the next start tries again.
 """
 import time
 
-from ..agents import analyst
+from ..agents.analyst import Analyst
 from ..agents.briefs import existing_code
 from ..core import store
 from ..project import notes
@@ -51,7 +51,7 @@ def ensure(pid: str, stop_ev, force: bool = False) -> dict:
         return rec
     runner.phase(pid, "analysis", "Analyst: reading the existing codebase")
     runner.step(pid, "analysis", "Analyst: reading the existing codebase")
-    res, text = analyst.analyse(pid, inventory, should_stop=stop_ev.is_set, meter=runner.meter(p))
+    res, text = Analyst(pid, inventory, should_stop=stop_ev.is_set, meter=runner.meter(p)).analyse()
     runner.check(stop_ev)
     notes.write(pid, NOTE, note(text, inventory), commit=False)
     rec = {"status": "done" if text else "failed", "at": round(time.time(), 1), "note": PATH,

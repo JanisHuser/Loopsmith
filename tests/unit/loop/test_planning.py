@@ -36,11 +36,11 @@ def test_the_planner_is_asked_again_until_it_keeps_the_architecture(cloned, monk
     plans = iter([_plan(["src/calc/core.py"], "Restructure calc into src/"),
                   _plan(["calc/core.py", "calc/history.py"], "Add calc/history.py")])
 
-    def write_plan(pid, user, in_features, existing=False):
+    def write_plan(self, user, in_features, existing=False):
         calls.append((user, in_features, existing))
         return next(plans)
 
-    monkeypatch.setattr(architect, "write_plan", write_plan)
+    monkeypatch.setattr(architect.Architect, "write_plan", write_plan)
     planning.make_plan(cloned, threading.Event())
     assert [c[1:] for c in calls] == [(True, True), (True, True)]
     assert "ARCHITECTURE RULES" in calls[1][0] and "[architecture/layout]" in calls[1][0]

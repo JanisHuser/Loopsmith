@@ -2,7 +2,8 @@ import subprocess
 
 import pytest
 
-from app.agents import merger
+from app.agents import base
+from app.agents.merger import Merger
 
 from ..gitrepo import commit, git, init
 
@@ -21,7 +22,7 @@ def conflicted(tmp_path):
 
 
 def test_brief_names_the_branches_the_files_and_each_sides_commits(conflicted):
-    text = merger.brief(conflicted, "feature", "main", ["app.py"])
+    text = Merger("p", conflicted, "feature", "main", ["app.py"]).task()
     assert "Merging feature into main" in text and "- app.py" in text
     ours, theirs = text.split("Commits on feature (theirs)")
     assert "main: three" in ours and "feature: two" in theirs and "feature: two" not in ours
@@ -36,8 +37,8 @@ def test_the_agent_may_write_only_the_conflicted_files(conflicted, monkeypatch):
         assert tb.execute("write_file", {"path": "other.py", "content": "z\n"})[0].startswith("error: not allowed")
         return {"ok": True, "result": "combined"}
 
-    monkeypatch.setattr(merger, "run_agent", agent)
-    res = merger.resolve("p", conflicted, "feature", "main", ["app.py"])
+    monkeypatch.setattr(base, "run_agent", agent)
+    res = Merger("p", conflicted, "feature", "main", ["app.py"]).run()
     assert res["result"] == "combined" and seen["role"] == "merger" and "merge engineer" in seen["system"]
     assert "run_command" not in seen["tools"] and "finish" in seen["tools"]
     assert (conflicted / "app.py").read_text() == "x = 5\n" and (conflicted / "other.py").read_text() == "o\n"

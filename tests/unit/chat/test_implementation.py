@@ -110,8 +110,9 @@ def test_posts_during_a_chat_turn_wait_for_its_save(project, builds, monkeypatch
 
 
 def test_thinker_starts_the_implementation(project, builds):
-    names = [x["function"]["name"] for x in chat_agent.toolbox(project, "requirements").schemas]
-    assert "start_implementation" in names and "start_implementation" in chat_agent.REQ_CHAT
+    thinker = chat_agent.CHATS["requirements"](project)
+    names = [x["function"]["name"] for x in thinker.toolbox.schemas]
+    assert "start_implementation" in names and "start_implementation" in thinker.system()
     out = chat_agent.req_hooks(project)["start_implementation"](note="user said go")
     assert out.startswith("Implementation started") and builds == [project]
     assert "user said go" in store.load(project)["decisions"][-1]["text"]
@@ -142,7 +143,7 @@ def test_chats_queue_beside_the_loop_and_writers_wait_for_it(project, builds, mo
     assert runner.is_running(project) and not runner.is_queued(project)
     loop_go.set()
     assert workqueue.wait_idle(pid=project) and ran[-1] == req["id"]
-    names = [x["function"]["name"] for x in chat_agent.toolbox(project, "implementation").schemas]
+    names = [x["function"]["name"] for x in chat_agent.CHATS["implementation"](project).toolbox.schemas]
     assert "run_command" not in names and "write_file" not in names
 
 

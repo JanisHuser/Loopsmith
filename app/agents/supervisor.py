@@ -4,41 +4,8 @@ supervisor steps back: it reads the ticket's failures, its thread (QA findings, 
 the tests, runs them, and names the root cause and a plan. The diagnosis is posted to the ticket and leads the next
 worker's instruction.
 """
-from ..core import guidance, store
-from ..project import notes, tickets
-from . import harness
-from .briefs import user_notes
-
-SYSTEM = """You are the supervisor of an autonomous software team. ONE ticket keeps failing for the same reason: its
-workers tried several times and failed on the same tests, checks or errors each time. Find out WHY before anyone
-tries again. You are read-only: you never change code, tests or the environment.
-
-- Read the ticket with read_task, its thread with read_comments (QA findings, the workers' reports and
-  checkpoints), and the failure history below. Then read the code and the tests involved, and run them (run_tests
-  with a target, run_command) to see the failure yourself.
-- Look for what a worker fixing symptoms misses:
-  - tests that contradict each other or the contract (two test files for one module that expect different
-    interfaces; a test that asserts behaviour the requirement does not ask for): category "tests";
-  - a package or tool missing from the environment (ModuleNotFoundError, command not found): "environment";
-  - the ticket asks for something that contradicts the contract or another requirement: "requirement";
-  - the work is more than one run can do: "too_big";
-  - only the user can decide (an ambiguous requirement, a trade-off): "needs_user", with the question;
-  - otherwise the implementation is wrong in a way the workers kept missing: "code".
-- Be concrete: files, functions, test names, the line that fails, and why each earlier attempt did not fix it.
-- The plan is for the next worker: numbered steps, what to change where, what to leave alone, how to verify. A
-  worker may remove a unit test file that duplicates another (remove_duplicate_test) and adapt tests with small
-  edits, but never weaken a test to make it pass.
-- Finish by calling submit_diagnosis."""
-
-
-def _no_diagnosis(text: str) -> dict:
-    return {"cause": f"the supervisor reached no diagnosis: {text[:300]}", "category": "unknown", "plan": "",
-            "evidence": "", "question": ""}
-
-
-SKILLSET = harness.skillset(harness.Skillset(
-    name="supervisor", prompt=SYSTEM, skills=("read_code", "run_commands", "run_tests", "read_tickets"),
-    outcome=harness.json_outcome("submit_diagnosis", _no_diagnosis)))
+from . import task_tools
+from .judge import TicketJudge
 
 
 def history(t: dict) -> str:
@@ -46,23 +13,6 @@ def history(t: dict) -> str:
     rows = [f"{i}. {f['kind']}: {', '.join(f['keys']) or '(no detail)'}\n   {f['summary'][:300]}"
             for i, f in enumerate(t.get("failures") or [], 1)]
     return "\n".join(rows) or "(none recorded)"
-
-
-def diagnose(pid: str, tid: str, common: list[str], should_stop=lambda: False, meter: dict | None = None) -> dict:
-    """The diagnosis of stuck ticket `tid` ({cause, category, plan, evidence, question}). `common`: what its last
-    failures had in common. A run that ends without submit_diagnosis gives category "unknown"."""
-    p = store.load(pid)
-    t = tickets.get(p, tid)
-    if t is None:
-        raise KeyError(tid)
-    task = (f"Project: {p['name']}\nCONTRACT:\n{(p.get('plan') or {}).get('contract', '')}\n\n"
-            f"STUCK TICKET: {t['id']}: {t['title']}\nIt keeps failing on: {', '.join(common)}\n\n"
-            f"FAILURE HISTORY (oldest first):\n{history(t)}\n\n"
-            f"Test command: {((p.get('plan') or {}).get('test') or {}).get('command') or '(none)'}"
-            f"{notes.context(pid)}{user_notes(p)}{guidance.prompt(p, 'reviewer')}")
-    out: dict = harness.run(harness.get("supervisor"), harness.Ctx(pid, f"supervisor:{tid}", tid), task,
-                            should_stop=should_stop, meter=meter).value
-    return out
 
 
 def text(d: dict, common: list[str]) -> str:
@@ -76,3 +26,29 @@ def text(d: dict, common: list[str]) -> str:
     if d.get("question"):
         parts.append(f"Question for the user: {d['question']}")
     return "\n\n".join(parts)
+
+
+class Supervisor(TicketJudge):
+    """Its verdict is the diagnosis of stuck ticket `tid` ({cause, category, plan, evidence, question}). `common`: what
+    the ticket's last failures had in common."""
+    name = "supervisor"
+    skills = ("diagnose",)
+    tools = ("list_files", "read_file", "search", "run_command", "run_tests", *task_tools.NAMES[:2],
+             "submit_diagnosis")
+    terminal = "submit_diagnosis"
+
+    def __init__(self, pid: str, tid: str, common: list[str], **kw):
+        super().__init__(pid, tid, **kw)
+        self.common = common
+
+    def task(self) -> str:
+        p, t = self.project, self.ticket
+        plan = p.get("plan") or {}
+        return (f"Project: {p['name']}\nCONTRACT:\n{plan.get('contract', '')}\n\n"
+                f"STUCK TICKET: {t['id']}: {t['title']}\nIt keeps failing on: {', '.join(self.common)}\n\n"
+                f"FAILURE HISTORY (oldest first):\n{history(t)}\n\n"
+                f"Test command: {(plan.get('test') or {}).get('command') or '(none)'}{self.rules()}")
+
+    def no_verdict(self, said: str) -> dict:
+        return {"cause": f"the supervisor reached no diagnosis: {said}", "category": "unknown", "plan": "",
+                "evidence": "", "question": ""}

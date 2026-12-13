@@ -2,9 +2,9 @@ import threading
 
 import pytest
 
-from app.agents import devops, supervisor
-from app.core import store
-from app.loop import environment, supervision
+from app.agents import builder, supervisor
+from app.core import config, store
+from app.loop import supervision
 from app.project import tickets
 
 
@@ -29,10 +29,10 @@ def fail(pid, tid, n, text="FAILED tests/test_v.py::test_get - TypeError"):
 def diagnosis(monkeypatch, d):
     calls = []
 
-    def diagnose(pid, tid, common, **kw):
-        calls.append(common)
+    def diagnose(self):
+        calls.append(self.common)
         return {"cause": "c", "plan": "1. do it", "evidence": "", "question": "", **d}
-    monkeypatch.setattr(supervisor, "diagnose", diagnose)
+    monkeypatch.setattr(supervisor.Supervisor, "verdict", diagnose)
     return calls
 
 
@@ -55,15 +55,12 @@ def test_a_stuck_ticket_gets_a_diagnosis_its_next_worker_reads(project, monkeypa
     assert supervision.before_work(pid, threading.Event(), tid) is True and len(calls) == 1  # not again right away
 
 
-def test_an_environment_diagnosis_goes_to_devops(project, monkeypatch):
+def test_the_next_worker_starts_with_the_skill_the_diagnosis_asks_for(project, monkeypatch):
     pid, tid = project
     diagnosis(monkeypatch, {"category": "environment", "cause": "sqlalchemy is not installed"})
-    monkeypatch.setattr(environment, "mode_on", lambda: True)
-    asked = []
-    monkeypatch.setattr(devops, "fix_dev", lambda pid_, failure, **kw: (asked.append(failure) or ({}, ["dev"])))
     fail(pid, tid, 3, "ModuleNotFoundError: No module named 'sqlalchemy'")
     assert supervision.before_work(pid, threading.Event(), tid) is True
-    assert asked and "sqlalchemy is not installed" in asked[0]
+    assert builder.start_skills(store.load(pid), f"builder:{tid}", ("ticket", tid)) == ["implement", "environment"]
 
 
 def test_a_question_for_the_user_blocks_the_ticket(project, monkeypatch):
@@ -81,6 +78,15 @@ def test_supervision_can_be_switched_off(project, monkeypatch):
     calls = diagnosis(monkeypatch, {"category": "code"})
     fail(pid, tid, 5)
     assert supervision.before_work(pid, threading.Event(), tid) is True and calls == []
+
+
+def test_with_the_default_limits_a_stuck_ticket_reaches_the_supervisor(project, monkeypatch):
+    pid, tid = project
+    calls = diagnosis(monkeypatch, {"category": "code"})
+    for _ in range(2):  # TASK_MAX_RETRIES is 1: the second unfinished run was the end of it
+        store.mutate(pid, lambda p: tickets.retry(p, tid, "builder", "tests: FAIL", config.TASK_MAX_RETRIES,
+                                                  supervise=supervision.enabled()))
+    assert supervision.before_work(pid, threading.Event(), tid) is True and calls == [["gate:tests"]]
 
 
 def test_stuck_again_on_what_was_diagnosed_fails_the_ticket_for_the_user(project, monkeypatch):
