@@ -8,6 +8,7 @@ from pathlib import Path
 IGNORE_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache",
                ".mypy_cache", "target", ".next", ".idea", ".vscode"}
 PROTECTED = ".loopsmith"  # acceptance tests + checks live here; the builder may not touch them
+DRAIN_SECONDS = 5  # how long to wait for the rest of the output of a command that was killed
 
 
 def run_shell(cmd: str, cwd: Path, timeout: int) -> tuple[int, str]:
@@ -47,5 +48,8 @@ def _local(cmd: str, cwd: Path, timeout: int) -> tuple[int, str]:
             os.killpg(proc.pid, signal.SIGKILL)
         else:
             proc.kill()
-        out, _ = proc.communicate()
+        try:
+            out, _ = proc.communicate(timeout=DRAIN_SECONDS)
+        except subprocess.TimeoutExpired as e:  # a process it left in a group of its own still holds the output open
+            out = e.output.decode(errors="replace") if isinstance(e.output, bytes) else e.output
         return 124, (out or "") + f"\n[timed out after {timeout}s and was killed]"
