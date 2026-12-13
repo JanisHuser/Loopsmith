@@ -100,11 +100,7 @@ function storySummary(st) {
 function renderStoryPane(st) {
   const p = state.project, reqs = p.requirements, s = st.story || {}, sc = st.scores || {};
   const status = storyStatus(st, reqs, workingReq());
-  const [stLabel, stCls] = REQ_ST[status];
-  const head = `<div class="note-head"><span class="rid big">${esc(st.id)}</span><h3>${esc(st.title)}</h3>
-      <span class="st ${stCls}">${stLabel}</span><span id="req-saved" class="muted small"></span><span class="spacer"></span>
-      <div class="seg"><button data-sm="view" class="${rq.editing ? "" : "on"}">Read</button><button data-sm="edit" class="${rq.editing ? "on" : ""}">Edit</button></div>
-      <button class="ghost danger" data-sm="del">Delete</button></div>`;
+  const head = paneHead(st.id, st.title, status || "open", REQ_ST[status][0], "");
   const linked = st.requirements.map((id) => reqs.find((r) => r.id === id)).filter(Boolean);
   let body;
   if (!rq.editing) {
@@ -114,11 +110,11 @@ function renderStoryPane(st) {
       <ul class="story-reqs">${linked.map((r) => `<li><a href="#" data-open="${esc(r.id)}"><span class="ricon">${ICON[reqStatus(r)]}</span>
         <span class="mono">${esc(r.id)}</span> ${esc(r.title)}</a>${r.kind === "non_functional" ? ` <span class="nfr">NFR</span>` : ""}
         <span class="muted small">${esc(reqLine(r))}</span></li>`).join("") || `<li class="muted">None linked yet.</li>`}</ul>
-      <button class="ghost" data-add-req>+ Requirement</button>
+      <button class="hbtn small" data-add-req>Add requirement</button>
       ${st.edge_cases?.length ? `<h4>Edge cases</h4>${listHtml(st.edge_cases)}` : ""}
       ${st.dod?.length ? `<h4>Definition of Done (story)</h4>${listHtml(st.dod)}` : ""}
       ${st.depends_on?.length ? `<h4>Depends on</h4><p class="small">${st.depends_on.map((id) => `<a href="#" data-open="${esc(id)}" class="mono">${esc(id)}</a>`).join(", ")}</p>` : ""}
-    </div>`;
+    </div><div class="rd-foot"><button class="hbtn" data-sm="edit">Edit</button><span class="spacer"></span></div>`;
   } else {
     const lines = (k, label, rows = 3) => `<label>${label} <span class="muted">(one per line)</span><textarea data-sl="${k}" rows="${rows}">${esc((st[k] || []).join("\n"))}</textarea></label>`;
     body = `<div class="note-view req-edit">
@@ -134,13 +130,14 @@ function renderStoryPane(st) {
         <label class="inline">Complexity <select data-sx><option value="">—</option>${[1, 2, 3, 5, 8, 13].map((n) => `<option ${n === st.complexity ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         ${Object.keys(SCORE_LABEL).map((k) => `<label class="inline">${SCORE_LABEL[k]} <select data-sc="${k}"><option value="">—</option>${[1, 2, 3, 4, 5].map((n) => `<option ${n === sc[k] ? "selected" : ""}>${n}</option>`).join("")}</select></label>`).join("")}
       </div>
-      <p class="muted small">Saves automatically.</p></div>`;
+      <p class="muted small">Saves automatically.</p></div>
+      <div class="rd-foot"><button class="hbtn primary" data-sm="view">Done</button><span class="spacer"></span><button class="hbtn danger" data-sm="del">Delete</button></div>`;
   }
   const pane = $("#req-pane"), key = `${st.id}:${rq.editing}`;
   if (pane.dataset.req !== key) { pane._html = null; pane.scrollTop = 0; }  // another story: fresh view
   setHtml(pane, head + body);
   pane.dataset.req = key;
-  $$("#req-pane [data-open]").forEach((a) => a.onclick = (e) => { e.preventDefault(); openReq(a.dataset.open); });
+  $$("#req-pane [data-open]").forEach((a) => a.onclick = (e) => { e.preventDefault(); openStory(a.dataset.open); });
   const add = $("#req-pane [data-add-req]");
   if (add) add.onclick = guard(() => window.addRequirement(st.title, st.id));
   $$("#req-pane [data-sm]").forEach((b) => b.onclick = guard(async () => {

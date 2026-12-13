@@ -8,114 +8,132 @@
 </head>
 <body>
 <aside id="sidebar">
-  <div class="brand"><span class="brand-mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></span>Loopsmith</div>
+  <div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></span>Loopsmith</div>
   <div class="side-sec grow">
-    <div class="section-head"><span class="section-label">Projects</span>
-      <button class="icon-btn" id="btn-new" aria-label="New project" title="New project"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+    <div class="section-head"><span class="cap">Projects</span>
+      <button class="side-add" id="btn-new" aria-label="New project" title="New project"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
     <ul id="project-list"></ul>
-    <details id="archived-box" class="archived-box" hidden><summary>Archived <span id="archived-count"></span></summary>
+    <details id="archived-box" class="archived-box" hidden><summary><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v13H3zM3 7l2-4h14l2 4M10 11h4"/></svg>Archived <span id="archived-count"></span></summary>
       <ul id="archived-list"></ul></details>
   </div>
   <div class="side-sec">
-    <div class="section-label">Workspace</div>
-    <button class="nav-item" id="nav-models">Models</button>
-    <button class="nav-item" id="nav-settings">Settings</button>
-    <button class="nav-item" id="nav-debug">Debug</button>
+    <span class="cap">Workspace</span>
+    <button class="nav-item" id="nav-models"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></svg>Models</button>
+    <button class="nav-item" id="nav-settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6a3 3 0 1 0 0 6M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
+    <button class="nav-item" id="nav-debug"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>Debug</button>
   </div>
   <div id="health" class="health"></div>
 </aside>
 
 <main id="main">
   <div id="empty" class="empty">
-    <h1>Loopsmith</h1>
-    <p>Requirements-driven software builder for local models. Every requirement gets a locked acceptance
-      check and an independent review; failures loop back to the builder until everything is verified.</p>
-    <p><button class="primary" onclick="openNew()">Create your first project</button></p>
+    <span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></span>
+    <h1>Build software from requirements</h1>
+    <p>Every requirement gets a locked acceptance check and an independent review. What fails goes back to the
+      Builder until everything is verified.</p>
+    <p><button class="hbtn primary" onclick="openNew()">Create your first project</button></p>
   </div>
 
   <section id="project" hidden>
     <div class="archived-banner" id="archived-banner" hidden><span>This project is archived. Its data is kept; restore it to work on it again.</span>
       <button class="btn" id="btn-restore">Restore</button></div>
-    <!-- The project's head on every tab: name, description, what the loop does right now and its controls. -->
+    <!-- The project's head on every tab: name, what the loop does right now, the workers, its controls and the tabs. -->
     <header class="proj-header">
-      <div class="proj-title"><h1 id="proj-name"></h1><p id="proj-desc"></p></div>
-      <div class="proj-actions"><span id="loop-status" class="loop-pill"></span>
+      <div class="ph-row"><h1 id="proj-name"></h1><button id="loop-status" class="ph-status"></button><span id="loop-detail" class="ph-detail"></span>
+        <span class="spacer"></span><span id="workers-busy" class="ph-workers" title="Workers of the queue that run something now, over all projects" hidden></span>
         <button id="btn-stop" class="hbtn">Stop</button><button id="btn-build" class="hbtn primary">Run loop</button></div>
+      <nav class="ptabs" id="tabs" aria-label="Project sections">
+        <button data-tab="features" class="active">Lanes</button>
+        <button data-tab="requirements">Requirements <span id="req-count" class="tab-count bad" title="Failing requirements" hidden></span></button>
+        <button data-tab="chat">Chat <span id="chat-waiting" class="tab-count wait" title="Waiting for you" hidden></span></button>
+        <button data-tab="code">Code</button>
+        <button data-tab="demo">Sandboxes</button>
+        <details class="tab-more" id="tab-more"><summary>More <span id="tab-more-cur"></span></summary>
+          <div class="tab-menu"><button data-tab="tickets">Tickets</button><button data-tab="stories">Stories</button><button data-tab="guidance">Guidance</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button></div></details>
+      </nav>
     </header>
-    <nav class="tabs" id="tabs" aria-label="Project sections">
-      <button data-tab="features" class="active">Overview <span id="board-count" class="tab-count" hidden></span></button>
-      <button data-tab="requirements">Requirements <span id="req-count" class="tab-count" hidden></span></button>
-      <button data-tab="chat">Chat <span id="chat-waiting" class="tab-count wait" hidden></span></button>
-      <button data-tab="guidance">Guidance</button>
-      <button data-tab="quality">Quality</button>
-      <button data-tab="code">Code</button>
-      <details class="tab-more" id="tab-more"><summary>More <span id="tab-more-cur"></span></summary>
-        <div class="tab-menu"><button data-tab="demo">Sandboxes</button><button data-tab="usage">Usage</button></div></details>
-    </nav>
 
-    <!-- OVERVIEW (the tab id stays "features"; #/p/<id>/work and /overview land here): what needs you, the numbers,
-         the features in order, the board with its scope and the readable activity beside it. -->
+    <!-- LANES (the tab id stays "features"; #/p/<id>/work and /overview land here): the lane map (lanes.js), nothing else. -->
     <div class="tab" id="tab-features">
+      <div class="lm-scroll"><section id="lane-map" aria-label="Lanes"></section></div>
+    </div>
+
+    <!-- TICKETS (under More): what needs you, the tickets of one feature and the readable activity -->
+    <div class="tab" id="tab-tickets" hidden>
       <div id="next-step"></div>
-      <div id="board-questions"></div>
-      <section id="ov-stats" class="ov-stats" aria-label="Progress"></section>
-      <section id="ov-features" class="ov-card ov-features" aria-label="Features"></section>
       <div class="ov-split">
-        <section class="ov-board" aria-label="Board">
+        <section class="ov-board" aria-label="Tickets">
           <div class="ov-toolbar">
-            <h2 id="board-title">Board</h2>
+            <h2 id="board-title">Tickets</h2>
             <span id="board-bar"></span>
             <input id="board-search" class="ov-search" type="search" placeholder="Search tickets" aria-label="Search tickets">
-            <span class="ov-links" id="board-views"><a href="#" data-view="features">Stories by feature</a><a href="#" data-view="history">Task history</a></span>
+            <span class="ov-links" id="board-views"></span>
             <button class="hbtn small" id="board-new" title="A new top-level ticket in the chosen feature (else the active one)">New ticket</button>
           </div>
           <div id="board"></div>
         </section>
         <aside class="ov-card ov-activity" aria-label="Activity">
-          <div class="ov-card-head"><h2>Activity</h2>
+          <div class="ov-card-head"><h2 class="cap">Activity</h2>
             <label class="ov-check"><input type="checkbox" id="log-hide-chat" checked> Hide chat</label></div>
           <ol id="ov-events" class="ov-events"></ol>
           <a href="#" id="log-open" class="ov-foot-link">Open full log (raw tool calls)</a>
         </aside>
       </div>
-      <aside id="ticket-drawer" class="td" aria-label="Ticket" aria-hidden="true" inert></aside>
       <dialog id="log-dlg" class="log-dlg" aria-label="Full log">
         <div class="ov-card-head"><h2>Full log</h2><span id="pipe-activity" class="activity muted">Idle.</span>
           <button class="hbtn small" id="log-close">Close</button></div>
         <div id="log"></div>
       </dialog>
     </div>
+    <!-- A ticket slides in over whichever tab it was opened from. -->
+    <aside id="ticket-drawer" class="td" aria-label="Ticket" aria-hidden="true" inert></aside>
 
-    <!-- REQUIREMENTS: user stories with their requirements (filter by status), and beside them the product concept
-         (problem, concerns, open questions, decisions) or the story / requirement that is open. -->
+    <!-- REQUIREMENTS: one table (filter by status; user stories are a view of their own), and beside it the requirement
+         or story that is open, else the product concept (problem, concerns, open questions, decisions). -->
+    <!-- REQUIREMENTS: the table and the open requirement (requirements.js) -->
     <div class="tab" id="tab-requirements" hidden>
-      <div class="rq-head">
-        <div class="rq-title"><h2>Requirements</h2><p id="reqs-summary"></p></div>
-        <div class="title-actions">
-          <button id="btn-change" class="hbtn" aria-expanded="false" aria-controls="change-box">Request a change</button>
-          <button id="btn-draft" class="hbtn" title="Thinker writes the product concept (if missing), then the Realist drafts user stories">Draft</button>
-          <button id="btn-refine" class="hbtn" title="Realist reviews, completes and scores the current user stories">Refine with @realist</button>
-          <button class="hbtn primary" id="btn-add-story">Add story</button></div>
-      </div>
-      <form id="req-new-form" class="add-row" hidden>
-        <input id="req-new-title" placeholder="New user story — e.g. Plot several functions at once" autocomplete="off">
-        <button class="hbtn primary">Add</button><button type="button" class="hbtn" id="req-new-cancel">Cancel</button></form>
-      <div id="req-filter" class="rq-chips" role="group" aria-label="Filter by status"></div>
-      <div class="rq-layout" id="req-layout">
-        <section class="rq-stories" aria-label="Stories"><div id="req-list"></div></section>
-        <aside class="rq-side" aria-label="Product concept">
+      <div class="rq-layout">
+        <section class="rq-main" aria-label="Requirements">
+          <div class="rq-bar">
+            <div id="rv-filter" class="rq-filters" role="group" aria-label="Filter"></div>
+            <span class="spacer"></span>
+            <button id="btn-change" class="hbtn small" aria-expanded="false" aria-controls="change-box">Request a change</button>
+          </div>
           <section class="ov-card change" id="change-box" hidden>
             <div class="ov-card-head"><h2>Request a change</h2></div>
             <p class="subtle" id="changes-hint"></p>
             <form id="change-form">
-              <textarea id="change-text" rows="3" placeholder="Describe what you'd like to change… e.g. Also support sin, cos and tan"></textarea>
+              <textarea id="change-text" rows="3" aria-label="The change" placeholder="Describe what you'd like to change… e.g. Also support sin, cos and tan"></textarea>
               <div class="change-actions"><button class="hbtn primary small">Queue change</button></div>
             </form>
             <ul id="changes" class="changes"></ul>
           </section>
-          <section class="ov-card req-detail" id="req-detail" hidden>
-            <button class="hbtn small req-close" id="req-close" title="Back to the concept">Close</button>
-            <div id="req-pane" class="note-pane"></div></section>
+          <div id="rv-list"></div>
+        </section>
+        <aside class="rq-side" id="rv-detail" aria-label="Details" hidden><section class="req-detail"><div id="rv-pane"></div></section></aside>
+      </div>
+    </div>
+
+    <!-- STORIES: the concept, the user stories and their requirements, to write and edit (app.js, stories.js) -->
+    <div class="tab" id="tab-stories" hidden>
+      <div class="rq-layout" id="req-layout">
+        <section class="rq-main" aria-label="User stories">
+          <div class="rq-bar">
+            <h2>Concept and stories</h2>
+            <span class="spacer"></span>
+            <button id="btn-draft" class="hbtn small" title="Thinker writes the product concept (if missing), then the Realist drafts user stories">Draft</button>
+            <button id="btn-refine" class="hbtn small" title="The Realist reviews, completes and scores the current user stories">Refine</button>
+            <button id="btn-add-story" class="hbtn small">Add story</button>
+          </div>
+          <form id="req-new-form" class="add-row" hidden>
+            <input id="req-new-title" placeholder="New user story, e.g. Plot several functions at once" aria-label="Title of the new user story" autocomplete="off">
+            <button class="hbtn primary">Add</button><button type="button" class="hbtn" id="req-new-cancel">Cancel</button></form>
+          <div id="req-list"></div>
+        </section>
+        <aside class="rq-side" aria-label="Details">
+          <section class="req-detail" id="req-detail" hidden>
+            <button class="req-close" id="req-close" title="Back to the product concept" aria-label="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+            <div id="req-pane"></div></section>
           <div id="concept-box"><span id="concept-sum" hidden></span><div id="concept"></div></div>
         </aside>
       </div>
@@ -123,22 +141,21 @@
 
     <!-- CHAT: every turn is a chat item in the work queue; questions from the assistant arrive as cards -->
     <div class="tab" id="tab-chat" hidden>
-      <div class="panel-title"><div><h2>Chat</h2></div></div>
       <div class="chat-layout">
-        <aside class="surface chat-sidebar"><div class="chat-sidebar-head"><h3>Chats</h3>
-          <button id="btn-new-chat" class="btn small" aria-label="New chat" title="Start a new chat; @mention an agent to talk to it"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+        <aside class="chat-side" aria-label="Chats">
+          <button id="btn-new-chat" class="hbtn" title="Start a new chat; @mention an agent to talk to it">New chat</button>
+          <div id="waiting-list"></div>
           <div id="session-list"></div>
-          <div class="mk-side"><div class="chat-sidebar-head"><h3>Mockups <span id="mockup-open" class="tab-count" hidden></span></h3>
-            <button id="btn-new-mockup" class="btn small" aria-label="New mockup" title="Describe a screen; @designer draws it"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div>
+          <div class="mk-side"><div class="mk-head"><span class="cap">Mockups <span id="mockup-open" class="tab-count wait" hidden></span></span>
+            <button id="btn-new-mockup" class="side-add" aria-label="New mockup" title="Describe a screen; @designer draws it"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
             <ul id="mockup-list" class="threads"></ul></div></aside>
-        <section class="surface conversation">
+        <section class="conversation" aria-label="Conversation">
           <div id="chat-empty" class="muted pad-box">Pick a chat or start a new one.</div>
           <div id="chat-view" hidden>
             <div class="conversation-head">
-              <div class="ch-title"><strong id="chat-title"></strong>
-                <span id="chat-mode" class="ch-agent" title="The agent that answers; @mention another agent to hand the chat over"></span></div>
-              <div class="ch-actions">
-                <button type="button" id="btn-start-impl" class="go" hidden title="Queue the build loop; @reporter posts its progress in a new chat">Start implementation</button>
+              <h2 id="chat-title"></h2>
+              <div class="ch-actions"><span id="chat-refs" class="ch-refs"></span>
+                <button type="button" id="btn-start-impl" class="hbtn primary small" hidden title="Queue the build loop; @reporter posts its progress in a new chat">Start implementation</button>
                 <details class="ch-more" id="chat-more"><summary aria-label="More actions"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="3" cy="7" r="1.3" fill="currentColor"/><circle cx="7" cy="7" r="1.3" fill="currentColor"/><circle cx="11" cy="7" r="1.3" fill="currentColor"/></svg></summary>
                   <div class="ch-menu"><button type="button" id="btn-done-session">Mark as done</button><hr>
                     <button type="button" id="btn-del-session" class="danger">Delete chat</button></div></details></div></div>
@@ -146,13 +163,14 @@
             <div id="messages" class="messages"></div>
             <form id="chat-form" class="composer">
               <div id="chat-attach" class="file-chips" hidden></div>
-              <div class="composer-input"><textarea id="chat-input" rows="3" placeholder="Message the team… (@ an agent, # a file)"></textarea>
+              <div class="composer-input"><textarea id="chat-input" rows="2" aria-label="Message" placeholder="Ask, or give an instruction. Use @ to address an agent."></textarea>
                 <ul id="file-picker" class="file-picker" role="listbox" aria-label="Agents and files" hidden></ul></div>
               <input type="file" id="chat-file" multiple hidden>
-              <div class="composer-bottom"><span class="notice">Enter to send · Shift+Enter for a new line · @ talks to an agent · # links an uploaded file · drop files to upload</span>
-                <span class="title-actions"><button type="button" id="btn-chat-attach" class="btn" title="Upload files and link them to this message">📎 Attach</button>
-                <button type="button" id="btn-chat-stop" class="btn danger" hidden>Stop</button>
-                <button class="btn primary" type="submit" id="btn-send">Send ↗</button></span></div>
+              <div class="composer-bottom"><span class="cmp-to">To</span><span id="chat-mode" class="cmp-chip" title="The agent that answers; @mention another agent to hand the chat over"></span>
+                <span class="notice">Shift+Enter adds a line · # links a file</span><span class="spacer"></span>
+                <button type="button" id="btn-chat-attach" class="hbtn small" title="Upload files and link them to this message">Attach</button>
+                <button type="button" id="btn-chat-stop" class="hbtn small danger" hidden>Stop</button>
+                <button class="hbtn primary small" type="submit" id="btn-send">Send</button></div>
             </form>
           </div>
         </section>
@@ -241,7 +259,6 @@
         <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
       </svg>
       <div class="cx-head">
-        <h2>Code</h2>
         <div class="cx-repo" id="repo-info"></div>
         <span class="spacer"></span>
         <div class="cx-seg" id="cx-mode" role="tablist">
@@ -252,7 +269,7 @@
           <button class="cx-btn" id="btn-pull" title="Pull from origin"><svg class="ico"><use href="#i-pull"/></svg>Pull</button>
           <button class="cx-btn" id="btn-push" title="Push the development branch to origin"><svg class="ico"><use href="#i-push"/></svg>Push</button>
         </div>
-        <button class="cx-btn primary" id="btn-pr"><svg class="ico"><use href="#i-pr"/></svg>Open pull request</button>
+        <button class="cx-btn" id="btn-pr"><svg class="ico"><use href="#i-pr"/></svg>Open pull request</button>
         <button class="cx-btn primary" id="btn-publish" hidden><svg class="ico"><use href="#i-push"/></svg>Push to GitHub</button>
         <details class="cx-menu" id="cx-more"><summary class="cx-btn ghost icon" title="More" aria-label="More"><svg class="ico"><use href="#i-more"/></svg></summary>
           <div class="cx-menu-pop right">
@@ -268,23 +285,12 @@
         <div class="muted small wide" id="publish-note">An existing repository with this name is reused.</div></form>
       <pre id="git-out" class="code" hidden></pre>
       <div class="cx-layout">
-        <aside class="cx-card cx-side">
+        <aside class="cx-side" aria-label="Branches and files">
           <div id="code-commits" class="cx-pane">
-            <div class="cx-side-top">
-              <details class="cx-menu" id="cx-branch"><summary class="cx-branch-btn"><svg class="ico"><use href="#i-branch"/></svg>
-                  <span class="nm"><b id="cx-branch-short">…</b><span id="cx-branch-full"></span></span><svg class="ico"><use href="#i-chev"/></svg></summary>
-                <div class="cx-menu-pop cx-branch-pop" id="git-branch"></div></details>
-              <div class="cx-ahead" id="cx-ahead" hidden></div>
-              <div class="cx-search"><svg class="ico"><use href="#i-search"/></svg>
-                <input id="cx-q" placeholder="Search commits, SHA, ticket…" autocomplete="off" spellcheck="false" aria-label="Search commits"><kbd>/</kbd></div>
-              <div class="cx-filters">
-                <button class="cx-chip on" data-cxf="all">All</button><button class="cx-chip" data-cxf="ticket">Tickets</button><button class="cx-chip" data-cxf="human">Manual</button>
-                <label class="cx-toggle" title="Loopsmith's own saves: save before…, ticket edits, sessions, requirements, notes…"><input type="checkbox" id="cx-show-auto"><i></i>Bookkeeping</label>
-              </div>
-            </div>
-            <div class="cx-list" id="git-commits"></div>
+            <div class="cx-card"><span class="cap">Branches</span><div id="git-branch" class="cx-branches"></div></div>
+            <div class="cx-card" id="cx-changed-card"><span class="cap" id="cx-changed-title">Files changed</span><nav id="cx-changed" aria-label="Files changed"></nav></div>
           </div>
-          <div id="code-files" class="cx-pane" hidden>
+          <div id="code-files" class="cx-pane cx-card" hidden>
             <div class="cx-side-top">
               <div class="cx-search"><svg class="ico"><use href="#i-search"/></svg>
                 <input id="cx-fq" placeholder="Go to file…" autocomplete="off" spellcheck="false" aria-label="Find a file"><kbd>/</kbd></div>
@@ -294,7 +300,18 @@
             <div class="cx-tree" id="file-tree"></div>
           </div>
         </aside>
-        <section class="cx-card cx-main" id="code-commit"><div class="cx-scroll" id="git-commit-view"><div class="cx-empty">Pick a commit.</div></div></section>
+        <section class="cx-commit" id="code-commit" aria-label="Commit">
+          <div id="git-commit-view"><div class="cx-empty">Pick a commit.</div></div>
+          <div class="cx-card cx-log">
+            <div class="cx-log-head"><span class="cap">On this branch</span><span class="cx-ahead" id="cx-ahead" hidden></span><span class="spacer"></span>
+              <div class="cx-filters">
+                <button class="cx-chip on" data-cxf="all">All</button><button class="cx-chip" data-cxf="ticket">Tickets</button><button class="cx-chip" data-cxf="human">Manual</button>
+                <label class="cx-toggle" title="Loopsmith's own saves: save before…, ticket edits, sessions, requirements, notes…"><input type="checkbox" id="cx-show-auto"><i></i>Bookkeeping</label></div>
+              <div class="cx-search"><svg class="ico"><use href="#i-search"/></svg>
+                <input id="cx-q" placeholder="Search commits, SHA, ticket…" autocomplete="off" spellcheck="false" aria-label="Search commits"><kbd>/</kbd></div></div>
+            <div id="git-commits"></div>
+          </div>
+        </section>
         <section class="cx-card cx-main" id="code-file" hidden>
           <div class="cx-fv-h"><div class="cx-crumbs" id="file-path">Pick a file</div>
             <button class="cx-btn sm" id="file-copy-path-btn" title="Copy the file's path"><svg class="ico"><use href="#i-copy"/></svg>Path</button>
@@ -325,22 +342,15 @@
 
     <!-- DEMO: the app running on the sandbox desktop, live (noVNC) -->
     <div class="tab" id="tab-demo" hidden>
-      <div class="panel-title"><div><h2>Sandboxes</h2>
-        <p class="muted">Each feature is built and tested in a sandbox of its own; agents request one with their first command and give it back when they are done. Yours is separate, so you can demo while the loop runs.</p></div>
-        <div class="title-actions"><a href="#" class="btn" data-goto="settings">Sandbox settings</a></div></div>
       <div class="sbx-layout">
-        <div class="sbx-list" id="sbx-list"></div>
-        <div class="sbx-main">
-          <div class="surface sbx-view">
-            <div class="sbx-view-head"><span class="mono" id="sbx-host"></span><span class="sbx-mode" id="sbx-mode"></span><span class="muted small" id="sbx-status"></span></div>
-            <div class="demo-screen" id="demo-screen"></div>
-          </div>
-          <div class="demo-foot"><span class="muted small">The live connection closes when you leave this tab.</span>
-            <a id="demo-open" target="_blank" rel="noopener" hidden>Open desktop in a new tab ↗</a></div>
-          <div class="surface pad-box sbx-panel" id="sbx-panel"></div>
-        </div>
+        <aside class="sbx-side" aria-label="Sandboxes"><div id="sbx-demo"></div><div id="sbx-list"></div><p class="sbx-policy" id="sbx-policy"></p></aside>
+        <section class="sbx-main" aria-label="Live desktop">
+          <div class="sbx-head" id="sbx-head"></div>
+          <div class="sbx-frame"><div class="sbx-chrome"><i></i><i></i><i></i><span id="sbx-host"></span></div>
+            <div class="demo-screen" id="demo-screen"></div></div>
+          <div id="sbx-panel"></div>
+        </section>
       </div>
-      <div class="surface pad-box sbx-policy" id="sbx-policy"></div>
     </div>
 
     <!-- USAGE -->
@@ -365,20 +375,15 @@
 
   <!-- MODELS -->
   <section id="models-page" class="page" hidden>
-    <header class="proj-head"><div><h2>Models</h2>
-      <div class="sub" id="m-current"></div></div></header>
-    <section class="panel" id="role-panel">
-      <div class="note-head"><h3>Model per role</h3><span class="spacer"></span>
-        <span class="muted small">Empty = default model. Changes apply to the next model call.</span></div>
-      <div id="role-models" class="scroll-x"></div>
-    </section>
-    <section class="panel" id="servers-panel">
-      <div class="note-head"><h3>Model servers</h3><span class="spacer"></span>
-        <span class="muted small">Calls go to the least busy server for their role ·
-          add more in <a href="#" data-goto="settings">Settings</a></span></div>
-      <div id="model-servers" class="scroll-x"><p class="muted small">Checking…</p></div>
-    </section>
-    <nav class="tabs" id="m-tabs">
+    <header class="page-head"><div><h1>Models</h1><p>Where your models run, and which model each agent uses. Several can run at the same time.</p></div><span class="spacer"></span>
+      <button class="hbtn" id="btn-add-server">Add server</button></header>
+    <div class="page-body">
+    <section aria-label="Servers"><h2 class="cap">Servers</h2>
+      <div id="model-servers" class="srv-grid"><p class="muted small">Checking…</p></div></section>
+    <section aria-label="Model per agent"><div class="cap-row"><h2 class="cap">Model per agent</h2><span class="cap-note" id="m-current"></span></div>
+      <div id="role-models" class="grid-card"></div></section>
+    <section aria-label="Run and download models"><h2 class="cap">Run and download models</h2>
+    <nav class="rq-filters" id="m-tabs">
       <button data-mt="host" class="active">llama.cpp (model host)</button>
       <button data-mt="ollama">Ollama</button>
     </nav>
@@ -442,13 +447,14 @@
         <div id="ollama-models" class="scroll-x"></div>
       </div>
     </div>
+    </section></div>
   </section>
 
   <!-- DEBUG: hardware load, token cost and the live model calls of every worker -->
   <section id="debug-page" class="page" hidden>
-    <header class="proj-head"><div><h2>Debug</h2><div class="sub" id="dbg-endpoint"></div></div>
-      <div class="actions"><label class="inline small"><input type="checkbox" id="dbg-pause"> pause</label></div></header>
-
+    <header class="page-head"><div><h1>Debug</h1><p><span id="dbg-endpoint"></span></p></div><span class="spacer"></span>
+      <label class="inline small"><input type="checkbox" id="dbg-pause"> Pause</label></header>
+    <div class="page-body">
     <div class="section-divider"><h3>Hardware</h3><span class="subtle" id="dbg-res-at"></span></div>
     <div id="dbg-hw" class="dbg-grid"></div>
 
@@ -469,62 +475,69 @@
       <div class="surface table-box"><div id="dbg-recent" class="scroll-x"></div></div>
       <section class="surface dbg-detail" id="dbg-detail" hidden></section>
     </div>
+    </div>
   </section>
 
   <!-- SETUP WIZARD -->
   <section id="setup-page" class="page" hidden>
     <div class="wizard">
-      <div class="steps" id="wiz-steps"></div>
-      <div id="wiz-body" class="card"></div>
-      <div class="row gap"><button id="wiz-back" class="ghost">← Back</button><span class="spacer"></span>
-        <button id="wiz-skip" class="ghost">Skip</button><button id="wiz-next" class="primary">Next →</button></div>
+      <div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></span>Loopsmith</div>
+      <div class="wiz-card">
+        <ol class="wiz-steps" id="wiz-steps" aria-label="Setup steps"></ol>
+        <div id="wiz-body"></div>
+        <div class="wiz-foot"><button id="wiz-back" class="hbtn">Back</button><span class="spacer"></span>
+          <button id="wiz-skip" class="hbtn">Skip</button><button id="wiz-next" class="hbtn primary">Next</button></div>
+      </div>
+      <p class="wiz-note">Everything here can be changed later in Settings and Models. No .env file needed.</p>
     </div>
   </section>
 
   <!-- SETTINGS -->
   <section id="settings-page" class="page" hidden>
-    <header class="proj-head"><div><h2>Settings</h2>
-      <div class="sub">Saved on the Loopsmith server (<code>data/settings.json</code>) and override <code>.env</code>.
-        Secrets are never sent back to the browser.</div></div>
-      <div class="actions"><button id="btn-wizard" class="ghost">Setup wizard</button><button id="btn-test-conn">Test connections</button>
-        <button class="primary" id="btn-save-settings">Save</button></div></header>
-    <div class="set-layout">
+    <header class="page-head"><div><h1>Settings</h1><p>For this Loopsmith instance. Saved on the server; secrets are never sent back to the browser.</p></div><span class="spacer"></span>
+      <button id="btn-wizard" class="hbtn">Setup wizard</button><button id="btn-test-conn" class="hbtn">Test connections</button>
+      <button class="hbtn primary" id="btn-save-settings">Save</button></header>
+    <div class="page-body set-layout">
       <nav id="settings-toc" class="set-toc" aria-label="Settings sections"></nav>
       <div class="set-main">
         <div class="set-search">
-          <input id="settings-search" type="search" placeholder="Search settings — name, key or description  ( / )" aria-label="Search settings" autocomplete="off">
-          <button id="settings-modified" class="ghost small" title="Only settings changed on this page (@modified)">Modified</button>
+          <label><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4"/></svg><input id="settings-search" type="search" placeholder="Search settings" title="Name, key or description ( / )" aria-label="Search settings" autocomplete="off"></label>
+          <button id="settings-modified" title="Only settings changed on this page">@modified</button>
           <span id="settings-count" class="muted small"></span>
         </div>
         <div id="settings-form"></div>
       </div>
     </div>
   </section>
+  <!-- NEW PROJECT: the idea and where its repository lives; the chat with the Thinker follows -->
+  <section id="new-page" class="page" hidden>
+    <div class="np">
+      <form id="form-new" class="np-form">
+        <div class="np-head"><h1>New project</h1><p>Describe the idea in a sentence or two. The details come out of the chat that follows.</p></div>
+        <div class="np-body">
+          <label>Name<input name="name" required autocomplete="off"></label>
+          <label>Idea <small>optional</small><textarea name="description" rows="3"></textarea></label>
+          <fieldset><legend>Repository</legend>
+            <div class="np-modes">
+              <label><span><input type="radio" name="mode" value="new" checked>New GitHub repo</span><small>Loopsmith creates it and pushes each finished feature</small></label>
+              <label><span><input type="radio" name="mode" value="clone">Existing repo</span><small>The code is analysed first; work happens on a branch</small></label>
+              <label><span><input type="radio" name="mode" value="fork">Fork repo</span><small>Forked into your account; the original becomes upstream</small></label>
+              <label><span><input type="radio" name="mode" value="none">Local only</span><small>No GitHub; you can push it later</small></label></div>
+            <div data-mode="new" class="np-row"><div class="np-repo"><span id="np-owner">loopsmith-</span><input name="repo_name" aria-label="Repository name" placeholder="project name" autocomplete="off" spellcheck="false"></div>
+              <label class="np-check"><input type="checkbox" name="private" checked>Private</label></div>
+            <div data-mode="clone fork" class="np-col" hidden>
+              <label>Repository URL<input name="url" class="mono" placeholder="https://github.com/owner/repo.git" spellcheck="false"></label>
+              <label>Working branch <small>optional</small><input name="branch" class="mono" placeholder="loopsmith/<project>" spellcheck="false"></label>
+              <label class="np-check" title="Requirements, plan, guidance and chats from an earlier Loopsmith project in this repo are resumed unless you start fresh"><input type="checkbox" name="fresh">Start fresh: ignore Loopsmith data already in the repo</label></div>
+          </fieldset>
+        </div>
+        <div class="np-foot"><span class="spacer"></span><button type="button" class="hbtn" id="np-cancel">Cancel</button><button class="hbtn primary" id="btn-create">Create and start chat</button></div>
+      </form>
+      <aside class="np-next" aria-label="What happens next"><h2>What happens next</h2><ol id="np-next"></ol></aside>
+    </div>
+  </section>
 </main>
 
-<dialog id="dlg-new">
-  <form method="dialog" id="form-new">
-    <h3>New project</h3>
-    <label>Name<input name="name" required></label>
-    <label>Idea / description <span class="muted">(optional)</span>
-      <textarea name="description" rows="5"></textarea></label>
-    <fieldset>
-      <legend>Repository</legend>
-      <label class="inline"><input type="radio" name="mode" value="new" checked> New GitHub repo</label>
-      <label class="inline"><input type="radio" name="mode" value="clone"> Existing repo</label>
-      <label class="inline" title="Fork a GitHub repository into your account (or GITHUB_OWNER), then work on the fork"><input type="radio" name="mode" value="fork"> Fork repo</label>
-      <label class="inline"><input type="radio" name="mode" value="none"> Local only</label>
-      <div data-mode="new"><label>Repo name <span class="muted">(created as loopsmith-&lt;name&gt;)</span><input name="repo_name" placeholder="defaults to project name"></label>
-        <label class="inline"><input type="checkbox" name="private" checked> private</label></div>
-      <div data-mode="clone fork" hidden><p class="muted small" data-mode="fork" hidden>Forked into your GitHub account (or GITHUB_OWNER); the original becomes the <code>upstream</code> remote.</p>
-        <label>Repository URL<input name="url" placeholder="https://github.com/owner/repo.git"></label>
-        <label>Working branch<input name="branch" placeholder="loopsmith/<project>"></label>
-        <label class="inline" title="Requirements, plan, guidance and chats from an earlier Loopsmith project in this repo are resumed unless you start fresh"><input type="checkbox" name="fresh"> Start fresh: ignore Loopsmith data already in the repo</label></div>
-    </fieldset>
-    <div class="row gap end"><button value="cancel" formnovalidate>Cancel</button>
-      <button class="primary" value="ok" id="btn-create">Create</button></div>
-  </form>
-</dialog>
 
 <div id="toast"></div>
   <!-- MOCKUP STUDIO: a designer screen over the whole app; drag boxes or drop pins where something should change -->
@@ -567,6 +580,7 @@
     </div>
   </div>
 
+<script src="/static/agents.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/pipeline.js"></script>
 <script src="/static/models.js"></script>
@@ -576,6 +590,8 @@
 <script src="/static/code.js"></script>
 <script src="/static/gitbrowser.js"></script>
 <script src="/static/board.js"></script>
+<script src="/static/lanes.js"></script>
+<script src="/static/requirements.js"></script>
 <script src="/static/overview.js"></script>
 <script src="/static/stories.js"></script>
 <script src="/static/lifecycle.js"></script>

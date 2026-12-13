@@ -26,11 +26,29 @@ function parseQuery(q) {
 
 function settingRow(f) {
   const changed = f.source === "settings";
-  return `<div class="set-row ${changed ? "modified" : ""}" data-row="${esc(f.key)}">
-    <div class="lbl"><b data-l>${esc(f.label)}</b><small class="mono" data-k>${esc(f.key)}</small>${f.help ? `<small class="help" data-h>${esc(f.help)}</small>` : ""}</div>
-    <div>${fieldInput(f, f.value)}</div>
-    <div class="src">${esc(f.source)}${changed && f.type !== "secret" ? `<br><a href="#" data-reset="${esc(f.key)}">reset</a>` : ""}</div></div>`;
+  return `<div class="set-row ${changed ? "modified" : ""} ${f.type === "text" ? "tall" : ""}" data-row="${esc(f.key)}">
+    <div class="lbl"><div><b data-l>${esc(f.label)}</b><span class="mono" data-k>${esc(f.key)}</span>${
+      changed && f.type !== "secret" ? `<a href="#" data-reset="${esc(f.key)}" title="Back to the default">reset</a>` : f.source === "env" ? `<span class="mono">.env</span>` : ""}</div>${f.help ? `<small data-h>${esc(f.help)}</small>` : ""}</div>
+    <div class="ctl">${fieldInput(f, f.value)}</div></div>`;
 }
+// What differs from the saved values right now; the Save button counts it.
+function pendingSettings() {
+  const changes = {};
+  $$("#settings-form [data-key]").forEach((el) => {
+    const f = sets.data.find((x) => x.key === el.dataset.key);
+    if (f.type === "secret") { if (el.value) changes[f.key] = el.value; }
+    else if (!sameValue(readField(el), f.value)) changes[f.key] = readField(el);
+  });
+  return changes;
+}
+function syncSave() {
+  const keys = Object.keys(pendingSettings()), n = keys.length;
+  $("#btn-save-settings").textContent = n ? `Save ${n} change${n === 1 ? "" : "s"}` : "Save";
+  $("#btn-save-settings").disabled = !n;
+  $$("#settings-form .set-row").forEach((r) => r.classList.toggle("dirty", keys.includes(r.dataset.row)));
+}
+// Open the Settings page at one setting (other pages link here).
+window.openSetting = (key) => { sets.query = key; $("#settings-search").value = key; showPage("settings"); };
 
 function renderSettings() {
   const bySection = sets.sections.map((s) => ({ ...s, groups: s.groups.map((g) => ({ name: g, fields: sets.data.filter((f) => f.group === g) })) }));
@@ -38,20 +56,21 @@ function renderSettings() {
   const rest = sets.data.filter((f) => !known.has(f.group));
   if (rest.length) bySection.push({ name: "Other", description: "", groups: [{ name: "Other", fields: rest }] });
   $("#settings-form").innerHTML = bySection.map((s) => `<section class="set-sec" id="${slug("sec", s.name)}" data-sec="${esc(s.name)}">
-      <h2 class="set-section">${esc(s.name)}</h2>${s.description ? `<p class="muted small">${esc(s.description)}</p>` : ""}
+      <div class="set-title"><h2 class="cap">${esc(s.name)}</h2>${s.description ? `<p>${esc(s.description)}</p>` : ""}</div>
       ${s.groups.filter((g) => g.fields.length).map((g) => `<div class="set-group" id="${slug("grp", g.name)}" data-grp="${esc(g.name)}">
-        ${g.name === s.name ? "" : `<h3>${esc(g.name.replace(/^Guidance · /, ""))}</h3>`}${g.fields.map(settingRow).join("")}</div>`).join("")}</section>`).join("")
+        <h3>${esc(g.name.replace(/^Guidance · /, ""))}</h3>${g.fields.map(settingRow).join("")}</div>`).join("")}</section>`).join("")
     + `<p class="muted set-empty" hidden>No settings match. Try fewer words, or clear the search.</p>`;
-  $("#settings-toc").innerHTML = bySection.map((s) => `<a href="#" data-toc="${slug("sec", s.name)}" class="toc-sec">${esc(s.name)} <small data-n></small></a>`
-    + s.groups.filter((g) => g.fields.length).map((g) => `<a href="#" data-toc="${slug("grp", g.name)}" class="toc-grp" ${g.name === s.name ? "data-same" : ""}>${esc(g.name.replace(/^Guidance · /, ""))} <small data-n></small></a>`).join("")).join("");
+  $("#settings-toc").innerHTML = bySection.map((s) => `<a href="#" data-toc="${slug("sec", s.name)}" class="toc-sec"><span>${esc(s.name)}</span><small data-n></small>${s.groups.some((g) => g.fields.some((f) => f.source === "settings")) ? `<i title="Changed on this page"></i>` : ""}</a>`
+    + s.groups.filter((g) => g.fields.length).map((g) => `<a href="#" data-toc="${slug("grp", g.name)}" class="toc-grp" ${g.name === s.name ? "data-same" : ""}><span>${esc(g.name.replace(/^Guidance · /, ""))}</span><small data-n></small></a>`).join("")).join("");
   $$("#settings-toc [data-toc]").forEach((a) => a.onclick = (e) => {
     e.preventDefault(); document.getElementById(a.dataset.toc)?.scrollIntoView({ behavior: "smooth", block: "start" });
   });
   $$("#settings-form [data-reset]").forEach((a) => a.onclick = guard(async (e) => {
     e.preventDefault(); await api("/api/settings", { method: "PUT", body: { _reset: [a.dataset.reset] } }); loadSettings();
   }));
-  $$("#settings-form input[type=checkbox]").forEach((c) => c.onchange = () => { c.nextSibling.textContent = c.checked ? " on" : " off"; });
-  filterSettings();
+  $$("#settings-form input[type=checkbox]").forEach((c) => c.onchange = () => { syncSave(); c.previousElementSibling.textContent = c.checked ? "On" : "Off"; });
+  $("#settings-form").oninput = syncSave;
+  filterSettings(); syncSave();
 }
 
 // Hide rows that do not match; groups and sections without a visible row go too. Counts go into the TOC.
@@ -87,7 +106,7 @@ function filterSettings() {
   $("#settings-form .set-empty").hidden = shown > 0;
   const modCount = sets.data.filter((f) => f.source === "settings").length;
   $("#settings-count").textContent = filtering ? `${shown} of ${sets.data.length} settings` : `${sets.data.length} settings`;
-  $("#settings-modified").textContent = `${modified ? "✓ " : ""}Modified (${modCount})`;
+  $("#settings-modified").textContent = `@modified${modCount ? ` ${modCount}` : ""}`;
   $("#settings-modified").classList.toggle("on", modified);
 }
 
@@ -114,12 +133,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 $("#btn-save-settings").onclick = guard(async () => {
-  const changes = {};
-  $$("#settings-form [data-key]").forEach((el) => {
-    const f = sets.data.find((x) => x.key === el.dataset.key);
-    if (f.type === "secret") { if (el.value) changes[f.key] = el.value; }
-    else if (!sameValue(readField(el), f.value)) changes[f.key] = readField(el);
-  });
+  const changes = pendingSettings();
   if (!Object.keys(changes).length) return toast("No changes");
   await api("/api/settings", { method: "PUT", body: changes });
   toast(`Saved ${Object.keys(changes).length} setting(s)`); loadSettings(); loadHealth();

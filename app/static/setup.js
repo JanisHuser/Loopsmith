@@ -1,116 +1,99 @@
-// First-run setup wizard: everything configurable from the browser, no .env needed.
-const wiz = { step: 0, source: "host", values: {}, tested: {} };
-const STEPS = ["Model source", "Connect", "GitHub", "Cost", "Done"];
+// First-run setup wizard: everything configurable from the browser, no .env needed. The Models step connects every
+// server you have, one card each; which model an agent uses is picked later on the Models page.
+// Uses helpers from app.js ($, $$, esc, api, guard, toast, showPage, openNew, loadHealth) and agents.js.
+const wiz = { step: 0, sources: ["host"], values: {}, tested: {} };
+const STEPS = ["Welcome", "Models", "GitHub", "Cost", "Done"];
 const rand = () => [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 window.startWizard = () => {
   // Defaults for the common case: Loopsmith in Docker on the same PC as the model server.
-  Object.assign(wiz, { step: 0, values: { MODEL_HOST_TOKEN: rand(), MODEL_HOST_URL: "http://host.docker.internal:8079",
+  Object.assign(wiz, { step: 0, sources: ["host"], values: { MODEL_HOST_TOKEN: rand(), MODEL_HOST_URL: "http://host.docker.internal:8079",
     OLLAMA_URL: "http://host.docker.internal:11434", GPU_WATTS: 300, KWH_PRICE: 0.30, COST_CURRENCY: "CHF" }, tested: {} });
   renderWizard();
 };
 $("#btn-wizard").onclick = () => showPage("setup");
 
 const field = (key, label, attrs = "") => `<label>${label}<input data-wk="${key}" value="${esc(wiz.values[key] ?? "")}" ${attrs}></label>`;
-const testBtn = (kind) => `<div class="row"><button data-test="${kind}">Test connection</button><span class="test-result" id="tr-${kind}"></span></div>`;
+const testBtn = (kind) => {
+  const t = wiz.tested[kind];
+  return `<div class="wiz-test"><button class="hbtn small" data-test="${kind}">Test connection</button><span class="test-result ${t ? (t.ok ? "ok" : "bad") : ""}" id="tr-${kind}">${t ? esc(t.detail) : ""}</span></div>`;
+};
+
+// The places a model can run: what to call it, the setting that must be filled in, its test, its fields and how to start it.
+const SOURCES = {
+  host: { title: "GPU PC · llama.cpp host", add: "llama.cpp host", need: "MODEL_HOST_URL", test: "host", keys: ["MODEL_HOST_URL", "MODEL_HOST_TOKEN"],
+    fields: () => field("MODEL_HOST_URL", "Address", 'class="mono" placeholder="http://192.168.1.50:8079"') + field("MODEL_HOST_TOKEN", "Token", 'class="mono"'),
+    help: `<details class="wiz-how"><summary>How to start it on the GPU PC</summary><ol>
+        <li>Install <b>Python 3.10+</b> (<code>winget install Python.Python.3.12</code>).</li>
+        <li>Download <a href="/download/model-host/model_host.py">model_host.py</a> and <a href="/download/model-host/start-model-host.ps1">start-model-host.ps1</a> into one folder.</li>
+        <li>In <code>start-model-host.ps1</code>, set <code>$Token</code> to the token above and <code>$ModelsDir</code> to a disk with space (models are 10–50 GB).</li>
+        <li>Run PowerShell as administrator the first time (firewall rule), then: <code>powershell -ExecutionPolicy Bypass -File start-model-host.ps1</code></li></ol></details>
+      <p>It installs llama.cpp and downloads, starts and switches models from this web UI. On the same machine as Loopsmith's Docker use
+        <code>http://host.docker.internal:8079</code>, with the compose <code>gpu</code> profile <code>http://modelhost:8079</code>.</p>` },
+  ollama: { title: "Ollama", add: "Ollama", need: "OLLAMA_URL", test: "ollama", keys: ["OLLAMA_URL"],
+    fields: () => field("OLLAMA_URL", "Address", 'class="mono" placeholder="http://192.168.1.50:11434"'),
+    help: `<p>Set the environment variable <code>OLLAMA_HOST=0.0.0.0</code> on that machine and restart Ollama: without it, Ollama only accepts connections
+        from its own machine, which excludes Docker containers. On another PC, also allow port 11434 in the firewall for private networks.</p>` },
+  direct: { title: "OpenAI-compatible endpoint", add: "OpenAI-compatible endpoint", need: "LLM_BASE_URL", test: "llm", keys: ["LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"],
+    fields: () => field("LLM_BASE_URL", "Address", 'class="mono" placeholder="http://192.168.1.50:8080/v1"') + field("LLM_MODEL", "Model name", 'class="mono" placeholder="as the server calls it"')
+      + field("LLM_API_KEY", "API key", 'type="password" placeholder="optional for local servers"'),
+    help: `<p>A llama-server you start yourself, LM Studio, vLLM or a paid API. llama-server needs <code>--jinja</code> for tool calling and <code>--host 0.0.0.0</code> to be reachable.</p>` },
+};
+
+function sourceCard(id) {
+  const s = SOURCES[id], t = wiz.tested[s.test];
+  return `<section class="wiz-src"><div class="wiz-src-head"><b>${s.title}</b>${t?.ok ? `<span class="srv-st ok">Reachable</span>` : t ? `<span class="srv-st bad">Unreachable</span>` : ""}
+      ${wiz.sources.length > 1 ? `<button class="wiz-rm" data-rm="${id}">Remove</button>` : ""}</div>
+    <div class="wiz-fields">${s.fields()}</div>${s.help}${testBtn(s.test)}</section>`;
+}
+
+const wizHead = (title, text) => `<div class="wiz-head"><h1>${title}</h1><p>${text}</p></div>`;
+const WIZ_PAGES = [
+  () => wizHead("Welcome to Loopsmith", "Describe software in a chat; a team of agents turns it into requirements, locks a test for each one, builds it and checks it, on your own models.")
+    + `<ul class="wiz-team">${[["thinker", "shapes your idea with you"], ["architect", "plans the features"], ["qa", "locks the acceptance checks"], ["builder", "writes the code"], ["verifier", "runs every check"], ["reviewer", "judges the result independently"]]
+      .map(([a, does]) => `<li>${agentAvatar(a, "lg")}<span>${agentNameHtml(a)} ${does}</span></li>`).join("")}</ul>`,
+  () => wizHead("Connect your model servers", "Add every place that runs models. You pick a model per agent later in Models.")
+    + wiz.sources.map(sourceCard).join("")
+    + `<div class="wiz-adds">${Object.keys(SOURCES).filter((k) => !wiz.sources.includes(k)).map((k) => `<button data-add="${k}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>${SOURCES[k].add}</button>`).join("")}</div>`,
+  () => wizHead("Connect GitHub", `Optional. Each project gets its own repository with its code, requirements, tests and chats; without a token projects stay on this machine.`)
+    + `<section class="wiz-src"><div class="wiz-fields">${field("GITHUB_TOKEN", "Token", 'type="password" autocomplete="new-password"')}${field("GITHUB_OWNER", "Organisation for new repositories", 'placeholder="empty = your user"')}</div>
+      <p>Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a> with <b>Contents</b> and <b>Pull requests</b>
+        read/write, and <b>Administration</b> read/write so Loopsmith can create repositories.</p>${testBtn("github")}</section>`,
+  () => wizHead("Cost tracking", "Optional. Loopsmith counts every token. For local models the real cost is electricity: power draw × model time × price.")
+    + `<section class="wiz-src"><div class="wiz-fields three">${field("GPU_WATTS", "PC power while generating (W)", 'type="number"')}${field("KWH_PRICE", "Price per kWh", 'type="number" step="any"')}${field("COST_CURRENCY", "Currency")}</div>
+      <p>Using a paid API? Set the per-token prices later in Settings.</p></section>`,
+  () => wizHead("All set", wiz.sources.includes("direct") ? "Next: create your first project and tell the Thinker what to build."
+    : wiz.sources.includes("host") ? "Next: open Models, install llama.cpp, then download a model and press Run."
+    : "Next: open Models → Ollama, pull a model (for example qwen3-coder:30b) and press Use in Loopsmith."),
+];
 
 function renderWizard() {
-  $("#wiz-steps").innerHTML = STEPS.map((s, i) => `<span class="${i === wiz.step ? "on" : i < wiz.step ? "past" : ""}">${i < wiz.step ? "✓ " : ""}${s}</span>`).join("");
-  $("#wiz-back").style.visibility = wiz.step ? "visible" : "hidden";
+  $("#wiz-steps").innerHTML = STEPS.map((s, i) => `<li class="${i === wiz.step ? "on" : i < wiz.step ? "past" : ""}" ${i === wiz.step ? 'aria-current="step"' : ""}><span>${i < wiz.step ? "✓" : i + 1}</span>${s}</li>`).join("");
+  $("#wiz-back").hidden = !wiz.step;
   $("#wiz-skip").hidden = ![2, 3].includes(wiz.step);
-  $("#wiz-next").textContent = wiz.step === 4 ? "Finish" : "Next →";
-  const host = location.hostname;
-  const b = $("#wiz-body");
-  if (wiz.step === 0) {
-    b.innerHTML = `<h2 style="margin-top:0">Welcome to Loopsmith</h2>
-      <p class="muted">Let's connect a coding model. Where should it run?</p>
-      <div class="options">${[
-        ["host", "Model host on my GPU PC (recommended)", "Download, install and run models from this web UI. Installs llama.cpp for you and supports fast MoE offloading."],
-        ["ollama", "Ollama", "If you already use Ollama. Pull and switch models from this web UI."],
-        ["direct", "An existing OpenAI-compatible server or API", "llama-server you start yourself, LM Studio, vLLM, or a paid API."],
-      ].map(([id, t, d]) => `<button class="option ${wiz.source === id ? "sel" : ""}" data-src="${id}"><b>${t}</b><span>${d}</span></button>`).join("")}</div>`;
-    $$("[data-src]").forEach((o) => o.onclick = () => { wiz.source = o.dataset.src; renderWizard(); });
-  } else if (wiz.step === 1) {
-    if (wiz.source === "host") {
-      b.innerHTML = `<h3 style="margin-top:0">Start the model host on the GPU PC</h3>
-        <ol class="howto">
-          <li>Install <b>Python 3.10+</b> on the GPU PC (<span class="copy">winget install Python.Python.3.12</span>).</li>
-          <li>Download both files into one folder on the GPU PC:
-            <a href="/download/model-host/model_host.py">model_host.py</a> and
-            <a href="/download/model-host/start-model-host.ps1">start-model-host.ps1</a>.</li>
-          <li>Open <code>start-model-host.ps1</code>, set <code>$Token</code> to the token below and <code>$ModelsDir</code> to a disk with space (models are 10–50 GB).</li>
-          <li>Right-click PowerShell → <i>Run as Administrator</i> (first time only, for the firewall rule), then run:
-            <div class="copy" style="margin-top:4px">powershell -ExecutionPolicy Bypass -File start-model-host.ps1</div></li>
-        </ol>
-        ${field("MODEL_HOST_TOKEN", "Token (copy this into the script)", 'class="mono"')}
-        ${field("MODEL_HOST_URL", "Model host URL", 'placeholder="http://192.168.1.50:8079  (GPU PC address, port 8079)"')}
-        <p class="muted small">Same machine as Loopsmith's Docker? Use <code>http://host.docker.internal:8079</code>, or <code>http://modelhost:8079</code> with the compose <code>gpu</code> profile.</p>
-        ${testBtn("host")}`;
-    } else if (wiz.source === "ollama") {
-      b.innerHTML = `<h3 style="margin-top:0">Connect Ollama</h3>
-        <ol class="howto"><li>On the Ollama machine, set the environment variable <code>OLLAMA_HOST=0.0.0.0</code>
-          (Windows: Settings &rarr; System &rarr; About &rarr; Advanced system settings &rarr; Environment Variables), then quit
-          Ollama from the tray and start it again. Without this, Ollama only accepts connections from its own machine,
-          which excludes Docker containers.</li>
-          <li>If Loopsmith runs on another PC: allow port 11434 in the firewall for private networks.</li></ol>
-        ${field("OLLAMA_URL", "Ollama URL", 'placeholder="http://192.168.1.50:11434"')}
-        <p class="muted small">Ollama on the <b>same</b> PC as Loopsmith's Docker? Use <code>http://host.docker.internal:11434</code>.
-          Loopsmith gives each model a large context window automatically when you select it.</p>
-        ${testBtn("ollama")}`;
-    } else {
-      b.innerHTML = `<h3 style="margin-top:0">Connect an OpenAI-compatible endpoint</h3>
-        ${field("LLM_BASE_URL", "Base URL", 'placeholder="http://192.168.1.50:8080/v1"')}
-        ${field("LLM_MODEL", "Model name", 'placeholder="as the server calls it"')}
-        ${field("LLM_API_KEY", "API key", 'type="password" placeholder="optional for local servers"')}
-        <p class="muted small">llama-server needs <code>--jinja</code> for tool calling and <code>--host 0.0.0.0</code> to be reachable.</p>
-        ${testBtn("llm")}`;
-    }
-  } else if (wiz.step === 2) {
-    b.innerHTML = `<h3 style="margin-top:0">GitHub (optional)</h3>
-      <p class="muted">Each project gets its own repo with requirements, tests, knowledge and chats. Create a
-        <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a>
-        with <b>Contents</b> and <b>Pull requests</b> read/write (and <b>Administration</b> read/write so Loopsmith can create repos).
-        Without a token, projects are local-only git repos.</p>
-      ${field("GITHUB_TOKEN", "Token", 'type="password" autocomplete="new-password"')}
-      ${field("GITHUB_OWNER", "Organisation for new repos (optional)", 'placeholder="empty = your user"')}
-      ${testBtn("github")}`;
-  } else if (wiz.step === 3) {
-    b.innerHTML = `<h3 style="margin-top:0">Cost tracking (optional)</h3>
-      <p class="muted">Loopsmith counts every token. For local models the real cost is electricity: power draw × model time × price.</p>
-      <div class="grid4" style="grid-template-columns:1fr 1fr 1fr">
-        ${field("GPU_WATTS", "PC power while generating (W)", 'type="number"')}
-        ${field("KWH_PRICE", "Electricity price per kWh", 'type="number" step="any"')}
-        ${field("COST_CURRENCY", "Currency")}</div>
-      <p class="muted small">Using a paid API? Set the per-token prices later in Settings.</p>`;
-  } else {
-    const next = wiz.source === "host" ? `Next: open <b>Models</b>, press <b>Install llama.cpp</b>, then download a model and press <b>Run</b>.`
-      : wiz.source === "ollama" ? `Next: open <b>Models → Ollama</b>, pull a model (e.g. <code>qwen3-coder:30b</code>) and press <b>Use in Loopsmith</b>.`
-      : `Next: create your first project and start a <b>Requirements</b> chat.`;
-    b.innerHTML = `<h2 style="margin-top:0">All set ✓</h2><p>${next}</p>
-      <p class="muted small">You can change everything later in <b>Settings</b>, or run this wizard again from there.</p>`;
-  }
+  $("#wiz-next").textContent = wiz.step === 4 ? "Finish" : `Next: ${STEPS[wiz.step + 1]}`;
+  $("#wiz-body").innerHTML = WIZ_PAGES[wiz.step]();
+  $$("#wiz-body [data-add]").forEach((b) => b.onclick = () => { wiz.sources.push(b.dataset.add); renderWizard(); });
+  $$("#wiz-body [data-rm]").forEach((b) => b.onclick = () => { wiz.sources = wiz.sources.filter((x) => x !== b.dataset.rm); renderWizard(); });
   $$("#wiz-body [data-wk]").forEach((el) => el.oninput = () => { wiz.values[el.dataset.wk] = el.value; });
   $$("#wiz-body [data-test]").forEach((btn) => btn.onclick = guard(async () => {
     const kind = btn.dataset.test, out = $(`#tr-${kind}`);
-    out.className = "test-result"; out.textContent = "testing…";
-    const r = await api("/api/setup/test", { method: "POST", body: { kind, values: wiz.values } });
-    wiz.tested[kind] = r.ok; out.className = `test-result ${r.ok ? "ok" : "bad"}`; out.textContent = `${r.ok ? "✓" : "✗"} ${r.detail}`;
+    out.className = "test-result"; out.textContent = "Testing…";
+    wiz.tested[kind] = await api("/api/setup/test", { method: "POST", body: { kind, values: wiz.values } });
+    renderWizard();
   }));
 }
 
-const STEP_KEYS = {
-  1: { host: ["MODEL_HOST_URL", "MODEL_HOST_TOKEN"], ollama: ["OLLAMA_URL"], direct: ["LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"] },
-  2: ["GITHUB_TOKEN", "GITHUB_OWNER"], 3: ["GPU_WATTS", "KWH_PRICE", "COST_CURRENCY"],
-};
+const STEP_KEYS = { 2: ["GITHUB_TOKEN", "GITHUB_OWNER"], 3: ["GPU_WATTS", "KWH_PRICE", "COST_CURRENCY"] };
 async function saveStep() {
-  const keys = wiz.step === 1 ? STEP_KEYS[1][wiz.source] : STEP_KEYS[wiz.step] || [];
+  const keys = wiz.step === 1 ? wiz.sources.flatMap((s) => SOURCES[s].keys) : STEP_KEYS[wiz.step] || [];
   const changes = {};
   keys.forEach((k) => { if (wiz.values[k] !== undefined && wiz.values[k] !== "") changes[k] = wiz.values[k]; });
   if (wiz.step === 1) {
-    const need = { host: "MODEL_HOST_URL", ollama: "OLLAMA_URL", direct: "LLM_BASE_URL" }[wiz.source];
-    if (!changes[need]) throw new Error("Please fill in the URL first");
-    const kind = { host: "host", ollama: "ollama", direct: "llm" }[wiz.source];
-    if (!wiz.tested[kind] && !confirm("The connection hasn't been tested successfully. Save anyway?")) throw new Error("Test the connection first");
+    const empty = wiz.sources.find((s) => !changes[SOURCES[s].need]);
+    if (empty) throw new Error(`Fill in the address of ${SOURCES[empty].title} first`);
+    const untested = wiz.sources.filter((s) => !wiz.tested[SOURCES[s].test]?.ok).map((s) => SOURCES[s].title);
+    if (untested.length && !confirm(`No successful connection test yet for ${untested.join(", ")}. Save anyway?`)) throw new Error("Test the connection first");
   }
   if (Object.keys(changes).length) await api("/api/settings", { method: "PUT", body: changes });
 }
@@ -118,8 +101,8 @@ $("#wiz-next").onclick = guard(async () => {
   if (wiz.step === 4) {
     await api("/api/setup/done", { method: "POST", body: { done: true } });
     loadHealth();
-    if (wiz.source === "direct") { showPage(state.pid ? "project" : "empty"); openNew(); }
-    else { showPage("models"); if (wiz.source === "ollama") window.switchModelTab?.("ollama"); }
+    if (wiz.sources.includes("direct")) openNew();
+    else { showPage("models"); if (!wiz.sources.includes("host")) window.switchModelTab?.("ollama"); }
     return;
   }
   if (wiz.step > 0) await saveStep();

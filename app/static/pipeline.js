@@ -142,13 +142,13 @@ function renderNextStep(p, ps, sessions) {
     else if (a === "chat") switchTab("chat");
     else if (a.startsWith("chat:")) { switchTab("chat"); window.loadSession?.(a.slice(5)); }
     else if (a === "newchat") window.newSession?.("requirements");
-    else if (a === "draft") { switchTab("requirements"); $("#btn-draft").click(); }
+    else if (a === "draft") { switchTab("stories"); $("#btn-draft").click(); }
     else if (a === "files") switchTab("code");
     else if (a === "quality") switchTab("quality");
-    else if (a === "add") { switchTab("requirements"); $("#btn-add-story").click(); }
+    else if (a === "add") { switchTab("stories"); $("#btn-add-story").click(); }
     else if (a === "replan") $("#btn-replan").click();
     else if (a.startsWith("req:")) window.openReq?.(a.slice(4));
-    else if (a === "board") switchTab("features");
+    else if (a === "board") switchTab("tickets");
     else if (a === "questions") window.discussOpenQuestions?.();
     else if (a.startsWith("skip:")) {
       const sid = a.slice(5);

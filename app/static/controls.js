@@ -1,14 +1,13 @@
-// Loop controls on the Features tab: the orchestrator's status line, questions from agents (clarifications) and change
-// requests.
+// Loop controls: the status in the project head, the workers, questions from agents (clarifications) and change requests.
 // Uses helpers from app.js ($, $$, esc, api, guard, toast, state, dur, setHtml).
 
-// Orchestrator step (set by the backend at every step) -> [label, agent card it hands work to]
+// Orchestrator step (set by the backend at every step) -> [label, the agent that does it (agents.js)]
 const ORCH_STEPS = {
   analysis: ["Codebase analysis", "architect"], thinker: ["Thinker", "thinker"], realist: ["Realist", "realist"], architect: ["Architect", "architect"],
   environment: ["Environment setup", "devops"], prod_check: ["Prod check", "devops"], feature_planning: ["Feature planning", "scrum"], write_tests: ["Writing acceptance tests", "qa"], setup: ["Setup", null],
-  acceptance_tests: ["Acceptance tests", "qa"], unit_tests: ["Unit tests", "qa"], static_analysis: ["Static analysis", "qa"],
-  run_app: ["Run phase", "qa"], review: ["QA review", "qa"], worker: ["Worker", "workers"], fixer: ["Fixer (no features)", "workers"],
-  dispute: ["Dispute review", "qa"], merge: ["Merging", null],
+  acceptance_tests: ["Acceptance tests", "verifier"], unit_tests: ["Unit tests", "verifier"], static_analysis: ["Static analysis", "verifier"],
+  run_app: ["Run phase", "verifier"], review: ["QA review", "qa"], worker: ["Worker", "builder"], fixer: ["Fixer (no features)", "builder"],
+  dispute: ["Dispute review", "qa"], merge: ["Merging", "merge"],
 };
 
 // What the orchestrator is doing: its current step while running, otherwise why it is not running.
@@ -17,7 +16,7 @@ function orchState(p) {
   const s = p.running && p.orch && ORCH_STEPS[p.orch.step];
   if (s) {
     const secs = Math.max(0, Date.now() / 1000 - (p.orch.since || Date.now() / 1000));
-    return { label: s[0], cls: "run", detail: p.orch.detail, since: secs < 60 ? `${Math.round(secs)}s` : dur(secs) };
+    return { label: s[0], agent: s[1], cls: "run", detail: p.orch.detail, since: secs < 60 ? `${Math.round(secs)}s` : dur(secs) };
   }
   const lanes = Object.entries(p.lanes || {});
   if (p.running && lanes.length) {  // features built side by side, each in its own clone and sandbox
@@ -33,48 +32,68 @@ function orchState(p) {
   return { label, cls, detail: p.phase_detail || (cls === "idle" ? "Start the loop when the stories are ready." : "") };
 }
 
-// A pill next to the loop buttons in the project head: what the orchestrator does right now (with the iteration and
-// how long the step has run), or why it is not running.
+// The project head: a dot and a word for the loop's state, and behind it why it is not running (while it runs the
+// lanes show the details; they stay in the tooltip).
 function renderLoopStatus(p) {
-  const o = orchState(p), el = $("#loop-status");
-  const it = p.running && p.iteration ? `iteration ${p.iteration}` : "";
-  const text = [o.label, o.detail, it, o.since].filter(Boolean).join(" · ");
-  el.className = `loop-pill ${o.cls}`;
-  setHtml(el, `<span class="loop-dot"></span><span class="loop-text">${esc(text)}</span>`);
-  el.title = text;
+  const o = orchState(p), el = $("#loop-status"), run = p.running && !p.queued;
+  el.className = `ph-status ${run ? "run" : o.cls}`;
+  setHtml(el, `<i></i>${esc(run ? "Running" : o.label)}`);
+  el.title = [o.label, o.detail, p.running && p.iteration ? `iteration ${p.iteration}` : "", o.since].filter(Boolean).join(" · ");
+  $("#loop-detail").textContent = run ? (Object.keys(p.lanes || {}).length ? "" : [o.label, o.detail].filter(Boolean).join(" · ")) : o.cls === "ok" ? "" : o.detail;
+  $("#loop-detail").title = $("#loop-detail").textContent;
+  if (Date.now() - loopCtl.at > 4000) loadWorkers();
+}
+// "2 / 3 workers busy": the queue's workers, shared by all projects.
+const loopCtl = { at: 0 };
+async function loadWorkers() {
+  loopCtl.at = Date.now();
+  const q = await api("/api/queue").catch(() => null);
+  $("#workers-busy").hidden = !q;
+  if (q) $("#workers-busy").innerHTML = `<b>${q.items.filter((i) => i.state === "running").length} / ${q.workers}</b> workers busy`;
 }
 
-// Questions from agents: blocking ones, and assumptions an agent continued on (the answer may correct them).
+// Questions from agents, as cards under "Waiting for you" in the Chat tab: blocking ones, and assumptions an agent
+// continued on (the answer may correct them). A card opens to its answer form.
+function openClarifications(p) { return (p?.clarifications || []).filter((c) => c.status === "open" || c.status === "assumed"); }
 function clarificationsHtml(p) {
-  const list = (p.clarifications || []).filter((c) => c.status === "open" || c.status === "assumed");
-  return list.map((c) => `<div class="clarification ${c.status}" data-cid="${esc(c.id)}">
-      <div class="clarification-copy"><div class="clarification-label">${c.status === "assumed" ? "Assumption" : "Question · blocking"} · ${esc(c.id)} · ${esc(c.ref)}</div>
-        <strong class="clarification-question">${esc(c.question)}</strong>
-        ${c.assumption ? `<span class="clarification-note">Assumed: ${esc(c.assumption)}</span>` : ""}</div>
-      <form><input aria-label="Answer" placeholder="${c.status === "assumed" ? "Correct the assumption (optional)" : "Your answer"}">
-        <button class="btn ${c.status === "open" ? "primary" : ""}" data-answer>Reply</button></form></div>`).join("");
+  return openClarifications(p).map((c) => {
+    const t = (p.tickets || []).find((x) => x.id === c.ref), where = t?.feature || c.ref;
+    return `<details class="ask ${c.status}" id="ask-${esc(c.id)}" data-cid="${esc(c.id)}"><summary>${agentAvatar(c.by)}
+      <span><em>${c.status === "assumed" ? "Assumption" : "Question"} · ${c.status === "assumed" ? "" : "blocks "}${esc(where)}</em><strong>${esc(c.question)}</strong></span></summary>
+      <div class="ask-body"><p>${agentNameHtml(c.by)} asks on <span class="mono">${esc(c.ref)}</span>.${c.assumption ? ` It went on assuming: ${esc(c.assumption)}` : ""}</p>
+      <form><textarea id="ask-in-${esc(c.id)}" rows="2" aria-label="Answer" placeholder="${c.status === "assumed" ? "Correct the assumption (optional)" : "Your answer"}"></textarea>
+        <button class="hbtn primary small" data-answer>Reply</button></form></div></details>`;
+  }).join("");
 }
 
 function bindClarifications(root) {
   $$(`${root} [data-cid]`).forEach((el) => {
     $("form", el).onsubmit = guard(async (e) => {
       e.preventDefault();
-      const answer = $("input", el).value.trim();
-      if (!answer) return $("input", el).focus();
+      const answer = $("textarea", el).value.trim();
+      if (!answer) return $("textarea", el).focus();
       state.project = await api(`/api/projects/${state.pid}/clarifications/${el.dataset.cid}`, { method: "POST", body: { answer } });
       toast("Answer sent"); window.refreshProject?.(true);
     });
   });
 }
 
-// Open questions are shown on the board (#board-questions); the next-step banner stays empty meanwhile.
+// The banner on the Tickets tab while a question blocks an agent: it leads to the answer form in the Chat tab.
 function renderClarifications(p) {
-  if (!(p.clarifications || []).some((c) => c.status === "open")) return false;
-  setHtml($("#next-step"), "");
+  const open = openClarifications(p).filter((c) => c.status === "open");
+  if (!open.length) return false;
+  setHtml($("#next-step"), `<div class="banner attention" role="alert">${agentAvatar(open[0].by, "lg")}<div class="banner-copy">
+      <strong>${open.length === 1 ? `${esc(agentLabel(open[0].by))} asks on ${esc(open[0].ref)}:` : `${open.length} questions wait for you:`}</strong> <span>${esc(open[0].question)}</span></div>
+      <div class="title-actions"><button class="btn primary" data-ask="${esc(open[0].id)}">Answer</button></div></div>`);
+  $("#next-step [data-ask]").onclick = (e) => {
+    const id = e.currentTarget.dataset.ask;
+    switchTab("chat");
+    setTimeout(() => { const el = $(`#ask-${CSS.escape(id)}`); if (el) { el.open = true; $("textarea", el).focus(); } }, 300);
+  };
   return true;
 }
 
-Object.assign(window, { renderLoopStatus, renderClarifications, clarificationsHtml, bindClarifications });
+Object.assign(window, { renderLoopStatus, renderClarifications, openClarifications, clarificationsHtml, bindClarifications });
 
 // ---- change requests: queued while the loop runs, applied by the orchestrator at the next iteration boundary
 const CHANGE_ST = { pending: ["building", "queued"], applied: ["pass", "applied"], failed: ["fail", "failed"],

@@ -1,7 +1,9 @@
-// Code tab, History: a branch picker, the branch's commits as a timeline grouped by day (Loopsmith's bookkeeping
-// commits fold into one row unless shown), filters and search; the selected commit with its message, trailers
-// (Tests, Agent), a file list and the diffs, unified or side by side. j / k step through the commits.
-// Uses helpers from app.js ($, $$, esc, api, guard, state, copyText) and code.js (cx, cxIcon, cxStore).
+// Code tab, History: the branches (each with the colour of the agent in its lane) and the files the open commit changed on
+// the left; the commit with its message, trailers (Tests, Agent) and diffs, unified or side by side, on the right, and
+// under it the branch's commits by day (Loopsmith's bookkeeping commits fold into one row unless shown), with filters
+// and search. j / k step through the commits.
+// Uses helpers from app.js ($, $$, esc, api, guard, state, copyText), agents.js, lanes.js (laneStage, laneSquare) and
+// code.js (cx, cxIcon, cxStore).
 
 const gitb = { branch: "", sha: "", pid: "", branches: [], commits: [], devSet: null, q: "", filter: "all", open: new Set(),
   showAuto: cxStore.get("code-auto", "0") === "1", diff: cxStore.get("code-diff", "unified"), commit: null };
@@ -43,8 +45,8 @@ async function loadGitBrowser() {
   const list = await api(gitUrl("branches"));
   gitb.branches = list;
   if (!list.length) {
-    $("#git-branch").innerHTML = ""; $("#cx-branch-short").textContent = "No branches";
-    $("#git-commits").innerHTML = `<div class="cx-empty">No commits yet.</div>`;
+    $("#git-branch").innerHTML = `<div class="cx-empty">No branches yet.</div>`; $("#cx-changed-card").hidden = true;
+    $("#git-commits").innerHTML = "";
     $("#git-commit-view").innerHTML = `<div class="cx-empty">No commits yet.</div>`;
     return;
   }
@@ -52,15 +54,25 @@ async function loadGitBrowser() {
   await loadGitLog();
 }
 
+// The agent behind a commit: its Agent trailer when the commit is open, else what its kind says.
+function commitAgent(c, trailers = []) {
+  const by = (trailers.find(([k]) => /^agent$/i.test(k)) || [])[1];
+  if (by && agentKey(by)) return by;
+  if (c.kind === "merge") return "merge";
+  if (c.kind === "human") return "";
+  if (c.kind === "auto") return /QA$|verification/.test(c.subject) ? "qa" : /^plan \+ contract|^analysis:/.test(c.subject) ? "architect" : "";
+  return "builder";
+}
+
 function renderBranches() {
-  const b = gitb.branches.find((x) => x.name === gitb.branch) || {}, s = shortRef(gitb.branch);
-  $("#cx-branch-short").textContent = s.label;
-  $("#cx-branch-full").textContent = s.rest ? s.rest.replace(/-/g, " ") : b.current ? "checked out" : `updated ${b.when || ""}`;
-  $("#git-branch").innerHTML = gitb.branches.map((x) => `<button data-branch="${esc(x.name)}" class="${x.name === gitb.branch ? "on" : ""}">
-      <span class="row">${refChip(x.name)}${x.current ? `<span class="muted small">checked out</span>` : ""}<span class="spacer"></span><span class="muted small">${esc(x.when)}</span></span>
-      <small>${esc(x.name)}</small></button>`).join("");
+  const p = state.project;
+  $("#git-branch").innerHTML = gitb.branches.map((x) => {
+    const s = shortRef(x.name), f = featuresOf(p).find((y) => y.branch === x.name), st = f && laneStage(p, f);
+    const meta = f ? `${f.id} · ${st.label}` : x.current ? "checked out" : x.when;
+    return `<button data-branch="${esc(x.name)}" class="${x.name === gitb.branch ? `on ${st?.agent ? `ag-${agentKey(st.agent)}` : ""}` : ""}" title="${esc(`${x.name} · ${x.when}`)}">
+      ${f ? laneSquare(p, f) : `<i class="sq ${x.name === "development" || x.name === "main" ? "trunk" : ""}"></i>`}<span>${esc(s.label)}${s.rest ? `/${esc(s.rest)}` : ""}</span><em>${esc(meta)}</em></button>`;
+  }).join("");
   $$("#git-branch [data-branch]").forEach((el) => el.onclick = guard(async () => {
-    $("#cx-branch").open = false;
     gitb.branch = el.dataset.branch; gitb.sha = ""; gitb.open.clear(); await loadGitLog();
   }));
 }
@@ -73,7 +85,7 @@ async function loadGitLog() {
   gitb.commits = commits.map((c) => ({ ...c, kind: commitKind(c) }));
   const ahead = dev ? gitb.commits.filter((c) => !new Set(dev.map((d) => d.hash)).has(c.hash) && c.kind !== "auto").length : 0;
   $("#cx-ahead").hidden = !ahead;
-  $("#cx-ahead").innerHTML = ahead ? `<b>${ahead}</b> commit${ahead > 1 ? "s" : ""} ahead of ${refChip("development")}` : "";
+  $("#cx-ahead").innerHTML = ahead ? `${ahead} ahead of development` : "";
   renderGitList();
   if (!gitb.commits.some((c) => c.hash === gitb.sha) && gitb.commits.length) await openCommit(gitb.commits[0].hash, false);
 }
@@ -88,12 +100,11 @@ function visibleCommits() {
   });
 }
 
-function commitRow(c, first, last) {
-  const t = ticketOf(c.subject);
-  return `<div class="cx-cm t-${c.kind} ${c.hash === gitb.sha ? "active" : ""} ${first ? "is-first" : ""} ${last ? "is-last" : ""}" data-sha="${esc(c.hash)}" role="button" tabindex="-1">
-    <div class="rail"><span class="dot"></span></div>
-    <div><div class="subj">${t && c.kind === "ticket" ? `<span class="cx-tk">${esc(t)}</span>${esc(stripTicket(c.subject))}` : esc(c.subject)}</div>
-    <div class="meta">${c.refs.map(refChip).join("")}<span class="sha">${esc(c.short)}</span><span>·</span><span>${esc(c.when)}</span></div></div></div>`;
+function commitRow(c) {
+  const t = c.kind === "ticket" ? ticketOf(c.subject) : "", by = commitAgent(c);
+  return `<div class="cx-row t-${c.kind} ${c.hash === gitb.sha ? "active" : ""}" data-sha="${esc(c.hash)}" role="button" tabindex="0">
+    <i class="sq ${by ? `ag-${agentKey(by)}` : ""}"></i><span class="subj">${t ? `<b>${esc(t)}</b> ${esc(stripTicket(c.subject))}` : esc(c.subject)}</span>
+    ${c.refs.map(refChip).join("")}<span class="who">${by ? agentNameHtml(by) : esc(c.author || "")}</span><span class="when">${esc(c.when)}</span><span class="sha">${esc(c.short)}</span></div>`;
 }
 
 function renderGitList() {
@@ -118,17 +129,18 @@ function renderGitList() {
   }
   flush();
   if (!list.length) { $("#git-commits").innerHTML = `<div class="cx-empty">${gitb.q ? `No commits match “${esc(gitb.q)}”.` : "No commits of this kind."}</div>`; return; }
-  $("#git-commits").innerHTML = out.map((x, i) => {
+  $("#git-commits").innerHTML = out.map((x) => {
     if (x.day) return `<div class="cx-day">${esc(x.day)}</div>`;
-    if (x.fold) return `<div class="cx-fold" data-fold="${esc(x.fold)}" role="button"><div class="rail"></div><div class="txt">${cxIcon("chev")}<span><b>${x.n} bookkeeping commits</b> · ${esc(x.names.join(", "))}</span></div></div>`;
-    return commitRow(x.c, !out[i - 1] || out[i - 1].day, !out[i + 1] || out[i + 1].day);
+    if (x.fold) return `<div class="cx-fold" data-fold="${esc(x.fold)}" role="button" tabindex="0"><div class="txt">${cxIcon("chev")}<span><b>${x.n} bookkeeping commits</b> · ${esc(x.names.join(", "))}</span></div></div>`;
+    return commitRow(x.c);
   }).join("");
   $$("#git-commits [data-sha]").forEach((el) => el.onclick = guard(() => openCommit(el.dataset.sha)));
+  $$("#git-commits [role=button]").forEach((el) => el.onkeydown = (e) => { if (e.key === "Enter") el.click(); });
   $$("#git-commits [data-fold]").forEach((el) => el.onclick = () => { gitb.open.add(el.dataset.fold); renderGitList(); });
 }
 
 function stepCommit(d) {
-  const shas = $$("#git-commits .cx-cm").map((el) => el.dataset.sha);
+  const shas = $$("#git-commits .cx-row").map((el) => el.dataset.sha);
   const n = shas[Math.min(shas.length - 1, Math.max(0, shas.indexOf(gitb.sha) + d))];
   if (n && n !== gitb.sha) guard(() => openCommit(n))();
 }
@@ -154,9 +166,8 @@ const isInternal = (p) => p.startsWith(".loopsmith/");
 
 async function openCommit(sha, scroll = true) {
   gitb.sha = sha;
-  if (scroll) window.showCodePane?.("commit");  // a commit the user picks; not the first one loaded behind the Files view
-  $$("#git-commits .cx-cm").forEach((el) => el.classList.toggle("active", el.dataset.sha === sha));
-  if (scroll) $(`#git-commits [data-sha="${CSS.escape(sha)}"]`)?.scrollIntoView({ block: "nearest" });
+  if (scroll) { window.showCodePane?.("commit"); $("#main").scrollTo({ top: 0, behavior: "smooth" }); }  // a commit the user picks; not the first one loaded behind the Files view
+  $$("#git-commits .cx-row").forEach((el) => el.classList.toggle("active", el.dataset.sha === sha));
   const c = await api(gitUrl(`commit/${sha}`));
   if (gitb.sha !== sha) return;  // another commit was picked meanwhile
   gitb.commit = c;
@@ -182,43 +193,32 @@ function renderCommit() {
   const t = kind === "ticket" ? ticketOf(c.subject) : "";
   const code = c.files.filter((f) => !isInternal(f.path)), internal = c.files.filter((f) => isInternal(f.path));
   const long = paras.join(" ").length > 260;
-  const bot = c.author === "Loopsmith";
-  const ini = c.author.split(/\s+/).map((x) => x[0]).join("").slice(0, 2).toUpperCase();
+  const by = commitAgent({ ...c, kind }, trailers);
+  $("#cx-changed-card").hidden = !c.files.length;
+  $("#cx-changed-title").textContent = `Files changed in ${t || c.hash.slice(0, 7)}`;
+  $("#cx-changed").innerHTML = fileGroup("Code", code, "", false) + fileGroup("Loopsmith data", internal, "Sessions, tickets and plan state written by the loop.", code.length > 0);
   $("#git-commit-view").innerHTML = `
-  <div class="cx-ch">
-    <div class="cx-ch-top">
-      ${t ? `<a href="#" class="cx-tk lg" data-ticket="${esc(t)}" title="Open ticket">${esc(t)}</a>` : ""}
-      ${kind === "merge" ? `<span class="cx-tr">Merge commit</span>` : kind === "auto" ? `<span class="cx-tr">Bookkeeping</span>` : ""}
-      ${(row?.refs || []).map(refChip).join("")}
-      <div class="nav"><button class="cx-btn sm ghost" id="cx-prev" title="Newer (k)">${cxIcon("up")}</button><button class="cx-btn sm ghost" id="cx-next" title="Older (j)">${cxIcon("down")}</button></div>
+  <div class="cx-card cx-ch">
+    <div class="cx-ch-top">${agentAvatar(by || c.author, "lg")}
+      <div class="cx-ch-t"><h2>${esc(t ? stripTicket(c.subject) : c.subject)}</h2>
+        <div class="cx-ch-meta">${by ? agentNameHtml(by) : `<b>${esc(c.author)}</b>`}${t ? `<a href="#" data-ticket="${esc(t)}" title="Open ticket">${esc(t)}</a>` : ""}<span title="${esc(c.date)}">${esc(c.when)}</span>
+          <button class="cx-sha" id="cx-copy-sha" title="Copy full SHA">${esc(c.hash.slice(0, 7))}</button>
+          ${c.parents.length ? `<span>${c.parents.length > 1 ? "parents" : "parent"} ${c.parents.map((p) => `<a href="#" class="mono" data-goto-sha="${esc(p)}">${esc(p.slice(0, 7))}</a>`).join(" + ")}</span>` : ""}</div></div>
+      ${kind === "merge" ? `<span class="cx-tr">Merge</span>` : kind === "auto" ? `<span class="cx-tr">Bookkeeping</span>` : ""}${(row?.refs || []).map(refChip).join("")}
+      <div class="nav"><button class="cx-btn sm ghost" id="cx-prev" title="Newer (k)" aria-label="Newer commit">${cxIcon("up")}</button><button class="cx-btn sm ghost" id="cx-next" title="Older (j)" aria-label="Older commit">${cxIcon("down")}</button></div>
     </div>
-    <h1>${esc(t ? stripTicket(c.subject) : c.subject)}</h1>
-    <div class="cx-ch-meta">
-      <span class="who"><span class="cx-ava">${bot ? cxIcon("bot") : esc(ini)}</span>${esc(c.author)}</span>
-      <span title="${esc(c.date)}">committed ${esc(c.when)}</span>
-      <button class="cx-sha" id="cx-copy-sha" title="Copy full SHA">${esc(c.hash.slice(0, 10))} ${cxIcon("copy")}</button>
-      ${c.parents.length ? `<span>${c.parents.length > 1 ? "parents" : "parent"} ${c.parents.map((p) => `<a href="#" class="mono" data-goto-sha="${esc(p)}">${esc(p.slice(0, 7))}</a>`).join(" + ")}</span>` : ""}
-    </div>
-    ${trailers.length ? `<div class="cx-trailers">${trailerHtml(trailers)}</div>` : ""}
+    ${trailers.length || paras.length || c.merge ? `<div class="cx-ch-body">${trailers.length ? `<div class="cx-trailers">${trailerHtml(trailers)}</div>` : ""}
     ${paras.length ? `<div class="cx-msg ${long ? "clamp" : ""}" id="cx-msg">${paras.map((p) => `<p>${esc(p)}</p>`).join("")}</div>${long ? `<button class="cx-more" id="cx-more-msg">Show full message</button>` : ""}` : ""}
-    ${c.merge ? `<p class="muted small cx-merge-note">Changes this merge brought in, against its first parent <span class="mono">${esc(c.parents[0].slice(0, 7))}</span>.</p>` : ""}
+    ${c.merge ? `<p class="muted small">Changes this merge brought in, against its first parent <span class="mono">${esc(c.parents[0].slice(0, 7))}</span>.</p>` : ""}</div>` : ""}
   </div>
-  <div class="cx-stats">
-    <span><b>${c.files.length}</b> file${c.files.length === 1 ? "" : "s"} changed</span>
-    <span class="a-n">+${c.add}</span><span class="d-n">−${c.del}</span>${blocks(c.add, c.del)}
-    ${internal.length ? `<span class="muted">· ${internal.length} in .loopsmith</span>` : ""}
-    <span class="spacer"></span>
+  <div class="cx-stats"><span>${c.files.length} file${c.files.length === 1 ? "" : "s"}</span>
+    <span class="a-n">+${c.add}</span><span class="d-n">−${c.del}</span><span class="spacer"></span>
     ${c.files.length ? `<button class="cx-btn sm ghost" id="cx-toggle-all">Collapse all</button>
     <div class="cx-seg" id="cx-diffview">
-      <button data-v="unified" class="${gitb.diff === "unified" ? "on" : ""}" title="Unified">${cxIcon("unified")}Unified</button>
-      <button data-v="split" class="${gitb.diff === "split" ? "on" : ""}" title="Side by side">${cxIcon("split")}Split</button></div>` : ""}
-  </div>
-  <div class="cx-cbody ${c.files.length ? "" : "empty"}">
-    ${c.files.length ? `<nav class="cx-ftree">${fileGroup("Code", code, "", false)}${fileGroup("Loopsmith data", internal, "Sessions, tickets and plan state written by the loop.", code.length > 0)}</nav>` : ""}
-    <div class="cx-diffs">${[...code, ...internal].map((f) => diffFile(f, isInternal(f.path), c.files.length > 12)).join("") || `<div class="cx-empty">No file changes.</div>`}</div>
-  </div>`;
-  const view = $("#git-commit-view");
-  view.scrollTop = 0;
+      <button data-v="unified" class="${gitb.diff === "unified" ? "on" : ""}">Unified</button>
+      <button data-v="split" class="${gitb.diff === "split" ? "on" : ""}">Split</button></div>` : ""}</div>
+  <div class="cx-diffs">${[...code, ...internal].map((f) => diffFile(f, isInternal(f.path), c.files.length > 12)).join("") || `<div class="cx-card cx-empty">No file changes.</div>`}</div>`;
+  const view = $("#git-commit-view"), tree = $("#cx-changed");
   $("#cx-prev").onclick = () => stepCommit(-1); $("#cx-next").onclick = () => stepCommit(1);
   $("#cx-copy-sha").onclick = () => copyText(c.hash, "SHA copied");
   $$("[data-goto-sha]", view).forEach((a) => a.onclick = (e) => { e.preventDefault(); guard(() => openCommit(a.dataset.gotoSha))(); });
@@ -229,11 +229,14 @@ function renderCommit() {
   });
   $("#cx-more-msg")?.addEventListener("click", (e) => { const m = $("#cx-msg").classList.toggle("clamp"); e.target.textContent = m ? "Show full message" : "Show less"; });
   $$("#cx-diffview [data-v]").forEach((b) => b.onclick = () => { gitb.diff = b.dataset.v; cxStore.set("code-diff", gitb.diff); renderCommit(); });
-  $$(".cx-fgroup > button", view).forEach((b) => b.onclick = () => b.parentElement.classList.toggle("closed"));
-  $$(".cx-fi", view).forEach((el) => el.onclick = () => {
-    const df = document.getElementById(`df-${el.dataset.id}`); df.classList.remove("collapsed");
-    $$(".cx-fi", view).forEach((x) => x.classList.toggle("on", x === el));
-    view.scrollTo({ top: df.offsetTop - $(".cx-stats", view).offsetHeight - 4, behavior: "smooth" });
+  $$(".cx-fgroup > button", tree).forEach((b) => b.onclick = () => b.parentElement.classList.toggle("closed"));
+  $$(".cx-fi", tree).forEach((el) => {
+    el.onclick = () => {
+      const df = document.getElementById(`df-${el.dataset.id}`); df.classList.remove("collapsed");
+      $$(".cx-fi", tree).forEach((x) => x.classList.toggle("on", x === el));
+      df.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    el.onkeydown = (e) => { if (e.key === "Enter") el.click(); };
   });
   $$(".cx-df-h .tw", view).forEach((b) => b.onclick = () => b.closest(".cx-df").classList.toggle("collapsed"));
   $$("[data-openfile]", view).forEach((a) => a.onclick = (e) => { e.preventDefault(); window.openFile(a.dataset.openfile); });
@@ -248,7 +251,7 @@ function fileGroup(title, files, hint, closed) {
   if (!files.length) return "";
   return `<div class="cx-fgroup ${closed ? "closed" : ""}"><button>${cxIcon("chev")}${title} <span class="n">${files.length}</span></button>
     ${hint ? `<div class="hint">${hint}</div>` : ""}
-    <div class="cx-fitems">${files.map((f) => `<div class="cx-fi" data-id="${fid(f.path)}" title="${esc(f.path)}"><span class="cx-st ${esc(f.status)}">${esc(f.status)}</span>
+    <div class="cx-fitems">${files.map((f) => `<div class="cx-fi" data-id="${fid(f.path)}" title="${esc(f.path)}" role="button" tabindex="0"><span class="cx-st ${esc(f.status)}">${esc(f.status)}</span>
       <span class="nm"><bdi>${esc(f.path)}</bdi></span><span class="n"><span class="a-n">+${f.add}</span> <span class="d-n">−${f.del}</span></span></div>`).join("")}</div></div>`;
 }
 
