@@ -1,23 +1,31 @@
-"""Minimal client for any OpenAI-compatible chat completions endpoint."""
+"""Model calls: picks a model server (app/core/workers.py), hands the call to that server's provider
+(app/core/providers: OpenAI-compatible, Anthropic, ...), retries a stalled one, meters it and turns the reply into an
+assistant message. Calls are in the OpenAI chat shape whatever the provider (app/core/providers/base.py)."""
 import json
 import re
 import threading
 import time
 from collections.abc import Iterator
-from typing import Any
 from contextlib import contextmanager
+from typing import Any
 
 import httpx
 
-from . import config, livecalls, usage, workers
+from . import config, livecalls, providers, usage, workers
+from .providers import LLMError, Stalled, Unreachable
 
-
-class LLMError(Exception):
-    pass
-
-
-class Unreachable(LLMError):
-    """The model server could not be reached (or dropped the connection): the call may go to another one."""
+__all__ = [
+    "Gate",
+    "LLMError",
+    "Unreachable",
+    "ask_json",
+    "chat",
+    "context_budget",
+    "extract_json",
+    "gate",
+    "health",
+    "parse_text_tool_calls",
+]
 
 
 class Gate:
@@ -124,23 +132,20 @@ def _call(body: dict, w: workers.Worker, meter: dict | None, ntools: int) -> dic
     return out
 
 
-class _Stalled(Exception):
-    pass
-
-
 STALL_RETRIES = 1  # a stalled call is aborted and sent again this many times
 
 
 def _complete(body: dict, w: workers.Worker, live: int | None = None) -> dict:
-    """POST a chat completion; returns the response in non-streaming shape ({choices: [{message}], usage}).
+    """One chat completion on `w` through its provider; returns the response in OpenAI shape.
 
-    With a stall timeout the call streams, so a server that stops producing output (a stuck local model) is cut
-    off after LLM_STALL_TIMEOUT seconds and the call is retried, instead of blocking for the full LLM_TIMEOUT."""
-    stall = config.LLM_STALL_TIMEOUT
+    With a stall timeout a streaming provider is cut off once the server stops producing output for
+    LLM_STALL_TIMEOUT seconds and the call is sent again, instead of blocking for the full LLM_TIMEOUT."""
+    provider = providers.get(w.provider)
+    key = w.key or config.LLM_API_KEY
     for attempt in range(STALL_RETRIES + 1):
         try:
-            return _post(body, w, stall, live)
-        except _Stalled as e:
+            return provider.complete(body, w, key, config.LLM_STALL_TIMEOUT, config.LLM_TIMEOUT, live)
+        except Stalled as e:
             if attempt == STALL_RETRIES:
                 raise LLMError(f"LLM stalled {attempt + 1} times: {e}") from e
             if live is not None:
@@ -148,70 +153,12 @@ def _complete(body: dict, w: workers.Worker, live: int | None = None) -> dict:
     raise AssertionError("unreachable")
 
 
-def _post(body: dict, w: workers.Worker, stall: int, live: int | None = None) -> dict:
-    url = f"{w.url}/chat/completions"
-    headers = {"Authorization": f"Bearer {w.key or config.LLM_API_KEY}"}
-    if stall <= 0:
-        try:
-            r = httpx.post(url, json=body, headers=headers, timeout=config.LLM_TIMEOUT)
-        except httpx.HTTPError as e:
-            raise Unreachable(f"cannot reach LLM at {w.url}: {e}") from e
-        return _json_response(r)
-    body = {**body, "stream": True, "stream_options": {"include_usage": True}}
-    deadline = time.time() + config.LLM_TIMEOUT
-    timeout = httpx.Timeout(connect=30, read=stall, write=60, pool=30)
-    try:
-        with httpx.stream("POST", url, json=body, headers=headers, timeout=timeout) as r:
-            if r.status_code != 200 or "text/event-stream" not in r.headers.get("content-type", ""):
-                r.read()  # an error, or a server that ignores `stream`: a plain JSON reply
-                return _json_response(r)
-            return _read_stream(r.iter_lines(), deadline, live)
-    except httpx.ReadTimeout as e:
-        raise _Stalled(f"no output for {stall}s") from e
-    except httpx.HTTPError as e:
-        raise Unreachable(f"cannot reach LLM at {w.url}: {e}") from e
-
-
-def _json_response(r: httpx.Response) -> dict:
-    if r.status_code != 200:
-        raise LLMError(f"LLM HTTP {r.status_code}: {r.text[:500]}")
-    return r.json()
-
-
-def _read_stream(lines, deadline: float, live: int | None = None) -> dict:
-    """Assemble OpenAI-style SSE chunks (content and tool-call deltas) into one non-streaming response.
-
-    With `live`, every chunk is also passed to the Debug page's live view (livecalls)."""
-    content: list[str] = []
-    calls: dict[int, dict] = {}
-    usage_: dict = {}
-    for line in lines:
-        if time.time() > deadline:
-            raise _Stalled(f"no complete reply within {config.LLM_TIMEOUT}s")
-        if not line.startswith("data:"):
-            continue
-        payload = line[5:].strip()
-        if payload == "[DONE]":
-            break
-        chunk = json.loads(payload)
-        usage_ = chunk.get("usage") or usage_
-        for choice in chunk.get("choices") or []:
-            delta = choice.get("delta") or {}
-            content.append(delta.get("content") or "")
-            if live is not None:
-                livecalls.stream(live, delta.get("content") or "", calls if delta.get("tool_calls") else None)
-            for tc in delta.get("tool_calls") or []:
-                cur = calls.setdefault(tc.get("index", len(calls)),
-                                       {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                cur["id"] = tc.get("id") or cur["id"]
-                fn = tc.get("function") or {}
-                cur["function"]["name"] += fn.get("name") or ""
-                args = fn.get("arguments")
-                cur["function"]["arguments"] += args if isinstance(args, str) else json.dumps(args) if args else ""
-    msg: dict = {"role": "assistant", "content": "".join(content)}
-    if calls:
-        msg["tool_calls"] = [calls[i] if calls[i]["id"] else {**calls[i], "id": f"call_{i}"} for i in sorted(calls)]
-    return {"choices": [{"message": msg}], "usage": usage_}
+def context_budget(role: str | None = None) -> int:
+    """The context budget an agent in `role` may fill: CONTEXT_BUDGET, but no more than the smallest window of the
+    servers that take the role keeps after the reply (CONTEXT_FROM_SERVER)."""
+    if not config.CONTEXT_FROM_SERVER:
+        return int(config.CONTEXT_BUDGET)
+    return providers.budget(int(config.CONTEXT_BUDGET), int(config.LLM_MAX_TOKENS), workers.windows(role))
 
 
 def _param_value(raw: str):
@@ -247,15 +194,15 @@ def parse_text_tool_calls(content: str) -> tuple[list[dict], str]:
 
 
 def health() -> dict:
+    w = workers.pool()[0]
     try:
-        r = httpx.get(f"{config.LLM_BASE_URL}/models",
-                      headers={"Authorization": f"Bearer {config.LLM_API_KEY}"}, timeout=5)
-        models = [m.get("id") for m in r.json().get("data", [])]
-        return {"ok": r.status_code == 200, "base_url": config.LLM_BASE_URL,
+        models = providers.get(w.provider).models(w, w.key or config.LLM_API_KEY, 5)
+        return {"ok": True, "provider": w.provider, "base_url": config.LLM_BASE_URL,
                 "model": config.LLM_MODEL, "review_model": config.REVIEW_MODEL, "available": models,
-                "roles": config.role_models(), "workers": workers.status()}
-    except Exception as e:
-        return {"ok": False, "base_url": config.LLM_BASE_URL, "model": config.LLM_MODEL, "error": str(e)}
+                "roles": config.role_models(), "workers": workers.status(), "context_budget": context_budget()}
+    except (httpx.HTTPError, ValueError, LLMError) as e:
+        return {"ok": False, "provider": w.provider, "base_url": config.LLM_BASE_URL, "model": config.LLM_MODEL,
+                "error": str(e)}
 
 
 def extract_json(text: str):

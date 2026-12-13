@@ -39,7 +39,11 @@ Reply with ONLY JSON:
  "stories":[{"title":"...","story":{"as_a":"...","i_want":"...","so_that":"..."},"description":"...",
   "requirements":["REQ-1"],"edge_cases":["..."],"depends_on":[],"priority":"must","complexity":3,
   "scores":{"clarity":4},"dod":[]}],
- "questions":["what the user must clarify"],"concerns":["unrealistic or risky parts of the concept"]}"""
+ "questions":["what the user must clarify [one: Option A | Option B]"],
+ "concerns":["unrealistic or risky parts of the concept"]}
+Questions go to the user in the chat as a card: write each with its input kind, [one: A | B] when they pick one
+option, [many: A | B | C] when several can apply, [text] for a free answer; offer concrete options whenever you
+can. Ask only what you cannot decide from the concept, at most 6, the most important first."""
 
 CHANGE_SYSTEM = """You are the Realist. The user requested changes while the software is being built. Update the
 user stories and requirements so they include the changes, as precisely as possible:
@@ -90,7 +94,8 @@ def write_stories(pid: str) -> dict:
     user = (f"Project name: {p['name']}\n\nIdea:\n{p['description']}\n\n"
             f"PRODUCT CONCEPT:\n{concept_text(p.get('concept')) or '(none: work from the idea)'}")
     if p.get("answers"):
-        user += f"\n\nAnswers to earlier questions:\n{p['answers']}"
+        user += ("\n\nDECIDED BY THE USER (answers to earlier questions: build them into the stories and "
+                 f"requirements, and never ask these questions again):\n{p['answers']}")
     user += _current(p) + notes.context(pid)
     return llm.ask_json(SYSTEM.replace("{criteria}", ", ".join(criteria())), user, validate_stories,
                         meter={"pid": pid, "role": "realist"})

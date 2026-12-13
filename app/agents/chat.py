@@ -76,6 +76,9 @@ How to work:
   it, offer options with ask_user, apply what the user decides, then call resolve_concern with its number and the
   decision. Never resolve a concern without the user's decision.
 - The product concept belongs to @thinker: for changes to the problem, goals or scope, suggest the user asks them.
+- After each run the batch Realist posts its results here as your message, with its questions on a card. The
+  answers arrive as the user's next message: apply them (upsert_story, upsert_requirement, delete_requirement) and
+  say what changed. When the user skips the card or disagrees, discuss the questions with them, one by one.
 - rescore_stories runs the Realist over the whole concept again: it rewrites and rescores every story and
   requirement and replaces the concerns. Call it only when the user agrees.
 - Implementation: when the user asks to start building, call start_implementation.
@@ -266,6 +269,8 @@ def _run_realist(pid: str, turn: dict | None, decision: str, by: str) -> str:
     if runner.is_running(pid):
         return "error: a job is already running for this project; try again when it has finished."
     lifecycle.log(p, "decision", decision, by)
+    if turn is not None and turn.get("session"):  # the Realist's questions come back to this chat
+        p["realist_session"] = turn["session"]  # (app/chat/realist_review.py)
     store.save(p)
     actions.refine_requirements(pid)  # the Realist runs in the background
     if turn is not None:  # nothing left to answer here: the next step is the Realist's

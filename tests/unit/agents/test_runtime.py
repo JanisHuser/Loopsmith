@@ -33,6 +33,22 @@ def test_malformed_tool_call_is_retried_and_the_nudge_dropped(monkeypatch, tmp_p
     assert [m["role"] for m in messages] == ["system", "user", "assistant"]  # nudge not kept
 
 
+LLAMA_CPP_500 = llm.LLMError(
+    'LLM HTTP 500: {"error":{"code":500,"message":"Failed to parse tool call arguments as JSON: '
+    '[json.exception.parse_error.101] parse error at line 1, column 24001: syntax error while parsing value - '
+    'invalid string: missing closing quote"}}')
+
+
+def test_a_tool_call_cut_off_at_the_output_limit_is_asked_again(monkeypatch, tmp_path):
+    """llama.cpp's wording: a write_file whose content ran past LLM_MAX_TOKENS. The run goes on, and the model is
+    told to write a long file in parts."""
+    sent = scripted(monkeypatch, [LLAMA_CPP_500, {"role": "assistant", "content": "Done."}])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "write it"}]
+    res = runtime.loop("p", "chat-build", messages, ToolBox(tmp_path, "reviewer", ["list_files"]), mode="chat")
+    assert res["result"] == "Done."
+    assert "cut off at the output limit" in sent[1][-1]["content"] and "edit_file" in sent[1][-1]["content"]
+
+
 def test_gives_up_after_the_retries(monkeypatch, tmp_path):
     scripted(monkeypatch, [XML_500] * (runtime.MALFORMED_RETRIES + 1))
     with pytest.raises(llm.LLMError, match="XML syntax error"):

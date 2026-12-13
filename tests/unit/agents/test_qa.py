@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from app.agents import qa
+from app.agents import qa, runtime
 from app.core import store
 from app.project import tickets
 
@@ -27,7 +27,7 @@ def test_the_ticket_qa_agent_judges_one_ticket_read_only(project, monkeypatch):
         return {"tool": "submit_verdict", "result": json.dumps({"passed": False, "evidence": "sub adds",
                                                                 "fix_instructions": "use a - b"})}
 
-    monkeypatch.setattr(qa, "run_agent", agent)
+    monkeypatch.setattr(runtime, "run_agent", agent)
     verdict = qa.review_ticket(project, "TKT-1", ["calc.py"], "tests: PASS")
     assert verdict == {"passed": False, "evidence": "sub adds", "fix_instructions": "use a - b"}
     assert seen["role"] == "qa:TKT-1" and seen["terminal"] == "submit_verdict"
@@ -37,7 +37,7 @@ def test_the_ticket_qa_agent_judges_one_ticket_read_only(project, monkeypatch):
 
 
 def test_no_verdict_is_a_fail(project, monkeypatch):
-    monkeypatch.setattr(qa, "run_agent", lambda *a, **k: {"tool": None, "result": "step limit"})
+    monkeypatch.setattr(runtime, "run_agent", lambda *a, **k: {"tool": None, "result": "step limit"})
     v = qa.review_ticket(project, "TKT-1", [])
     assert v["passed"] is False and "did not reach a verdict" in v["evidence"]
     with pytest.raises(KeyError):

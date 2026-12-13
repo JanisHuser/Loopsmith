@@ -35,7 +35,7 @@ from ..agents.runtime import loop
 from ..core import livecalls, store
 from ..loop import changes, runner, workqueue
 from ..workspace import history
-from . import files as attachments, implementation, questions
+from . import files as attachments, implementation, questions, realist_review
 
 MODES = ("requirements", "realist", "ask", "build", implementation.MODE, "mockup")
 REQ_MODES = ("requirements", "realist")  # they edit stories and requirements: change requests while the loop runs
@@ -131,6 +131,7 @@ def answer(pid: str, sid: str, given: dict | None) -> None:
         if busy(sid):
             raise RuntimeError("this chat is still answering")
         replies = None if given is None else questions.answers(card["items"], given)
+        realist_review.answered(pid, card, replies)
         msgs = [{"role": "user", "content": questions.message(card["items"], replies),
                  "answers": {"items": card["items"], "given": replies, "skipped": replies is None}}]
         msgs += [_queued(q) for q in s.get("queue") or []]
@@ -292,7 +293,7 @@ def _save(pid: str, s: dict) -> None:
 def _turn(pid: str, sid: str, ev: threading.Event):
     with implementation.lock:  # posts from now on wait for this turn's save (implementation.post)
         s = store.load_session(pid, sid)
-    turn: dict = {"needs_input": True}
+    turn: dict = {"needs_input": True, "session": sid}
     try:
         p = store.load(pid)
         system = agent.system(s["mode"])

@@ -488,3 +488,75 @@ def test_needing_rework_lists_the_failed_leaves(p):
     tickets.set_status(p, a["id"], "failed", "x")
     tickets.set_status(p, b["id"], "done", "x")
     assert tickets.needing_rework(p, "S1") == [a["id"]]
+
+
+# --------------------------------------------------------------------------- failure budget: no endless loops
+def test_qa_failures_cannot_reset_the_retries_forever(p):
+    """run fails, QA fails, run fails, ...: qa_fail resets the retries, the failure budget still runs out."""
+    a = tickets.add(p, "S1", "a")
+    for _ in range(10):
+        if a["status"] == "failed":
+            break
+        tickets.retry(p, a["id"], "w", "step limit (60) reached", 1, max_failures=5)
+        if a["status"] != "failed":
+            tickets.qa_fail(p, a["id"], ["x"], "QA", max_fails=99, max_failures=5)
+    assert a["status"] == "failed" and len(a["failures"]) == 5
+    assert "Waits for you" in a["history"][-1]["note"]
+
+
+def test_feature_qa_cannot_ping_pong_a_ticket_forever(p):
+    """ticket QA passes it (qa_fails back to 0), feature QA sends it back: the failure budget still runs out."""
+    a = tickets.add(p, "S1", "a", requirements=["REQ-1"])
+    sent = 0
+    for _ in range(10):
+        tickets.qa_pass(p, a["id"], "QA")
+        if not tickets.feature_findings(p, "S1", {"REQ-1": "exit 1"}, {}, "S1 QA", max_fails=3, max_failures=4):
+            break
+        sent += 1
+    assert a["status"] == "failed" and sent == 3
+
+
+def test_a_failed_bug_stays_failed_when_its_gate_keeps_failing(p):
+    tickets.feature_findings(p, "S1", {"gate:tests": "2 fail"}, {}, "S1 QA round 1")
+    bug = p["tickets"][0]
+    tickets.set_status(p, bug["id"], "failed", "qa")
+    assert tickets.feature_findings(p, "S1", {"gate:tests": "still 2 fail"}, {}, "S1 QA round 2") == []
+    assert bug["status"] == "failed" and bug["comments"][-1]["text"].endswith("still 2 fail")
+
+
+def test_a_bug_has_the_same_limits_as_any_ticket(p):
+    bug = tickets.file_bug(p, "S1", "gate:run", "the run gate fails QA", "x", [], "r1")
+    for n in range(5):
+        if bug["status"] == "failed":
+            break
+        tickets.set_status(p, bug["id"], "done", "qa")
+        tickets.file_bug(p, "S1", "gate:run", "the run gate fails QA", "x", [], f"r{n + 2}", max_failures=3)
+    assert bug["status"] == "failed" and tickets.failures_counted(bug) == 3
+
+
+def test_handing_over_grants_a_new_budget_and_keeps_the_record(p):
+    a = tickets.add(p, "S1", "a")
+    for _ in range(3):
+        tickets.retry(p, a["id"], "w", "step limit (60) reached", 9, max_failures=3)
+    assert a["status"] == "failed"
+    tickets.hand_over(p, a["id"], "worker-1")
+    assert tickets.failures_counted(a) == 0 and len(a["failures"]) == 3
+    assert a["history"][-1]["note"].endswith("a new failure budget")
+    tickets.retry(p, a["id"], "w", "step limit (60) reached", 9, max_failures=3)
+    assert a["status"] == "ready"
+
+
+def test_no_budget_means_no_limit(p):
+    a = tickets.add(p, "S1", "a")
+    for _ in range(20):
+        tickets.qa_fail(p, a["id"], ["x"], "QA")
+    assert a["status"] == "ready" and not tickets.out_of_budget(a, 0)
+
+
+def test_a_diagnosis_does_not_reset_the_budget_and_remembers_its_reason(p):
+    a = tickets.add(p, "S1", "a")
+    for _ in range(3):
+        tickets.retry(p, a["id"], "w", "FAILED tests/t.py::test_x - E", 9)
+    tickets.diagnosed(p, a["id"], "supervisor:TKT-1", "plan", ["tests/t.py::test_x"])
+    assert tickets.failures_counted(a) == 3 and tickets.stuck(a, 3) == []
+    assert tickets.diagnosed_before(a, ["tests/t.py::test_x", "gate:run"]) == ["tests/t.py::test_x"]

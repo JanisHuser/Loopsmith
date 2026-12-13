@@ -4,9 +4,8 @@ from ..core import store
 from ..project import stories, tickets
 from ..project.feature_plan import ARCH_ID
 from ..project.stories import lines
+from . import harness
 from .briefs import existing_code, existing_note, file_tree, req_brief
-from .runtime import run_agent
-from .tools import ToolBox
 
 SYSTEM = """You are the Scrum Master and technical project manager of an autonomous software team. You turn ONE
 feature into its backlog: tickets that builder agents (workers) take one at a time. QA checks every ticket as soon
@@ -32,6 +31,10 @@ as its worker finishes it; only then is it merged into the feature.
   dependencies that are not real.
 - Cover every requirement and planned task of THIS feature. Never plan work that belongs to a later feature.
 - When the backlog is complete, call finish with the feature goal in one or two sentences."""
+
+
+SKILLSET = harness.skillset(harness.Skillset(
+    name="scrum", prompt=SYSTEM, skills=("read_code", "plan_backlog"), outcome=harness.finish(), max_steps=40))
 
 
 def _arch_label(p: dict, feature: dict) -> str:
@@ -109,11 +112,9 @@ def plan_feature(pid: str, stop_ev, feature: dict, meter: dict) -> list[str]:
     def list_tickets():
         return tickets.listing(store.load(pid), sid)
 
-    tb = ToolBox(store.workspace(pid), "reviewer",
-                 ["list_files", "read_file", "search", "create_ticket", "list_tickets", "finish"],
-                 hooks={"create_ticket": create_ticket, "list_tickets": list_tickets})
-    res = run_agent(pid, f"scrum:{sid}", SYSTEM, _context(store.load(pid), feature), tb, should_stop=stop_ev.is_set,
-                    meter=meter, max_steps=40)
+    ctx = harness.Ctx(pid, f"scrum:{sid}", hooks={"create_ticket": create_ticket, "list_tickets": list_tickets})
+    res = harness.run(harness.get("scrum"), ctx, _context(store.load(pid), feature), should_stop=stop_ev.is_set,
+                      meter=meter).raw
     if stop_ev.is_set():
         return created
     if not created:
