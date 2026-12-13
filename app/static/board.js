@@ -624,7 +624,7 @@ function renderDrawer(p) {
       <textarea id="tk-comment" rows="1" placeholder="Leave a note for the next agent on this ticket…" aria-label="Comment"></textarea>
       <div class="td-composer-foot">The next agent reads this before starting<span class="spacer"></span><kbd>⌘ ↵</kbd>
         <button class="td-btn primary" id="tk-comment-add">Comment</button></div></div></div>`);
-  if (other) $(".td-body", dr).scrollTop = 0;
+  if (other) dr.scrollTop = 0;
   bindDrawer(dr, t);
   if (board.focusTitle === t.id) {
     board.focusTitle = "";
@@ -658,7 +658,7 @@ function bindDrawer(dr, t) {
   // Not data-goto: the global handler in app.js reads that as a page name and would leave the project.
   $$("[data-tk-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); board.open = a.dataset.tkOpen; renderBoard(); });
   $$(".tk-sub[data-tid]", dr).forEach((el) => el.onclick = () => { board.open = el.dataset.tid; renderBoard(); });
-  $$("[data-dtab]", dr).forEach((b) => b.onclick = (e) => { e.preventDefault(); board.dtab = b.dataset.dtab; dr._html = null; renderDrawer(state.project); $(".td-body", dr).scrollTop = 0; });
+  $$("[data-dtab]", dr).forEach((b) => b.onclick = (e) => { e.preventDefault(); board.dtab = b.dataset.dtab; dr._html = null; renderDrawer(state.project); dr.scrollTop = 0; });
   $$(".wk-req[data-req]", dr).forEach((el) => el.onclick = () => window.openReq?.(el.dataset.req));
   $$("[data-story-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); closePops(); window.openReq?.(a.dataset.storyOpen); });
   $$("[data-feature-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); showFeature(a.dataset.featureOpen); });

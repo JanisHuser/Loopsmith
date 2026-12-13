@@ -287,8 +287,9 @@ def mutate(pid: str, fn: Callable[[dict], T]) -> T:
 WAITING = ("waiting", "blocked")  # chat statuses that wait for the user
 
 
-def list_projects(busy: Mapping[str, str] | None = None) -> list[dict]:
-    """`busy`: chats with a turn in the work queue, session id -> 'queued' | 'running'."""
+def list_projects(busy: Mapping[str, str] | None = None, extra: Callable[[dict], dict] | None = None) -> list[dict]:
+    """`busy`: chats with a turn in the work queue, session id -> 'queued' | 'running'. `extra`: more fields for a
+    row, computed from its project.json."""
     out = []
     for d in sorted(PROJECTS_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
         f = d / "project.json"
@@ -299,6 +300,7 @@ def list_projects(busy: Mapping[str, str] | None = None) -> list[dict]:
             reqs = p.get("requirements") or []
             row.update(total=len(reqs), passed=sum(1 for r in reqs if (r.get("result") or {}).get("passed")))
             row["waiting"] = 0 if row["archived"] else _waiting(p, busy)
+            row.update(extra(p) if extra else {})
             out.append(row)
     return out
 

@@ -85,8 +85,8 @@ async function loadProjects() {
     `<li data-id="${esc(p.id)}" class="${p.id === state.pid ? "active" : ""}" title="${esc(p.name)}">${esc(p.name)}</li>`).join("");
   $$("#archived-list li[data-id]").forEach((li) => li.onclick = () => openProject(li.dataset.id));
   $("#project-list").innerHTML = list.map((p) =>
-    `<li data-id="${esc(p.id)}" class="${p.id === state.pid ? "active" : ""}" title="${esc(p.status)}">
-       <span class="sdot ${p.waiting ? "wait" : statusTone(p.status)}"></span><span class="pname">${esc(p.name)}</span>
+    `<li data-id="${esc(p.id)}" class="${p.id === state.pid ? "active" : ""}" title="${esc(`${p.name} · ${p.status}`)}">
+       <b class="pini">${esc(p.name.trim()[0] || "?")}</b><span class="sdot ${p.waiting ? "wait" : statusTone(p.status)}"></span><span class="pname">${esc(p.name)}</span>
        <small class="project-meta" title="${p.waiting ? `${p.waiting} thing(s) waiting for your input` : esc(p.total ? `${p.passed} of ${p.total} requirements verified` : p.status)}">${
          p.waiting || ["needs_attention", "error", "awaiting_approval"].includes(p.status) ? "needs you"
            : statusTone(p.status) === "run" ? "running" : esc((STATUS_LABEL[p.status] || p.status).toLowerCase())}</small></li>`).join("")
@@ -102,7 +102,7 @@ function currentHash() {
   if (state.page === "project" && state.pid) {
     const studio = window.mockupName?.();
     if (studio) return `#/p/${encodeURIComponent(state.pid)}/mockups/${encodeURIComponent(studio)}`;
-    const sub = state.tab === "chat" ? state.sid : null;
+    const sub = state.tab === "chat" ? state.sid : state.tab === "features" && window.isPhone?.() ? ph.lane : null;
     return `#/p/${encodeURIComponent(state.pid)}/${state.tab}` + (sub ? `/${encodeURIComponent(sub)}` : "");
   }
   if (state.page === "models") return `#/models/${typeof ms !== "undefined" ? ms.tab : "host"}`;
@@ -137,6 +137,7 @@ async function applyRoute(hash) {
         state.tab = tab;
         try { await openProject(pid); } catch (e) { toast(`Project not found: ${pid}`, true); showPage("empty"); return; }
       } else if (tab !== state.tab) switchTab(tab);
+      if (tab === "features" && window.isPhone?.()) window.showPhoneLane(sid || null);
       if (tab === "chat") {
         if (sid && sid !== state.sid) await loadSession(sid).catch(() => toast("Chat session not found", true));
         if (!sid && !studio && state.sid) { state.sid = null; state.session = null; loadSessions(); }
@@ -160,7 +161,7 @@ window.addEventListener("popstate", () => applyRoute(location.hash));
 function showPage(page) {
   if (page !== "project") window.closeDemo?.();  // drop the live desktop's VNC connection
   state.page = page;
-  $("#empty").hidden = page !== "empty";
+  $("#empty").hidden = $("#m-home").hidden = page !== "empty";
   $("#project").hidden = page !== "project";
   $("#models-page").hidden = page !== "models";
   $("#settings-page").hidden = page !== "settings";
@@ -178,6 +179,7 @@ function showPage(page) {
   if (page === "setup") window.startWizard?.();
   if (page === "debug") window.loadDebugPage?.();
   if (page === "new") startNew();
+  if (page === "empty") window.renderHome?.();
   syncHash();
 }
 async function loadHealth() {
@@ -258,6 +260,7 @@ async function refreshProject(full = false) {
   if (state.tab === "history") renderHistory();
   window.renderBoard?.(!["features", "tickets"].includes(state.tab) && !$("#ticket-drawer").classList.contains("open"));
   if (state.tab === "chat") renderWaiting(state.sessions || []);
+  window.renderPhone?.();
   if (statusChanged) loadProjects();
 }
 
@@ -269,7 +272,6 @@ const statusTone = (s) => ["done"].includes(s) ? "ok" : ["needs_attention", "err
   : s === "awaiting_approval" ? "wait" : ["analysis", "building", "planning", "testing", "verifying", "requirements"].includes(s) ? "run" : "idle";
 function renderControls(p) {
   $("#proj-name").textContent = p.name;
-  $("#proj-name").title = p.description || "";
   $("#btn-build").disabled = p.running || p.archived || !p.requirements.length;
   $("#archived-banner").hidden = !p.archived;
   $("#btn-archive").hidden = !!p.archived;
@@ -278,7 +280,7 @@ function renderControls(p) {
   $("#btn-stop").hidden = !p.running;
   $("#btn-build").hidden = p.running;
   window.renderLoopStatus?.(p);
-  const n = p.requirements.filter((r) => r.result && !r.result.passed).length;
+  const n = p.requirements.filter((r) => reqStanding(p, r).kind === "fail").length;
   $("#req-count").hidden = !n; $("#req-count").textContent = n;
   updateChatBadge();
 }
@@ -316,8 +318,8 @@ function switchTab(tab) {
   if (!document.getElementById(`tab-${tab}`)?.matches(".tab")) tab = "features";  // a link to a tab that does not exist
   if (state.tab === "demo" && tab !== "demo") window.closeDemo?.();
   state.tab = tab;
-  $$("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  const more = $(`#tab-more [data-tab="${tab}"]`);  // Tickets, Guidance, Quality and Usage sit under More
+  $$("#tabs button, #tab-more button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  const more = $(`#tab-more [data-tab="${tab}"]`);  // Tickets, Guidance, Quality and Usage sit in the menu of the project's name
   $("#tab-more").classList.toggle("active", !!more);
   $("#tab-more-cur").textContent = more ? `· ${more.textContent}` : "";
   $("#tab-more").open = false;
@@ -327,9 +329,11 @@ function switchTab(tab) {
      code: () => { window.loadCodeWorkspaces().then(() => { loadFiles(); loadRepo(); }); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
      quality: () => { window.loadQuality?.(); renderLoop(); } }[tab] || (() => {}))();
+  window.renderPhone?.();
   syncHash();
 }
-$$("#tabs button").forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
+$$("#tabs button, #tab-more button").forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
+document.addEventListener("click", (e) => { if (!$("#tab-more").contains(e.target)) $("#tab-more").open = false; });
 $("#loop-status").onclick = () => switchTab("tickets");  // its banner says what the loop waits for
 
 $("#btn-build").onclick = guard(async () => {
@@ -395,7 +399,7 @@ function stateKeys(list) {
 function setHtml(el, html) {
   if (!el || el._html === html) return false;
   const all = (sel) => [...el.querySelectorAll(sel)];
-  const SCROLLERS = "pre, .tk-desc, .scroll-x, .bl-body, .note-view, .td-body, ol, ul";
+  const SCROLLERS = "pre, .tk-desc, .scroll-x, .bl-body, .note-view, ol, ul";
   const top = el.scrollTop, scrolls = all(SCROLLERS).map((x) => [x.scrollTop, x.scrollLeft]);
   const details = all("details"), open = new Map(stateKeys(details).map((k, i) => [k, details[i].open]));
   const fields = all("input, textarea, select"), keys = stateKeys(fields);
@@ -840,9 +844,12 @@ async function loadSessions() {
   });
   $$("#session-list [data-new-chat]").forEach((b) => b.onclick = guard(() => newSession()));
   if (!state.sid) { $("#chat-view").hidden = true; $("#chat-empty").hidden = false; }
+  $("#tab-chat").classList.toggle("in-chat", !!state.sid);  // a phone shows the list or the conversation
+  window.renderPhone?.();
 }
 // "Waiting for you": the agents' questions with their answer forms (controls.js), then the chats that need a reply.
 function renderWaiting(list) {
+  window.renderChatAsks?.(state.project);
   const chats = list.filter((s) => WAITS.includes(s.status)).sort((a, b) => b.updated - a.updated);
   const html = (window.clarificationsHtml?.(state.project) || "") + chats.map((s) => `<button class="ask open ${s.id === state.sid ? "active" : ""}" data-chat="${esc(s.id)}">
       ${agentAvatar(agentName(s.mode))}<span><em>${s.status === "blocked" ? "Questions" : "Your reply"} · chat</em><strong>${esc(s.title)}</strong></span></button>`).join("");
@@ -871,6 +878,8 @@ async function loadSession(sid) {
   $("#chat-title").textContent = s.title; $("#chat-title").title = s.title;
   setHtml($("#chat-mode"), `<i class="sq ag-${agentKey(agentName(s.mode)) || "none"}"></i>${esc(agentLabel(agentName(s.mode)))}`);
   renderChatRefs(s);
+  $("#tab-chat").classList.add("in-chat");
+  window.renderPhone?.();
   $("#btn-done-session").textContent = s.status === "done" ? "Reopen" : "Mark as done";
   $("#btn-start-impl").hidden = s.mode !== "requirements";
   $("#btn-start-impl").disabled = !!state.project?.running;
@@ -901,7 +910,7 @@ async function loadSession(sid) {
   $("#btn-chat-stop").textContent = s.status === "queued" ? "Remove from queue" : "Stop";
   $("#chat-input").placeholder = blocked ? "Answer the questions above (or skip them); a message here goes along with your answers."
     : s.mode === "mockup" && !s.messages.length ? "Describe the screen for @designer: what it is for, who uses it, what is on it…"
-    : "Ask, or give an instruction. Use @ to address an agent.";
+    : isPhone() ? "Ask, or use @ for an agent" : "Ask, or give an instruction. Use @ to address an agent.";
   window.showChatMockup?.(s);
   if (changed) { loadSessions(); syncHash(); }
   if (!s.busy && s.mode === "requirements") refreshProject();

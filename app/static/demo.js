@@ -56,6 +56,7 @@ function demoCard(d) {
 
 function renderSandboxes() {
   const d = demo.data;
+  window.renderPhone?.();
   if (!d) { $("#sbx-list").innerHTML = `<p class="sbx-policy">Sandbox status not available.</p>`; return; }
   const lanes = d.boxes.filter((b) => b.kind === "feature"), other = d.boxes.filter((b) => !["feature", "demo"].includes(b.kind));
   const group = (title, list) => list.length ? `<span class="cap">${title}</span>${list.map(sbxRow).join("")}` : "";
@@ -72,7 +73,8 @@ function renderSandboxes() {
     panel.innerHTML = html; panel.dataset.key = b.key; panel.dataset.html = html;
     wireSbxPanel(b);
   }
-  $("#sbx-policy").innerHTML = `${d.limit ? `${d.in_use} of ${d.limit} sandboxes` : `${d.in_use} sandbox(es)`} in use, over all projects. One per feature; removed when the feature ends.
+  $("#sbx-policy").classList.toggle("off", !d.enabled);
+  $("#sbx-policy").innerHTML = `<span>${d.limit ? `${d.in_use} of ${d.limit} sandboxes` : `${d.in_use} sandbox(es)`} in use, over all projects. One per feature; removed when the feature ends.</span>
     ${d.enabled ? "" : `<b>Sandboxes are off${d.problem ? `: ${esc(d.problem)}` : ""}</b>: commands run on this machine and there are no desktops. <a href="#" data-goto="settings">Settings</a>`}`;
 }
 
@@ -138,7 +140,12 @@ const startDemo = async (body) => {
 };
 const stopDemo = async () => { demo.data = await api(`/api/projects/${state.pid}/sandboxes/demo/app/stop`, { method: "POST" }); renderSandboxes(); };
 function wireDemoCard() {
-  const act = { open: () => { demo.sel = "demo:dev"; renderSandboxes(); }, stop: stopDemo,
+  const open = () => {
+    demo.sel = "demo:dev"; renderSandboxes();
+    const b = demo.data.boxes.find((x) => x.kind === "demo");
+    if (isPhone() && b?.desktop) window.open(desktopUrl(b), "_blank", "noopener");  // too small to use inside the page
+  };
+  const act = { open, stop: stopDemo,
     start: () => startDemo({ command: demo.data.app.command, url: demo.data.app.url, source: demo.data.demo.source || "main" }) };
   $$("#sbx-demo [data-demo]").forEach((b) => b.onclick = guard(async () => { b.disabled = true; try { await act[b.dataset.demo](); } finally { b.disabled = false; } }));
 }

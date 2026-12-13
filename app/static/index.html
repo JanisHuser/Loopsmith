@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Loopsmith</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -26,6 +26,8 @@
 </aside>
 
 <main id="main">
+  <!-- PROJECTS: the start screen on a phone and behind the logo on a tablet (phone.js); elsewhere the sidebar lists them -->
+  <section id="m-home" hidden></section>
   <div id="empty" class="empty">
     <span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></span>
     <h1>Build software from requirements</h1>
@@ -35,11 +37,14 @@
   </div>
 
   <section id="project" hidden>
+    <header id="m-head" class="m-head"></header>
     <div class="archived-banner" id="archived-banner" hidden><span>This project is archived. Its data is kept; restore it to work on it again.</span>
       <button class="btn" id="btn-restore">Restore</button></div>
     <!-- The project's head on every tab: name, what the loop does right now, the workers, its controls and the tabs. -->
     <header class="proj-header">
-      <div class="ph-row"><h1 id="proj-name"></h1><button id="loop-status" class="ph-status"></button><span id="loop-detail" class="ph-detail"></span>
+      <div class="ph-row"><details class="tab-more" id="tab-more"><summary title="More pages: Tickets, Stories, Guidance, Quality, Usage"><h1 id="proj-name"></h1><span id="tab-more-cur"></span></summary>
+          <nav class="tab-menu" aria-label="More pages"><button data-tab="tickets">Tickets</button><button data-tab="stories">Stories</button><button data-tab="guidance">Guidance</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button></nav></details>
+        <button id="loop-status" class="ph-status"></button>
         <span class="spacer"></span><span id="workers-busy" class="ph-workers" title="Workers of the queue that run something now, over all projects" hidden></span>
         <button id="btn-stop" class="hbtn">Stop</button><button id="btn-build" class="hbtn primary">Run loop</button></div>
       <nav class="ptabs" id="tabs" aria-label="Project sections">
@@ -48,14 +53,13 @@
         <button data-tab="chat">Chat <span id="chat-waiting" class="tab-count wait" title="Waiting for you" hidden></span></button>
         <button data-tab="code">Code</button>
         <button data-tab="demo">Sandboxes</button>
-        <details class="tab-more" id="tab-more"><summary>More <span id="tab-more-cur"></span></summary>
-          <div class="tab-menu"><button data-tab="tickets">Tickets</button><button data-tab="stories">Stories</button><button data-tab="guidance">Guidance</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button></div></details>
       </nav>
     </header>
 
     <!-- LANES (the tab id stays "features"; #/p/<id>/work and /overview land here): the lane map (lanes.js), nothing else. -->
     <div class="tab" id="tab-features">
       <div class="lm-scroll"><section id="lane-map" aria-label="Lanes"></section></div>
+      <div id="m-lanes" class="m-col"></div>
     </div>
 
     <!-- TICKETS (under More): what needs you, the tickets of one feature and the readable activity -->
@@ -88,8 +92,6 @@
     <!-- A ticket slides in over whichever tab it was opened from. -->
     <aside id="ticket-drawer" class="td" aria-label="Ticket" aria-hidden="true" inert></aside>
 
-    <!-- REQUIREMENTS: one table (filter by status; user stories are a view of their own), and beside it the requirement
-         or story that is open, else the product concept (problem, concerns, open questions, decisions). -->
     <!-- REQUIREMENTS: the table and the open requirement (requirements.js) -->
     <div class="tab" id="tab-requirements" hidden>
       <div class="rq-layout">
@@ -108,7 +110,7 @@
             </form>
             <ul id="changes" class="changes"></ul>
           </section>
-          <div id="rv-list"></div>
+          <div id="rv-list"></div><div id="m-reqs" class="m-col"></div>
         </section>
         <aside class="rq-side" id="rv-detail" aria-label="Details" hidden><section class="req-detail"><div id="rv-pane"></div></section></aside>
       </div>
@@ -160,6 +162,7 @@
                   <div class="ch-menu"><button type="button" id="btn-done-session">Mark as done</button><hr>
                     <button type="button" id="btn-del-session" class="danger">Delete chat</button></div></details></div></div>
             <div id="chat-mockup" class="chat-mockup" hidden></div>
+            <div id="chat-asks"></div>
             <div id="messages" class="messages"></div>
             <form id="chat-form" class="composer">
               <div id="chat-attach" class="file-chips" hidden></div>
@@ -373,6 +376,7 @@
         <div class="surface usage-steps-box"><div id="usage-steps" class="usage-table-wrap"></div></div>
       </section>
     </div>
+    <nav id="ph-tabs" class="m-tabs" aria-label="Project"></nav>
   </section>
 
   <!-- MODELS -->
@@ -541,6 +545,7 @@
 </main>
 
 
+<dialog id="m-sheet" class="m-sheet"><div id="m-sheet-body"></div></dialog>
 <div id="toast"></div>
   <!-- MOCKUP STUDIO: a designer screen over the whole app; drag boxes or drop pins where something should change -->
   <div id="mockup-studio" class="mockup-studio" role="dialog" aria-modal="true" aria-labelledby="mockup-title" hidden>
@@ -594,6 +599,7 @@
 <script src="/static/board.js"></script>
 <script src="/static/lanes.js"></script>
 <script src="/static/requirements.js"></script>
+<script src="/static/phone.js"></script>
 <script src="/static/overview.js"></script>
 <script src="/static/stories.js"></script>
 <script src="/static/lifecycle.js"></script>

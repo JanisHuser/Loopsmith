@@ -132,9 +132,9 @@ def _run_feature(pid: str, stop_ev, sid: str) -> bool:
     feature = _feature(p, sid)
     label = f"Feature {sid}: {feature['goal']}"
     store.emit(pid, "feature", f"{label} started", feature=sid)
-    if feature["requirements"]:
-        acceptance.ensure_checks(pid, stop_ev, only=set(feature["requirements"]))
     branch = _plan(pid, stop_ev, feature, label)
+    if feature["requirements"]:  # locked before a worker takes the first ticket
+        acceptance.ensure_checks(pid, stop_ev, only=set(feature["requirements"]))
     if not _rounds(pid, stop_ev, sid, label, branch):
         return False  # the clone and its branch stay; the next run continues there
     feature = _feature(store.load(pid), sid)

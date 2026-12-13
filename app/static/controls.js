@@ -32,15 +32,12 @@ function orchState(p) {
   return { label, cls, detail: p.phase_detail || (cls === "idle" ? "Start the loop when the stories are ready." : "") };
 }
 
-// The project head: a dot and a word for the loop's state, and behind it why it is not running (while it runs the
-// lanes show the details; they stay in the tooltip).
+// The project head: a dot and a word for the loop's state; its tooltip and the Tickets page say what it does or waits for.
 function renderLoopStatus(p) {
   const o = orchState(p), el = $("#loop-status"), run = p.running && !p.queued;
   el.className = `ph-status ${run ? "run" : o.cls}`;
   setHtml(el, `<i></i>${esc(run ? "Running" : o.label)}`);
   el.title = [o.label, o.detail, p.running && p.iteration ? `iteration ${p.iteration}` : "", o.since].filter(Boolean).join(" · ");
-  $("#loop-detail").textContent = run ? (Object.keys(p.lanes || {}).length ? "" : [o.label, o.detail].filter(Boolean).join(" · ")) : o.cls === "ok" ? "" : o.detail;
-  $("#loop-detail").title = $("#loop-detail").textContent;
   if (Date.now() - loopCtl.at > 4000) loadWorkers();
 }
 // "2 / 3 workers busy": the queue's workers, shared by all projects.
@@ -50,18 +47,19 @@ async function loadWorkers() {
   const q = await api("/api/queue").catch(() => null);
   $("#workers-busy").hidden = !q;
   if (q) $("#workers-busy").innerHTML = `<b>${q.items.filter((i) => i.state === "running").length} / ${q.workers}</b> workers busy`;
+  window.renderPhone?.();
 }
 
 // Questions from agents, as cards under "Waiting for you" in the Chat tab: blocking ones, and assumptions an agent
 // continued on (the answer may correct them). A card opens to its answer form.
 function openClarifications(p) { return (p?.clarifications || []).filter((c) => c.status === "open" || c.status === "assumed"); }
-function clarificationsHtml(p) {
+function clarificationsHtml(p, prefix = "") {
   return openClarifications(p).map((c) => {
     const t = (p.tickets || []).find((x) => x.id === c.ref), where = t?.feature || c.ref;
-    return `<details class="ask ${c.status}" id="ask-${esc(c.id)}" data-cid="${esc(c.id)}"><summary>${agentAvatar(c.by)}
+    return `<details class="ask ${c.status}" id="${prefix}ask-${esc(c.id)}" data-cid="${esc(c.id)}"><summary>${agentAvatar(c.by)}
       <span><em>${c.status === "assumed" ? "Assumption" : "Question"} · ${c.status === "assumed" ? "" : "blocks "}${esc(where)}</em><strong>${esc(c.question)}</strong></span></summary>
       <div class="ask-body"><p>${agentNameHtml(c.by)} asks on <span class="mono">${esc(c.ref)}</span>.${c.assumption ? ` It went on assuming: ${esc(c.assumption)}` : ""}</p>
-      <form><textarea id="ask-in-${esc(c.id)}" rows="2" aria-label="Answer" placeholder="${c.status === "assumed" ? "Correct the assumption (optional)" : "Your answer"}"></textarea>
+      <form><textarea id="${prefix}ask-in-${esc(c.id)}" rows="2" aria-label="Answer" placeholder="${c.status === "assumed" ? "Correct the assumption (optional)" : "Your answer"}"></textarea>
         <button class="hbtn primary small" data-answer>Reply</button></form></div></details>`;
   }).join("");
 }
@@ -87,6 +85,7 @@ function renderClarifications(p) {
       <div class="title-actions"><button class="btn primary" data-ask="${esc(open[0].id)}">Answer</button></div></div>`);
   $("#next-step [data-ask]").onclick = (e) => {
     const id = e.currentTarget.dataset.ask;
+    if (window.isPhone?.()) { state.sid = null; state.session = null; }  // the questions stand in the list of chats
     switchTab("chat");
     setTimeout(() => { const el = $(`#ask-${CSS.escape(id)}`); if (el) { el.open = true; $("textarea", el).focus(); } }, 300);
   };

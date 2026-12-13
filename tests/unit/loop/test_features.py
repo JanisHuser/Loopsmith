@@ -620,3 +620,12 @@ def test_a_ticket_without_a_qa_verdict_waits_for_the_user_and_costs_no_attempt(p
     assert features._qa(project, threading.Event(), t, []) is False
     t = tickets.get(store.load(project), t["id"])
     assert t["status"] == "blocked" and t["waiting_on"] and tickets.failures_counted(t) == 0 and not t["reopens"]
+
+
+def test_a_feature_is_planned_before_its_checks_are_written_and_built(project, monkeypatch):
+    order = []
+    monkeypatch.setattr(features, "_plan", lambda *a: order.append("plan") or "loopsmith-ai/feature-1")
+    monkeypatch.setattr(acceptance, "ensure_checks", lambda pid, ev, only: order.append(("checks", sorted(only))))
+    monkeypatch.setattr(features, "_rounds", lambda *a: order.append("tickets") or False)
+    assert features._run_feature(project, threading.Event(), "F1") is False
+    assert order == ["plan", ("checks", ["REQ-1", "REQ-2"]), "tickets"]

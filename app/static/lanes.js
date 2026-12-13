@@ -1,14 +1,14 @@
-// The lane map on the Lanes tab: every feature is a lane that runs left to right from its acceptance tests over its
-// tickets to the merge. The chip shows the agent that works on it right now; the box in the middle holds its tickets
+// The lane map on the Lanes tab: every feature is a lane that runs left to right from its plan and acceptance
+// tests over its tickets to the merge. The chip shows the agent that works on it right now; the box in the middle holds its tickets
 // (waiting, in Build, at the Gate, in Review, done). Requirements no feature covers stand in a row underneath.
 // laneStage() is the one place that says where a feature stands: the Requirements, Code and Sandboxes tabs use it too.
 // Uses helpers from app.js ($, $$, esc, setHtml, reqState, workingReq), agents.js and board.js (lanesOf, laneWhy, unmetOf).
 
 // The stages of a lane in the order the loop runs them (app/loop/features.py): [label, the agent that owns it].
-const LANE_STAGES = [["Tests", "qa"], ["Plan", "scrum"], ["Tickets", ""], ["Gates", "verifier"], ["Review", "qa"], ["Merge", "merge"]];
+const LANE_STAGES = [["Plan", "scrum"], ["Tests", "qa"], ["Tickets", "builder"], ["Gates", "verifier"], ["Review", "qa"], ["Merge", "merge"]];
 const LANE_WORK = { build: ["Build", "builder"], gate: ["Gate", "verifier"], review: ["Review", "reviewer"] };
 const GATE_STEPS = ["setup", "environment", "prod_check", "unit_tests", "acceptance_tests", "static_analysis", "run_app"];
-const AT = { tests: 0, plan: 1, tickets: 2, gates: 3, review: 4, merge: 5, end: 6 };
+const AT = { plan: 0, tests: 1, tickets: 2, gates: 3, review: 4, merge: 5, end: 6 };
 
 // Which of Build, Gate and Review a ticket is in: QA first runs the checks (Gate), then judges the work (Review).
 function ticketCol(t, lane) {
@@ -24,25 +24,46 @@ function laneStage(p, f) {
   const w = lanesOf(p)[f.id], mine = (p.tickets || []).filter((t) => t.feature === f.id);
   const cur = mine.find((t) => ["assigned", "in_progress", "review", "qa"].includes(t.status));
   const stage = (at) => ({ at, label: LANE_STAGES[at][0], agent: w ? LANE_STAGES[at][1] : "" });
+  // Planned, but a requirement still waits for its acceptance test: QA writes those before the first ticket is taken.
+  const untested = mine.length && mine.every((t) => ["backlog", "ready", "blocked"].includes(t.status))
+    && p.requirements.some((r) => f.requirements.includes(r.id) && r.verification === "automated" && !r.check);
   if (!w) {
     if (f.status === "todo") return { at: -1, label: "Planned", agent: "" };
     const open = mine.some((t) => !["done", "cancelled"].includes(t.status));
-    return stage(mine.length ? (open ? AT.tickets : AT.gates) : AT.tests);
+    return stage(!mine.length ? AT.plan : untested ? AT.tests : open ? AT.tickets : AT.gates);
   }
   if (w.step === "write_tests") return stage(AT.tests);
   if (w.step === "feature_planning") return stage(AT.plan);
   if (w.step === "merge") return stage(AT.merge);
-  if (cur || ["worker", "fixer"].includes(w.step)) {
+  // The supervisor and a plan repair come between two attempts at a ticket: the lane is still building.
+  if (cur || ["worker", "fixer", "supervisor", "plan_repair"].includes(w.step)) {
     const col = cur ? ticketCol(cur, w) : "build";
     return { at: AT.tickets, label: LANE_WORK[col][0], agent: LANE_WORK[col][1], col };
   }
-  if (!mine.length) return stage(AT.tests);
+  if (!mine.length) return stage(AT.plan);
+  if (untested) return stage(AT.tests);
   return stage(GATE_STEPS.includes(w.step) ? AT.gates : AT.review);
 }
 // The lane's colour square: the agent at work, or an empty one.
 const laneSquare = (p, f) => { const a = laneStage(p, f).agent; return `<i class="sq ${a ? `ag-${agentKey(a)}` : f.status === "done" ? "ok" : ""}"></i>`; };
 const featuresOf = (p) => p.plan?.features || [];
-const lanesOfReq = (p, id) => featuresOf(p).filter((f) => f.requirements.includes(id));
+// Cross-cutting requirements belong to no story. The plan files them under the last feature, which checks them first;
+// they are no goal of that lane, so they get a row of their own and no lane.
+const isCross = (p, r) => !(r.stories || []).length && ((p.stories || []).some((s) => (s.requirements || []).length)
+  || !featuresOf(p).some((f) => f.requirements.includes(r.id)));
+const lanesOfReq = (p, id) => {
+  const r = p.requirements.find((x) => x.id === id);
+  return r && isCross(p, r) ? [] : featuresOf(p).filter((f) => f.requirements.includes(id));
+};
+// A lane's name: the goal up to its explanation ("Recipe Management: Core recipe CRUD" is "Recipe Management").
+const laneName = (f) => f.goal.split(/:\s|\s[–—-]\s|\s\(/)[0].trim() || f.goal;
+// The tickets of a lane by where they stand.
+function laneTickets(p, f) {
+  const mine = (p.tickets || []).filter((t) => t.feature === f.id), of = (...st) => mine.filter((t) => st.includes(t.status));
+  const next = of("backlog", "ready", "blocked");
+  return { mine, next, back: of("reopened", "failed"), done: of("done"), busy: of("assigned", "in_progress", "review", "qa"),
+    waits: next.filter((t) => t.status === "blocked" || unmetOf(p.tickets, t).length).length };
+}
 
 // What a requirement's chip says: its state (requirements.js) in a word, or how many of its checks pass.
 function reqChipState(p, r) {
@@ -66,41 +87,40 @@ function stageCell(i, st) {
     : `<span class="lm-dot ${done ? "done" : now ? "open" : ""}" role="img" aria-label="${name}: ${done ? "done" : now ? "next" : "ahead"}"></span>`}</div>`;
 }
 
-const ticketPill = (t, agent) => `<button class="lm-tk ${agent ? `ag-${agent}` : ["reopened", "failed"].includes(t.status) ? "back" : "idle"}" data-ticket="${esc(t.id)}" data-feature="${esc(t.feature)}" title="${esc(t.title)}">${
+// A ticket in a lane: in the look of the agent that has it (pulsing while it works), or red when it was sent back.
+const ticketPill = (t, agent, live = false) => `<button class="lm-tk ${agent ? `ag-${agent}${live ? " live" : ""}` : "back"}" data-ticket="${esc(t.id)}" data-feature="${esc(t.feature)}" title="${esc(t.title)}">${
   agent ? agentAvatar(agent, "xs") : ""}${esc(t.id)}${t.reopens ? `<em title="Sent back ${t.reopens} time(s)">↺${t.reopens}</em>` : ""}</button>`;
 
 function ticketBox(p, f, st) {
-  const mine = (p.tickets || []).filter((t) => t.feature === f.id), w = lanesOf(p)[f.id];
-  const next = mine.filter((t) => ["backlog", "ready", "blocked"].includes(t.status));
-  const back = mine.filter((t) => ["reopened", "failed"].includes(t.status)), done = mine.filter((t) => t.status === "done").length;
-  const busy = mine.filter((t) => ["assigned", "in_progress", "review", "qa"].includes(t.status));
-  const waits = next.filter((t) => t.status === "blocked" || unmetOf(p.tickets, t).length).length;
-  const [note, tone] = st.at === AT.tests && w ? ["tests first", ""] : st.at === AT.plan ? ["being planned", ""]
-    : back.length ? [`${back.length} sent back`, "bad"] : waits ? [`${waits} waiting`, "warn"] : next.length ? ["ready", ""] : ["", ""];
+  const { next, back, busy, waits, done: { length: done } } = laneTickets(p, f), w = lanesOf(p)[f.id];
   const cells = { build: "", gate: "", review: "" };
-  busy.forEach((t) => { const col = ticketCol(t, w); cells[col] += ticketPill(t, w ? LANE_WORK[col][1] : ""); });
-  const room = busy.length ? 1 : 2;
-  cells.build += back.slice(0, room).map((t) => ticketPill(t, "")).join("") + (back.length > room ? `<span class="lm-more">+${back.length - room}</span>` : "");
+  busy.forEach((t) => { const col = ticketCol(t, w); cells[col] += ticketPill(t, LANE_WORK[col][1], !!w); });
+  // What was sent back stands in Build while nobody builds; else it waits in line with the others.
+  const shown = cells.build ? [] : back.slice(0, 1), ahead = next.length + back.length - shown.length;
+  cells.build += shown.map((t) => ticketPill(t, "")).join("");
+  const [note, tone] = st.at === AT.tests ? ["tests first", ""] : st.at === AT.plan && w ? ["being planned", ""]
+    : back.length > shown.length ? [`${back.length - shown.length} sent back`, "bad"] : waits ? [`${waits} waiting`, "warn"] : next.length ? ["ready", ""] : ["", ""];
   const inBox = st.at === AT.tickets && st.agent;
   return `<div class="lm-box ${st.at >= AT.tickets ? "in" : ""} ${inBox ? `now ag-${agentKey(st.agent)}` : ""}">
-    <div class="lm-n"><b class="${next.length ? "" : "zero"}">${next.length || "–"}</b><span class="${tone}">${note}</span></div>
+    <div class="lm-n"><b class="${ahead ? "" : "zero"}">${ahead || "–"}</b><span class="${tone}">${note}</span></div>
     ${Object.values(cells).map((c) => `<div class="lm-cell">${c}</div>`).join("")}
     <div class="lm-n sep"><b class="${done ? "" : "zero"}">${done}</b><span>done</span></div></div>`;
 }
 
 function laneRow(p, f, reqs) {
-  const st = laneStage(p, f), mine = f.requirements.map((id) => reqs[id]).filter(Boolean);
+  const st = laneStage(p, f), mine = f.requirements.map((id) => reqs[id]).filter((r) => r && !isCross(p, r));
   const round = f.rounds ? ` · QA round ${f.rounds}` : "";
-  return `<div class="lm-row ${st.at === AT.end ? "over" : ""}">
-    <div class="lm-feat"><button class="lm-goal" data-lane="${esc(f.id)}" title="${esc([`${f.goal} · ${st.label}${round}`, st.at < AT.end && !st.agent ? laneWhy(p, f) : "", "Show its tickets"].filter(Boolean).join("\n"))}"><b>${esc(f.id)}</b><span>${esc(f.goal)}</span></button>
+  return `<div class="lm-row">
+    <div class="lm-feat"><button class="lm-goal" data-lane="${esc(f.id)}" title="${esc([`${f.goal} · ${st.label}${round}`, st.at < AT.end && !st.agent ? laneWhy(p, f) : "", "Show its tickets"].filter(Boolean).join("\n"))}"><b>${esc(f.id)}</b><span>${esc(laneName(f))}</span></button>
       <div class="lm-reqs">${mine.slice(0, 2).map((r) => reqChip(p, r)).join("")}${mine.length > 2 ? `<span class="lm-more" title="${esc(mine.slice(2).map((r) => r.id).join(", "))}">+${mine.length - 2}</span>` : ""}</div></div>
     ${stageCell(0, st)}${stageCell(1, st)}${ticketBox(p, f, st)}${stageCell(3, st)}${stageCell(4, st)}${stageCell(5, st)}</div>`;
 }
 
-const LANE_HEADS = [["Tests", "qa"], ["Plan", "scrum"], ["Up next", ""], ["Build", "builder"], ["Gate", "verifier"], ["Review", "reviewer"], ["Done", ""],
+const LANE_HEADS = [["Plan", "scrum"], ["Tests", "qa"], ["Up next", ""], ["Build", "builder"], ["Gate", "verifier"], ["Review", "reviewer"], ["Done", ""],
   ["Gates", "verifier"], ["Review", "qa"], ["Merge", "merge"]];
 function crossRow(p, list) {
-  return list.length ? `<div class="lm-cross"><div><b>Cross-cutting</b><span>Checked at every feature’s Gates</span></div><div>${
+  const own = featuresOf(p).filter((f) => list.some((r) => f.requirements.includes(r.id))).map((f) => f.id);
+  return list.length ? `<div class="lm-cross"><div><b>Cross-cutting</b><span>Checked at ${own.length ? `${esc(own.join(", "))}’s Gates` : "every feature’s Gates"}</span></div><div>${
     list.map((r) => reqChip(p, r, true)).join("")}</div></div>` : "";
 }
 function renderLaneMap(p) {
@@ -110,13 +130,14 @@ function renderLaneMap(p) {
   const rows = fs.map((f) => laneRow(p, f, reqs)).join("")
     || `<div class="lm-empty"><strong>No lanes yet.</strong> The Architect splits the requirements into features when the loop runs; each feature becomes a lane.</div>`;
   if (!setHtml($("#lane-map"), head + rows
-    + crossRow(p, p.requirements.filter((r) => !lanesOfReq(p, r.id).length && !(r.stories || []).length)))) return;
+    + crossRow(p, p.requirements.filter((r) => isCross(p, r))))) return;
   $$("#lane-map [data-req]").forEach((b) => b.onclick = () => window.openReq(b.dataset.req));
   $$("#lane-map [data-ticket]").forEach((b) => b.onclick = () => window.openTicket?.(b.dataset.feature, b.dataset.ticket));
   $$("#lane-map [data-lane]").forEach((b) => b.onclick = () => window.showFeature?.(b.dataset.lane));
 }
-// From a lane chip on another tab: the Lanes tab with that lane in view.
+// A lane chip on another tab leads here: on a phone to the lane's own screen (phone.js), else to its row.
 function openLane(id) {
+  if (isPhone()) return showPhoneLane(id);
   switchTab("features");
   const row = $(`#lane-map [data-lane="${CSS.escape(id)}"]`);
   if (row) { row.scrollIntoView({ block: "center" }); row.focus(); }

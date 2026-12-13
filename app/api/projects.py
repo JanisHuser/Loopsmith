@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from ..chat import implementation, sessions
 from ..core import store, usage
 from ..loop import actions, analysis, changes, pipeline, runner
-from ..project import board, concept, requirements
+from ..project import board, concept, headlines, requirements
 from ..workspace import sandbox, screenshots
 from .deps import guard, project
 
@@ -32,7 +32,7 @@ class ProjectIn(BaseModel):
 
 @router.get("/api/projects")
 def projects():
-    return store.list_projects(sessions.busy_map())
+    return store.list_projects(sessions.busy_map(), headlines.of)
 
 
 @router.post("/api/projects")

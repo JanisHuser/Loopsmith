@@ -49,29 +49,27 @@ function sourceCard(id) {
 
 const wizHead = (title, text) => `<div class="wiz-head"><h1>${title}</h1><p>${text}</p></div>`;
 const WIZ_PAGES = [
-  () => wizHead("Welcome to Loopsmith", "Describe software in a chat; a team of agents turns it into requirements, locks a test for each one, builds it and checks it, on your own models.")
-    + `<ul class="wiz-team">${[["thinker", "shapes your idea with you"], ["architect", "plans the features"], ["qa", "locks the acceptance checks"], ["builder", "writes the code"], ["verifier", "runs every check"], ["reviewer", "judges the result independently"]]
-      .map(([a, does]) => `<li>${agentAvatar(a, "lg")}<span>${agentNameHtml(a)} ${does}</span></li>`).join("")}</ul>`,
-  () => wizHead("Connect your model servers", "Add every place that runs models. You pick a model per agent later in Models.")
+  () => wizHead("Welcome to Loopsmith", "Loopsmith builds software from requirements with local models. Every requirement gets a locked acceptance check and an independent review; failures loop back to the builder until everything is verified.")
+    + `<p class="wiz-note">Setup takes a few minutes: connect your model servers, then optionally GitHub and cost tracking.</p>`,
+  () => wizHead("Connect your model servers", "Add every machine that runs models. Agents can use different servers at the same time; you pick a model per agent later in Models.")
     + wiz.sources.map(sourceCard).join("")
     + `<div class="wiz-adds">${Object.keys(SOURCES).filter((k) => !wiz.sources.includes(k)).map((k) => `<button data-add="${k}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>${SOURCES[k].add}</button>`).join("")}</div>`,
-  () => wizHead("Connect GitHub", `Optional. Each project gets its own repository with its code, requirements, tests and chats; without a token projects stay on this machine.`)
+  () => wizHead("Connect GitHub <span>optional</span>", "Lets Loopsmith create a repository for each project and push verified work. Without it, projects stay local.")
     + `<section class="wiz-src"><div class="wiz-fields">${field("GITHUB_TOKEN", "Token", 'type="password" autocomplete="new-password"')}${field("GITHUB_OWNER", "Organisation for new repositories", 'placeholder="empty = your user"')}</div>
       <p>Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a> with <b>Contents</b> and <b>Pull requests</b>
         read/write, and <b>Administration</b> read/write so Loopsmith can create repositories.</p>${testBtn("github")}</section>`,
-  () => wizHead("Cost tracking", "Optional. Loopsmith counts every token. For local models the real cost is electricity: power draw × model time × price.")
+  () => wizHead("Cost tracking <span>optional</span>", "Estimates what each run costs in electricity on your own hardware, and in fees on remote endpoints.")
     + `<section class="wiz-src"><div class="wiz-fields three">${field("GPU_WATTS", "PC power while generating (W)", 'type="number"')}${field("KWH_PRICE", "Price per kWh", 'type="number" step="any"')}${field("COST_CURRENCY", "Currency")}</div>
       <p>Using a paid API? Set the per-token prices later in Settings.</p></section>`,
-  () => wizHead("All set", wiz.sources.includes("direct") ? "Next: create your first project and tell the Thinker what to build."
-    : wiz.sources.includes("host") ? "Next: open Models, install llama.cpp, then download a model and press Run."
-    : "Next: open Models → Ollama, pull a model (for example qwen3-coder:30b) and press Use in Loopsmith."),
+  () => wizHead("All set", `${wiz.sources.length} model server${wiz.sources.length === 1 ? "" : "s"}${wiz.values.GITHUB_TOKEN ? ", GitHub connected" : ""}${wiz.values.COST_CURRENCY ? `, costs in ${esc(wiz.values.COST_CURRENCY)}` : ""}. You can change all of it later in Settings and Models.${
+    wiz.sources.includes("direct") ? "" : " Before the first run, download a model under Models."}`),
 ];
 
 function renderWizard() {
   $("#wiz-steps").innerHTML = STEPS.map((s, i) => `<li class="${i === wiz.step ? "on" : i < wiz.step ? "past" : ""}" ${i === wiz.step ? 'aria-current="step"' : ""}><span>${i < wiz.step ? "✓" : i + 1}</span>${s}</li>`).join("");
   $("#wiz-back").hidden = !wiz.step;
   $("#wiz-skip").hidden = ![2, 3].includes(wiz.step);
-  $("#wiz-next").textContent = wiz.step === 4 ? "Finish" : `Next: ${STEPS[wiz.step + 1]}`;
+  $("#wiz-next").textContent = wiz.step === 4 ? "Create your first project" : `Next: ${STEPS[wiz.step + 1]}`;
   $("#wiz-body").innerHTML = WIZ_PAGES[wiz.step]();
   $$("#wiz-body [data-add]").forEach((b) => b.onclick = () => { wiz.sources.push(b.dataset.add); renderWizard(); });
   $$("#wiz-body [data-rm]").forEach((b) => b.onclick = () => { wiz.sources = wiz.sources.filter((x) => x !== b.dataset.rm); renderWizard(); });
@@ -101,8 +99,7 @@ $("#wiz-next").onclick = guard(async () => {
   if (wiz.step === 4) {
     await api("/api/setup/done", { method: "POST", body: { done: true } });
     loadHealth();
-    if (wiz.sources.includes("direct")) openNew();
-    else { showPage("models"); if (!wiz.sources.includes("host")) window.switchModelTab?.("ollama"); }
+    openNew();
     return;
   }
   if (wiz.step > 0) await saveStep();

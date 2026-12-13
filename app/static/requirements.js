@@ -117,7 +117,7 @@ function rvPaneHtml(p, r) {
   const st = reqStanding(p, r), c = reqChecks(r), tone = { fail: "fail", pass: "pass", running: "working" }[st.kind] || "open";
   const lanes = lanesOfReq(p, r.id).map((f) => {
     const at = laneStage(p, f);
-    return `<button class="rd-lane" data-lane="${esc(f.id)}"><b>${esc(f.id)}</b><span>${esc(f.goal)}</span>${at.agent ? agentAvatar(at.agent, "xs") : ""}
+    return `<button class="rd-lane" data-lane="${esc(f.id)}"><b>${esc(f.id)}</b><span>${esc(laneName(f))}</span>${at.agent ? agentAvatar(at.agent, "xs") : ""}
       <em class="${at.agent ? `ag ag-${agentKey(at.agent)}` : ""}">${esc(at.label)}${f.rounds ? ` · round ${f.rounds}` : ""}</em></button>`;
   }).join("") || `<p>${(r.stories || []).length ? "Not planned into a feature yet." : "All lanes: checked at every feature’s Gates."}</p>`;
   const locked = r.check?.command ? `<span class="rd-lock" title="Checks are locked: the Builder cannot change them">${LOCK_ICON}Locked by QA</span>` : "";
@@ -179,8 +179,10 @@ function renderRequirements() {
     pane.dataset.req = cur.id;
   }
   bindRequirements(list);
+  if (state.tab === "requirements") window.renderPhone?.();
 }
 function showRequirement(id) {
+  if (isPhone()) return showPhoneReq(id);
   rv.cur = id; rv.filter = "all";
   if (state.tab !== "requirements") switchTab("requirements"); else renderRequirements();
 }
