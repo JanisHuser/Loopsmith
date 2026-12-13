@@ -632,3 +632,20 @@ def test_a_stuck_bug_is_diagnosed_before_it_fails(p):
         if n < 2:
             tickets.set_status(p, bug["id"], "done", "qa")
     assert bug["status"] == "ready" and tickets.stuck(bug, 3)
+
+
+def test_only_the_tickets_the_reviewer_named_go_back(p):
+    service, search, imports = (tickets.add(p, "S1", x, requirements=["REQ-1"]) for x in ("crud", "search", "pdf"))
+    for t in (service, search, imports):
+        tickets.set_status(p, t["id"], "done", "qa")
+    out = tickets.feature_findings(p, "S1", {"REQ-1": "no PDF"}, {}, "r1",
+                                   concerned={"REQ-1": [imports["id"], "TKT-99"]})
+    assert out == [imports["id"]] and [service["status"], search["status"]] == ["done", "done"]
+    assert service["comments"] == [] and search["reopens"] == 0
+
+
+def test_all_owners_go_back_when_the_reviewer_names_none_of_them(p):
+    both = [tickets.add(p, "S1", x, requirements=["REQ-1"])["id"] for x in ("a", "b")]
+    for tid in both:
+        tickets.set_status(p, tid, "done", "qa")
+    assert tickets.feature_findings(p, "S1", {"REQ-1": "x"}, {}, "r1", concerned={"REQ-1": ["TKT-99"]}) == both

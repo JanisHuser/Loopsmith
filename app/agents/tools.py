@@ -163,7 +163,9 @@ DEFS = {
                            "evidence": {"type": "string", "description": "files, lines, outputs"},
                            "fix_instructions": {"type": "string", "description": "FAIL: precise, for the builder"},
                            "check_is_wrong": {"type": "boolean",
-                                              "description": "the automated check itself is invalid"}},
+                                              "description": "the automated check itself is invalid"},
+                           "tickets": _ids("FAIL of a requirement: the ids of the listed tickets whose work must "
+                                           "change; they go back to their workers")},
                           ["passed", "evidence"]),
 }
 
@@ -722,9 +724,10 @@ class ToolBox:
 
     def t_submit_verdict(self, passed: bool, evidence: str, fix_instructions: str = "",
                          check_is_wrong: bool = False, needs_review: bool = False, missing: str = "",
-                         repro_steps=None):
+                         repro_steps=None, tickets=""):
         needs = bool(needs_review) and not bool(passed)
         return json.dumps({"passed": bool(passed) and not needs, "evidence": evidence,
                            "fix_instructions": fix_instructions, "check_is_wrong": bool(check_is_wrong),
                            "outcome": "NEEDS_REVIEW" if needs else ("PASS" if passed else "FAIL"),
-                           "missing": str(missing), "repro_steps": _str_list(repro_steps)})
+                           "missing": str(missing), "repro_steps": _str_list(repro_steps),
+                           "tickets": list(dict.fromkeys(re.findall(r"TKT-\d+", str(tickets))))})

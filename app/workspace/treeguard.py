@@ -8,6 +8,7 @@ Only for agents that have their workspace to themselves (ToolBox(guard=True)): a
 undo the job's work. Files git ignores are not seen. Neither are Loopsmith's own (.loopsmith/) and the user's notes
 and mockups, which chats may write to the same checkout at any time.
 """
+import hashlib
 import os
 import re
 import shutil
@@ -21,6 +22,10 @@ from .shell import IGNORE_DIRS, PROTECTED
 
 PATHS = [".", *(f":(exclude){d}" for d in (PROTECTED, "docs/notes", "docs/mockups")),
          *(f":(exclude,glob)**/{d}/**" for d in sorted(IGNORE_DIRS - {".git"}))]
+
+# Files a running app or a test run rewrites, even where a project commits them: no change of the code.
+DATA = ("*.db", "*.db-*", "*.sqlite", "*.sqlite-*", "*.sqlite3", "*.sqlite3-*", "*.log", ".coverage")
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git knows it in every repository
 
 
 @dataclass(frozen=True)
@@ -71,6 +76,17 @@ def changes(ws: Path, before: str, after: str) -> list[Change]:
         found.append(Change("R", next(fields), first) if status[0] == "R" else
                      Change(status[0] if status[0] in "AD" else "M", first))
     return found
+
+
+def code_state(ws: Path) -> str:
+    """A fingerprint of the code as it is now, the same in every clone; '' when it cannot be told. Not part of it:
+    what PATHS leaves out (Loopsmith's bookkeeping is committed all the time) and the data files of a run."""
+    tree = snapshot(ws)
+    if not tree:
+        return ""
+    files = _git(ws, "diff-tree", "-r", "--no-renames", "--raw", "--no-abbrev", "-z", EMPTY_TREE, tree, "--", *PATHS,
+                 *(f":(exclude,glob)**/{d}" for d in DATA))
+    return hashlib.sha256(files).hexdigest() if files else ""
 
 
 def read(ws: Path, tree: str, path: str) -> str | None:

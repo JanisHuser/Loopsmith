@@ -315,8 +315,8 @@ def work_on(pid: str, stop_ev, tid: str) -> None:
 def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[str], gates: dict,
               label: str) -> list[str]:
     """QA of a whole feature (or the hardening round) failed: invalid checks go to the Verifier; every other failure
-    goes back to the done tickets that built it (priority A, QA's finding as a comment) or becomes a bug of
-    feature `sid`. Returns the tickets sent back."""
+    goes back to the done tickets that built it (those the reviewer named, else all; priority A, QA's finding as a
+    comment) or becomes a bug of feature `sid`. Returns the tickets sent back."""
     p = store.load(pid)
     reqs = {r["id"]: r for r in p["requirements"]}
     failing = [r for r in results if not r["passed"] and r.get("outcome") != "NEEDS_REVIEW"]
@@ -328,10 +328,12 @@ def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[st
     failures = {r["id"]: fixing.fix_instruction(reqs[r["id"]], r, False) for r in failing if r not in disputed}
     failures.update({f"gate:{k}": fixing.gate_instruction(k, gates, False, p) for k in blocked})
     requirements = {r["id"]: [r["id"]] for r in failing}
+    concerned = {r["id"]: (r.get("verdict") or {}).get("tickets") or [] for r in failing}
     out = store.mutate(pid, lambda p: tickets.feature_findings(p, sid, failures, requirements, label,
                                                                 config.TICKET_QA_MAX_FAILS,
                                                                 config.TICKET_MAX_FAILURES,
-                                                                supervise=supervision.enabled()))
+                                                                supervise=supervision.enabled(),
+                                                                concerned=concerned))
     if out:
         store.emit(pid, "warn", f"{label}: sent back to the workers with priority A: {', '.join(out)}")
     return out

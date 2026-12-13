@@ -50,3 +50,17 @@ def test_a_repository_without_commits_works(tmp_path):
 def test_the_share_of_words_that_are_gone():
     assert treeguard.lost_share("x = {'a':1}", 'x = {\n    "a": 1,\n}') == 0  # formatting
     assert treeguard.lost_share("a b c d", "a") == 0.75
+
+
+def test_the_code_state_changes_with_the_code_only(tmp_path):
+    ws = init(tmp_path)
+    commit(ws, {"a.py": "a = 1\n", "recipes.db": "1", "data/x.sqlite3": "1", ".loopsmith/tickets.json": "[]"}, "start")
+    before = treeguard.code_state(ws)
+    commit(ws, {"recipes.db": "2", "data/x.sqlite3": "2", ".loopsmith/tickets.json": "[1]"}, "a run, bookkeeping")
+    assert before and treeguard.code_state(ws) == before
+    (ws / "a.py").write_text("a = 2\n")  # not committed yet
+    assert treeguard.code_state(ws) != before
+
+
+def test_no_repository_has_no_code_state(tmp_path):
+    assert treeguard.code_state(tmp_path) == ""

@@ -65,3 +65,20 @@ def test_other_features_are_out_of_scope_for_the_judges(project):
     req = {"id": "REQ-1", "title": "recipes", "description": "", "acceptance_criteria": [], "priority": "must"}
     for task in (TicketQA(project, "TKT-1", []).task(), Reviewer(project, req, "").task()):
         assert "- F4: vendors (REQ-4)" in task and "- F1:" not in task and "- F0:" not in task
+
+
+def test_the_reviewer_is_told_which_finished_tickets_built_the_requirement(project):
+    req = {"id": "REQ-1", "title": "recipes", "description": "", "acceptance_criteria": [], "priority": "must",
+           "verification": "review"}
+
+    def built(p):
+        p["requirements"] = [req]
+        p["plan"]["features"] = [{"id": "F1", "goal": "g", "requirements": ["REQ-1"], "status": "active"}]
+        done = tickets.add(p, "F1", "Search", requirements=["REQ-1"])
+        tickets.set_status(p, done["id"], "done", "qa")
+        tickets.add(p, "F1", "Not built yet", requirements=["REQ-1"])
+    store.mutate(project, built)
+    reviewer = Reviewer(project, req, "")
+    assert "TICKETS THAT BUILT IT:\n- TKT-2: Search" in reviewer.task() and "Not built yet" not in reviewer.task()
+    verdict = json.loads(reviewer.toolbox.t_submit_verdict(False, "e", tickets="TKT-2, tkt, TKT-2"))
+    assert verdict["tickets"] == ["TKT-2"]

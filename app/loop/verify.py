@@ -9,7 +9,7 @@ from ..agents.reviewer import Reviewer
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
 from ..project import clarify
-from ..workspace import clones, phases, quality, sandbox, screenshots
+from ..workspace import clones, phases, quality, sandbox, screenshots, treeguard
 from ..workspace.shell import run_shell
 from . import acceptance, prod_check, report, runner
 from .report import GATES
@@ -41,10 +41,11 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     round_info = "\n".join([phases.summary("tests", tests), phases.summary("run", run) if run else "run: off",
                             quality.summary(analysis, 15)])
     results = []
+    code = treeguard.code_state(ws)
     for req in reqs:
         runner.check(stop_ev)
         runner.step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
-        result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info)
+        result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info, code)
         results.append({"id": req["id"], **result})
     def record(p: dict) -> None:
         p["gates"] = gates
@@ -106,8 +107,10 @@ def _run_app(pid: str, stop_ev, p: dict, g: dict, smoke_blocks: bool, prod_note:
     return run
 
 
-def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info: str) -> dict:
-    """REVIEW: the verdict on one requirement, saved on it (with its QA report)."""
+def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info: str,
+           code: str = "") -> dict:
+    """REVIEW: the verdict on one requirement, saved on it (with its QA report). `code`: the state of the code it is
+    about (treeguard.code_state)."""
     cmd = (req.get("check") or {}).get("command")
     verdict = None
     streak = (req.get("fail_streak", 0) + 1) if (check and not check["passed"]) else 0
@@ -118,6 +121,13 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
         # Reviewed before and the check still passes: no regression, keep the verdict.
         passed = True
         verdict = (req.get("result") or {}).get("verdict")
+    elif req.get("passed_review") and check is None and code and (req.get("result") or {}).get("code") == code:
+        # No check, so the reviewer's opinion is all there is: asked twice about the same code it may answer
+        # differently, and finished tickets would go back for nothing. It is asked again once the code changes.
+        passed = True
+        verdict = (req.get("result") or {}).get("verdict")
+        store.emit(pid, "verdict", f"{req['id']} review PASS: kept, the code has not changed since it passed",
+                   req=req["id"], passed=True)
     elif (open_c := clarify.open_for(p, "story", req["id"])) is not None:
         # NEEDS REVIEW is waiting for the user's answer: no point in reviewing again.
         passed = False
@@ -141,7 +151,7 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
         store.emit(pid, "verdict", f"{req['id']} review {'PASS' if verdict['passed'] else 'FAIL'}: "
                                    f"{verdict['evidence'][:400]}", req=req["id"], passed=passed)
     result = {"passed": passed, "check": check, "verdict": verdict, "iteration": p["iteration"],
-              "outcome": outcome(passed, check, verdict)}
+              "outcome": outcome(passed, check, verdict), "code": code}
     report.qa_report(pid, req, result)
     acceptance.set_req(pid, req["id"], result=result, fail_streak=streak,
                        passed_review=bool(passed and verdict and verdict.get("passed")))

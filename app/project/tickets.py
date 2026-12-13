@@ -776,9 +776,11 @@ def file_bug(p: dict, sid: str, key: str, title: str, description: str, requirem
 
 
 def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: dict[str, list[str]],
-                     label: str, max_fails: int = 0, max_failures: int = 0, supervise: bool = False) -> list[str]:
+                     label: str, max_fails: int = 0, max_failures: int = 0, supervise: bool = False,
+                     concerned: dict[str, list[str]] | None = None) -> list[str]:
     """Feature verification failed: each failing requirement goes back to its done leaves (their worker built it;
-    one comment each, priority A); a failure no ticket owns (a gate, an earlier feature's story) becomes a bug.
+    one comment each, priority A), only to those in `concerned` (requirement -> tickets the reviewer named) when it
+    names any of them; a failure no ticket owns (a gate, an earlier feature's story) becomes a bug.
     Returns the tickets sent back (not those that are FAILED now: they wait for the user)."""
     out: list[str] = []
     for key in sorted(failures):
@@ -787,7 +789,8 @@ def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: 
         if any(t["status"] not in ("done",) for t in mine):
             continue  # still being built: QA judges it again when it is done
         if mine:
-            for t in mine:
+            named = [t for t in mine if t["id"] in (concerned or {}).get(key, [])]
+            for t in named or mine:
                 if qa_fail(p, t["id"], [text], label, max_fails, max_failures=max_failures,
                            supervise=supervise)["status"] != "failed":
                     out.append(t["id"])

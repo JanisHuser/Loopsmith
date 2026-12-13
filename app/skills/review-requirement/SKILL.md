@@ -10,6 +10,8 @@ the code in the workspace. You are read-only.
 - Judge only this requirement. What belongs to a feature that is not built yet (listed below, when there are any) is
   not missing: never ask for it in your fix instructions.
 - If it fails, give the builder precise, actionable fix instructions (file, function, what to change).
+- If it fails and the tickets that built it are listed, name in `tickets` only those whose work must change for your
+  fix instructions. They go back to their workers; the others stay done. Leave it empty when you cannot tell.
 - If the automated check looks invalid (tests something the requirement does not ask for), say so with
   check_is_wrong=true.
 - The test, run and static-analysis results of this round are given to you. A requirement whose behaviour is
