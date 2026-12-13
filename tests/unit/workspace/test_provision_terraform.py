@@ -156,3 +156,25 @@ def test_subprocess_runner_reports_output_and_timeouts(tmp_path):
     assert code == 3 and "out" in out and "err" in out
     with pytest.raises(TimeoutError):
         terraform.subprocess_runner(["sleep", "5"], tmp_path, {}, 1)
+
+
+def test_the_lock_file_of_the_first_init_is_given_to_every_new_sandbox(tmp_path):
+    """Without a lock file terraform unpacks the provider again, into the cache other sandboxes are running from."""
+    seen = []
+
+    def run(argv, cwd, env, timeout):
+        if argv[1] == "init":
+            lock = cwd / terraform.LOCK_FILE
+            seen.append(lock.read_text() if lock.exists() else None)
+            if lock.exists() and lock.read_text() == "stale":
+                return 1, "checksum mismatch"
+            lock.write_text("checksums")
+        return 0, ""
+
+    for n in ("a", "b"):
+        terraform.apply(DockerProvider(), spec(n), tmp_path / "state", runner=run)
+    assert seen == [None, "checksums"]
+    (kept,) = (tmp_path / "data" / "terraform").glob("providers-*.lock.hcl")
+    kept.write_text("stale")  # the cache holds another provider now: installed afresh, and that lock file is kept
+    terraform.apply(DockerProvider(), spec("c"), tmp_path / "state", runner=run)
+    assert seen[2:] == ["stale", None] and kept.read_text() == "checksums"

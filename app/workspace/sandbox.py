@@ -14,8 +14,9 @@ and Stop app removes it. Agents request the sandbox of their workspace with thei
 when they are done (app/workspace/leases.py).
 
 Each sandbox also runs a virtual desktop (DISPLAY=:99, VNC on the container's 127.0.0.1:5900, see sandbox/desktop.sh).
-The web UI shows it live through noVNC (Demo tab); VNC traffic goes through `docker exec socat`, so no port is
-published and the network setup does not matter.
+The web UI shows it live through noVNC (Sandboxes tab); VNC traffic goes through `docker exec socat`, so no port is
+published and the network setup does not matter. The app's own web UI is reached the same way (PortStream, tunnel.py,
+app/api/webui.py).
 
 Profiles: every workspace has a `dev` sandbox (commands, tests, chats; the project's playbooks base + dev) and, once
 the project has ansible/prod.yml, a `prod` one for the run gate (base + prod, `loopsmith-sbx-…-prod`). A prod sandbox
@@ -30,6 +31,7 @@ Storage: in Docker, Loopsmith's data lives on a named volume (LOOPSMITH_DATA_VOL
 project's sub-path of it. Running Loopsmith natively, set LOOPSMITH_DATA_HOST_PATH to bind-mount instead.
 """
 import os
+import re
 import shlex
 import shutil
 import threading
@@ -71,11 +73,18 @@ def enabled() -> bool:
     return config.SANDBOX == "container" and bool(DATA_VOLUME or DATA_HOST_PATH)
 
 
+def problem() -> str:
+    """Why commands run unsandboxed although sandboxes are wanted; '' when they do not. Asks no Docker."""
+    if config.SANDBOX == "container" and not (DATA_VOLUME or DATA_HOST_PATH):
+        return "no LOOPSMITH_DATA_VOLUME / LOOPSMITH_DATA_HOST_PATH configured; commands run unsandboxed"
+    return ""
+
+
 def info() -> dict:
     out = {"mode": config.SANDBOX, "storage": "volume" if DATA_VOLUME else "bind" if DATA_HOST_PATH else "none",
            "image": config.SANDBOX_IMAGE, "image_status": IMAGE_STATE["status"], "enabled": enabled()}
-    if config.SANDBOX == "container" and not (DATA_VOLUME or DATA_HOST_PATH):
-        out["problem"] = "no LOOPSMITH_DATA_VOLUME / LOOPSMITH_DATA_HOST_PATH configured; commands run unsandboxed"
+    if why := problem():
+        out["problem"] = why
     if enabled():
         try:
             _docker().ping()
@@ -284,8 +293,11 @@ def _destroy(sandbox_name: str, pid: str) -> None:
     """Remove a sandbox however it was made (its Terraform state, or the bare container)."""
     import docker
     if (state_root(pid) / sandbox_name / tf.CONFIG_FILE).exists() and uses_terraform():
-        tf.destroy(sandbox_name, state_root(pid))
-        return
+        try:
+            tf.destroy(sandbox_name, state_root(pid))
+            return
+        except SandboxError:  # its state or provider is broken: the container is what has to go
+            pass
     try:
         _docker().containers.get(sandbox_name).remove(force=True)
     except docker.errors.NotFound:
@@ -367,7 +379,15 @@ def _apply_env_script(pid: str, c) -> None:
 
 
 def run(pid: str, cmd: str, timeout: int, sid: str = "") -> tuple[int, str]:
-    c = ensure(pid, sid)
+    return _exec(ensure(pid, sid), cmd, timeout)
+
+
+def run_in_running(pid: str, cmd: str, timeout: int, sid: str) -> tuple[int, str]:
+    """The command in a sandbox that runs already: it is never made or replaced for it (SandboxError instead)."""
+    return _exec(_running(pid, sid), cmd, timeout)
+
+
+def _exec(c, cmd: str, timeout: int) -> tuple[int, str]:
     res = c.exec_run(["timeout", "-k", "5", str(int(timeout)), "bash", "-lc", cmd], workdir="/workspace",
                      environment={"CI": "1", "TERM": "dumb", "DISPLAY": DISPLAY})
     out = (res.output or b"").decode("utf-8", "replace")
@@ -394,14 +414,19 @@ def status(pid: str) -> dict:
         return {**base, "state": f"error: {e}"}
 
 
-def _inventory(pid: str) -> dict:
-    """All of the project's sandboxes (main, features, prod) and its provisioned images."""
-    boxes = [{"name": c.name, "state": c.status, "feature": c.labels.get("loopsmith.feature", ""),
+def boxes(pid: str) -> list[dict]:
+    """All of the project's sandboxes: main, features, the demo, prod."""
+    found = [{"name": c.name, "state": c.status, "feature": c.labels.get("loopsmith.feature", ""),
               "env": c.labels.get("loopsmith.env", ""), "terraform": (state_root(pid) / c.name).is_dir()}
              for c in _docker().containers.list(all=True, filters={"label": f"{LABEL}={pid}"})]
+    return sorted(found, key=lambda b: b["name"])
+
+
+def _inventory(pid: str) -> dict:
+    """The project's sandboxes and its provisioned images."""
     p = provision.get()
     images = [t for prof in playbooks.PROFILES for t in p.list_images(playbooks.image_prefix(pid, prof))]
-    return {"sandboxes": sorted(boxes, key=lambda b: b["name"]), "images": images,
+    return {"sandboxes": boxes(pid), "images": images,
             "provisioner": "terraform" if uses_terraform() else "docker"}
 
 
@@ -475,29 +500,33 @@ def screenshot(pid: str, quality: int = 70, box: str = "", prof: str = "dev") ->
     return out
 
 
-class VncStream:
-    """Raw TCP stream to the sandbox's VNC server, tunnelled through `docker exec socat` (stdin/stdout)."""
+VNC_PORT = 5900
 
-    def __init__(self, pid: str, box: str = "", prof: str = "dev"):
+
+class PortStream:
+    """Raw TCP stream to a port inside the sandbox (its VNC server, the app's web server), tunnelled through
+    `docker exec socat` (stdin/stdout). Servers that listen on IPv6 only (Node's "localhost") are reached too."""
+
+    def __init__(self, pid: str, box: str = "", prof: str = "dev", port: int = VNC_PORT):
         from docker.utils import socket as dsock
         c = _running(pid, box, prof)
         api = _docker().api
-        ex = api.exec_create(c.id, ["socat", "-", "TCP:127.0.0.1:5900"], stdin=True, stdout=True, stderr=False,
-                             tty=False)
+        connect = f"socat - TCP4:127.0.0.1:{int(port)} || exec socat - 'TCP6:[::1]:{int(port)}'"
+        ex = api.exec_create(c.id, ["sh", "-c", connect], stdin=True, stdout=True, stderr=False, tty=False)
         self._dsock = dsock
         self._sock = api.exec_start(ex["Id"], socket=True)
         self._raw = getattr(self._sock, "_sock", self._sock)
         self._raw.settimeout(None)
 
     def read(self) -> bytes:
-        """Next chunk from VNC; b'' when the stream ended. Output is multiplexed (tty=False): 8-byte frame headers."""
+        """Next chunk from the port; b'' when the stream ended. Output is multiplexed (tty=False): 8-byte frames."""
         while True:
-            kind, size = self._dsock.next_frame_header(self._sock)
-            if size <= 0:
-                return b""
             try:
+                kind, size = self._dsock.next_frame_header(self._sock)
+                if size <= 0:
+                    return b""
                 data = self._dsock.read_exactly(self._sock, size)
-            except (OSError, self._dsock.SocketError):
+            except (OSError, ValueError, self._dsock.SocketError):  # ValueError: close() from the other thread
                 return b""
             if kind == 1:  # stdout; skip anything else
                 return data
@@ -520,6 +549,8 @@ class VncStream:
 
 # --------------------------------------------------------------------------- "Start app" on the desktop
 APP_PID_FILE = "/tmp/loopsmith-app.pid"
+APP_OUTPUT = "/tmp/loopsmith-app-output.log"  # what the app prints, for the console view
+CONSOLE_CHARS = 40_000
 
 # Runs detached in the sandbox. Stops the previous app (its whole process group), opens a terminal window on the
 # desktop that runs $APP_CMD, then - for web apps - waits until it answers and opens $APP_URL in the browser.
@@ -530,10 +561,12 @@ if [ -f "$pidf" ]; then
 fi
 [ "$APP_STOP_ONLY" = 1 ] && exit 0
 cd /workspace
+rm -f %(out)s
 i=0  # a sandbox that was just created may still be starting its X server
 while [ ! -S /tmp/.X11-unix/X99 ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
 setsid xterm -geometry 120x32+0+0 -T "Loopsmith app" -e bash -lc \
-  'echo "\$ $APP_CMD"; echo; eval "$APP_CMD"; c=$?; echo; echo "[app exited with code $c - press Enter to close]"; read _' \
+  'echo "\$ $APP_CMD"; echo; SHELL=/bin/bash script -qefc "$APP_CMD" %(out)s; c=$?; echo; \
+   echo "[app exited with code $c - press Enter to close]"; read _' \
   >/tmp/loopsmith-app.log 2>&1 &
 echo $! >"$pidf"
 [ -z "$APP_URL" ] && exit 0
@@ -545,7 +578,7 @@ while [ $i -lt "$APP_WAIT" ]; do
   sleep 1; i=$((i + 1))
 done
 browser "$APP_URL"
-""" % {"pidf": APP_PID_FILE}
+""" % {"pidf": APP_PID_FILE, "out": APP_OUTPUT}
 
 
 def app_start(pid: str, command: str, url: str = "", ready: str = "", wait: int = 300, box: str = ""):
@@ -577,3 +610,24 @@ def app_running(pid: str, box: str = "") -> bool:
         return False
     res = c.exec_run(["sh", "-c", f'[ -f {APP_PID_FILE} ] && kill -0 "$(cat {APP_PID_FILE})"'])
     return res.exit_code == 0
+
+
+_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\^_=>])"  # colours, cursor
+                      r"|[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_SCRIPT_LINES = re.compile(r"^Script (?:started|done) on .*\n?", re.M)
+
+
+def plain_text(raw: str) -> str:
+    """Terminal output as text: no colours or cursor codes, and of a redrawn line (progress bars) the last state."""
+    text = _SCRIPT_LINES.sub("", _ESCAPES.sub("", raw.replace("\r\n", "\n")))
+    return "\n".join(line.rstrip("\r").rsplit("\r", 1)[-1] for line in text.split("\n"))
+
+
+def app_output(pid: str, box: str = "") -> str:
+    """The end of what the app started with app_start printed; '' when its sandbox is not running."""
+    try:
+        c = _running(pid, box)
+    except SandboxError:
+        return ""
+    res = c.exec_run(["sh", "-c", f"tail -c {CONSOLE_CHARS} {APP_OUTPUT} 2>/dev/null"])
+    return plain_text((res.output or b"").decode("utf-8", "replace"))

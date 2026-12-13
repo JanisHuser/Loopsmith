@@ -136,6 +136,10 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                              "0 = keep them"),
     "SANDBOX_CPUS": ("Sandbox", "CPUs per sandbox", "float", 4.0, ""),
     "SANDBOX_MEMORY": ("Sandbox", "Memory per sandbox", "str", "6g", "e.g. 4g, 8g"),
+    "SANDBOX_WEB_PORT": ("Sandbox", "Port of the demo's web UI", "int", 8091,
+                         "the Sandboxes page shows the web UI of the app in your demo from this port of Loopsmith, apart "
+                         "from Loopsmith's own pages; with Docker the port must be published. 0 = desktop only. Takes "
+                         "effect after a restart"),
     "SANDBOX_PROVIDER": ("Sandbox", "Sandbox provider", "select", "docker",
                          "where sandboxes are created (with Terraform); docker = containers on the local Docker daemon",
                          ["docker"]),

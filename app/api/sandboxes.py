@@ -2,6 +2,7 @@
 
   your demo        the user's own checkout and sandbox (app/workspace/demo.py): the app runs there while the loop works
   main workspace   the project's own sandbox (chats, hardening, the loop's own commands); removed when idle
+                   shown as its web UI (app/api/webui.py), its desktop or its console
   F<n>             a feature's sandbox on its clone, while the feature is built or its clone is kept
   run gate         a workspace's prod sandbox (QA's run gate), only while it is in use: one per run
 Who uses a sandbox comes from the leases agents take (app/workspace/leases.py).
@@ -14,8 +15,9 @@ from pydantic import BaseModel
 from ..core import config, store
 from ..loop import runner
 from ..workspace import clones, demo, leases, sandbox
+from . import webui
 from .deps import guard
-from .sandbox import app_config
+from .sandbox import _box, app_config
 
 router = APIRouter()
 
@@ -25,7 +27,7 @@ def _containers(pid: str) -> dict[str, str]:
     if not sandbox.enabled():
         return {}
     try:
-        return {b["name"]: b["state"] for b in sandbox.status(pid).get("sandboxes") or []}
+        return {b["name"]: b["state"] for b in sandbox.boxes(pid)}
     except Exception:  # Docker unreachable: the page still shows the leases
         return {}
 
@@ -51,6 +53,7 @@ def sandboxes(pid: str) -> dict:
     lanes = (p.get("lanes") or {}) if running else {}
     features = {f["id"]: f for f in (p.get("plan") or {}).get("features") or []}
     states = _containers(pid)
+    custom = (p.get("demo") or {}).get("custom") or {}
     leased = {r["name"]: r for r in leases.snapshot(pid)}
     rows: list[dict] = []
 
@@ -63,6 +66,7 @@ def sandboxes(pid: str) -> dict:
                "title": title, "tag": tag, "state": state, "holders": lease["holders"], "waiting": lease["waiting"],
                "history": lease["history"], "lane": lane, "branch": (features.get(box) or {}).get("branch", ""),
                "desktop": sandbox.enabled() and state == "running", "stoppable": bool(lane),
+               "url": webui.app_url(p, box) if sandbox.enabled() else "",  # its web UI: the Browser view
                "copyable": kind == "main" or (kind == "feature" and clones.exists(pid, box))}
         row["doing"] = _doing(row, lane)
         rows.append(row)
@@ -78,9 +82,10 @@ def sandboxes(pid: str) -> dict:
             box = (r or {}).get("box") or next((b for b in ["", *features] if sandbox.name(pid, b, "prod") == name),
                                                "")
             add(box, "prod", "gate", f"Run gate · {box or 'main'}", "GATE")
-    return {"enabled": sandbox.enabled(), "problem": sandbox.info().get("problem", ""), "limit": leases.limit(),
+    return {"enabled": sandbox.enabled(), "problem": sandbox.problem(), "limit": leases.limit(),
             "in_use": leases.in_use(), "running": running, "demo": p.get("demo") or {}, "demo_ready": demo.ready(pid),
-            "app": {**app_config(p), "running": sandbox.app_running(pid, sandbox.DEMO)}, "boxes": rows,
+            "web_port": int(config.SANDBOX_WEB_PORT or 0), "boxes": rows,
+            "app": {**app_config(p), **custom, "running": sandbox.app_running(pid, sandbox.DEMO)},
             "now": round(time.time(), 1), "cpus": config.SANDBOX_CPUS, "memory": config.SANDBOX_MEMORY,
             "idle_minutes": config.SANDBOX_IDLE_MINUTES}
 
@@ -131,6 +136,8 @@ def demo_app_start(pid: str, body: AppIn):
                     body.source.strip() or None)
     except sandbox.SandboxError as e:
         raise HTTPException(409, str(e)) from e
+    custom = {k: v for k, v in (("command", command), ("url", url)) if v != cfg[k]}  # what Restart starts again
+    store.update(pid, demo={**now, "custom": custom})
     store.emit(pid, "info", f"App started on a new demo sandbox ({now['source']} @ {now['commit']}): {command}")
     return sandboxes(pid)
 
@@ -141,6 +148,32 @@ def demo_app_stop(pid: str):
     guard(store.load, pid)
     demo.stop_app(pid)
     return sandboxes(pid)
+
+
+@router.get("/api/projects/{pid}/sandboxes/console")
+def console(pid: str, box: str = "demo"):
+    """The console of one sandbox: what the demo's app prints, and the latest commands with their output."""
+    guard(store.load, pid)
+    b, prof = _box(box)
+    app = sandbox.app_output(pid, b) if b == sandbox.DEMO and sandbox.enabled() else ""
+    return {"app": app, "commands": leases.transcript(sandbox.name(pid, b, prof))}
+
+
+class CommandIn(BaseModel):
+    command: str
+
+
+@router.post("/api/projects/{pid}/sandboxes/demo/console")
+def console_run(pid: str, body: CommandIn):
+    """Run a command the user typed in the demo's console; returns the console."""
+    guard(store.load, pid)
+    if not body.command.strip():
+        raise HTTPException(400, "no command")
+    try:
+        demo.run_command(pid, body.command)
+    except sandbox.SandboxError as e:
+        raise HTTPException(409, f"{e}: start the app first") from e
+    return console(pid)
 
 
 @router.post("/api/projects/{pid}/sandboxes/lanes/{sid}/stop")

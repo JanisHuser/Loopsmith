@@ -4,15 +4,20 @@ Each sandbox has its own state directory `<state_root>/<name>/` holding the prov
 Terraform's state. `apply` writes the config, runs `terraform init` and `terraform apply`; `destroy` runs
 `terraform destroy` and removes the directory.
 
-Downloaded providers are shared through TF_PLUGIN_CACHE_DIR (`<data>/terraform/plugin-cache`). If
+Downloaded providers are shared through TF_PLUGIN_CACHE_DIR (`<data>/terraform/plugin-cache`). Terraform only uses a
+cached provider whose checksum is in the directory's lock file; without one it unpacks the provider into the cache
+again, under the running Terraform of another sandbox ("text file busy", "does not match any of the checksums"). So the
+lock file of the first init is kept beside the cache and given to every new state directory. If
 LOOPSMITH_TERRAFORM_MIRROR names a provider filesystem mirror (the Loopsmith image ships one), the providers a config
 needs are installed from it only, so init works offline. A TF_CLI_CONFIG_FILE set by the user wins over that.
 
 The terraform binary is the TERRAFORM_BIN setting. Commands go through a runner (`subprocess_runner` by default)
 that tests replace, so no terraform binary is needed to test this module.
 """
+import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -28,6 +33,7 @@ from .base import Provider, SandboxError, SandboxSpec
 Runner = Callable[[list[str], Path, dict[str, str], int], tuple[int, str]]
 
 CONFIG_FILE = "main.tf.json"
+LOCK_FILE = ".terraform.lock.hcl"
 MIRROR_ENV = "LOOPSMITH_TERRAFORM_MIRROR"
 INIT_TIMEOUT = 300
 APPLY_TIMEOUT = 600
@@ -99,9 +105,29 @@ def _run(runner: Runner, args: list[str], directory: Path, env: dict[str, str], 
     return out
 
 
+def _known_lock(directory: Path) -> Path:
+    """The kept lock file for the providers (sources and versions) this directory's config requires, on this
+    machine's architecture (its checksums hold for one only)."""
+    tf = json.loads((directory / CONFIG_FILE).read_text())
+    required = json.dumps(tf.get("terraform", {}).get("required_providers", {}), sort_keys=True) + platform.machine()
+    return plugin_cache_dir().parent / f"providers-{hashlib.sha256(required.encode()).hexdigest()[:12]}.lock.hcl"
+
+
 def _init(runner: Runner, directory: Path, env: dict[str, str]) -> None:
+    lock, known = directory / LOCK_FILE, _known_lock(directory)
     with _init_lock:
-        _run(runner, ["init", "-input=false", "-no-color"], directory, env, INIT_TIMEOUT)
+        if known.exists() and not lock.exists():
+            shutil.copyfile(known, lock)
+        try:
+            _run(runner, ["init", "-input=false", "-no-color"], directory, env, INIT_TIMEOUT)
+        except SandboxError:
+            if not lock.exists():
+                raise
+            lock.unlink()  # the cached provider is another one now: install it afresh, with a new lock file
+            known.unlink(missing_ok=True)
+            _run(runner, ["init", "-input=false", "-no-color"], directory, env, INIT_TIMEOUT)
+        if lock.exists() and not known.exists():
+            shutil.copyfile(lock, known)
 
 
 def apply(provider: Provider, spec: SandboxSpec, state_root: Path, runner: Runner | None = None) -> Path:

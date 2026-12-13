@@ -1,7 +1,7 @@
 import pytest
 
 from app.core import store
-from app.workspace import idle, leases, sandbox
+from app.workspace import clones, idle, leases, sandbox
 
 BOXES = [("p1", "", "dev", "loopsmith-sbx-p1"), ("p1", "", "prod", "loopsmith-sbx-p1-prod"),
          ("p1", "F1", "dev", "loopsmith-sbx-p1-f1"), ("p1", "F1", "prod", "loopsmith-sbx-p1-f1-prod"),
@@ -16,6 +16,7 @@ def reaper(monkeypatch):
     monkeypatch.setattr(sandbox, "existing", lambda: list(BOXES))
     monkeypatch.setattr(sandbox, "reset", lambda pid, sid="", images=False, profiles=(): removed.append(
         (sid, profiles)))
+    monkeypatch.setattr(clones, "exists", lambda pid, sid: True)
     monkeypatch.setattr(store, "emit", lambda *a, **k: None)
     monkeypatch.setenv("SANDBOX_IDLE_MINUTES", "10")
     yield removed
@@ -29,6 +30,13 @@ def test_the_main_sandbox_and_leftover_prod_ones_go_once_idle_features_and_the_d
     assert gone == ["loopsmith-sbx-p1", "loopsmith-sbx-p1-prod", "loopsmith-sbx-p1-f1-prod"]
     assert reaper == [("", ("dev",)), ("", ("prod",)), ("F1", ("prod",))]
     assert not any(b.removing for b in leases._boxes.values())
+
+
+def test_a_sandbox_left_behind_by_a_feature_that_ended_goes_too(reaper, monkeypatch):
+    monkeypatch.setattr(clones, "exists", lambda pid, sid: False)
+    idle.reap(now=1000)
+    gone = idle.reap(now=2000)
+    assert "loopsmith-sbx-p1-f1" in gone and "loopsmith-sbx-p1-demo" not in gone
 
 
 def test_a_sandbox_in_use_is_never_removed(reaper):

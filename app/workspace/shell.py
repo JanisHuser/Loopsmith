@@ -29,7 +29,7 @@ def run_shell(cmd: str, cwd: Path, timeout: int) -> tuple[int, str]:
                     code, out = 125, f"sandbox error: {e}"
             else:
                 code, out = _local(cmd, cwd, timeout)
-            leases.record_exit(name, code)
+            leases.record_exit(name, code, out)
             return code, out
     except leases.Stopped as e:
         return 125, str(e)

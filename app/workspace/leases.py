@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from ..core import config
 
 HISTORY = 8
+OUTPUT_CHARS = 8000  # how much of a command's output is kept for the console view
 
 
 class Stopped(Exception):
@@ -135,7 +136,8 @@ def use(name: str, pid: str, box: str, profile: str, command: str, capped: bool 
     with _cv:
         b = _boxes.setdefault(name, Box(pid, box, profile))
     _acquire(name, b, h, capped)
-    entry = {"t": round(time.time(), 1), "by": h.label, "cmd": _headline(command), "exit": None}
+    entry = {"t": round(time.time(), 1), "by": h.label, "cmd": _headline(command), "exit": None,
+             "out": ""}
     with _cv:
         b.history.append(entry)
     try:
@@ -200,12 +202,19 @@ def _headline(command: str) -> str:
     return (real or lines or [""])[0][:160]
 
 
-def record_exit(name: str, code: int) -> None:
-    """The exit code of the latest command in `name`."""
+def record_exit(name: str, code: int, out: str = "") -> None:
+    """The exit code and the end of the output of the latest command in `name`."""
     with _cv:
         b = _boxes.get(name)
         if b and b.history:
-            b.history[-1]["exit"] = code
+            b.history[-1].update(exit=code, out=out[-OUTPUT_CHARS:])
+
+
+def transcript(name: str) -> list[dict]:
+    """The latest commands in `name` with their output, oldest first."""
+    with _cv:
+        b = _boxes.get(name)
+        return [dict(e) for e in b.history] if b else []
 
 
 def forget(pid: str, box: str | None = None) -> None:
@@ -221,6 +230,7 @@ def snapshot(pid: str) -> list[dict]:
     with _cv:
         return [{"name": n, "box": b.box, "profile": b.profile,
                  "holders": [{"label": h.label, "since": round(h.since, 1)} for h in b.holders.values()],
-                 "waiting": [h.label for h in b.waiting.values()], "history": list(b.history)[::-1],
+                 "waiting": [h.label for h in b.waiting.values()],
+                 "history": [{k: v for k, v in e.items() if k != "out"} for e in reversed(b.history)],
                  "last_used": round(b.last_used, 1)}
                 for n, b in sorted(_boxes.items()) if b.pid == pid]

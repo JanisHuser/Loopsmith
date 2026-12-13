@@ -4,7 +4,8 @@
                          loop's steps on main) makes a new one from the project's provisioned image
   prod                   made for one use and removed after it (sandbox.fresh_prod); one left behind (a restart in
                          the middle of a run gate, a failed removal) goes here once idle
-  features, your demo    not here: a feature's sandbox goes with its clone (clones.close), the demo's with Stop app
+  features               a feature's sandbox goes with its clone (clones.close); one left behind goes here once idle
+  your demo              not here: it goes with Stop app
 
 Who uses a sandbox comes from the leases (app/workspace/leases.py): a sandbox someone holds or waits for is never
 removed, and one that is being removed makes a new holder wait until it is gone. reap() runs every INTERVAL seconds
@@ -14,14 +15,14 @@ import threading
 import time
 
 from ..core import config, store
-from . import leases, sandbox
+from . import clones, leases, sandbox
 
 INTERVAL = 60
 _started = threading.Event()
 
 
-def _watched(sid: str, prof: str) -> bool:
-    return sid != sandbox.DEMO and (prof == "prod" or sid == "")
+def _watched(pid: str, sid: str, prof: str) -> bool:
+    return sid != sandbox.DEMO and (prof == "prod" or sid == "" or not clones.exists(pid, sid))
 
 
 def reap(now: float | None = None) -> list[str]:
@@ -31,7 +32,7 @@ def reap(now: float | None = None) -> list[str]:
         return []
     gone: list[str] = []
     for pid, sid, prof, name in sandbox.existing():
-        if not pid or not _watched(sid, prof) or not leases.claim_idle(name, pid, sid, prof, minutes * 60, now):
+        if not pid or not _watched(pid, sid, prof) or not leases.claim_idle(name, pid, sid, prof, minutes * 60, now):
             continue
         try:
             sandbox.reset(pid, sid, profiles=(prof,))

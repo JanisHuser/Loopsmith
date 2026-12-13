@@ -16,9 +16,10 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from ..core import store
-from . import branches, clones, sandbox
+from ..core import config, store
+from . import branches, clones, leases, sandbox
 
 MAIN = "main"  # the latest verified work: main's DEV_BRANCH
 
@@ -101,7 +102,35 @@ def start_app(pid: str, command: str, url: str = "", ready: str = "", src: str |
         now = prepare(pid, src or source(pid))
         _drop_sandbox(pid)
         sandbox.app_start(pid, command, url, ready, box=sandbox.DEMO)
+        now = {**now, "url": url}
+        store.update(pid, demo=now)
     return now
+
+
+def web_target(url: str) -> tuple[int, str] | None:
+    """(port, path) of an app's web UI inside its sandbox; None when the URL names none there."""
+    try:
+        u = urlsplit(url)
+        port = u.port or 80
+    except ValueError:  # not a URL
+        return None
+    if u.scheme != "http" or u.hostname not in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
+        return None
+    return port, (u.path or "/") + (f"?{u.query}" if u.query else "")
+
+
+def run_command(pid: str, command: str) -> tuple[int, str]:
+    """A command the user typed in the demo's console. Its sandbox must be running (Start app makes it), and the
+    user never waits for a free sandbox."""
+    name = sandbox.name(pid, sandbox.DEMO)
+    with leases.acting_as(pid, "you"), leases.use(name, pid, sandbox.DEMO, "dev", command, capped=False):
+        try:
+            code, out = sandbox.run_in_running(pid, command, int(config.COMMAND_TIMEOUT), sandbox.DEMO)
+        except Exception as e:
+            leases.record_exit(name, 125, str(e))
+            raise
+        leases.record_exit(name, code, sandbox.plain_text(out))
+        return code, out
 
 
 def stop_app(pid: str) -> None:

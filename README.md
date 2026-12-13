@@ -156,8 +156,8 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build  
    overrides them (layout preset, test policy, quality gates, run commands).
 7. **Run the loop** from **Work**. Watch tickets move, follow live model calls on **Workspace → Debug**, and see
    the requirement × iteration matrix on **Quality**.
-8. **Try the result.** **Demo** embeds the sandbox desktop: **▶ Start app** runs the app and opens it in the
-   sandbox's Chromium. Click, type, resize.
+8. **Try the result.** **Sandboxes** → **Start app** runs it in a sandbox of your own. See its web UI right in the
+   page (**Browser**, with its console), what it prints (**Console**) or the sandbox's **Desktop (VNC)**.
 9. **Ship it.** Every step is a commit; with auto-push on, it is pushed right away. Open a PR from the repo tab.
    If the loop runs out of budget, the project goes to *needs attention*: add guidance or edit requirements and
    run again.
@@ -173,7 +173,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build  
 | **Guidance** | per-project structure, test, quality and run overrides |
 | **Quality** | gates, goals, findings and the requirement matrix |
 | **Code** | files, git history, sandbox status and reset |
-| **Demo** | live sandbox desktop through noVNC (`/desktop/<project-id>` opens it full screen) |
+| **Sandboxes** | your demo and every lane's sandbox, each as Browser, Console or Desktop (`/desktop/<project-id>` opens the desktop full screen) |
 | **Usage** | tokens, time and cost per phase, requirement, iteration and session |
 
 ---
@@ -239,8 +239,13 @@ what the app needs to run). Feature, chat and test sandboxes get base + dev; the
 `…-prod` sandbox with base + prod. The first sandbox of each kind applies the playbooks and is saved as the
 project's provisioned image (`loopsmith-env/<project>:<dev|prod>-<hash>`); later sandboxes start from it in seconds
 until a playbook changes. **Code → Sandbox → Rebuild image** drops the cached images.
-The sandbox runs a virtual desktop with a window manager, Chromium and xterm, shown live on **Demo** through noVNC.
-VNC traffic goes through Loopsmith and `docker exec`, so no port is opened.
+The sandbox runs a virtual desktop with a window manager, Chromium and xterm, shown live on **Sandboxes** through noVNC.
+VNC traffic goes through Loopsmith and `docker exec`, so no port of a sandbox is opened.
+
+The **Browser** view shows the app's web UI itself, relayed the same way. Loopsmith serves it on a port of its own
+(`SANDBOX_WEB_PORT`, 8091): the app is code an agent wrote, and on another origin it cannot reach Loopsmith's API. If
+that port is not reachable from your browser, the page says so and shows the desktop. A browser looks at one sandbox at
+a time. Lane sandboxes are read-only: only GET requests get through.
 
 ---
 
@@ -282,7 +287,8 @@ over environment variables. Secrets are write-only in the UI. To preset defaults
 | `PRICE_INPUT_PER_M` / `PRICE_OUTPUT_PER_M` | `0` | API cost |
 | `GPU_WATTS` / `KWH_PRICE` / `COST_CURRENCY` | `0` / `0` / `CHF` | energy cost of running locally, e.g. `300` W at `0.30` per kWh |
 
-Compose-only variables: `LOOPSMITH_TAG`, `LOOPSMITH_REGISTRY`, `LOOPSMITH_PORT` (default `8090`), `HF_TOKEN`.
+Compose-only variables: `LOOPSMITH_TAG`, `LOOPSMITH_REGISTRY`, `LOOPSMITH_PORT` (default `8090`), `LOOPSMITH_APP_PORT`
+(the web UI of sandboxed apps, default `8091`), `HF_TOKEN`.
 
 <details>
 <summary><b>Separate GPU PC (Windows) with the model host</b></summary>

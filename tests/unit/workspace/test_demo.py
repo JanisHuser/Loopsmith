@@ -1,7 +1,7 @@
 import pytest
 
 from app.core import store
-from app.workspace import branches, clones, demo, sandbox
+from app.workspace import branches, clones, demo, leases, sandbox
 
 from ..gitrepo import git
 
@@ -94,3 +94,30 @@ def test_start_app_keeps_the_demos_source_until_its_clone_is_gone(project, boxes
 def test_stop_app_removes_the_demo_sandbox(project, boxes):
     demo.stop_app(project)
     assert boxes == [("reset", sandbox.DEMO, ("dev",))]
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("http://localhost:8000/", (8000, "/")),
+    ("http://0.0.0.0:3000/app?x=1", (3000, "/app?x=1")),
+    ("http://localhost", (80, "/")),
+    ("", None), ("https://localhost:8443/", None), ("http://example.com/", None), ("http://localhost:nope/", None),
+])
+def test_the_web_ui_is_the_url_inside_the_sandbox_the_app_was_started_with(url, expected):
+    assert demo.web_target(url) == expected
+
+
+def test_start_app_remembers_the_url_for_the_web_ui(project, boxes):
+    commit(store.main_workspace(project), "app.py", "v1\n", "verified")
+    demo.start_app(project, "python app.py", "http://localhost:8000/")
+    assert store.load(project)["demo"]["url"] == "http://localhost:8000/"
+
+
+def test_a_console_command_is_recorded_as_yours_with_its_output(project, monkeypatch):
+    leases._boxes.clear()
+    monkeypatch.setattr(sandbox, "run_in_running", lambda pid, cmd, timeout, sid: (0, "\x1b[1mhi\x1b[0m\n"))
+    assert demo.run_command(project, "echo hi")[0] == 0
+    (e,) = leases.transcript(sandbox.name(project, sandbox.DEMO))
+    assert (e["by"], e["cmd"], e["exit"], e["out"]) == ("you", "echo hi", 0, "hi\n")
+    (row,) = leases.snapshot(project)
+    assert not row["holders"] and "out" not in row["history"][0]  # the page polls the snapshot: no outputs in it
+    leases._boxes.clear()

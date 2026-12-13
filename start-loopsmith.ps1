@@ -9,9 +9,11 @@ docker info *> $null
 if ($LASTEXITCODE -ne 0) { Write-Host "Docker is not running. Start Docker Desktop and run this script again." -ForegroundColor Red; exit 1 }
 
 # Allow other PCs on the private network (e.g. your laptop) to open the web UI on port 8090.
-if (-not (Get-NetFirewallRule -DisplayName "Loopsmith 8090" -ErrorAction SilentlyContinue)) {
-  try { New-NetFirewallRule -DisplayName "Loopsmith 8090" -Direction Inbound -Protocol TCP -LocalPort 8090 -Profile Private -Action Allow | Out-Null
-        Write-Host "Firewall: port 8090 opened for private networks." }
+# 8091 is the web UI of the app in your demo (Sandboxes page).
+foreach ($port in 8090, 8091) {
+  if (Get-NetFirewallRule -DisplayName "Loopsmith $port" -ErrorAction SilentlyContinue) { continue }
+  try { New-NetFirewallRule -DisplayName "Loopsmith $port" -Direction Inbound -Protocol TCP -LocalPort $port -Profile Private -Action Allow | Out-Null
+        Write-Host "Firewall: port $port opened for private networks." }
   catch { Write-Warning "Could not add the firewall rule (run this script once as Administrator to allow access from other PCs)." }
 }
 

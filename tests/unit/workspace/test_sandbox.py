@@ -272,3 +272,50 @@ def test_without_prod_yml_the_dev_sandbox_stands_in_and_is_kept(box):
     with sandbox.fresh_prod(ws):
         c = sandbox.ensure("p1")
     assert c.name == "loopsmith-sbx-p1" and not c.removed
+
+
+# ---- the console and ports inside a sandbox --------------------------------------------------------------------------
+
+def test_terminal_output_is_shown_as_plain_text():
+    raw = ("Script started on 2026-12-13 17:00:00+00:00 [TERM=\"xterm\"]\r\n\x1b[32mINFO\x1b[0m: up\r\n"
+           "10%\r55%\r100%\r\n\x1b]0;title\x07done\r\nScript done on 2026-12-13 17:00:01+00:00\r\n")
+    assert sandbox.plain_text(raw) == "INFO: up\n100%\ndone\n"
+
+
+def test_the_apps_output_is_read_from_a_running_sandbox_only(monkeypatch):
+    class C:
+        def exec_run(self, cmd, **_):
+            assert sandbox.APP_OUTPUT in cmd[-1]
+            return type("R", (), {"exit_code": 0, "output": b"hello\r\n"})()
+
+    monkeypatch.setattr(sandbox, "_running", lambda pid, box="", prof="dev": C())
+    assert sandbox.app_output("p1", sandbox.DEMO) == "hello\n"
+
+    def gone(*_):
+        raise sandbox.SandboxError("sandbox not started")
+    monkeypatch.setattr(sandbox, "_running", gone)
+    assert sandbox.app_output("p1", sandbox.DEMO) == ""
+    with pytest.raises(sandbox.SandboxError):  # never makes a sandbox for a console command
+        sandbox.run_in_running("p1", "ls", 5, sandbox.DEMO)
+
+
+def test_listing_the_sandboxes_does_not_list_images(box, monkeypatch):
+    _ws, _containers, fake = box
+    sandbox.ensure("p1")
+    monkeypatch.setattr(fake, "list_images", lambda prefix: pytest.fail("the page polls this: no image listing"))
+    assert [b["name"] for b in sandbox.boxes("p1")] == ["loopsmith-sbx-p1"]
+
+
+def test_a_sandbox_terraform_cannot_destroy_is_removed_all_the_same(box, monkeypatch, tmp_path):
+    _ws, containers, _fake = box
+    c = sandbox.ensure("p1")
+    state = sandbox.state_root("p1") / c.name
+    state.mkdir(parents=True)
+    (state / sandbox.tf.CONFIG_FILE).write_text("{}")
+
+    def broken(*_):
+        raise sandbox.SandboxError("Required plugins are not installed")
+    monkeypatch.setattr(sandbox, "uses_terraform", lambda: True)
+    monkeypatch.setattr(sandbox.tf, "destroy", broken)
+    sandbox.reset("p1")
+    assert c.removed and c.name not in containers.by_name and not state.exists()

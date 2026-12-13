@@ -145,5 +145,7 @@ class DockerProvider:
             raise SandboxError(f"could not remove image {tag}: {e}") from e
 
     def list_images(self, prefix: str) -> list[str]:
-        tags = {t for image in self._docker().images.list() for t in (image.tags or [])}
+        # One filtered request. The SDK's images.list() inspects every image on the host, seconds on a busy one.
+        found = self._docker().api.images(filters={"reference": f"{prefix}*"})
+        tags = {t for image in found for t in (image.get("RepoTags") or [])}
         return sorted(t for t in tags if t.startswith(prefix))

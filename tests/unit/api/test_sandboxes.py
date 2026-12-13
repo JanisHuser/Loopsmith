@@ -71,7 +71,8 @@ def test_start_app_makes_a_new_demo_instance_of_the_chosen_code_and_stop_removes
     c, pid = client
     calls: list[tuple] = []
     monkeypatch.setattr(sandbox, "enabled", lambda: True)
-    monkeypatch.setattr(sandbox, "status", lambda pid: {"sandboxes": []})
+    monkeypatch.setattr(sandbox, "boxes", lambda pid: [])
+    monkeypatch.setattr(sandbox, "_docker", lambda: pytest.fail("a unit test asks no real Docker"))
     monkeypatch.setattr(sandbox, "app_running", lambda pid, box="": False)
     monkeypatch.setattr(sandbox, "reset", lambda pid, sid="", images=False, profiles=(): calls.append(("reset", sid)))
     monkeypatch.setattr(sandbox, "app_start", lambda pid, cmd, url="", ready="", wait=300, box="": calls.append(
@@ -83,6 +84,20 @@ def test_start_app_makes_a_new_demo_instance_of_the_chosen_code_and_stop_removes
                json={"command": "python calc.py", "source": "F1"}).json()
     assert d["demo"]["source"] == "F1" and d["demo"]["subject"] == "wip"
     assert calls == [("reset", sandbox.DEMO), ("start", sandbox.DEMO, "python calc.py")]
+    assert d["app"]["command"] == "python calc.py" and d["app"]["defaults"]["command"] == ""  # Restart runs it again
     calls.clear()
     c.post(f"/api/projects/{pid}/sandboxes/demo/app/stop")
     assert calls == [("reset", sandbox.DEMO)]
+
+
+def test_the_console_shows_the_apps_output_and_the_commands_with_theirs(client, monkeypatch):
+    c, pid = client
+    with leases.use(sandbox.name(pid, "F1"), pid, "F1", "dev", "pytest -q"):
+        leases.record_exit(sandbox.name(pid, "F1"), 1, "1 failed")
+    d = c.get(f"/api/projects/{pid}/sandboxes/console", params={"box": "F1:dev"}).json()
+    assert d["app"] == "" and [(e["cmd"], e["exit"], e["out"]) for e in d["commands"]] == [("pytest -q", 1, "1 failed")]
+    url = f"/api/projects/{pid}/sandboxes/demo/console"
+    assert c.post(url, json={"command": "ls"}).status_code == 409  # no demo sandbox: start the app first
+    monkeypatch.setattr(sandbox, "run_in_running", lambda *a: (0, "calc.py\n"))
+    assert c.post(url, json={"command": "ls"}).json()["commands"][-1]["out"] == "calc.py\n"
+    assert c.post(url, json={"command": " "}).status_code == 400

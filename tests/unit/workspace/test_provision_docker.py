@@ -1,4 +1,6 @@
 """Docker provider: Terraform rendering, exec/snapshot/images against a fake client, and the registry. No Docker."""
+from types import SimpleNamespace
+
 import pytest
 from docker import errors
 
@@ -117,7 +119,7 @@ class FakeContainers:
 
 class FakeImages:
     def __init__(self, images):
-        self.images, self.removed = images, []
+        self.images, self.removed, self.asked = images, [], []
 
     def get(self, tag):
         if not any(tag in i.tags for i in self.images):
@@ -127,14 +129,17 @@ class FakeImages:
         self.get(tag)
         self.removed.append(tag)
 
-    def list(self):
-        return self.images
+    def listed(self, filters):
+        """The API's one request: what matches the filter, untagged images with RepoTags None."""
+        self.asked.append(filters)
+        return [{"Id": i.id, "RepoTags": i.tags or None} for i in self.images]
 
 
 class FakeClient:
     def __init__(self, containers=None, images=()):
         self.containers = FakeContainers(containers or {})
         self.images = FakeImages(list(images))
+        self.api = SimpleNamespace(images=self.images.listed)  # client.images.list() would inspect every image
 
 
 def provider(**kw):
@@ -180,6 +185,7 @@ def test_images():
                                  FakeImage("2", ["other:1"]), FakeImage("3", [])])
     assert p.image_exists("loopsmith-env-p1:a") and not p.image_exists("loopsmith-env-p1:zzz")
     assert p.list_images("loopsmith-env-") == ["loopsmith-env-p1:a", "loopsmith-env-p1:b"]
+    assert client.images.asked == [{"reference": "loopsmith-env-*"}]
     p.remove_image("other:1")
     p.remove_image("missing:1")  # no error
     assert client.images.removed == ["other:1"]

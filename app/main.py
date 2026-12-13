@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import files, git, mockups, models, projects, sandbox, sandboxes, sessions, settings, system
+from .api import files, git, mockups, models, projects, sandbox, sandboxes, sessions, settings, system, webui
 from .api.paths import NOVNC_DIR, STATIC
 from .chat import sessions as chat
 from .core import store
@@ -22,6 +22,7 @@ def recover_interrupted():
             store.update(row["id"], status="stopped",
                          phase_detail="Interrupted by a server restart. Press Continue loop to resume.")
         chat.drain_project(row["id"])  # messages queued for a loop or a turn the restart ended
+    webui.start()  # the demo's web UI, on a port of its own
     idle.start()  # idle sandboxes are removed from now on
 
 

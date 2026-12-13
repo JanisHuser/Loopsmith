@@ -12,6 +12,8 @@ services:
     image: ${LOOPSMITH_REGISTRY:-ghcr.io/janishuser}/loopsmith:${LOOPSMITH_TAG:-latest}
     ports:
       - "${LOOPSMITH_PORT:-8090}:8090"
+      # The web UI of the app in your demo (Sandboxes page): an origin of its own, apart from Loopsmith's pages.
+      - "${LOOPSMITH_APP_PORT:-8091}:${LOOPSMITH_APP_PORT:-8091}"
     env_file:
       - path: .env        # optional: everything can be configured in the web UI instead
         required: false
@@ -20,6 +22,7 @@ services:
       # socket to manage those containers; the sandboxes themselves never get it. The sandbox image is pulled from
       # the registry on first use (and built from sandbox/Dockerfile if the pull fails).
       LOOPSMITH_DATA_VOLUME: loopsmith-data
+      SANDBOX_WEB_PORT: ${LOOPSMITH_APP_PORT:-8091}
       SANDBOX_IMAGE: ${LOOPSMITH_REGISTRY:-ghcr.io/janishuser}/loopsmith-sandbox:${LOOPSMITH_TAG:-latest}
     volumes:
       - loopsmith-data:/data

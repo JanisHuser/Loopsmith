@@ -10,7 +10,8 @@ running the app never counts as a test.
 ```
 app/                   FastAPI backend, one package per layer, one module per concern
   main.py                assembles the app: routers, startup, middleware, static UI
-  api/                   HTTP routes, one router per area (projects, sandbox, git, settings, models, …); deps.py
+  api/                   HTTP routes, one router per area (projects, sandbox, git, settings, models, …); deps.py;
+                         webui (an app of its own on SANDBOX_WEB_PORT: relays the web UI of the app in a sandbox)
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
                          events, sessions), llm, workers (the model servers a call
@@ -30,7 +31,7 @@ app/                   FastAPI backend, one package per layer, one module per co
                          idle (removes the main sandbox when unused), plancheck (tries the plan's commands out), leases (agents request a
                          sandbox with their first command, SANDBOX_MAX at once), demo (the user's own checkout; a new sandbox on every Start app, removed on Stop), clones (a clone per feature; main is the hub; the locked
                          checks' authoritative copy), provision (Terraform behind pluggable providers, Docker first),
-                         playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
+                         tunnel (a local port that leads to a port inside a sandbox), playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
                          (one per feature), commits (messages), gitview, github, structure (rules), phases (Test:
                          run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
                          locked configs, baseline), screenshots, longrun,
@@ -58,7 +59,7 @@ app/                   FastAPI backend, one package per layer, one module per co
                          .loopsmith/sessions/files/, linked to messages or with #name),
                          implementation (the Implementation progress chat), realist_review (the batch
                          Realist's questions as a card from @realist in the chat)
-  static/                vanilla JS UI, no build step (app.js core, one file per page/area; agents.js: each agent's
+  static/                vanilla JS UI, no build step (inspect.js runs inside a sandboxed app; app.js core, one file per page/area; agents.js: each agent's
                          colour, shape and icon; lanes.js: the Lanes page, which shows the lane map and nothing else;
                          phone.js: the phone layout (head, tab bar, Projects, lane cards, requirements sheet);
                          requirements.js: the read-only Requirements page, stories and requirements are edited on Stories)

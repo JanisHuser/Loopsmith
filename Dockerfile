@@ -37,5 +37,5 @@ COPY sandbox ./sandbox
 
 ENV LOOPSMITH_DATA=/data PYTHONUNBUFFERED=1
 VOLUME /data
-EXPOSE 8090
+EXPOSE 8090 8091
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8090"]

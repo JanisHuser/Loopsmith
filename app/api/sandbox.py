@@ -134,7 +134,7 @@ async def sandbox_vnc(ws: WebSocket, pid: str, box: str = ""):
     try:
         store.load(pid)
         b, prof = _box(box)
-        stream = await run_in_threadpool(sandbox.VncStream, pid, b, prof)
+        stream = await run_in_threadpool(sandbox.PortStream, pid, b, prof)
     except Exception:
         await ws.close(code=1011)
         return
