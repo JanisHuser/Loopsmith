@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from app.agents import runtime, tools
@@ -47,6 +49,57 @@ def test_a_tool_call_cut_off_at_the_output_limit_is_asked_again(monkeypatch, tmp
     res = runtime.loop("p", "chat-build", messages, ToolBox(tmp_path, "reviewer", ["list_files"]), mode="chat")
     assert res["result"] == "Done."
     assert "cut off at the output limit" in sent[1][-1]["content"] and "edit_file" in sent[1][-1]["content"]
+
+
+CUT_OFF = '{"path": "a.py", "old": "\\"\\"\\"\\nRecipe Service'
+
+
+def strict_server(monkeypatch, replies):
+    """Like llama.cpp: every request whose history holds a tool call with unreadable arguments is an HTTP 500."""
+    sent = scripted(monkeypatch, replies)
+    answer = llm.chat
+
+    def chat(messages, **kw):
+        for m in messages:
+            for c in m.get("tool_calls") or []:
+                try:
+                    assert isinstance(json.loads(c["function"]["arguments"]), dict)
+                except ValueError:
+                    raise LLAMA_CPP_500 from None
+        return answer(messages, **kw)
+
+    monkeypatch.setattr(llm, "chat", chat)
+    return sent
+
+
+def test_a_cut_off_call_does_not_poison_the_rest_of_the_run(monkeypatch, tmp_path):
+    sent = strict_server(monkeypatch, [call("edit_file", CUT_OFF), call("finish", '{"summary": "ok"}')])
+    tb = ToolBox(tmp_path, "builder", ["edit_file", "finish"])
+    res = runtime.loop("p", "builder:TKT-12", [{"role": "user", "content": "t"}], tb)
+    assert res["ok"] and len(sent) == 2
+    told = sent[1][-1]
+    assert told["role"] == "tool" and "cut off" in told["content"] and "several small edits" in told["content"]
+
+
+def test_a_stored_chat_with_a_cut_off_call_goes_on(monkeypatch, tmp_path):
+    strict_server(monkeypatch, [{"role": "assistant", "content": "Hello."}])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}, call("edit_file", CUT_OFF),
+                {"role": "tool", "tool_call_id": "edit_file", "content": "error"}, {"role": "user", "content": "go on"}]
+    res = runtime.loop("p", "chat-build", messages, ToolBox(tmp_path, "builder", ["edit_file"]), mode="chat")
+    assert res["result"] == "Hello."
+
+
+def test_repair_keeps_what_was_run_and_leaves_valid_calls_alone():
+    messages = [call("a", '{"x":1}'), call("b", 'sure: {"x": 2} ok'), call("c", "[1]"), call("d", "")]
+    runtime._repair_calls(messages)
+    assert [m["tool_calls"][0]["function"]["arguments"] for m in messages] == ['{"x":1}', '{"x": 2}', "{}", "{}"]
+
+
+def test_a_cut_off_last_call_is_refused_not_a_crash(monkeypatch, tmp_path):
+    scripted(monkeypatch, [call("finish", CUT_OFF)])
+    messages = [{"role": "user", "content": "t"}]
+    res = runtime._last_call("p", "r", {}, messages, ToolBox(tmp_path, "builder", ["finish"]), None, {}, "finish")
+    assert res is None and "cut off" in messages[-1]["content"]
 
 
 def test_gives_up_after_the_retries(monkeypatch, tmp_path):

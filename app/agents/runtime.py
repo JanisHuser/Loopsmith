@@ -20,6 +20,15 @@ MALFORMED = ("Your last reply contained a tool call the server could not parse: 
              "at the output limit. Call the tool again: write every parameter exactly once and close each one; list "
              "values are plain text, one item per line. A long file does not fit in one reply: create it with "
              "write_file holding its first part, then add the rest with edit_file, one part per step.")
+INVALID_ARGS = ("error: the arguments of this {name} call were not valid JSON, so nothing was run: they were "
+                "malformed, or cut off at the output limit because the call was too long. Do not send the same "
+                "call again. {how}")
+INVALID_HOW = {
+    "edit_file": "`old` needs only the few lines you change, never the whole file: make several small edits, one per "
+                 "step.",
+    "write_file": "Write the first part of the file with write_file, then add the rest with edit_file, one part per "
+                  "step.",
+}
 # How the servers reject a reply whose tool call they cannot parse (HTTP 500): Ollama's and llama.cpp's wording.
 MALFORMED_ERRORS = ("XML syntax error", "Failed to parse tool call")
 MALFORMED_RETRIES = 2
@@ -266,18 +275,41 @@ def _parse_args(raw) -> dict:
     if isinstance(raw, dict):
         return raw
     try:
-        return json.loads(raw or "{}")
+        args = json.loads(raw or "{}")
     except json.JSONDecodeError:
         try:
-            return llm.extract_json(raw)
+            args = llm.extract_json(raw)
         except ValueError:
-            return {"__invalid__": raw}
+            args = None
+    return args if isinstance(args, dict) else {"__invalid__": raw}
+
+
+def _invalid_args(name: str) -> str:
+    """What the agent is told when the arguments of its call could not be read: how to get there another way."""
+    return INVALID_ARGS.format(name=name, how=INVALID_HOW.get(name, "Make the call shorter, or split it into several."))
+
+
+def _repair_calls(messages: list[dict]) -> None:
+    """Make the arguments of every tool call in the history a JSON object. llama.cpp parses them again on each
+    request and answers HTTP 500 when one does not parse, so a single cut-off call would fail every later request of
+    the conversation. Its tool result already tells the agent what went wrong."""
+    for m in messages:
+        for c in m.get("tool_calls") or []:
+            raw = c["function"].get("arguments")
+            try:
+                valid = isinstance(json.loads(raw), dict)
+            except (json.JSONDecodeError, TypeError):
+                valid = False
+            if not valid:
+                args = _parse_args(raw)
+                c["function"]["arguments"] = json.dumps({} if "__invalid__" in args else args)
 
 
 def _chat(pid, role, tag, messages, tools: ToolBox, model, meter, only: str = "") -> dict:
     """One model call (only: offer just that tool). A reply with a malformed tool call is asked for again
     (MALFORMED_RETRIES times); the nudge is removed again afterwards so it never shows up in a stored chat."""
     schemas = [d for d in tools.schemas if d["function"]["name"] == only] if only else tools.schemas
+    _repair_calls(messages)
     meter["context"] = context_split(messages)
     for attempt in range(MALFORMED_RETRIES + 1):
         try:
@@ -474,7 +506,7 @@ def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], t
         store.emit(pid, "tool", f"{name}({json.dumps(shown)})", role=role, tool=name, **tag)
         t0 = time.time()
         if "__invalid__" in args:
-            out, done = "error: arguments were not valid JSON. Try again.", False
+            out, done = _invalid_args(name), False
         else:
             out, done = tools.execute(name, args)
         ms = int((time.time() - t0) * 1000)
@@ -507,7 +539,7 @@ def _last_call(pid: str, role: str, tag: dict, messages: list[dict], tools: Tool
     args = _parse_args(call["function"].get("arguments"))
     if terminal == "finish" and not args.get("summary") and (reply["content"] or "").strip():
         args = {k: v for k, v in args.items() if k != "__invalid__"} | {"summary": reply["content"].strip()}
-    out, done = tools.execute(terminal, args)
+    out, done = (_invalid_args(terminal), False) if "__invalid__" in args else tools.execute(terminal, args)
     store.emit(pid, "tool", f"{terminal}(…) at the step limit", role=role, tool=terminal, **tag)
     messages.append({"role": "tool", "tool_call_id": call["id"], "content": out})
     return {"ok": True, "tool": terminal, "result": out} if done else None
