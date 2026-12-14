@@ -103,7 +103,7 @@ def skip_feature(pid: str, sid: str) -> dict:
 
 def reopen_feature(pid: str, sid: str) -> dict:
     """Undo a carry-over: the feature becomes the active one again and its failed tickets go back to the backlog
-    with priority A, so the next run builds and QA-checks them before any later feature."""
+    with priority A and a new failure budget, so the next run builds and QA-checks them before any later feature."""
     if runner.is_running(pid):
         raise RuntimeError("stop the running job first")
     p = store.load(pid)
@@ -115,11 +115,7 @@ def reopen_feature(pid: str, sid: str) -> dict:
         if s["status"] == "active" and s["id"] != sid:
             s["status"] = "todo"  # a later feature that had started waits again
     feature.update(status="active", carried=[])
-    for t in tickets.for_feature(p, sid):
-        if t["status"] == "failed":
-            t["priority"], t["qa_fails"], t["attempts"] = "A", 0, 0
-            tickets.set_status(p, t["id"], "backlog", "user", "feature reopened")
-    tickets.refresh(p, sid)
+    tickets.reopen_failed(p, sid, "feature reopened")
     lifecycle.log(p, "decision", f"Feature {sid} reopened: its open tickets are built and QA-checked again before "
                   f"the next feature", "user")
     store.save(p)

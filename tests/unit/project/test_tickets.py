@@ -485,6 +485,13 @@ def test_a_failed_ticket_handed_over_gets_its_retries_and_qa_failures_back(p):
     assert a["status"] == "ready"  # one stumble does not fail it again
 
 
+def test_unfinished_lists_every_leaf_that_is_not_done(p):
+    ts = [tickets.add(p, "S1", s) for s in ("done", "cancelled", "failed", "blocked", "backlog")]
+    for t in ts:
+        tickets.set_status(p, t["id"], t["title"], "x")
+    assert tickets.unfinished(p, "S1") == [t["id"] for t in ts[2:]]
+
+
 def test_needing_rework_lists_the_failed_leaves(p):
     a, b = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "b")
     tickets.set_status(p, a["id"], "failed", "x")
@@ -501,7 +508,8 @@ def test_a_stuck_ticket_out_of_retries_is_diagnosed_before_it_fails(p):
     assert fail() == "ready" and "gate:tests" in tickets.stuck(a, 3)  # two are enough now
     assert tickets.stuck(a, 0) == []
     tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis")
-    assert tickets.stuck(a, 3) == [] and fail() == "failed"  # one more run, then it is over
+    assert tickets.stuck(a, 3) == []
+    assert [fail("step limit (9) reached"), fail(), fail("No module named 'x'")] == ["ready", "ready", "failed"]
 
 
 def test_a_ticket_failing_for_different_reasons_is_not_diagnosed_first(p):
@@ -516,8 +524,9 @@ def test_a_stuck_ticket_out_of_qa_failures_is_diagnosed_before_it_fails(p):
         tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA", max_fails=1, supervise=True)
     assert a["status"] == "ready" and tickets.stuck(a, 3)
     tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis")
-    tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA", max_fails=1, supervise=True)
-    assert a["status"] == "failed"
+    for text, status in ((GATE_TESTS, "ready"), ("other", "ready"), ("another", "failed")):
+        tickets.qa_fail(p, a["id"], [text], "QA", max_fails=1, supervise=True)
+        assert a["status"] == status
 
 
 def test_splitting_a_ticket_loses_nothing(p):
@@ -617,8 +626,32 @@ def test_a_diagnosis_does_not_reset_the_budget_and_remembers_its_reason(p):
     assert tickets.diagnosed_before(a, ["tests/t.py::test_x", "gate:run"]) == ["tests/t.py::test_x"]
 
 
-def test_the_failure_budget_is_final_even_for_a_stuck_ticket(p):
-    """A diagnosis buys one run past the retries, never one past the budget."""
+def test_a_diagnosis_is_followed_even_when_the_budget_runs_out(p):
+    """TKT-15: diagnosed after failure 7 of 8, FAILED after a single run with the diagnosis."""
+    a = tickets.add(p, "S1", "a")
+
+    def fail():
+        return tickets.retry(p, a["id"], "w", GATE_TESTS, 4, max_failures=8, supervise=True)["status"]
+    for _ in range(7):
+        a["attempts"] = min(a["attempts"], 3)
+        assert fail() == "ready"
+    tickets.diagnosed(p, a["id"], "supervisor:TKT-1", "plan", tickets.stuck(a, 3))
+    assert [fail(), fail(), fail()] == ["ready", "ready", "failed"]  # bounded: it never loops
+    assert tickets.failures_counted(a) == 7 + tickets.DIAGNOSED_RUNS
+    tickets.hand_over(p, a["id"], "worker-1")
+    assert not tickets.following_diagnosis(a)
+
+
+def test_other_tests_failing_in_a_diagnosed_gate_are_progress(p):
+    a = tickets.add(p, "S1", "a")
+    tickets.diagnosed(p, a["id"], "supervisor", "plan", ["gate:tests", "t.py::test_x"])
+    assert tickets.diagnosed_before(a, ["gate:tests", "t.py::test_y"]) == []
+    assert tickets.diagnosed_before(a, ["gate:tests", "t.py::test_x"]) == ["t.py::test_x"]
+    assert tickets.diagnosed_before(a, ["gate:tests"]) == ["gate:tests"]
+
+
+def test_the_failure_budget_is_final_for_an_undiagnosed_ticket(p):
+    """Being stuck buys a diagnosis past the retries, never one past the budget."""
     a, b = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "b")
     for _ in range(3):
         tickets.retry(p, a["id"], "w", GATE_TESTS, 1, max_failures=3, supervise=True)

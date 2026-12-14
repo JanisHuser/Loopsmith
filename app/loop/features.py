@@ -16,7 +16,9 @@ run commands). Each feature F1..Fn then, on top of it, on branch loopsmith-ai/fe
   4. once no ticket can be started, development (features finished meanwhile) is merged in and QA verifies the
      feature as a whole (its requirements and those of finished features); what fails goes back to the tickets that
      built it (priority A) or becomes a bug, and the workers go on. At most FEATURE_MAX_ITERATIONS such rounds; what
-     still fails is carried over or stops the feature for the user (no new feature starts until they continue),
+     still fails is carried over or stops the feature for the user (no new feature starts until they continue).
+     Requirements that pass are not enough: with a ticket that is not DONE the feature stops for the user just the
+     same, so nothing is built on half of it,
   5. when it ends (done or carried over), is collected into main, merged into development and delivered to the remote
      (app/loop/delivery.py). Nothing else reaches the remote. Each finished feature starts the features waiting
      for it (schedule()).
@@ -66,7 +68,8 @@ def start(pid: str) -> None:
     the loop job; the features run as jobs of their own once it ended."""
     def prepare(p: dict) -> None:
         assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
-        p.pop("halted", None)  # the user continued after a feature stopped for them
+        if halted := p.pop("halted", None):  # the user continued after a feature stopped for them
+            tickets.reopen_failed(p, halted, "continued by the user")
     store.mutate(pid, prepare)
     schedule(pid)
 
@@ -339,6 +342,30 @@ def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[st
     return out
 
 
+def _open_work(pid: str, sid: str, label: str, rounds: int, last: bool) -> bool | None:
+    """The feature's requirements pass. True: finished (with FEATURE_ON_FAIL=carry_over even with open tickets).
+    False: a ticket is not DONE, so the feature, and everything that builds on it, waits for the user. None: a ticket
+    can be worked on again (the user answered meanwhile): another round, unless this was the `last`."""
+    p = store.load(pid)
+    open_ = tickets.unfinished(p, sid)
+    if open_ and config.FEATURE_ON_FAIL != "carry_over":
+        _save_feature(pid, sid, rounds=rounds)
+        if tickets.ready(p, sid) and not last:
+            return None
+        runner.phase(pid, "needs_attention",
+                     f"Feature {sid}: its requirements pass, but {', '.join(open_)} "
+                     f"{'is' if len(open_) == 1 else 'are'} not done. Continue to build the failed tickets again (with "
+                     f"a new failure budget), or skip the feature.")
+        store.git_commit(pid, f"feature {sid}: open tickets, waiting for you")
+        return False
+    store.mutate(pid, lambda p: tickets.close_feature(p, sid))
+    _save_feature(pid, sid, status="carried" if open_ else "done", rounds=rounds, carried=open_)
+    if open_:
+        store.emit(pid, "warn", f"{label}: its requirements pass, but {', '.join(open_)} failed: finished "
+                                f"with open work (Reopen the feature to build them again)", feature=sid)
+    return True
+
+
 def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
     """Work the tickets, then verify the feature (this feature + earlier ones), until it passes or this run's
     round budget is spent. Then either stop the loop for the user (FEATURE_ON_FAIL=stop, the default; continuing
@@ -365,13 +392,10 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
                    f"met" + (f" · failing gates: {', '.join(blocked)}" if blocked else ""),
                    passed=n_pass, total=len(results), gates=blocked, feature=sid)
         if not failing and not blocked:
-            store.mutate(pid, lambda p: tickets.close_feature(p, sid))
-            open_ = tickets.needing_rework(store.load(pid), sid)
-            _save_feature(pid, sid, status="carried" if open_ else "done", rounds=rounds, carried=open_)
-            if open_:
-                store.emit(pid, "warn", f"{label}: its requirements pass, but {', '.join(open_)} failed: finished "
-                                        f"with open work (Reopen the feature to build them again)", feature=sid)
-            return True
+            ended = _open_work(pid, sid, label, rounds, last=round_no == budget)
+            if ended is None:
+                continue
+            return ended
         send_back(pid, stop_ev, sid, results, blocked, gates, f"{sid} QA round {rounds}")
         what = [r["id"] for r in failing] + [f"gate:{k}" for k in blocked]
         if round_no == budget:

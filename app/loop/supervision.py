@@ -2,7 +2,8 @@
 not finish) share a reason (the same failing tests, checks, missing modules or gate; tickets.stuck) gets a diagnosis
 from the supervisor agent (app/agents/supervisor.py) before its next worker run, instead of one more attempt at the
 symptoms. A ticket that runs out of retries or QA failures before that is diagnosed too when its last two failures
-share a reason, and gets one more run (tickets.retry, tickets.qa_fail), instead of being FAILED undiagnosed.
+share a reason (tickets.retry, tickets.qa_fail), instead of being FAILED undiagnosed. Every diagnosis is followed by
+workers: no limit ends the ticket before they had tickets.DIAGNOSED_RUNS runs with it.
 
 The diagnosis is posted to the ticket (kind "diagnosis") and leads the next worker's instruction
 (app/loop/features.py). By its category:
