@@ -3,7 +3,7 @@
   projects/<pid>/attack/<box>/workspace    a throwaway copy of the code as committed (main's, or a feature's clone)
 
 opened() makes it: the copy, a fresh sandbox that mounts only it (the prod profile when the project has one), the
-plan's setup command. Then the sandbox's network is CUT (sandbox.cut_off): an attack can reach the app and nothing
+setup command. Then the sandbox's network is CUT (sandbox.cut_off): an attack can reach the app and nothing
 else: no host, no local network, no internet. Last, the installed state is saved, and every attack starts from it, so
 none profits from what another one left behind. When the block ends, sandbox and copy are thrown away.
 
@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core import guidance, store
+from ..project import attack_plan
 from . import leases, phases, sandbox
 from .shell import run_shell
 
@@ -98,18 +99,17 @@ def _copy(pid: str, box: str) -> Path:
     return ws
 
 
-def _prepare(p: dict, ws: Path, box: str, prof: str) -> Arena:
+def _prepare(p: dict, ws: Path, box: str, prof: str, target: dict) -> Arena:
     """Set the app up while there is a network, cut it, and see that the app still runs."""
-    plan = p.get("plan") or {}
-    setup = (plan.get("setup_command") or "").strip()
-    code, out = run_shell(setup or "true", ws, phases.SETUP_TIMEOUT)
+    how = attack_plan.commands(p, target)
+    code, out = run_shell(how["setup"] or "true", ws, phases.SETUP_TIMEOUT)
     if code != 0:
-        raise Unavailable(f"the plan's setup command failed (exit {code}): {out[-400:]}")
+        raise Unavailable(f"the setup command failed (exit {code}): {out[-400:]}")
     sandbox.cut_off(p["id"], box, prof)
     code, out = run_shell(SAVE, ws, COPY_TIMEOUT)
     if code != 0:
         raise Unavailable(f"saving the installed app failed: {out[-300:]}")
-    run = {k: ((plan.get("run") or {}).get(k) or "").strip() for k in ("start", "ready")}
+    run = {k: how[k] for k in ("start", "ready")}
     arena = Arena(ws, run, int(guidance.effective(p)["RUN_READY_TIMEOUT"]))
     if run["start"]:
         res = arena._app("true")
@@ -119,8 +119,9 @@ def _prepare(p: dict, ws: Path, box: str, prof: str) -> Arena:
 
 
 @contextmanager
-def opened(pid: str) -> Iterator[Arena]:
-    """The code of the current workspace (main, or the lane's feature), as committed, ready to be attacked."""
+def opened(pid: str, target: dict | None = None) -> Iterator[Arena]:
+    """The code of the current workspace (main, or the lane's feature), as committed, ready to be attacked. target:
+    what is started of it (app/project/attack_plan.py), {} = the project's app, None = what the user chose."""
     if not sandbox.enabled():
         raise Unavailable("sandboxes are off: the app is only attacked in an isolated one")
     box = sandbox.arena_box(store.lane(pid))
@@ -133,7 +134,8 @@ def opened(pid: str) -> Iterator[Arena]:
             sandbox.reset(pid, box)
             with sandbox.profile("prod"):
                 try:
-                    arena = _prepare(store.load(pid), ws, box, prof)
+                    p = store.load(pid)
+                    arena = _prepare(p, ws, box, prof, attack_plan.of(p)["target"] if target is None else target)
                 except sandbox.SandboxError as e:
                     raise Unavailable(str(e)) from e
                 yield arena

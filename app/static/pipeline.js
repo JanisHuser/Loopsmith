@@ -92,8 +92,8 @@ function renderNextStep(p, ps, sessions) {
   } else if (p.exploiter === "only") {
     const found = (p.exploits || []).filter((x) => ["open", "noted"].includes(x.status)).length;
     title = found ? `The exploiter broke the app ${found === 1 ? "once" : `${found} times`}` : p.status === "done" ? "The app held" : "Not attacked yet";
-    text = esc(p.phase_detail || "") + (found ? ". To have them fixed, switch the project to building on the Quality page." : "");
-    actions = (found ? btn("Open exploits", "quality") : "") + btn(p.attacks ? "Attack again" : "Attack", "build", found ? "ghost" : "primary");
+    text = esc(p.phase_detail || "") + (found ? ". To have them fixed, switch the project to building on the Exploitation tab." : "");
+    actions = (found ? btn("Open exploits", "exploitation") : "") + btn(p.attacks ? "Attack again" : "Attack", "build", found ? "ghost" : "primary");
   } else if (!reqs.length) {
     title = "Describe what to build";
     text = "In a chat, @thinker interviews you and writes user stories; Draft writes them from the description.";
@@ -149,7 +149,7 @@ function renderNextStep(p, ps, sessions) {
     else if (a === "newchat") window.newSession?.("requirements");
     else if (a === "draft") { switchTab("stories"); $("#btn-draft").click(); }
     else if (a === "files") switchTab("code");
-    else if (a === "quality") switchTab("quality");
+    else if (["quality", "exploitation"].includes(a)) switchTab(a);
     else if (a === "add") { switchTab("stories"); $("#btn-add-story").click(); }
     else if (a === "replan") $("#btn-replan").click();
     else if (a.startsWith("req:")) window.openReq?.(a.slice(4));

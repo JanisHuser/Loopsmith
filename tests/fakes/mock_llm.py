@@ -242,10 +242,10 @@ UNDERSCORE = 'test "$(python3 calc.py add 1_000 1)" = 1001'
 PARSE = "        a, b = int(argv[1]), int(argv[2])"
 
 
-def exploiter_reply(task, steps, prompt):
+def exploiter_reply(system, task, steps, prompt):
     """The exploiter: try one attack, report it unless it is known, finish."""
     seq = [tc("read_file", path="calc.py"), tc("try_attack", script=UNDERSCORE)]
-    if "underscores" not in task.split("KNOWN EXPLOITS:")[-1]:
+    if "ABOUT ROBUSTNESS" in system and "underscores" not in task.split("KNOWN EXPLOITS:")[-1]:
         seq.append(tc("report_exploit", title="Accepts numbers with underscores", severity="medium", script=UNDERSCORE,
                       impact="a typo gives a wrong result instead of an error", breaks="REQ-3: non-numeric input is an "
                       "error", fix="calc.py main(): refuse anything but digits and a sign"))
@@ -357,7 +357,7 @@ async def chat(req: Request):
     if "You are the merge engineer" in system:
         return merger_reply(task, msgs, prompt)
     if "You are the exploiter of an autonomous software team" in system:  # app/agents/exploiter.py
-        return exploiter_reply(task, steps, prompt)
+        return exploiter_reply(system, task, steps, prompt)
     if "You prepare the security test of an existing app" in system:  # exploiter.Surveyor
         return reply(json.dumps({"stack": PLAN["stack"], "contract": PLAN["contract"], "setup": "true", "start": "",
                                  "ready": "", "smoke": PLAN["run"]["smoke"]}), prompt=prompt)

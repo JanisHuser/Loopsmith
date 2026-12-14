@@ -19,6 +19,7 @@ EV = threading.Event
 def pid(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path / "projects")
     p = store.create_project("api", "notes")
+    p["attack_plan"] = {"methods": ["access"], "target": {}}
     p["requirements"] = [{"id": "REQ-1", "title": "notes", "description": "", "acceptance_criteria": []}]
     p["plan"] = {"stack": "py", "contract": "c", "tasks": [], "run": {"start": "serve"},
                  "features": [{"id": "F1", "goal": "a", "requirements": ["REQ-1"], "status": "active"}]}
@@ -33,7 +34,8 @@ def write(pid, text):
 
 @pytest.fixture
 def world(monkeypatch):
-    """works: the scripts that work now; finds: what each hunt reports; why: the judge's dismissal."""
+    """One attack method, so one hunt per attack. works: the scripts that work now; finds: what each hunt
+    reports; why: the judge's dismissal."""
     w = {"works": set(), "finds": [], "why": "", "opened": 0, "hunts": 0, "judged": [], "tool": "finish"}
 
     class FakeArena:
@@ -41,8 +43,9 @@ def world(monkeypatch):
             return Shot(script in w["works"], "out")
 
     @contextmanager
-    def opened(pid):
+    def opened(pid, target=None):
         w["opened"] += 1
+        w.setdefault("targets", []).append(target)
         if w.get("unavailable"):
             raise arena.Unavailable("sandboxes are off")
         yield FakeArena()
@@ -50,12 +53,13 @@ def world(monkeypatch):
     class FakeExploiter:
         terminal = "finish"
 
-        def __init__(self, pid, a, **kw):
-            self.found = []
+        def __init__(self, pid, a, method, earlier, **kw):
+            self.method, self.found = method, []
+            w.setdefault("methods", []).append((method, len(earlier)))
 
         def run(self):
             w["hunts"] += 1
-            self.found = w["finds"].pop(0) if w["finds"] else []
+            self.found = [{**f, "method": self.method} for f in (w["finds"].pop(0) if w["finds"] else [])]
             return {"tool": w["tool"], "result": "tried ids"}
 
     class FakeJudge:
@@ -100,6 +104,48 @@ def test_a_feature_is_not_delivered_with_the_weak_spot_found_in_a_parallel_one(p
     world["works"] = set()
     assert attack.check(pid, EV()) == []
     assert [x["status"] for x in store.load(pid)["exploits"]] == ["open", "fixed"]  # F3 still has it
+
+
+def stages(pid, where="main"):
+    return {m: x["stage"] for m, x in store.load(pid)["attacks"][where]["lanes"].items()}
+
+
+def test_every_method_is_a_lane_of_its_own(pid, world):
+    actions.set_attack_plan(pid, ["leaks", "access", "logic"], {})
+    world.update(works={"idor"}, finds=[[FINDING], [{**FINDING, "script": "no", "title": "gone"}]])
+    assert len(attack.check(pid, EV())) == 1
+    assert world["methods"] == [("access", 0), ("logic", 1), ("leaks", 2)]  # each knows what the others found
+    assert stages(pid) == {"access": "exploited", "logic": "clean", "leaks": "clean"}  # "gone" was not confirmed
+    assert store.load(pid)["exploits"][0]["method"] == "access"
+
+
+def test_lanes_do_not_go_on_running_when_the_attack_ends_early(pid, world):
+    world["tool"] = "gave up"
+    attack.check(pid, EV())
+    assert stages(pid) == {"access": "incomplete"} and store.load(pid)["attacks"]["main"]["status"] == "incomplete"
+    world.update(tool="finish")
+    ev = EV()
+    monkey = attack.Exploiter.run
+    attack.Exploiter.run = lambda self: ev.set() or monkey(self)
+    with pytest.raises(attack.runner.Stopped):
+        attack.check(pid, ev)
+    assert stages(pid) == {"access": "incomplete"}
+
+
+def test_code_that_held_is_attacked_again_when_the_target_or_the_methods_change(pid, world):
+    attack.check(pid, EV())
+    actions.set_attack_plan(pid, ["access"], {"name": "admin", "start": "admin"})
+    attack.check(pid, EV())
+    assert world["hunts"] == 2 and world["targets"][-1]["start"] == "admin"
+
+
+def test_an_exploit_is_fired_at_the_target_it_was_proved_against(pid, world):
+    old = {"name": "admin", "setup": "", "start": "admin", "ready": "", "contract": ""}
+    store.mutate(pid, lambda p: exploits.add(p, {**FINDING, "target": old}, "", "medium"))
+    world["works"] = {"idor"}
+    assert len(attack.check(pid, EV())) == 1 and old in world["targets"]
+    world["works"] = set()
+    assert attack.retest(pid, EV(), "X-1") == "" and world["targets"][-1] == old
 
 
 def test_what_fails_in_a_fresh_arena_is_dropped_and_no_defect_does_not_block(pid, world):

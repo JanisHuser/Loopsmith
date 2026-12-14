@@ -23,6 +23,7 @@ app/                   FastAPI backend, one package per layer, one module per co
                          headlines (the lines on a project's card), lifecycle, notes (docs/notes/*.md), mockups
                          (docs/mockups/*.html + .json markups), board,
                          exploits (what the exploiter proved, with its script),
+                         attack_plan (what is attacked, the attack methods and how far each one is),
                          feature_plan (the feature plan's rules), plan_commands (the plan's commands and what a
                          correction may change), skills (loads SKILL.md files)
   skills/<name>/SKILL.md what agents know: a description (when to use it), the tools it needs, the jobs that may
@@ -147,7 +148,7 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081
   fixes the bug and disputes the check, so the fix and dispute paths both run.
 - After UI changes, check the page in the browser (Settings → Development guidance; New project (`#/new`); project tabs
   Lanes (open a lane, a ticket, the full view), Requirements (open one), Chat (answer a question card; open a screen under Mockups in the chat sidebar,
-  draw a box in the full-screen studio, send markups), Code, Sandboxes, the menu of the project's name → Full log, Stories, Guidance, Quality incl. the
+  draw a box in the full-screen studio, send markups), Code, Sandboxes, Exploitation (its lanes and the setup form), the menu of the project's name → Full log, Stories, Guidance, Quality incl. the
   requirement matrix, Usage; Workspace → Models, Debug; light and dark) and the browser console for errors.
 - Project notes are markdown files in the project's `docs/notes/` (`app/project/notes.py`); there is no separate knowledge store.
 - Stop the servers afterwards.

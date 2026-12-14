@@ -2,7 +2,7 @@
 approval point, re-run the DevOps agent, skip or reopen a feature, hand a ticket to a worker, discard the plan."""
 from ..agents.briefs import existing_code
 from ..core import store
-from ..project import board, clarify, exploits, lifecycle, feature_plan, tickets
+from ..project import attack_plan, board, clarify, exploits, lifecycle, feature_plan, tickets
 from ..workspace import branches, clones
 from . import analysis, audit, delivery, discovery, environment, pipeline, runner, features
 
@@ -47,6 +47,13 @@ def set_exploiter(pid: str, mode: str) -> None:
         if mode != exploits.ONLY:
             audit.forget_plan(p)
     store.mutate(pid, change)
+
+
+def set_attack_plan(pid: str, methods: list[str], target: dict) -> None:
+    """What the exploiter attacks and how (the Exploitation tab)."""
+    if runner.is_running(pid):
+        raise RuntimeError("stop the running loop before changing this")
+    store.mutate(pid, lambda p: attack_plan.change(p, methods, target))
 
 
 def dismiss_exploit(pid: str, xid: str, reason: str) -> dict:

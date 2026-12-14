@@ -16,7 +16,7 @@ const PH_TABS = [["features", "Lanes", "M4 6h16M4 12h16M4 18h16M8 4v4M14 10v4M10
   ["requirements", "Reqs", "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2", "#req-count", "bad"],
   ["chat", "Chat", "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z", "#chat-waiting", "wait"],
   ["demo", "Sandbox", "M3 4h18v12H3zM8 20h8M12 16v4"]];
-const PH_MORE = [["code", "Code"], ["stories", "Stories"], ["guidance", "Guidance"], ["quality", "Quality"], ["usage", "Usage"]];
+const PH_MORE = [["code", "Code"], ["exploitation", "Exploitation"], ["stories", "Stories"], ["guidance", "Guidance"], ["quality", "Quality"], ["usage", "Usage"]];
 
 // ---- the sheet that slides up from the bottom: a requirement, or the actions behind a title
 function openSheet(html, label) {

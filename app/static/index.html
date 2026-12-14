@@ -53,6 +53,7 @@
         <button data-tab="chat">Chat <span id="chat-waiting" class="tab-count wait" title="Waiting for you" hidden></span></button>
         <button data-tab="code">Code</button>
         <button data-tab="demo">Sandboxes</button>
+        <button data-tab="exploitation">Exploitation</button>
       </nav>
     </header>
 
@@ -191,6 +192,31 @@
           <button class="btn danger" id="btn-delete-project">Delete project…</button></div></div>
     </div>
 
+    <!-- EXPLOITATION: a lane per attack method, what is attacked, the proven exploits (exploitation.js) -->
+    <div class="tab" id="tab-exploitation" hidden>
+      <div id="xp-lanes"></div>
+      <div class="section-divider"><h3>Exploits</h3></div>
+      <div class="surface table-box" id="xp-exploits"></div>
+      <div class="section-divider"><h3>Setup</h3></div>
+      <form id="xp-form" class="surface pad-box xp-form">
+        <fieldset><legend>Target</legend>
+          <label class="np-check"><input type="radio" name="kind" value="app">The project's app</label>
+          <label class="np-check"><input type="radio" name="kind" value="service">Another service in this repository</label>
+          <p class="subtle mono" id="xp-app"></p>
+          <div id="xp-service" class="xp-service" hidden>
+            <label>Name<input name="t_name" autocomplete="off" placeholder="Admin API"></label>
+            <label>Install command <small>optional</small><input name="t_setup" class="mono" spellcheck="false"></label>
+            <label>Start command<input name="t_start" class="mono" spellcheck="false" placeholder="python3 admin.py --port 9000"></label>
+            <label>Ready check <small>optional</small><input name="t_ready" class="mono" spellcheck="false" placeholder="curl -sf http://localhost:9000/"></label>
+            <label class="wide">What it promises <small>optional</small><textarea name="t_contract" rows="3" placeholder="Who may do what, and how it answers invalid input"></textarea></label></div>
+        </fieldset>
+        <fieldset><legend>Attack methods</legend><div id="xp-methods" class="xp-methods"></div></fieldset>
+        <label>When to attack<select id="xp-mode"></select></label>
+        <div><b>Runs in</b><p class="subtle" id="xp-sandbox"></p></div>
+        <div><button class="btn primary" id="xp-save">Save</button></div>
+      </form>
+    </div>
+
     <!-- QUALITY: gates, goals, findings, tools, then the requirement matrix and progress over the rounds -->
     <div class="tab" id="tab-quality" hidden>
       <div class="quality-toolbar"><div><h2>Quality checks</h2><span class="subtle">Latest gate results <span id="q-baseline"></span></span></div>
@@ -200,9 +226,6 @@
       <div id="q-gates" class="gates"></div>
       <div class="section-divider"><h3>Quality goals</h3><span class="subtle" id="q-goal-count"></span></div>
       <div class="surface table-box" id="q-goals"></div>
-      <div class="section-divider"><h3>Exploits</h3><span class="subtle" id="q-attacks"></span>
-        <div class="title-actions"><select id="q-exploiter" aria-label="When the exploiter attacks this project"></select></div></div>
-      <div class="surface table-box" id="q-exploits"></div>
       <div class="section-divider"><h3>Findings</h3>
         <div class="title-actions"><select id="q-cat"></select>
           <label class="inline small"><input type="checkbox" id="q-new" checked> new only</label>
@@ -600,6 +623,7 @@
 <script src="/static/controls.js"></script>
 <script src="/static/mockups.js"></script>
 <script src="/static/demo.js"></script>
+<script src="/static/exploitation.js"></script>
 <script src="/static/debug.js"></script>
 </body>
 </html>

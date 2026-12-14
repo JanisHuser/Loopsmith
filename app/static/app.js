@@ -242,7 +242,7 @@ $("#form-new").onsubmit = guard(async (e) => {
       repo: { mode: f.mode.value, name: f.repo_name.value, url: f.url.value, branch: f.branch.value, private: f.private.checked,
         fresh: f.fresh.checked } } });
     await openProject(p.id);
-    if (p.exploiter === "only") switchTab("quality");
+    if (p.exploiter === "only") switchTab("exploitation");
     else if (!p.requirements.length) switchTab("chat");
   } finally { $("#btn-create").disabled = false; $("#btn-create").textContent = createLabel(); }
 });
@@ -279,6 +279,7 @@ async function refreshProject(full = false) {
   if (state.tab === "history") renderHistory();
   window.renderBoard?.(state.tab !== "features");
   if (state.tab === "chat") renderWaiting(state.sessions || []);
+  if (state.tab === "exploitation") window.loadExploitation?.(false);
   window.renderPhone?.();
   if (statusChanged) loadProjects();
 }
@@ -345,7 +346,7 @@ function switchTab(tab) {
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
   ({ history: renderHistory, features: () => { window.renderBoard?.(); renderLoop(); },
      requirements: () => window.renderRequirements?.(), stories: renderReqs, chat: () => { loadSessions(); window.loadMockupList?.(); },
-     code: () => { window.loadCodeWorkspaces().then(() => { loadFiles(); loadRepo(); }); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
+     code: () => { window.loadCodeWorkspaces().then(() => { loadFiles(); loadRepo(); }); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(), exploitation: () => window.loadExploitation?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
      quality: () => { window.loadQuality?.(); renderLoop(); } }[tab] || (() => {}))();
   window.renderPhone?.();
@@ -359,7 +360,7 @@ $("#loop-status").onclick = () => switchTab("features");  // its banner says wha
 $("#btn-build").onclick = guard(async () => {
   await flushReq();
   await api(`/api/projects/${state.pid}/build`, { method: "POST" });
-  if (state.project?.exploiter === "only") { toast("Attack started"); switchTab("quality"); }
+  if (state.project?.exploiter === "only") { toast("Attack started"); switchTab("exploitation"); }
   else { toast("Loop started"); switchTab("features"); }
   refreshProject();
 });
