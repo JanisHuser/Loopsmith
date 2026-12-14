@@ -171,7 +171,7 @@ by exactly one leaf. Gaps or overlaps go back to the planner (bounded retries), 
 
 ### 5.4 Metrics (`scrum/metrics.py`)
 
-Recorded per ticket and rolled up per feature and project, shown on the board and the Usage page:
+Recorded per ticket and rolled up per feature and project, shown on the Lanes and Usage pages:
 first-pass QA rate, attempts per ticket, rework rate (done → reopened), escalations by step, stuck tickets,
 tokens and wall time per ticket, cycle time, planner refusals. These are the numbers that tell whether a harness
 change helped.

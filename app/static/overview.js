@@ -1,6 +1,6 @@
-// The activity list on the Tickets tab: what happened, in words, beside the tickets (board.js). The raw log with every
-// tool call opens in a dialog.
-// Uses helpers from app.js ($, esc, setHtml, clock).
+// What happened, in words: the lanes show it as their activity (lanepanel.js). The raw log with every tool call
+// opens in a dialog from the menu of the project's name.
+// Uses helpers from app.js ($).
 
 // Tool calls and their results stay in the full log.
 const QUIET = new Set(["tool", "tool_result", "queue", "setup", "summary"]);
@@ -31,19 +31,11 @@ function addActivity(events) {
   }
   activity.items = activity.items.slice(-60);
   activity.raw = activity.raw.slice(-3000);
-  renderActivity();
 }
 
-function renderActivity() {
-  const rows = activity.items.slice(-14).reverse();
-  setHtml($("#ov-events"), rows.map((e) => `<li class="${e.passed === false ? "bad" : ""}"><time>${esc(clock(e.t))}</time>
-      <div><span class="ov-who">${agentAvatar(e.agent, "sm")}${agentNameHtml(e.agent)} ${e.target ? `<span>${esc(e.target)}</span>` : ""}</span>
-      <span class="ov-what">${esc(e.text)}</span></div></li>`).join("") || `<li class="ov-none">Nothing yet. Run the loop and the agents report here.</li>`);
-}
+function resetActivity() { activity.items = []; activity.raw = []; }
 
-function resetActivity() { activity.items = []; activity.raw = []; renderActivity(); }
-
-$("#log-open").onclick = (e) => { e.preventDefault(); $("#log-dlg").showModal(); const log = $("#log"); log.scrollTop = log.scrollHeight; };
+$("#log-open").onclick = () => { $("#tab-more").open = false; $("#log-dlg").showModal(); const log = $("#log"); log.scrollTop = log.scrollHeight; };
 $("#log-close").onclick = () => $("#log-dlg").close();
 $("#log-dlg").addEventListener("click", (e) => { if (e.target === $("#log-dlg")) $("#log-dlg").close(); });  // the backdrop
 Object.assign(window, { addActivity, resetActivity });

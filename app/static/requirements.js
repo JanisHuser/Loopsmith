@@ -137,7 +137,7 @@ async function askAbout(text) {
 }
 
 function bindRequirements(list) {
-  const ticket = (b) => b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); window.openTicket?.(b.dataset.feature, b.dataset.ticket); };
+  const ticket = (b) => b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); window.openTicket?.(b.dataset.ticket); };
   $$("#rv-filter [data-filter]").forEach((b) => b.onclick = () => { rv.filter = b.dataset.filter; renderRequirements(); });
   $$("#rv-list [data-id]").forEach((el) => {
     el.onclick = () => { rv.cur = el.dataset.id; renderRequirements(); };

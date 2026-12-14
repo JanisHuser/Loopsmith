@@ -16,7 +16,7 @@ const PH_TABS = [["features", "Lanes", "M4 6h16M4 12h16M4 18h16M8 4v4M14 10v4M10
   ["requirements", "Reqs", "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2", "#req-count", "bad"],
   ["chat", "Chat", "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z", "#chat-waiting", "wait"],
   ["demo", "Sandbox", "M3 4h18v12H3zM8 20h8M12 16v4"]];
-const PH_MORE = [["code", "Code"], ["tickets", "Tickets"], ["stories", "Stories"], ["guidance", "Guidance"], ["quality", "Quality"], ["usage", "Usage"]];
+const PH_MORE = [["code", "Code"], ["stories", "Stories"], ["guidance", "Guidance"], ["quality", "Quality"], ["usage", "Usage"]];
 
 // ---- the sheet that slides up from the bottom: a requirement, or the actions behind a title
 function openSheet(html, label) {
@@ -76,7 +76,7 @@ function bindHead() {
   on("[data-chats]", () => { state.sid = null; state.session = null; loadSessions(); syncHash(); renderPhone(); });
   on("[data-lane]", (b) => openLane(b.dataset.lane));
   on("[data-req]", (b) => openReq(b.dataset.req));
-  on("[data-menu]", (b) => b.dataset.menu === "chat" ? chatMenu() : openMenu(state.project.name, PH_MORE.map(([k, label]) => [label, () => switchTab(k)])));
+  on("[data-menu]", (b) => b.dataset.menu === "chat" ? chatMenu() : openMenu(state.project.name, [...PH_MORE.map(([k, label]) => [label, () => switchTab(k)]), ["Full log", () => $("#log-open").click()]]));
 }
 // What the conversation's head and composer offer on the desktop.
 function chatMenu() {
@@ -162,12 +162,13 @@ function renderPhoneLanes(p) {
   if (!setHtml(box, html)) return;
   const on = (sel, fn) => $$(sel, box).forEach((b) => b.onclick = (e) => { e.stopPropagation(); fn(b); });
   on("[data-lane]", (b) => showPhoneLane(b.dataset.lane));
-  on("[data-ticket]", (b) => window.openTicket?.(b.dataset.feature, b.dataset.ticket));
+  on("[data-ticket]", (b) => window.openTicket?.(b.dataset.ticket));
   on("[data-req]", (b) => openReq(b.dataset.req));
   on("[data-cross]", () => switchTab("requirements"));
   on("[data-watch]", (b) => { switchTab("demo"); demo.sel = b.dataset.watch; loadDemo(); });
   on("[data-more]", () => { ph.more = !ph.more; renderPhone(); });
   on("[data-done]", () => { ph.done = !ph.done; renderPhone(); });
+  on("[data-reopen]", guard((b) => reopenLane(b.dataset.reopen)));
   on("[data-ask]", guard((b) => askAbout(`About lane ${b.dataset.ask}: `)));
 }
 function showPhoneLane(id) {
@@ -209,7 +210,7 @@ function laneDetail(p, f) {
       ${rest > 0 ? `<button class="m-more" data-more>${ph.more ? "Show less" : `${rest} more`}</button>` : ""}</div>`) : ""}
     ${done.length ? `<button class="ml-done" data-done aria-expanded="${ph.done}">${svgIcon(IC.tick, 3)}<span>${done.length} done</span><small>${esc(done[0].id)}${done.length > 1 ? ` – ${esc(done.at(-1).id)}` : ""}</small></button>
       ${ph.done ? `<div class="ml-ids">${done.map((t) => `<button ${openAttr(t)} title="${esc(t.title)}">${esc(t.id)}</button>`).join("")}</div>` : ""}` : ""}
-    <div class="ml-foot">${reqs.map((r) => reqChip(p, r)).join("")}<span class="spacer"></span><button class="hbtn primary" data-ask="${esc(f.id)}">Ask about ${esc(f.id)}</button></div>`;
+    <div class="ml-foot">${reqs.map((r) => reqChip(p, r)).join("")}<span class="spacer"></span>${isEnded(f) ? `<button class="hbtn" data-reopen="${esc(f.id)}">Reopen</button>` : ""}<button class="hbtn primary" data-ask="${esc(f.id)}">Ask about ${esc(f.id)}</button></div>`;
 }
 
 // ---- Requirements in groups

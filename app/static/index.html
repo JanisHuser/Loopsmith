@@ -42,8 +42,8 @@
       <button class="btn" id="btn-restore">Restore</button></div>
     <!-- The project's head on every tab: name, what the loop does right now, the workers, its controls and the tabs. -->
     <header class="proj-header">
-      <div class="ph-row"><details class="tab-more" id="tab-more"><summary title="More pages: Tickets, Stories, Guidance, Quality, Usage"><h1 id="proj-name"></h1><span id="tab-more-cur"></span></summary>
-          <nav class="tab-menu" aria-label="More pages"><button data-tab="tickets">Tickets</button><button data-tab="stories">Stories</button><button data-tab="guidance">Guidance</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button></nav></details>
+      <div class="ph-row"><details class="tab-more" id="tab-more"><summary title="More pages: Stories, Guidance, Quality, Usage"><h1 id="proj-name"></h1><span id="tab-more-cur"></span></summary>
+          <nav class="tab-menu" aria-label="More pages"><button data-tab="stories">Stories</button><button data-tab="guidance">Guidance</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button><button id="log-open">Full log</button></nav></details>
         <button id="loop-status" class="ph-status"></button>
         <span class="spacer"></span><span id="workers-busy" class="ph-workers" title="Workers of the queue that run something now, over all projects" hidden></span>
         <button id="btn-stop" class="hbtn">Stop</button><button id="btn-build" class="hbtn primary">Run loop</button></div>
@@ -56,40 +56,21 @@
       </nav>
     </header>
 
-    <!-- LANES (the tab id stays "features"; #/p/<id>/work and /overview land here): the lane map (lanes.js), nothing else. -->
+    <!-- LANES (the tab id stays "features"; #/p/<id>/work and /overview land here): what needs you, then the lane map (lanes.js). -->
     <div class="tab" id="tab-features">
+      <div id="next-step"></div>
       <div class="lm-scroll"><section id="lane-map" aria-label="Lanes"></section></div>
       <section id="lane-full" aria-label="Lane" hidden></section>
       <div id="m-lanes" class="m-col"></div>
     </div>
 
-    <!-- TICKETS (under More): what needs you, the tickets of one feature and the readable activity -->
-    <div class="tab" id="tab-tickets" hidden>
-      <div id="next-step"></div>
-      <div class="ov-split">
-        <section class="ov-board" aria-label="Tickets">
-          <div class="ov-toolbar">
-            <h2 id="board-title">Tickets</h2>
-            <span id="board-bar"></span>
-            <input id="board-search" class="ov-search" type="search" placeholder="Search tickets" aria-label="Search tickets">
-            <span class="ov-links" id="board-views"></span>
-            <button class="hbtn small" id="board-new" title="A new top-level ticket in the chosen feature (else the active one)">New ticket</button>
-          </div>
-          <div id="board"></div>
-        </section>
-        <aside class="ov-card ov-activity" aria-label="Activity">
-          <div class="ov-card-head"><h2 class="cap">Activity</h2>
-            <label class="ov-check"><input type="checkbox" id="log-hide-chat" checked> Hide chat</label></div>
-          <ol id="ov-events" class="ov-events"></ol>
-          <a href="#" id="log-open" class="ov-foot-link">Open full log (raw tool calls)</a>
-        </aside>
-      </div>
-      <dialog id="log-dlg" class="log-dlg" aria-label="Full log">
-        <div class="ov-card-head"><h2>Full log</h2><span id="pipe-activity" class="activity muted">Idle.</span>
-          <button class="hbtn small" id="log-close">Close</button></div>
-        <div id="log"></div>
-      </dialog>
-    </div>
+    <!-- The raw log of the loop, opened from the menu of the project's name -->
+    <dialog id="log-dlg" class="log-dlg" aria-label="Full log">
+      <div class="ov-card-head"><h2>Full log</h2><span id="pipe-activity" class="activity muted">Idle.</span>
+        <label class="ov-check"><input type="checkbox" id="log-hide-chat" checked> Hide chat</label>
+        <button class="hbtn small" id="log-close">Close</button></div>
+      <div id="log"></div>
+    </dialog>
     <!-- A ticket slides in over whichever tab it was opened from. -->
     <aside id="ticket-drawer" class="td" aria-label="Ticket" aria-hidden="true" inert></aside>
 

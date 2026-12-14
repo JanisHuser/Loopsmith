@@ -1,34 +1,13 @@
-// The board on the Overview tab (it replaced the Features and Work tabs), three views:
-//   Board         the default: one kanban board PER FEATURE (a tab per feature picks which one shows; by default
-//                 the first feature being built). Features are built side by side, each in its own clone and
-//                 sandbox (p.lanes): the board's lane line says what the feature's lane does right now, in which
-//                 sandbox and on which branch, or why nothing works on it. Four columns: Up next (backlog, ready,
-//                 blocked) · In progress (assigned, in progress, review, QA) · Needs rework (sent back by QA,
-//                 failed) · Done (done, cancelled). A column says why it is empty or waiting ("All blocked by
-//                 TKT-4", "QA is reviewing"). Only top-level tickets are cards; their sub-tasks (any depth) fold
-//                 out inside the card. While searching, every matching ticket is a card.
-//   Stories by feature  the active feature, the upcoming features, the unplanned backlog and the completed
-//                 features as sections; user stories as rows with their ticket trees underneath.
-//   Task history  every status change of the tickets in view, newest first.
-// A toolbar on top: the feature tabs (status, done/total, building), search, the other views and New ticket.
-// A ticket whose dependencies are not done says "waiting for TKT-n": a worker never starts it before they are.
-// A ticket opens a detail panel: a head with the ID, type, status, Give to worker and ⋯ (copy, relations), the title
+// What the lanes (lanes.js, lanepanel.js) share about tickets, and a ticket's own panel, which opens over any
+// tab: a head with the ID, type, status, Give to worker and ⋯ (copy, relations), the title
 // and description editing in place, a property grid (priority and story pick from a menu) and a banner for what
 // matters now (failed QA, blocked, waiting); two tabs below: Overview (description, criteria, requirements,
 // sub-tasks, relations and the comment thread, newest first, which also holds the workers' finish reports and QA's
 // findings) and Task history; a comment box stays at the bottom.
 // Uses helpers from app.js ($, $$, esc, state, setHtml, api, guard, toast) and controls.js (clarifications).
 
-const stored = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
-const board = { feature: "", picked: false, pid: "", open: "", q: "", kids: new Set(), shut: new Set(),
-  view: stored("overview-view", "board"), dtab: "overview", editing: "", rel: "", focusTitle: "" };
-// [statuses, label, dot tone, what an empty column says]
-const COLUMNS = [[["backlog", "ready", "blocked"], "Up next", "idle", "Nothing waiting"],
-  [["assigned", "in_progress", "review", "qa"], "In progress", "run", "Nothing being built"],
-  [["reopened", "failed"], "Needs rework", "bad", "Nothing sent back"], [["done", "cancelled"], "Done", "ok", "Nothing done yet"]];
-const VIEW_TITLE = { board: "Tickets", features: "Stories by feature", history: "Task history" };
+const board = { pid: "", open: "", dtab: "overview", editing: "", rel: "", focusTitle: "" };
 const TERMINAL = ["done", "failed", "cancelled"];
-const WORKING = ["assigned", "in_progress", "reopened"];
 const TICKET_TYPES = ["task", "story", "chore", "bug"];
 const TK_STATUS = { backlog: "Backlog", ready: "Ready", assigned: "Assigned", in_progress: "In progress", review: "Review",
   qa: "In QA", done: "Done", blocked: "Blocked", failed: "Failed", cancelled: "Cancelled", reopened: "Back to backlog" };
@@ -47,7 +26,6 @@ function upOf(all, t) {  // root first
   for (let x = t; x.parent && !seen.has(x.parent);) { seen.add(x.parent); x = all.find((y) => y.id === x.parent); if (!x) break; out.unshift(x); }
   return out;
 }
-const topOnly = (list) => { const ids = new Set(list.map((t) => t.id)); return list.filter((t) => !ids.has(t.parent)); };
 const stLabel = (t) => TK_STATUS[t.status] || t.status;
 const pill = (t) => `<span class="wk-pill ${STATUS_TONE[t.status] || ""}">${esc(stLabel(t))}</span>`;
 const typeTag = (type) => `<span class="wk-type t-${esc(type)}">${esc(type.toUpperCase())}</span>`;
@@ -57,91 +35,20 @@ function subRows(all, t, level = 0, seen = new Set([t.id])) {
   return kidsOf(all, t.id).filter((c) => !seen.has(c.id) && seen.add(c.id)).map((c) => `<div class="tk-sub ${c.id === board.open ? "sel" : ""}" data-tid="${esc(c.id)}" tabindex="0" role="button" style="--lvl:${level}">
       <span class="mono small muted">${esc(c.id)}</span><span class="grow">${esc(c.title)}</span>${pill(c)}</div>${subRows(all, c, level + 1, seen)}`).join("");
 }
-function matching(list) {
-  const q = board.q.trim().toLowerCase();
-  if (!q) return list;
-  return list.filter((t) => `${t.id} ${t.title} ${t.description} ${t.requirements.join(" ")}`.toLowerCase().includes(q));
-}
-
-function showFeature(id) { board.feature = id; board.picked = true; setView("board"); window.switchTab?.("tickets"); renderBoard(); }
-function setView(v) {
-  board.view = v;
-  try { localStorage.setItem("overview-view", v); } catch (e) { /* storage blocked: keep it for this page */ }
-}
-
 // The features being built right now, each in its own clone and sandbox: feature id -> {step, detail, since, status}.
 const lanesOf = (p) => (p.running ? p.lanes || {} : {});
 // The feature's own sandbox (app/workspace/sandbox.py name()).
 const sandboxOf = (p, sid) => `loopsmith-sbx-${p.id}-${sid.toLowerCase()}`.slice(0, 58);
 
-// The feature whose board shows: the one picked, else the first one being built, else the first unfinished.
-function boardFeature(p, features) {
-  if (board.picked && features.some((s) => s.id === board.feature)) return board.feature;
-  const busy = lanesOf(p);
-  return (features.find((s) => busy[s.id]) || features.find((s) => s.status === "active")
-    || features.find((s) => s.status === "todo") || features.at(-1) || {}).id || "";
-}
-
-function renderBoard(countOnly = false) {
+// Draws the lane map and the open ticket again; panelOnly: just the ticket, while another tab shows.
+function renderBoard(panelOnly = false) {
   const p = state.project; if (!p) return;
-  const tickets = p.tickets || [];
-  if (countOnly) return;
-  if (board.pid !== p.id) Object.assign(board, { feature: "", picked: false, pid: p.id, open: "", editing: "" });
-  const features = p.plan?.features || [];
-  board.feature = boardFeature(p, features);
-  window.renderLaneMap?.(p);
-  const sp = features.find((s) => s.id === board.feature);  // none (no plan yet): every ticket on one board
-  const scoped = sp ? tickets.filter((t) => t.feature === sp.id) : tickets;
-  renderToolbar(p, features);
-  if (!features.length && !tickets.length) {
-    setHtml($("#board"), `<p class="ov-empty">No tickets yet. The Scrum Master plans them when the loop runs.</p>`);
-  } else if (board.view === "features") renderFeatures(p, features, tickets);
-  else if (board.view === "history") renderTicketHistory(p, matching(scoped));
-  else renderColumns(p, scoped, sp);
+  if (board.pid !== p.id) Object.assign(board, { pid: p.id, open: "", editing: "" });
+  if (!panelOnly) window.renderLaneMap?.(p);
   renderDrawer(p);
 }
 
-// ---- toolbar: the view's title, a tab per feature (each feature has a board of its own), search, the other views
-const FEATURE_TONE = { done: "ok", active: "run", carried: "bad", todo: "idle" };
-function featureTab(p, f, busy) {
-  const mine = (p.tickets || []).filter((t) => t.feature === f.id);
-  const done = mine.filter((t) => t.status === "done").length, w = busy[f.id], on = f.id === board.feature;
-  const title = `${f.id}: ${f.goal}${w ? " (being built now)" : ""}`;
-  return `<button class="ov-ftab ${on ? "on" : ""}" role="tab" aria-selected="${on}" data-scope="${esc(f.id)}" title="${esc(title)}">
-    <span class="ov-dot ${FEATURE_TONE[f.status] || "idle"}"></span><b>${esc(f.id)}</b>${mine.length ? `<span class="ov-ftab-n">${done}/${mine.length}</span>` : ""}
-    ${w ? `<span class="ov-ftab-w">building</span>` : ""}</button>`;
-}
-
-function renderToolbar(p, features) {
-  $("#board-title").textContent = VIEW_TITLE[board.view] || "Board";
-  const tree = board.view === "features", busy = lanesOf(p);
-  setHtml($("#board-bar"), tree || !features.length ? "" : `<span class="ov-ftabs" role="tablist" aria-label="Feature boards">
-      ${features.map((f) => featureTab(p, f, busy)).join("")}</span>`);
-  $$("#board-bar [data-scope]").forEach((b) => b.onclick = () => { board.feature = b.dataset.scope; board.picked = true; board.open = ""; renderBoard(); });
-  $("#board-search").hidden = tree;
-  const links = Object.keys(VIEW_TITLE).filter((v) => v !== board.view);
-  setHtml($("#board-views"), links.map((v) => `<a href="#" data-view="${v}">${VIEW_TITLE[v]}</a>`).join(""));
-  $$("#board-views [data-view]").forEach((a) => a.onclick = (e) => { e.preventDefault(); setView(a.dataset.view); renderBoard(); });
-}
-
-// ---- board view: four columns. A column says why it is empty, or what all its tickets wait for.
-function columnHint(p, list, sts) {
-  const all = p.tickets || [];
-  if (sts.includes("ready")) {
-    const waits = list.map((t) => unmetOf(all, t));
-    const common = waits[0]?.filter((d) => waits.every((w) => w.includes(d))) || [];
-    if (list.length > 1 && common.length) return `All blocked by ${common.join(", ")}`;
-  }
-  if (sts.includes("in_progress") && !list.some((t) => WORKING.includes(t.status))) {
-    const ls = lanesOf(p), step = Object.keys(ls).length ? ls[board.feature]?.step : p.orch?.step;  // this feature's lane
-    const qa = p.running && ["review", "acceptance_tests", "unit_tests", "run_app", "static_analysis", "dispute"].includes(step);
-    return list.length ? "" : `Nothing being built.${qa ? " QA is reviewing." : ""}`;
-  }
-  return "";
-}
-
-// ---- the feature's lane: its goal and status, and what is building it right now (its sandbox, branch and current
-// step), or why nothing is.
+// Why nothing works on a feature right now.
 function laneWhy(p, f) {
   if (f.status === "done") return "Done: merged into development.";
   if (f.status === "carried") return `Finished with open work${f.carried?.length ? ` (${f.carried.join(", ")})` : ""}: merged into development.`;
@@ -153,216 +60,19 @@ function laneWhy(p, f) {
   return p.running ? "Starts when a worker is free." : "Starts with the next run.";
 }
 
-function laneHtml(p, f) {
-  if (!f) return "";
-  const w = lanesOf(p)[f.id];
-  const st = { done: "done", active: "in progress", carried: "carried over", todo: "planned" }[f.status] || f.status;
-  const round = f.rounds ? ` · QA round ${f.rounds}` : "";
-  const after = f.after?.length ? `<span class="muted"> · after ${esc(f.after.join(", "))}</span>` : "";
-  let who;
-  if (w) {
-    const secs = Math.max(0, Date.now() / 1000 - (w.since || Date.now() / 1000));
-    const [label, agent] = ORCH_STEPS[w.step] || ["Building", "builder"];  // controls.js
-    who = `<span class="ov-dot run"></span>${agent ? agentAvatar(agent, "sm") : ""}<b>${esc(label)}</b>
-      <span class="ov-lane-box" title="The feature's own clone and sandbox: nothing it runs touches the other features">${esc(sandboxOf(p, f.id))}</span>
-      ${f.branch ? `<span class="ov-lane-box">${esc(f.branch)}</span>` : ""}
-      <span class="ov-lane-detail">${esc(w.detail || "")}</span>${w.since ? `<span class="muted">${esc(dur(secs))}</span>` : ""}`;
-  } else who = `<span class="ov-dot ${FEATURE_TONE[f.status] || "idle"}"></span><span class="muted">${esc(laneWhy(p, f))}</span>`;
-  return `<div class="ov-lane"><div class="ov-lane-head"><strong>${esc(f.id)} · ${esc(f.goal)}</strong>
-      <span class="wk-pill ${FEATURE_TONE[f.status] === "idle" ? "" : FEATURE_TONE[f.status]}">${esc(st)}${esc(round)}</span>${after}</div>
-    <div class="ov-lane-worker">${who}</div></div>`;
-}
-
-function renderColumns(p, mine, sp) {
-  const shown = board.q.trim() ? matching(mine) : topOnly(mine);
-  setHtml($("#board"), `${laneHtml(p, sp)}<div class="ov-cols">${COLUMNS.map(([sts, label, tone, empty]) => {
-    const list = shown.filter((t) => sts.includes(t.status));
-    const hint = board.q.trim() ? "" : columnHint(p, list, sts);
-    return `<section class="ov-col"><div class="ov-colhead"><span class="ov-dot ${tone}"></span><strong>${label}</strong><span class="ov-n">${list.length}</span></div>
-      ${hint ? `<div class="ov-hint">${esc(hint)}</div>` : ""}
-      ${list.map((t) => card(p, t)).join("") || (hint ? "" : `<div class="ov-hint">${board.q.trim() ? "No matching tickets" : sp || mine.length ? empty : "No tickets yet"}</div>`)}</section>`;
-  }).join("")}</div>`);
-  bindTickets("#board");
-  $$("#board [data-kids]").forEach((b) => b.onclick = (e) => {
-    e.stopPropagation(); const id = b.dataset.kids;
-    if (board.kids.has(id)) board.kids.delete(id); else board.kids.add(id);
-    renderBoard();
-  });
-}
-
-// Priority A (what QA sent back) is taken first; B is the default and not shown on cards.
-const prioTag = (t) => t.priority && t.priority !== "B" ? `<span class="wk-prio p-${esc(t.priority)}" title="Priority ${esc(t.priority)}">${esc(t.priority)}</span>` : "";
 // Dependencies that are not done yet (its own and its parents': a sub-task waits for what its parent waits for); a
 // worker does not start the ticket before they are. A blocked ticket says why (a dependency failed, a cycle).
 const unmetOf = (all, t) => [...new Set([t, ...upOf(all, t)].flatMap((x) => x.depends_on || []))]
   .filter((d) => (all.find((x) => x.id === d) || { status: "done" }).status !== "done");
 const blockedWhy = (t) => t.status === "blocked" ? [...(t.history || [])].reverse().find((h) => h.status === "blocked")?.note || "" : "";
-function waitTag(all, t) {
-  if (TERMINAL.includes(t.status)) return "";
-  const why = blockedWhy(t), waits = unmetOf(all, t);
-  if (/cycle/.test(why)) return `<span class="wk-wait bad" title="${esc(why)}">⚠ ${esc(why)}</span>`;
-  return waits.length ? `<span class="wk-wait" title="A worker starts it once these are done">waiting for ${esc(waits.join(", "))}</span>` : "";
-}
 const storyOf = (p, t) => (p.stories || []).find((s) => s.id === t.story);
 
-// What a card says under its title: what it waits for, how often QA sent it back, what it holds up.
-function cardMeta(p, t) {
-  const all = p.tickets || [];
-  const blocks = all.filter((x) => !TERMINAL.includes(x.status) && (x.depends_on || []).includes(t.id)).length;
-  const why = blockedWhy(t), waits = TERMINAL.includes(t.status) ? [] : unmetOf(all, t);
-  const bits = [];
-  if (/cycle/.test(why)) bits.push(why);
-  else if (waits.length) bits.push(`waits for ${waits.join(", ")}`);
-  if (t.reopens) bits.push(t.status === "done" ? (t.reopens === 1 ? "Reopened once" : `Reopened ${t.reopens}×`) : `Failed QA ${t.reopens}×`);
-  if (blocks) bits.push(`blocks ${blocks} ticket${blocks === 1 ? "" : "s"}`);
-  if (WORKING.includes(t.status) && t.assignee) bits.push(agentLabel(t.assignee));
-  if (["review", "qa"].includes(t.status)) bits.push(stLabel(t));
-  if (["failed", "cancelled", "blocked"].includes(t.status)) bits.push(stLabel(t));
-  if (t.story) bits.unshift(t.story);
-  return bits.join(" · ");
-}
-
-function card(p, t) {
-  const all = p.tickets || [];
-  const desc = descOf(all, t.id), open = board.kids.has(t.id);
-  const meta = cardMeta(p, t), notes = (t.comments || []).length;
-  const worker = WORKING.includes(t.status) && t.assignee ? agentAvatar(t.assignee, "sm") : "";
-  const kids = desc.length ? `<button class="wk-kids" data-kids="${esc(t.id)}" aria-expanded="${open}">${open ? "▾" : "▸"}
-      ${desc.filter((c) => c.status === "done").length}/${desc.length} sub-tasks</button>${open ? `<div class="tk-subtree">${subRows(all, t)}</div>` : ""}` : "";
-  return `<article class="ov-tk s-${esc(t.status)} ${t.id === board.open ? "sel" : ""}" data-tid="${esc(t.id)}" tabindex="0" role="button" aria-label="${esc(`${t.id}: ${t.title}`)}">
-    <span class="ov-tk-head"><span class="ov-tk-id">${esc(t.id)}</span>${typeTag(t.type)}${prioTag(t)}<span class="ov-tk-f">${esc(t.feature || "")}</span></span>
-    <span class="ov-tk-title">${esc(t.title)}</span>
-    ${meta || notes ? `<span class="ov-tk-meta">${worker}${esc(meta)}${notes ? `${meta ? " · " : ""}${notes} comment${notes === 1 ? "" : "s"}` : ""}</span>` : ""}${kids}</article>`;
-}
-
-function bindTickets(root) {
-  $$(`${root} [data-tid]`).forEach((el) => el.onclick = el.onkeydown = (e) => {
-    if (e.type === "keydown" && e.key !== "Enter") return;
-    e.stopPropagation(); board.open = el.dataset.tid; renderDrawer(state.project);
-  });
-}
-
-// ---- task history view
+// ---- task history
 // Edits and moves keep the ticket's status in their entry: name them by what happened instead.
 const historyLabel = (h) => h.note === "created" ? "Created" : /^edited:/.test(h.note) ? "Edited"
   : /^moved (under|to the top)/.test(h.note) ? "Moved" : TK_STATUS[h.status] || h.status;
-function historyItem(h, t) {
-  return `<div class="wk-event"><time>${esc(tkClock(h.t))}</time><b>${esc(historyLabel(h))}</b>
-    ${t ? ` <a href="#" class="mono" data-tid="${esc(t.id)}">${esc(t.id)}</a> <span class="muted">${esc(t.title)}</span>` : ""}
+const historyItem = (h) => `<div class="wk-event"><time>${esc(tkClock(h.t))}</time><b>${esc(historyLabel(h))}</b>
     <div class="muted">${esc(h.by)}${h.note ? `: ${esc(h.note)}` : ""}</div></div>`;
-}
-
-function renderTicketHistory(p, mine) {
-  const rows = mine.flatMap((t) => t.history.map((h) => [h, t])).sort((a, b) => b[0].t - a[0].t);
-  const days = [];
-  for (const [h, t] of rows.slice(0, 400)) {
-    const day = new Date(h.t * 1000).toLocaleDateString([], { dateStyle: "medium" });
-    if (days.at(-1)?.[0] !== day) days.push([day, []]);
-    days.at(-1)[1].push(historyItem(h, t));
-  }
-  setHtml($("#board"), days.length ? `<div class="wk-history">${days.map(([day, items]) => `<h4 class="bl-group">${esc(day)}</h4>
-      <div class="wk-activity">${items.join("")}</div>`).join("")}${rows.length > 400 ? `<p class="muted small">Showing the latest 400 of ${rows.length} changes.</p>` : ""}</div>`
-    : `<p class="muted small">${board.q.trim() ? "No matching tickets." : "No ticket activity yet."}</p>`);
-  $$("#board [data-tid]").forEach((a) => a.onclick = (e) => { e.preventDefault(); board.open = a.dataset.tid; renderDrawer(state.project); });
-}
-
-// ---- features view: features -> user stories -> tickets
-const FEATURE_STATE = { active: ["building", "active"], todo: ["", "upcoming"], done: ["pass", "done"], carried: ["fail", "finished with open stories"] };
-
-function storyState(p, st) {
-  const rs = p.requirements.filter((r) => st.requirements.includes(r.id));
-  if (rs.length && rs.every((r) => r.result?.passed)) return ["pass", "done"];
-  if (rs.some((r) => r.result && !r.result.passed)) return ["fail", "failing"];
-  return (p.tickets || []).some((t) => t.story === st.id || t.requirements.some((r) => st.requirements.includes(r)))
-    ? ["building", "in progress"] : ["", "to do"];
-}
-
-function ticketRow(t) {
-  const all = state.project?.tickets || [];
-  return `<div class="bl-ticket ${t.id === board.open ? "sel" : ""}" data-tid="${esc(t.id)}" tabindex="0" role="button">
-    ${typeTag(t.type)}<span class="mono small">${esc(t.id)}</span>
-    <span class="grow">${esc(t.title)}</span>${waitTag(all, t)}${t.reopens ? `<span class="wk-reopen small">↻ ${t.reopens}</span>` : ""}${pill(t)}</div>${subRows(all, t)}`;
-}
-
-function storyRow(p, st, tickets) {
-  const [cls, label] = storyState(p, st);
-  // top-level tickets of the feature only: sub-tasks show in their parent's tree
-  const mine = topOnly(tickets).filter((t) => t.story === st.id || (!t.story && t.requirements.some((r) => st.requirements.includes(r))));
-  return `<div class="bl-story"><div class="bl-row" data-story="${esc(st.id)}" tabindex="0" role="button">
-      <span class="mono">${esc(st.id)}</span><b class="grow">${esc(st.title)}</b>
-      ${st.ready === false ? `<span class="badge fail" title="${esc((st.missing || []).join(", "))}">needs clarification</span>` : ""}
-      <span class="muted small">${esc(st.priority || "must")}</span>
-      <span class="pts" title="story points">${st.complexity || "–"}</span>
-      <span class="badge ${cls}">${label}</span></div>
-    ${mine.length ? `<div class="bl-tickets">${mine.map(ticketRow).join("")}</div>` : ""}</div>`;
-}
-
-function featureSection(p, x, tickets) {
-  const sts = (p.stories || []).filter((st) => (x.stories || []).includes(st.id));
-  const mine = tickets.filter((t) => t.feature === x.id);
-  const done = mine.filter((t) => t.status === "done").length;
-  const pts = sts.reduce((a, st) => a + (st.complexity || 0), 0);
-  const [cls, label] = FEATURE_STATE[x.status] || FEATURE_STATE.todo;
-  const shut = board.shut.has(x.id) || (x.status === "done" && !board.shut.has(`open:${x.id}`));
-  const lane = p.running && (p.lanes || {})[x.id];  // being built right now, in its own clone and sandbox
-  const laneLine = lane ? `<div class="bl-lane"><span class="loop-dot"></span>${ORCH_STEPS[lane.step]?.[1] ? agentAvatar(ORCH_STEPS[lane.step][1], "sm") : ""}<span class="grow">${esc(lane.detail || lane.step || "working")}</span>
-      <span class="muted small mono" title="This feature's own sandbox">sandbox ${esc(x.id.toLowerCase())}</span>
-      ${x.branch ? `<span class="muted small mono">${ICO_BRANCH} ${esc(x.branch)}</span>` : ""}</div>` : "";
-  // Without stories (older plans, the architecture) the feature's own tickets / requirements are the rows.
-  const loose = topOnly(mine).filter((t) => !sts.some((st) => t.story === st.id || (!t.story && t.requirements.some((r) => st.requirements.includes(r)))));
-  const body = sts.map((st) => storyRow(p, st, mine)).join("")
-    + (loose.length ? `<div class="bl-story"><div class="bl-row muted small">${sts.length ? "Technical" : "Tickets"}</div><div class="bl-tickets">${loose.map(ticketRow).join("")}</div></div>` : "")
-    || `<p class="muted small">${x.requirements.length ? `Requirements: ${esc(x.requirements.join(", "))} · tickets are planned when the feature starts.` : "Planned when the feature starts."}</p>`;
-  return `<section class="bl-feature ${esc(x.status)}">
-    <div class="bl-head" data-toggle="${esc(x.id)}"><span class="caret">${shut ? "▸" : "▾"}</span>
-      <b class="mono">${esc(x.id)}</b><span class="grow">${esc(x.goal)}</span>
-      <span class="muted small">${sts.length} stories · ${pts} pts · ${mine.length ? `${done}/${mine.length} tickets` : "not planned"}</span>
-      <span class="badge ${cls}">${label}</span>
-      ${x.status === "carried" || x.status === "done" ? `<button class="ghost small" data-reopen="${esc(x.id)}" title="Make it the active feature again: its open tickets are built and QA-checked before the next feature">Reopen</button>` : ""}
-      <button class="ghost small" data-board="${esc(x.id)}">Board →</button></div>
-    ${mine.length ? `<div class="progress"><div style="width:${Math.round(done / mine.length * 100)}%"></div></div>` : ""}
-    ${laneLine}${shut ? "" : `<div class="bl-body">${body}</div>`}</section>`;
-}
-
-function renderFeatures(p, features, tickets) {
-  const planned = new Set(features.flatMap((x) => x.stories || []));
-  const inFeature = new Set(features.flatMap((x) => x.requirements));
-  const backlogStories = (p.stories || []).filter((st) => !planned.has(st.id));
-  const backlogReqs = p.requirements.filter((r) => !inFeature.has(r.id) && !(r.stories || []).length);
-  const active = features.filter((x) => x.status === "active");
-  const upcoming = features.filter((x) => x.status === "todo");
-  const finished = features.filter((x) => x.status === "done" || x.status === "carried").reverse();  // newest first
-  const backlog = `<section class="bl-feature backlog"><div class="bl-head"><span class="caret"></span><b>Backlog</b>
-      <span class="grow muted small">not in a feature; the next run plans a new feature for them</span>
-      <span class="muted small">${backlogStories.length} stories${backlogReqs.length ? ` · ${backlogReqs.length} requirements` : ""}</span></div>
-    <div class="bl-body">${backlogStories.map((st) => storyRow(p, st, [])).join("")
-      + backlogReqs.map((r) => `<div class="bl-story"><div class="bl-row" data-req="${esc(r.id)}" tabindex="0" role="button"><span class="mono">${esc(r.id)}</span><span class="grow">${esc(r.title)}</span><span class="muted small">requirement</span></div></div>`).join("")
-      || `<p class="muted small">Empty: every story is planned.</p>`}</div></section>`;
-  const head = (t) => `<h4 class="bl-group">${t}</h4>`;
-  setHtml($("#board"), `<div class="backlog">
-    ${active.length ? head(active.length === 1 ? "Active feature" : `Active features · built side by side`) + active.map((x) => featureSection(p, x, tickets)).join("") : ""}
-    ${upcoming.length ? head("Upcoming features") + upcoming.map((x) => featureSection(p, x, tickets)).join("") : ""}
-    ${head("Product backlog")}${backlog}
-    ${finished.length ? head("Completed features") + finished.map((x) => featureSection(p, x, tickets)).join("") : ""}</div>`);
-  $$("#board [data-toggle]").forEach((h) => h.onclick = (e) => {
-    if (e.target.closest("[data-board], [data-reopen]")) return;
-    const id = h.dataset.toggle, x = features.find((y) => y.id === id);
-    const shut = board.shut.has(id) || (x.status === "done" && !board.shut.has(`open:${id}`));
-    if (x.status === "done") { if (shut) board.shut.add(`open:${id}`); else board.shut.delete(`open:${id}`); }
-    else if (shut) board.shut.delete(id); else board.shut.add(id);
-    renderBoard();
-  });
-  $$("#board [data-board]").forEach((b) => b.onclick = () => showFeature(b.dataset.board));
-  $$("#board [data-reopen]").forEach((b) => b.onclick = guard(async () => {
-    const sid = b.dataset.reopen;
-    if (!confirm(`Reopen feature ${sid}? It becomes the active feature again; continue the loop to build and QA its open tickets.`)) return;
-    state.project = await api(`/api/projects/${state.pid}/features/${sid}/reopen`, { method: "POST" });
-    toast(`Feature ${sid} reopened: continue the loop`); renderBoard();
-  }));
-  bindTickets("#board");
-  $$("#board [data-story]").forEach((el) => el.onclick = () => window.openReq?.(el.dataset.story));
-  $$("#board [data-req]").forEach((el) => el.onclick = () => window.openReq?.(el.dataset.req));
-}
 
 // ---- ticket detail panel
 // Head: ID, type, status, Give to worker, ⋯ (copy, relations); the title edits in place; a property grid (feature,
@@ -585,7 +295,6 @@ function renderDrawer(p) {
   const all = p.tickets || [];
   const t = all.find((x) => x.id === board.open);
   const dr = $("#ticket-drawer");
-  $$("#board [data-tid]").forEach((c) => c.classList.toggle("sel", c.dataset.tid === board.open));
   if (!t) { dr.classList.remove("open"); dr.setAttribute("aria-hidden", "true"); dr.inert = true; dr.dataset.tid = ""; return; }
   dr.classList.add("open"); dr.setAttribute("aria-hidden", "false"); dr.inert = false;
   const other = dr.dataset.tid !== t.id;  // another ticket starts at the top of the overview
@@ -661,7 +370,7 @@ function bindDrawer(dr, t) {
   $$("[data-dtab]", dr).forEach((b) => b.onclick = (e) => { e.preventDefault(); board.dtab = b.dataset.dtab; dr._html = null; renderDrawer(state.project); dr.scrollTop = 0; });
   $$(".wk-req[data-req]", dr).forEach((el) => el.onclick = () => window.openReq?.(el.dataset.req));
   $$("[data-story-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); closePops(); window.openReq?.(a.dataset.storyOpen); });
-  $$("[data-feature-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); showFeature(a.dataset.featureOpen); });
+  $$("[data-feature-open]", dr).forEach((a) => a.onclick = (e) => { e.preventDefault(); openLane(a.dataset.featureOpen); });
   $$("[data-copy-text]", dr).forEach((b) => b.onclick = () => { closePops(); copyText(b.dataset.copyText, `${b.dataset.copyText} copied`); });
   $$("[data-copy-log]", dr).forEach((b) => b.onclick = () => copyText(b.closest(".td-log").querySelector("pre").innerText, "Log copied"));
   // one popover at a time
@@ -760,15 +469,13 @@ document.addEventListener("keydown", (e) => {
   if (pop) { pop.open = false; return; }
   board.open = ""; board.editing = ""; renderBoard();
 });
-$("#board-search").oninput = (e) => { board.q = e.target.value; renderBoard(); };
-$("#board-new").onclick = guard(async () => {
+// A new top-level ticket of a feature; its panel opens right away for the details.
+async function newTicket(feature) {
   const title = prompt("Title of the new ticket"); if (!title?.trim()) return;
-  state.project = await api(`/api/projects/${state.pid}/tickets`, { method: "POST", body: { title, feature: board.view === "board" ? board.feature : "" } });
-  board.open = state.project.tickets.at(-1)?.id || ""; board.editing = board.open; board.focusTitle = board.open;  // straight into the details
+  state.project = await api(`/api/projects/${state.pid}/tickets`, { method: "POST", body: { title, feature } });
+  board.open = state.project.tickets.at(-1)?.id || ""; board.editing = board.open; board.focusTitle = board.open;
   renderBoard();
-});
+}
 // The ticket opens over the tab you are on.
-function openTicket(feature, id) { Object.assign(board, { feature, picked: true, open: id }); renderBoard(); }
-window.openTicket = openTicket;
-window.renderBoard = renderBoard;
-window.showFeature = showFeature;
+function openTicket(id) { board.open = id; renderBoard(); }
+Object.assign(window, { openTicket, newTicket, renderBoard });

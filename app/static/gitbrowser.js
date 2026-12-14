@@ -230,7 +230,7 @@ function renderCommit() {
   $$("[data-ticket]", view).forEach((a) => a.onclick = (e) => {
     e.preventDefault();
     const tk = (state.project?.tickets || []).find((x) => x.id === a.dataset.ticket);
-    if (tk) window.openTicket?.(tk.feature, tk.id); else toast(`${a.dataset.ticket} is not on the board`, true);
+    if (tk) window.openTicket?.(tk.id); else toast(`${a.dataset.ticket} is not a ticket of this project`, true);
   });
   $("#cx-more-msg")?.addEventListener("click", (e) => { const m = $("#cx-msg").classList.toggle("clamp"); e.target.textContent = m ? "Show full message" : "Show less"; });
   $$("#cx-diffview [data-v]").forEach((b) => b.onclick = () => { gitb.diff = b.dataset.v; cxStore.set("code-diff", gitb.diff); renderCommit(); });
