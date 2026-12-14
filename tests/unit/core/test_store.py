@@ -116,3 +116,15 @@ def test_deleting_a_missing_project_is_not_found(projects):
         store.delete_project("nope-123456")
     with pytest.raises(ValueError):
         store.delete_project("../outside")
+
+
+def test_damaged_event_lines_are_skipped_and_still_scrubbed(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "project_dir", lambda pid: tmp_path)
+    log = tmp_path / "events.jsonl"
+    log.write_bytes(b'{"kind": "a"}\n' + b"\0" * 40 + b'{"kind": "b", "session": "s1"}\n{"kind": "c"}\n')
+    size = log.stat().st_size
+    evs, offset = store.read_events("p", 0)
+    assert [e["kind"] for e in evs] == ["a", "b", "c"] and offset == size
+    store._scrub_events("p", "s1")
+    evs, offset = store.read_events("p", 0)
+    assert [e["kind"] for e in evs] == ["a", "c"] and offset == size
