@@ -77,8 +77,11 @@ function historyItemOf(h) {
   const kind = { qa: "checks", done: "done", failed: "gave up", blocked: "blocked", cancelled: "cancelled" }[h.status];
   return kind ? { kind, bad: ["failed", "blocked"].includes(h.status), text: h.note || kind } : null;  // the rest follows from the thread
 }
+// A step's comment and its status change often carry the same time. The rows are listed in the order they happened (the
+// ticket is created, its comment is written, its status changes), which the stable sort keeps for equal times.
 function ticketLog(t) {
-  const rows = [...(t.history || []).map((h) => [h, historyItemOf(h)]), ...(t.comments || []).map((c) => [c, commentItem(c)])];
+  const [created = [], ...changes] = (t.history || []).map((h) => [h, historyItemOf(h)]);
+  const rows = [created, ...(t.comments || []).map((c) => [c, commentItem(c)]), ...changes];
   return rows.filter(([, it]) => it).map(([x, it]) => ({ ...it, t: x.t, by: x.by, id: t.id, text: clip(it.text) }))
     .reverse().sort((a, b) => b.t - a.t);
 }
