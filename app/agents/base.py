@@ -13,7 +13,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar
 
-from ..core import llm, store
+from ..core import llm, plugins, store
 from ..project import skills
 from .runtime import run_agent
 from .tools import ToolBox
@@ -52,11 +52,15 @@ class Agent:
     def skill_text(self, name: str) -> str:
         return skills.text(name, self.pid, **self.skill_values())
 
+    def borrowed(self) -> str:
+        """What the project's plugins tell this role (app/core/plugins.py), for its system prompt; '' for nothing."""
+        return plugins.context(self.pid, self.name)
+
 
 class OneShot(Agent):
     def ask(self, user: str, check: Callable[[Any], None], *names: str) -> dict:
         """One structured answer that passes `check`, prompted by the skills `names` (default: its own)."""
-        system = "\n\n".join(self.skill_text(n) for n in names or self.skills)
+        system = "\n\n".join(self.skill_text(n) for n in names or self.skills) + self.borrowed()
         return llm.ask_json(system, user, check, meter={"pid": self.pid, "role": self.role})
 
 
@@ -116,7 +120,7 @@ class ToolAgent(Agent):
         if more:
             parts.append("MORE SKILLS. Load one with use_skill(name) as soon as its description fits your "
                          "situation:\n" + "\n".join(f"- {s.name}: {s.description}" for s in more))
-        return "\n\n".join(parts)
+        return "\n\n".join(parts) + self.borrowed()
 
     def run(self) -> dict:
         """Work until the terminal tool, a stop or the step limit: {"ok", "tool", "result", ...}."""

@@ -42,8 +42,8 @@
       <button class="btn" id="btn-restore">Restore</button></div>
     <!-- The project's head on every tab: name, what the loop does right now, the workers, its controls and the tabs. -->
     <header class="proj-header">
-      <div class="ph-row"><details class="tab-more" id="tab-more"><summary title="More pages: Tickets, Stories, Guidance, Quality, Usage"><h1 id="proj-name"></h1><span id="tab-more-cur"></span></summary>
-          <nav class="tab-menu" aria-label="More pages"><button data-tab="tickets">Tickets</button><button data-tab="stories">Stories</button><button data-tab="guidance">Guidance</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button></nav></details>
+      <div class="ph-row"><details class="tab-more" id="tab-more"><summary title="More pages: Tickets, Stories, Guidance, Plugins, Quality, Usage"><h1 id="proj-name"></h1><span id="tab-more-cur"></span></summary>
+          <nav class="tab-menu" aria-label="More pages"><button data-tab="tickets">Tickets</button><button data-tab="stories">Stories</button><button data-tab="guidance">Guidance</button><button data-tab="plugins">Plugins</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button></nav></details>
         <button id="loop-status" class="ph-status"></button>
         <span class="spacer"></span><span id="workers-busy" class="ph-workers" title="Workers of the queue that run something now, over all projects" hidden></span>
         <button id="btn-stop" class="hbtn">Stop</button><button id="btn-build" class="hbtn primary">Run loop</button></div>
@@ -207,6 +207,13 @@
           chats, events and usage from this machine; a GitHub repository is not touched.</span></div>
         <div class="title-actions"><button class="btn" id="btn-archive">Archive project</button>
           <button class="btn danger" id="btn-delete-project">Delete project…</button></div></div>
+    </div>
+
+    <!-- PLUGINS: what other systems lend to this project, and what it writes for them -->
+    <div class="tab" id="tab-plugins" hidden>
+      <div class="panel-title"><div><h2>Plugins</h2>
+        <span class="subtle">Loopsmith runs the loop; agents, context, requirements, tickets and exports can come from elsewhere.</span></div></div>
+      <div id="plugin-list"></div>
     </div>
 
     <!-- QUALITY: gates, goals, findings, tools, then the requirement matrix and progress over the rounds -->
@@ -594,6 +601,7 @@
 <script src="/static/settings.js"></script>
 <script src="/static/setup.js"></script>
 <script src="/static/guidance.js"></script>
+<script src="/static/plugins.js"></script>
 <script src="/static/code.js"></script>
 <script src="/static/gitbrowser.js"></script>
 <script src="/static/board.js"></script>

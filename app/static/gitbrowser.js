@@ -10,7 +10,7 @@ const gitb = { branch: "", sha: "", pid: "", branches: [], commits: [], devSet: 
 const gitUrl = (p, q = "") => cxUrl(`/api/projects/${state.pid}/git/${p}${q ? `?${q}` : ""}`);
 
 // Commit kinds: a ticket's work (TKT-n: …), a merge, Loopsmith's own saves (bookkeeping) and everything else.
-const AUTO = /^(save before|manual save|bookkeeping|.*: bookkeeping$|edit (requirements|user stories|product concept)|session[ :]|loopsmith: initialise|analysis:|plan \+ contract|environment:|guidance:|update project settings|verification (report|results)|acceptance checks|notes:|mockup:|comment on |ticket added:|clarification |approval requested|quality: baseline|feature \S+ (reopened|skipped)|feature \S+: |all \d+ requirements verified|dispute review|connect GitHub|TKT-\d+ |TKT-\d+: (passed|failed) QA$|\S+ (approved|rejected)$|.*: ended$)/i;
+const AUTO = /^(save before|manual save|bookkeeping|.*: bookkeeping$|edit (requirements|user stories|product concept)|session[ :]|loopsmith: initialise|analysis:|plan \+ contract|environment:|guidance:|(im|ex)port (from|to) |update project settings|verification (report|results)|acceptance checks|notes:|mockup:|comment on |ticket added:|clarification |approval requested|quality: baseline|feature \S+ (reopened|skipped)|feature \S+: |all \d+ requirements verified|dispute review|connect GitHub|TKT-\d+ |TKT-\d+: (passed|failed) QA$|\S+ (approved|rejected)$|.*: ended$)/i;
 function commitKind(c) {
   if (c.merge || /^Merge /.test(c.subject)) return "merge";
   if (AUTO.test(c.subject)) return "auto";

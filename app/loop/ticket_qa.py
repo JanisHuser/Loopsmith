@@ -10,6 +10,7 @@
 The verdict and the findings go back to app/loop/features.py, which merges the ticket (PASS) or sends it back to the
 backlog with priority A, QA's findings posted as comments (FAIL).
 """
+from ..agents import roles
 from ..agents.qa import TicketQA
 from ..core import guidance, store
 from ..project import feature_plan, tickets
@@ -111,8 +112,9 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
     if findings:
         return False, findings
     runner.step(pid, "review", f"QA: reviewing {tid} against its ticket")
-    verdict = TicketQA(pid, tid, changed, round_info(results, gates, [k for k in failing if k not in owed]),
-                       should_stop=stop_ev.is_set, meter=runner.meter(p)).verdict()
+    qa = roles.pick(pid, "qa", TicketQA)
+    verdict = qa(pid, tid, changed, round_info(results, gates, [k for k in failing if k not in owed]),
+                 should_stop=stop_ev.is_set, meter=runner.meter(p)).verdict()
     runner.check(stop_ev)
     if verdict.get("passed"):
         return True, []

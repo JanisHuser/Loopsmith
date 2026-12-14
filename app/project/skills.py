@@ -9,13 +9,14 @@ A skill is a folder with a SKILL.md: a frontmatter block, then the instructions.
                       (it is the role of a run)
 
 Built-in skills are in app/skills/. A project adds its own, or replaces the text of a built-in one, with
-.loopsmith/skills/<name>/SKILL.md in its repository; agents cannot write there.
+.loopsmith/skills/<name>/SKILL.md in its repository; agents cannot write there. A plugin of the project does the same
+with its skills/ folder (app/core/plugins.py); the project's own come last and win.
 """
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ..core import store
+from ..core import plugins, store
 
 BUILT_IN = Path(__file__).resolve().parent.parent / "skills"
 JOBS = ("work", "review", "chat")
@@ -59,13 +60,15 @@ def _folder(root: Path, default_jobs: tuple[str, ...] = ()) -> dict[str, Skill]:
 
 
 def load(pid: str = "") -> dict[str, Skill]:
-    """Every skill by name: the built-in ones, with the project's own on top. A project that replaces a built-in one
-    changes its text only: its tools and who may load it stay."""
+    """Every skill by name: the built-in ones, with its plugins' and the project's own on top. One that replaces a
+    built-in one changes its text only: its tools and who may load it stay."""
     out = _folder(BUILT_IN)
     if pid:
-        for name, own in _folder(store.main_workspace(pid) / store.LS / "skills", ("work", "chat")).items():
-            base = out.get(name)
-            out[name] = replace(base, description=own.description, body=own.body) if base else own
+        lent = [x.path / "skills" for x in plugins.active(pid)]
+        for root in (*lent, store.main_workspace(pid) / store.LS / "skills"):
+            for name, own in _folder(root, ("work", "chat")).items():
+                base = out.get(name)
+                out[name] = replace(base, description=own.description, body=own.body) if base else own
     return out
 
 

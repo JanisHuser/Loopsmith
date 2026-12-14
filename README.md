@@ -41,6 +41,8 @@ flowchart LR
 - 🎨 **Mockups**: a designer agent draws UI screens; you mark changes right on the preview.
 - 🖥️ **Runs on your GPU**: download, size-check and start GGUF models from the browser.
 - 🐙 **Everything in git**: spec, plan, checks and reports live in the repo; every agent step is a commit.
+- 🔌 **Plugins**: borrow agents, context, requirements, tickets and exports from other systems, such as CompanyGraph
+  or GitHub issues ([docs/plugins.md](docs/plugins.md)).
 - 💸 **Cost tracking**: tokens, time and energy cost per phase, requirement and iteration.
 
 ---

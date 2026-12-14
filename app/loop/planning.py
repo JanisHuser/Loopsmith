@@ -1,6 +1,7 @@
 """Planning: the Architect writes the plan, the structure rules check its layout and, on an existing codebase, the
 architecture rules check that it keeps the existing architecture (it is asked again with the findings, up to three
 times), features are normalized (ordered by what they need), and the plan is saved and committed."""
+from ..agents import roles
 from ..agents.architect import Architect
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
@@ -27,7 +28,7 @@ def make_plan(pid: str, stop_ev) -> None:
     p = store.load(pid)
     runner.phase(pid, "planning", "Planning architecture and contract")
     runner.step(pid, "architect", "Architect: planning architecture, contract and features")
-    architect = Architect(pid)
+    architect = roles.pick(pid, "architect", Architect)(pid)
     user = architect.brief()
     in_features = config.BUILD_MODE == "features"
     existing = existing_code(p)

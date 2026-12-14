@@ -3,6 +3,7 @@ saves what they write.
 
 "Draft" writes a first concept when there is none, then user stories; "Refine" runs the Realist again after changes.
 """
+from ..agents import roles
 from ..agents.realist import Realist
 from ..agents.thinker import Thinker
 from ..core import config, store
@@ -14,7 +15,7 @@ from . import analysis, runner
 
 def think(pid: str) -> dict:
     """One-shot Thinker: a first product concept from the description, saved."""
-    concept = Thinker(pid).write_concept()
+    concept = roles.pick(pid, "thinker", Thinker)(pid).write_concept()
     p = store.load(pid)
     p["concept"] = concept
     lifecycle.set_stage(p, "discovery", "Thinker wrote the product concept", "thinker")
@@ -25,7 +26,7 @@ def think(pid: str) -> dict:
 
 def realize(pid: str) -> list[dict]:
     """Realist: requirements + user stories from the concept (and what exists so far), saved. Returns the stories."""
-    data = Realist(pid).write_stories()
+    data = roles.pick(pid, "realist", Realist)(pid).write_stories()
     p = store.load(pid)
     # The concept's open_questions is the one list of open questions: the Thinker sees it in chat and replaces it
     # with update_concept once they are answered. A separate list would stay open forever.
@@ -79,7 +80,7 @@ def incomplete(p: dict) -> list[dict]:
 def apply_changes(pid: str, requests: list[str]) -> str:
     """Realist folds the user's change requests into the stories and requirements. Unchanged requirements keep their
     acceptance tests (requirements.set_requirements). Returns the Realist's one-line summary."""
-    data = Realist(pid).fold_changes(requests)
+    data = roles.pick(pid, "realist", Realist)(pid).fold_changes(requests)
     keep = {"description": "", "verification": "automated", "priority": "must"}
     set_requirements(pid, [{**keep, **r} for r in data["requirements"]])
     set_stories(pid, data["stories"])

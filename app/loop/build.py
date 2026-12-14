@@ -1,6 +1,7 @@
 """Building: one Builder run (app/agents/builder.py) per task, ticket or fix, committed, with its report."""
 from functools import partial
 
+from ..agents import roles
 from ..agents.builder import Builder
 from ..core import store
 from ..project import tickets
@@ -24,9 +25,10 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
     ws = store.workspace(pid)
     base = branches.head(ws)
     gate = _finish_gate(pid, ref[1]) if ref is not None and ref[0] == "ticket" else None
-    res, tb = Builder(pid, role, instruction, focus, ref, should_stop=stop_ev.is_set,
-                      meter=runner.meter(store.load(pid)), finish_gate=gate,
-                      dispute=partial(acceptance.settle_dispute, pid, stop_ev)).build()
+    worker = roles.pick(pid, "builder", Builder)
+    res, tb = worker(pid, role, instruction, focus, ref, should_stop=stop_ev.is_set,
+                     meter=runner.meter(store.load(pid)), finish_gate=gate,
+                     dispute=partial(acceptance.settle_dispute, pid, stop_ev)).build()
     runner.check(stop_ev)
     store.emit(pid, "summary", res["result"][:3000], role=role)
     if fixer if squash is None else squash:  # exactly one commit for this piece of work
