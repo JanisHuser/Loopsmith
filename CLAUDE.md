@@ -14,7 +14,7 @@ app/                   FastAPI backend, one package per layer, one module per co
                          webui (an app of its own on SANDBOX_WEB_PORT: relays the web UI of the app in a sandbox)
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
-                         events, sessions), llm, workers (the model servers a call
+                         events, sessions), jsonl (reads the append-only logs, skipping damaged lines), llm, workers (the model servers a call
                          can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider), providers (one adapter per
                          AI system: openai-compatible, anthropic; context windows), livecalls + resources + usage
                          (Debug page), models

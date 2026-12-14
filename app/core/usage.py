@@ -10,7 +10,7 @@ import threading
 import time
 from collections import defaultdict
 
-from . import config
+from . import config, jsonl
 from .config import PROJECTS_DIR
 
 _lock = threading.Lock()
@@ -58,7 +58,7 @@ def reset(pid: str) -> None:
 
 def _read(pid: str, name: str) -> list[dict]:
     f = PROJECTS_DIR / pid / name
-    return [json.loads(line) for line in f.read_text().splitlines() if line.strip()] if f.exists() else []
+    return jsonl.parse(f.read_bytes()) if f.exists() else []
 
 
 def by_tool(rows: list[dict], tool_rows: list[dict]) -> list[dict]:

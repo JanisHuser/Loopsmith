@@ -58,3 +58,14 @@ def test_reset_forgets_the_model_and_tool_calls_of_one_project(tmp_path, monkeyp
     usage.reset("a")  # nothing to reset: no error
     usage.record({"pid": "a", "role": "builder"}, model="m", prompt=1, completion=1, ms=1, estimated=False)
     assert usage.overall()["by_project"]["a"]["calls"] == 1  # counting starts from zero
+
+
+def test_a_damaged_line_does_not_break_the_summary(tmp_path, monkeypatch):
+    """A power loss left NULs in usage.jsonl; the report after every QA round, and with it the loop, failed on it."""
+    monkeypatch.setattr(usage, "PROJECTS_DIR", tmp_path)
+    row = {"t": 1.0, "model": "m", "prompt": 10, "completion": 5, "ms": 100, "role": "builder:T1"}
+    _write(tmp_path, "a", [row])
+    with open(tmp_path / "a" / "usage.jsonl", "ab") as f:
+        f.write(b"\0" * 64 + b"\n" + json.dumps(row).encode() + b"\n")
+    assert usage.summary("a")["total"]["calls"] == 2
+    assert usage.overall(2.0)["windows"]["all"]["calls"] == 2

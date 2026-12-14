@@ -24,7 +24,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TypeVar
 
-from . import config
+from . import config, jsonl
 from ..workspace import branches, github
 from ..project import feature_plan, stories, tickets
 from .config import PROJECTS_DIR
@@ -388,8 +388,7 @@ def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
     if end < 0:
         return [], offset
     chunk = data[: end + 1]
-    evs = [e for e in (json.loads(l) for l in chunk.decode("utf-8", "replace").splitlines() if l.strip())
-           if e.get("kind") != "removed"]  # a deleted chat's events (_scrub_events)
+    evs = [e for e in jsonl.parse(chunk) if e.get("kind") != "removed"]  # a deleted chat's events (_scrub_events)
     return evs, offset + len(chunk)
 
 
@@ -514,10 +513,7 @@ def _scrub_events(pid: str, sid: str) -> None:
         return
     out = []
     for line in f.read_bytes().split(b"\n"):
-        try:
-            mine = bool(line.strip()) and json.loads(line).get("session") == sid
-        except ValueError:
-            mine = False
+        mine = any(e.get("session") == sid for e in jsonl.parse(line))
         out.append(_REMOVED.ljust(len(line)) if mine and len(line) >= len(_REMOVED) else line)
     f.write_bytes(b"\n".join(out))
 
@@ -527,7 +523,7 @@ def _scrub_usage(pid: str, sid: str) -> None:
     f = project_dir(pid) / "usage.jsonl"
     if not f.exists():
         return
-    rows = [json.loads(line) for line in f.read_text().splitlines() if line.strip()]
+    rows = jsonl.parse(f.read_bytes())
     if any(r.get("session") == sid for r in rows):
         f.write_text("".join(json.dumps({**r, "session": "" if r.get("session") == sid else r.get("session", "")})
                              + "\n" for r in rows))
