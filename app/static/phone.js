@@ -134,21 +134,21 @@ function laneCounts(p, f, st) {
   return mine.length ? `${done.length} / ${mine.length}` : st.at === AT.plan && st.agent ? "being planned" : st.at === AT.end ? "done" : "planned";
 }
 function ticketBar(p, f, st) {
-  const { mine, next, back, busy, done } = laneTickets(p, f);
+  const { mine, next, back, stuck, busy, done } = laneTickets(p, f);
   if (!mine.length) return "";
   const all = done.length === mine.length, col = st.label.replace("Tickets", "work");
   const text = all ? `All ${mine.length} ticket${mine.length === 1 ? "" : "s"} done` : st.at === AT.tests ? `Tickets start after the tests are locked · ${next.length} next`
-    : [busy.length ? `${busy.length} in ${col}` : "", back.length ? `${back.length} sent back` : "", next.length ? `${next.length} next` : ""].filter(Boolean).join(" · ");
+    : [stuck.length ? `${stuck.length} need${stuck.length === 1 ? "s" : ""} you` : "", busy.length ? `${busy.length} in ${col}` : "", back.length ? `${back.length} sent back` : "", next.length ? `${next.length} next` : ""].filter(Boolean).join(" · ");
   const part = (n, cls) => n ? `<i class="${cls}" style="flex:${n}"></i>` : "";
-  return `<div class="mc-tickets"><span class="mc-bar">${part(done.length, "done")}${part(busy.length, `busy ag-${agentKey(st.agent) || "builder"}`)}${part(back.length, "back")}${part(next.length, "next")}</span><small>${esc(text)}</small></div>`;
+  return `<div class="mc-tickets"><span class="mc-bar">${part(done.length, "done")}${part(busy.length, `busy ag-${agentKey(st.agent) || "builder"}`)}${part(back.length + stuck.length, "back")}${part(next.length, "next")}</span><small>${esc(text)}</small></div>`;
 }
 function laneCard(p, f) {
-  const st = laneStage(p, f), w = lanesOf(p)[f.id], { busy } = laneTickets(p, f);
+  const st = laneStage(p, f), w = lanesOf(p)[f.id], { busy, stuck } = laneTickets(p, f);
   const reqs = p.requirements.filter((r) => f.requirements.includes(r.id) && !isCross(p, r));
   return `<article class="mc" data-lane="${esc(f.id)}">
     <button class="mc-head" data-lane="${esc(f.id)}"><b>${esc(f.id)}</b><span>${esc(laneName(f))}</span><small>${esc(laneCounts(p, f, st))}</small></button>
     ${laneSteps(st)}${ticketBar(p, f, st)}
-    <div class="mc-where">${st.agent ? agentNameHtml(st.agent) : ""}<span>${esc(laneWhere(p, f, st))}</span>${busy.map((t) => ticketPill(t, LANE_WORK[ticketCol(t, w)][1], !!w)).join("")}</div>
+    <div class="mc-where">${st.agent ? agentNameHtml(st.agent) : ""}<span>${esc(laneWhere(p, f, st))}</span>${busy.map((t) => ticketPill(t, LANE_WORK[ticketCol(t, w)][1], !!w)).join("")}${stuck.map((t) => ticketPill(t, "", false, ticketNeed(p, t))).join("")}</div>
     ${reqs.length ? `<div class="mc-reqs">${reqs.map((r) => reqChip(p, r)).join("")}</div>` : ""}</article>`;
 }
 function crossCard(p) {
@@ -193,8 +193,10 @@ function busyTicket(p, t, w) {
     <strong>${esc(t.title)}</strong></button>${subs ? `<ul>${subs}</ul>` : ""}<button class="hbtn" data-watch="${esc(t.feature)}:dev">Watch sandbox</button></article>`;
 }
 function laneDetail(p, f) {
-  const st = laneStage(p, f), w = lanesOf(p)[f.id], { next, back, busy, done } = laneTickets(p, f);
-  const work = busy.map((t) => busyTicket(p, t, w)).join("")
+  const st = laneStage(p, f), w = lanesOf(p)[f.id], { next, back, stuck, busy, done } = laneTickets(p, f);
+  const work = stuck.map((t) => { const need = ticketNeed(p, t); return `<button class="ml-sent stuck" ${openAttr(t)}><span class="ml-line"><b class="mono">${esc(t.id)}</b>${bugTag(t)}<em>${esc(need.text)}</em>${backTag(t)}</span><strong>${esc(t.title)}</strong>
+        <small>${esc(need.ask ? need.ask.question : `${cap1(need.note)}: open it and give it to a worker.`)}</small></button>`; }).join("")
+    + busy.map((t) => busyTicket(p, t, w)).join("")
     + (!busy.length && st.agent ? `<article class="ml-now ag-${agentKey(st.agent)}"><span class="ml-line">${agentAvatar(st.agent)}<em>${esc(agentLabel(st.agent))}${esc(workSince(w))}</em></span><strong>${esc(laneWhere(p, f, st))}</strong><button class="hbtn" data-watch="${esc(f.id)}:dev">Watch sandbox</button></article>` : "")
     + back.map((t) => `<button class="ml-sent" ${openAttr(t)}><span class="ml-line"><b class="mono">${esc(t.id)}</b>${bugTag(t)}<em>Sent back by QA · Build</em>${backTag(t)}</span><strong>${esc(t.title)}</strong>
         <small>Waits for the Builder${busy.length ? ` after ${esc(busy[0].id)}` : ""}.</small></button>`).join("");
@@ -202,7 +204,7 @@ function laneDetail(p, f) {
   const rest = next.length - 4, shown = ph.more ? next : next.slice(0, 4), reqs = p.requirements.filter((r) => f.requirements.includes(r.id) && !isCross(p, r));
   const sec = (title, html) => `<section><h2 class="cap">${title}</h2>${html}</section>`;
   return `<div class="ml-steps">${laneSteps(st)}<div>${LANE_STAGES.map(([n], i) => `<span class="${i === st.at ? "on" : ""}">${n}</span>`).join("")}</div></div>
-    ${work ? sec(`In work · ${busy.length + back.length || 1}`, work) : `<p class="ml-why">${esc(laneWhy(p, f))}</p>`}
+    ${work ? sec(`In work · ${busy.length + back.length + stuck.length || 1}`, work) : `<p class="ml-why">${esc(laneWhy(p, f))}</p>`}
     ${next.length ? sec(`Up next · ${next.length}`, `<div class="m-rows">${shown.map((t) => { const [cls, text] = tag(t); return `<button ${openAttr(t)}><b class="mono">${esc(t.id)}</b><span>${esc(t.title)}</span><i class="${cls}">${esc(text)}</i></button>`; }).join("")}
       ${rest > 0 ? `<button class="m-more" data-more>${ph.more ? "Show less" : `${rest} more`}</button>` : ""}</div>`) : ""}
     ${done.length ? `<button class="ml-done" data-done aria-expanded="${ph.done}">${svgIcon(IC.tick, 3)}<span>${done.length} done</span><small>${esc(done[0].id)}${done.length > 1 ? ` – ${esc(done.at(-1).id)}` : ""}</small></button>

@@ -83,13 +83,14 @@ function renderClarifications(p) {
   setHtml($("#next-step"), `<div class="banner attention" role="alert">${agentAvatar(open[0].by, "lg")}<div class="banner-copy">
       <strong>${open.length === 1 ? `${esc(agentLabel(open[0].by))} asks on ${esc(open[0].ref)}:` : `${open.length} questions wait for you:`}</strong> <span>${esc(open[0].question)}</span></div>
       <div class="title-actions"><button class="btn primary" data-ask="${esc(open[0].id)}">Answer</button></div></div>`);
-  $("#next-step [data-ask]").onclick = (e) => {
-    const id = e.currentTarget.dataset.ask;
-    if (window.isPhone?.()) { state.sid = null; state.session = null; }  // the questions stand in the list of chats
-    switchTab("chat");
-    setTimeout(() => { const el = $(`#ask-${CSS.escape(id)}`); if (el) { el.open = true; $("textarea", el).focus(); } }, 300);
-  };
+  $("#next-step [data-ask]").onclick = (e) => openAsk(e.currentTarget.dataset.ask);
   return true;
+}
+// Leads to the answer form of a question, in the Chat tab.
+function openAsk(id) {
+  if (window.isPhone?.()) { state.sid = null; state.session = null; }  // the questions stand in the list of chats
+  switchTab("chat");
+  setTimeout(() => { const el = $(`#ask-${CSS.escape(id)}`); if (el) { el.open = true; $("textarea", el).focus(); } }, 300);
 }
 
 Object.assign(window, { renderLoopStatus, renderClarifications, openClarifications, clarificationsHtml, bindClarifications });

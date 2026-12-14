@@ -97,12 +97,13 @@ async function loadProjects() {
 // --------------------------------------------------------------- routing
 // Every view has a URL, so reload, back/forward and bookmarks work:
 //   #/p/<project>/<tab>[/<session>]   #/p/<project>/mockups/<mockup> (the studio over the chat)
+//   #/p/<project>/features/<lane> (one lane in full)
 //   #/models/<host|ollama>   #/settings   #/setup   #/new   #/
 function currentHash() {
   if (state.page === "project" && state.pid) {
     const studio = window.mockupName?.();
     if (studio) return `#/p/${encodeURIComponent(state.pid)}/mockups/${encodeURIComponent(studio)}`;
-    const sub = state.tab === "chat" ? state.sid : state.tab === "features" && window.isPhone?.() ? ph.lane : null;
+    const sub = state.tab === "chat" ? state.sid : state.tab === "features" ? (window.isPhone?.() ? ph.lane : window.fullLane?.()) : null;
     return `#/p/${encodeURIComponent(state.pid)}/${state.tab}` + (sub ? `/${encodeURIComponent(sub)}` : "");
   }
   if (state.page === "models") return `#/models/${typeof ms !== "undefined" ? ms.tab : "host"}`;
@@ -137,7 +138,7 @@ async function applyRoute(hash) {
         state.tab = tab;
         try { await openProject(pid); } catch (e) { toast(`Project not found: ${pid}`, true); showPage("empty"); return; }
       } else if (tab !== state.tab) switchTab(tab);
-      if (tab === "features" && window.isPhone?.()) window.showPhoneLane(sid || null);
+      if (tab === "features") { if (window.isPhone?.()) window.showPhoneLane(sid || null); else window.showLaneFull?.(sid || ""); }
       if (tab === "chat") {
         if (sid && sid !== state.sid) await loadSession(sid).catch(() => toast("Chat session not found", true));
         if (!sid && !studio && state.sid) { state.sid = null; state.session = null; loadSessions(); }
@@ -180,6 +181,7 @@ function showPage(page) {
   if (page === "debug") window.loadDebugPage?.();
   if (page === "new") startNew();
   if (page === "empty") window.renderHome?.();
+  window.syncShell?.();
   syncHash();
 }
 async function loadHealth() {
@@ -330,6 +332,7 @@ function switchTab(tab) {
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
      quality: () => { window.loadQuality?.(); renderLoop(); } }[tab] || (() => {}))();
   window.renderPhone?.();
+  window.syncShell?.();
   syncHash();
 }
 $$("#tabs button, #tab-more button").forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
