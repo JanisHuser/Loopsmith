@@ -200,6 +200,9 @@
       <div id="q-gates" class="gates"></div>
       <div class="section-divider"><h3>Quality goals</h3><span class="subtle" id="q-goal-count"></span></div>
       <div class="surface table-box" id="q-goals"></div>
+      <div class="section-divider"><h3>Exploits</h3><span class="subtle" id="q-attacks"></span>
+        <div class="title-actions"><select id="q-exploiter" aria-label="When the exploiter attacks this project"></select></div></div>
+      <div class="surface table-box" id="q-exploits"></div>
       <div class="section-divider"><h3>Findings</h3>
         <div class="title-actions"><select id="q-cat"></select>
           <label class="inline small"><input type="checkbox" id="q-new" checked> new only</label>
@@ -505,6 +508,12 @@
         <div class="np-body">
           <label>Name<input name="name" required autocomplete="off"></label>
           <label>Idea <small>optional</small><textarea name="description" rows="3"></textarea></label>
+          <fieldset><legend>What the team does</legend>
+            <div class="np-modes np-work">
+              <label><span><input type="radio" name="work" value="off">Build</span><small>Plan, build and QA. Nobody attacks the app</small></label>
+              <label><span><input type="radio" name="work" value="features" checked>Build and attack</span><small>The exploiter must fail to break each feature before it is delivered</small></label>
+              <label><span><input type="radio" name="work" value="only">Attack only</span><small>Finds and proves bugs in an existing app. Changes none of its code</small></label></div>
+          </fieldset>
           <fieldset><legend>Repository</legend>
             <div class="np-modes">
               <label><span><input type="radio" name="mode" value="new" checked>New GitHub repo</span><small>Loopsmith creates it and pushes each finished feature</small></label>

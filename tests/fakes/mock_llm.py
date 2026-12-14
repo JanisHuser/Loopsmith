@@ -180,7 +180,11 @@ def builder_reply(system, task, msgs, steps, prompt):
     """The builder (workers and fixes): builds calc.py with a deliberate bug first, fixes it with a small edit."""
     fixing = "fixer:" in json.dumps(msgs[-1:]) or "FAILS verification" in task or "FAILED QA" in task
     buggy = not fixing
-    if "Write README" in task:
+    if re.search(r"\bX-\d+ \(", task):  # a bug the exploiter proved
+        seq = [tc("edit_file", path="calc.py", old=PARSE,
+                  new='        if "_" in argv[1] + argv[2]:\n            raise ValueError("underscore")\n' + PARSE),
+               tc("finish", summary="calc.py refuses underscores", tests_run=[UNDERSCORE], test_results="fails now")]
+    elif "Write README" in task:
         seq = [tc("ask_clarification", question="Should the README also explain installation?",
                   assumption="No: it is a single standard-library script"),
                tc("write_file", path="README.md",
@@ -231,6 +235,22 @@ def dispute(msgs):
         return tc("dispute_check", req_id="REQ-3", reason="calc.py exits 2 on bad input, but the check runs "
                                                          "under `set -e` and aborts before it tests the code")
     return None
+
+
+# The weak spot the mock exploiter finds in CALC: int() takes "1_000", so input that is no number gets a result.
+UNDERSCORE = 'test "$(python3 calc.py add 1_000 1)" = 1001'
+PARSE = "        a, b = int(argv[1]), int(argv[2])"
+
+
+def exploiter_reply(task, steps, prompt):
+    """The exploiter: try one attack, report it unless it is known, finish."""
+    seq = [tc("read_file", path="calc.py"), tc("try_attack", script=UNDERSCORE)]
+    if "underscores" not in task.split("KNOWN EXPLOITS:")[-1]:
+        seq.append(tc("report_exploit", title="Accepts numbers with underscores", severity="medium", script=UNDERSCORE,
+                      impact="a typo gives a wrong result instead of an error", breaks="REQ-3: non-numeric input is an "
+                      "error", fix="calc.py main(): refuse anything but digits and a sign"))
+    seq.append(tc("finish", summary="Attacked the argument parsing: wrong types, missing arguments, odd numbers."))
+    return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
 
 
 def merger_reply(task, msgs, prompt):
@@ -336,6 +356,15 @@ async def chat(req: Request):
 
     if "You are the merge engineer" in system:
         return merger_reply(task, msgs, prompt)
+    if "You are the exploiter of an autonomous software team" in system:  # app/agents/exploiter.py
+        return exploiter_reply(task, steps, prompt)
+    if "You prepare the security test of an existing app" in system:  # exploiter.Surveyor
+        return reply(json.dumps({"stack": PLAN["stack"], "contract": PLAN["contract"], "setup": "true", "start": "",
+                                 "ready": "", "smoke": PLAN["run"]["smoke"]}), prompt=prompt)
+    if "You are the judge of the exploiter's findings" in system:
+        seq = [tc("read_file", path="calc.py"), tc("submit_verdict", passed=True, evidence="REQ-3 is broken: 1_000 is "
+                                                   "no number a user means, and it gets a result.")]
+        return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
     if "You are the codebase analyst" in system:
         seq = [tc("list_files", path=".", depth=3), tc("read_file", path="README.md"),
                tc("save_analysis", content=ANALYSIS), tc("finish", summary="codebase analysed")]

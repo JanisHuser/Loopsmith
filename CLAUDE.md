@@ -22,6 +22,7 @@ app/                   FastAPI backend, one package per layer, one module per co
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          headlines (the lines on a project's card), lifecycle, notes (docs/notes/*.md), mockups
                          (docs/mockups/*.html + .json markups), board,
+                         exploits (what the exploiter proved, with its script),
                          feature_plan (the feature plan's rules), plan_commands (the plan's commands and what a
                          correction may change), skills (loads SKILL.md files)
   skills/<name>/SKILL.md what agents know: a description (when to use it), the tools it needs, the jobs that may
@@ -31,7 +32,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          idle (removes the main sandbox when unused), plancheck (tries the plan's commands out), leases (agents request a
                          sandbox with their first command, SANDBOX_MAX at once), demo (the user's own checkout; a new sandbox on every Start app, removed on Stop), clones (a clone per feature; main is the hub; the locked
                          checks' authoritative copy), provision (Terraform behind pluggable providers, Docker first),
-                         tunnel (a local port that leads to a port inside a sandbox), playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
+                         arena (a throwaway copy of the app in a sandbox without a network, the only place it is
+                         attacked), tunnel (a local port that leads to a port inside a sandbox), playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
                          (one per feature), commits (messages), gitview, github, structure (rules), phases (Test:
                          run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
                          locked configs, baseline), screenshots, longrun,
@@ -42,6 +44,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
+                         exploiter (attacks the app in the arena and proves what it finds; ExploitJudge decides
+                         whether that is a defect),
                          supervisor (why a ticket keeps failing),
                          designer, chat (the agents a chat addresses with @name, sticky until another is named; ask_user
                          puts questions to the user as a card)
@@ -50,7 +54,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          per-lane step), pipeline (the loop), planning,
                          acceptance, build, verify (gates), fixing, report, features (schedules them side by
                          side), ticket_qa, finish_gate (QA's checks when a worker calls finish), supervision (a
-                         diagnosis for a ticket stuck on the same failure), plan_repair (corrects a plan whose
+                         diagnosis for a ticket stuck on the same failure), attack (the exploiter before a delivery:
+                         replay, hunt, confirm, judge), audit (a project that is only attacked: p["exploiter"] =
+                         "only"), plan_repair (corrects a plan whose
                          commands do not work, keeping only what provably gets further), discovery, environment,
                          changes (queued edits), actions (user decisions), delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)
@@ -83,6 +89,8 @@ docs/                  design specs
 - No dead ends: every refusal a worker gets names what it can do next in the same run (a tool or a skill). Whatever a
   gate can fail on, someone must be able to correct without the user: the code, the tests, the environment, a check,
   or the plan itself (plan_repair).
+- An exploit counts only when Loopsmith's own run of its script works, in the arena and nowhere else: never run one
+  without a sandbox, never give the arena a network after setup. "Not attacked" is reported, never shown as a pass.
 - Background work goes through the work queue (`loop/workqueue.py`): loop jobs via `runner.launch`, chat turns via
   `chat/sessions.py`. Never start a thread for LLM work yourself. Chats are picked before tasks; a chat that writes
   to the project waits while the project's task runs, read-only chats run beside it. Feature jobs run in lanes

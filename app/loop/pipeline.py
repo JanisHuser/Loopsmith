@@ -13,17 +13,20 @@ User decisions on a running or stopped loop are in actions.py.
 """
 from ..agents.briefs import all_reqs, req_brief
 from ..core import config, guidance, store
-from ..project import lifecycle, feature_plan
+from ..project import exploits, feature_plan, lifecycle
 from ..project.concept import concept_text
 from ..workspace import branches
-from . import (acceptance, analysis, build, changes, delivery, discovery, environment, fixing, plan_repair,
-               planning, report, runner, features, verify)
+from . import (acceptance, analysis, attack, audit, build, changes, delivery, discovery, environment, fixing,
+               plan_repair, planning, report, runner, features, verify)
 
 
 def start_build(pid: str) -> None:
     """Queue the loop. A chat still answering does not block it: the work queue starts the loop once no chat that
     writes to the project runs (app/loop/workqueue.py)."""
     p = store.load(pid)
+    if exploits.only(p):
+        audit.start(pid)
+        return
     if not p["requirements"]:
         raise RuntimeError("no requirements yet")
     open_ = discovery.incomplete(p)
@@ -132,8 +135,8 @@ def after_features(pid: str, stop_ev) -> None:
 
 
 def harden(pid: str, stop_ev) -> None:
-    """Verify the whole project and send failures back to the workers (as tickets) until every requirement and gate
-    passes or the iteration budget is spent."""
+    """Verify the whole project, then attack it (app/loop/attack.py), and send what fails back to the workers (as
+    tickets) until every requirement and gate passes and no exploit works, or the iteration budget is spent."""
     best = -1
     no_progress = 0
     while True:
@@ -146,7 +149,8 @@ def harden(pid: str, stop_ev) -> None:
         store.emit(pid, "iteration", f"Iteration {p['iteration']}: {n_pass}/{len(results)} requirements met"
                                      + (f" · failing gates: {', '.join(blocked)}" if blocked else ""),
                    passed=n_pass, total=len(results), gates=blocked)
-        if not failing and not blocked:
+        broken = attack.check(pid, stop_ev) if not failing and not blocked else []
+        if not failing and not blocked and not broken:
             _done(pid, len(results), p["iteration"])
             return
         score = n_pass + sum(1 for k in verify.GATES if k not in blocked)
@@ -157,18 +161,24 @@ def harden(pid: str, stop_ev) -> None:
         if p["iteration"] >= (p.get("max_iterations") or config.MAX_ITERATIONS):
             what = [f"{len(failing)} requirement(s)"] if failing else []
             what += [f"gate(s) {', '.join(blocked)}"] if blocked else []
+            what += [f"exploit(s) {', '.join(x['id'] for x in broken)}"] if broken else []
             runner.phase(pid, "needs_attention",
-                         f"{' and '.join(what)} still failing after {p['iteration']} iterations. "
+                         f"{' and '.join(what)} still {'open' if broken else 'failing'} after "
+                         f"{p['iteration']} iterations. "
                          f"Edit requirements, adjust guidance, or continue the loop.")
             report.write_report(pid)
             store.git_commit(pid, "verification report")
-            delivery.deliver(pid, "Hardening")
+            if broken:
+                store.emit(pid, "warn", "Not delivered: an exploit works against this code")
+            else:
+                delivery.deliver(pid, "Hardening")
             return
         p = store.update(pid, iteration=p["iteration"] + 1)
         if (p.get("plan") or {}).get("features"):  # failures become priority-A tickets for the workers, QA'd each
-            features.harden_round(pid, stop_ev, results, blocked, gates)
+            features.harden_round(pid, stop_ev, results, blocked, gates, broken)
         else:  # the build mode without features has no tickets: fix iterations on a fresh iteration branch
-            fixing.fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, no_progress >= 1)
+            fixing.fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, no_progress >= 1,
+                                 broken=broken)
 
 
 def _done(pid: str, n: int, iteration: int) -> None:

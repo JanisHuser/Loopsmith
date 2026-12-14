@@ -371,8 +371,8 @@ def split(p: dict, tid: str, keep: list[str], rest: list[str], by: str) -> list[
     keep, rest = [k.strip() for k in keep if k.strip()], [r.strip() for r in rest if r.strip()]
     if t.get("split") or t.get("split_from"):
         raise ValueError(f"{tid} was split already: finish it, or load the skill `debugging` if it keeps failing")
-    if not is_leaf(p, t) or t.get("key", "").startswith("gate:"):
-        raise ValueError(f"{tid} cannot be split: a failing gate is fixed as a whole")
+    if not is_leaf(p, t) or t.get("key", "").startswith(("gate:", "attack:")):
+        raise ValueError(f"{tid} cannot be split: a failing gate or an exploit is fixed as a whole")
     if not keep or not rest:
         raise ValueError("say what this ticket keeps (keep) and name at least one follow-up ticket (rest)")
     if len(rest) > SPLIT_MAX:
@@ -640,6 +640,7 @@ _FAIL_KEYS = (
     (re.compile(r"Cannot find (?:module|package) '([^']+)'"), "missing:{}"),
     (re.compile(r"own unit tests FAIL|\btests: FAIL\b"), "gate:tests"),
     (re.compile(r"FAILS verification in the run phase|\brun: FAIL\b"), "gate:run"),
+    (re.compile(r"\bExploit (X-\d+) still works"), "attack:{}"),
     (re.compile(r"step limit \(\d+\) reached"), "step limit"),
 )
 
@@ -810,10 +811,12 @@ def file_bug(p: dict, sid: str, key: str, title: str, description: str, requirem
 
 def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: dict[str, list[str]],
                      label: str, max_fails: int = 0, max_failures: int = 0, supervise: bool = False,
-                     concerned: dict[str, list[str]] | None = None) -> list[str]:
+                     concerned: dict[str, list[str]] | None = None,
+                     titles: dict[str, str] | None = None) -> list[str]:
     """Feature verification failed: each failing requirement goes back to its done leaves (their worker built it;
     one comment each, priority A), only to those in `concerned` (requirement -> tickets the reviewer named) when it
-    names any of them; a failure no ticket owns (a gate, an earlier feature's story) becomes a bug.
+    names any of them; a failure no ticket owns (a gate, an exploit, an earlier feature's story) becomes a bug (named by
+    `titles`, when it is in there).
     Returns the tickets sent back (not those that are FAILED now: they wait for the user)."""
     out: list[str] = []
     for key in sorted(failures):
@@ -829,8 +832,8 @@ def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: 
                     out.append(t["id"])
             continue
         what = key.replace("gate:", "the ") + (" gate" if key.startswith("gate:") else "")
-        bug = file_bug(p, sid, key, f"{what} fails QA", text, requirements.get(key) or [], label, max_fails,
-                       max_failures, supervise)
+        bug = file_bug(p, sid, key, (titles or {}).get(key) or f"{what} fails QA", text, requirements.get(key) or [],
+                       label, max_fails, max_failures, supervise)
         if bug["status"] != "failed":
             out.append(bug["id"])
     return list(dict.fromkeys(out))

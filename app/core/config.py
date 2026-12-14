@@ -118,6 +118,19 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                        ["stop", "carry_over"]),
     "FEATURE_MAX_ITERATIONS": ("Features", "QA rounds per feature", "int", 3,
                               "after this many rounds of feature-wide QA its failing requirements are carried over"),
+    "EXPLOITER": ("Exploiter", "Attack the app before delivery", "select", "features",
+                  "once everything else passes, the exploiter attacks a throwaway copy of the app in a sandbox without "
+                  "a network and proves each defect with a script; what it proves goes back to the workers. features = "
+                  "before every feature is delivered, and the whole project at the end; final = only the whole project "
+                  "(features are delivered before); off. Needs sandboxes",
+                  ["features", "final", "off"]),
+    "EXPLOITER_BLOCKS_FROM": ("Exploiter", "Severity that blocks", "select", "medium",
+                              "exploits of at least this severity must be fixed before delivery; smaller ones are only "
+                              "listed (Quality page, REPORT.md)",
+                              ["low", "medium", "high", "critical"]),
+    "EXPLOITER_MAX_HUNTS": ("Exploiter", "Searches for new exploits", "int", 2,
+                            "how often it looks for new exploits in one feature (or the whole project) until that "
+                            "holds; after that only the known ones are fired again, so fixing always comes to an end"),
     "COMMAND_TIMEOUT": ("Loop", "Shell command timeout (s)", "int", 300, ""),
     "TOOL_OUTPUT_LIMIT": ("Loop", "Tool output limit (chars)", "int", 8000, "longer outputs are truncated"),
     "SANDBOX_ENV_AGENT": ("Sandbox", "DevOps agent sets up the sandbox", "select", "auto",
@@ -165,7 +178,7 @@ GUIDANCE_KEYS = list(GUIDANCE_FIELDS)
 SECTIONS: dict[str, tuple[str, list[str]]] = {
     "Models": ("Which models the agents use and where they run.", ["Model", "Models per role", "Model host"]),
     "Workflow": ("How the loop plans, builds and verifies, and where it waits for you.",
-                 ["Loop", "Queue", "Features", "Stories", "Approvals"]),
+                 ["Loop", "Queue", "Features", "Exploiter", "Stories", "Approvals"]),
     "Development guidance": ("Defaults for every project: how code is structured, tested, checked and run. "
                              "Each project can override them in its Guidance tab.",
                              ["Guidance · Structure", "Guidance · Test", "Guidance · Quality", "Guidance · Run"]),
@@ -308,6 +321,7 @@ ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_R
              "merger": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
              "chat-build": "MODEL_BUILDER",
              "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW", "qa": "MODEL_REVIEW", "supervisor": "MODEL_REVIEW",
+             "exploiter": "MODEL_REVIEW",
              "chat-ask": "MODEL_ASK"}
 ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),
          ("MODEL_TESTS", "Test-writer"), ("MODEL_REVIEW", "Reviewer"), ("MODEL_ASK", "Ask chats")]
@@ -319,7 +333,7 @@ def model_for(role: str | None) -> str:
     key = ROLE_KEYS.get(phase)
     if key and value(key):
         return value(key)
-    if phase in ("verifier", "reviewer", "qa", "supervisor") and value("REVIEW_MODEL"):  # legacy setting
+    if phase in ("verifier", "reviewer", "qa", "supervisor", "exploiter") and value("REVIEW_MODEL"):  # legacy setting
         return value("REVIEW_MODEL")
     return value("LLM_MODEL")
 

@@ -4,6 +4,7 @@
   main workspace   the project's own sandbox (chats, hardening, the loop's own commands); removed when idle
                    shown as its web UI (app/api/webui.py), its desktop or its console
   F<n>             a feature's sandbox on its clone, while the feature is built or its clone is kept
+  attack           the exploiter's throwaway copy of the app, without a network (app/workspace/arena.py)
   run gate         a workspace's prod sandbox (QA's run gate), only while it is in use: one per run
 Who uses a sandbox comes from the leases agents take (app/workspace/leases.py).
 """
@@ -66,7 +67,8 @@ def sandboxes(pid: str) -> dict:
                "title": title, "tag": tag, "state": state, "holders": lease["holders"], "waiting": lease["waiting"],
                "history": lease["history"], "lane": lane, "branch": (features.get(box) or {}).get("branch", ""),
                "desktop": sandbox.enabled() and state == "running", "stoppable": bool(lane),
-               "url": webui.app_url(p, box) if sandbox.enabled() else "",  # its web UI: the Browser view
+               # its web UI: the Browser view
+               "url": webui.app_url(p, box) if sandbox.enabled() and kind != "attack" else "",
                "copyable": kind == "main" or (kind == "feature" and clones.exists(pid, box))}
         row["doing"] = _doing(row, lane)
         rows.append(row)
@@ -78,7 +80,11 @@ def sandboxes(pid: str) -> dict:
         if sid in lanes or clones.exists(pid, sid) or name in states or name in leased:
             add(sid, "dev", "feature", f"{sid} · {f.get('goal', '')}", sid)
     for name, r in sorted({**{n: None for n in states}, **leased}.items()):
-        if name.endswith("-prod") and not any(x["name"] == name for x in rows):
+        if r and sandbox.is_arena(r["box"]):  # shown while it is attacked: the exploiter holds it
+            if r["holders"]:
+                of = r["box"].removeprefix(sandbox.ARENA).lstrip("-") or "main"
+                add(r["box"], r["profile"], "attack", f"Exploiter · attacks {of}", "ATTACK")
+        elif name.endswith("-prod") and "-attack" not in name and not any(x["name"] == name for x in rows):
             box = (r or {}).get("box") or next((b for b in ["", *features] if sandbox.name(pid, b, "prod") == name),
                                                "")
             add(box, "prod", "gate", f"Run gate · {box or 'main'}", "GATE")

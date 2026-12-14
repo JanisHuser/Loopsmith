@@ -6,6 +6,7 @@ import re
 
 from ..agents.briefs import req_brief
 from ..core import store
+from ..project import exploits
 from ..workspace import branches, phases, quality
 from ..workspace.shell import PROTECTED
 from . import acceptance, build, runner
@@ -89,9 +90,15 @@ def fix_items(p: dict, failing: list[dict], blocked: list[str], gates: dict, sta
     return items
 
 
+def exploit_items(broken: list[dict]) -> list[dict]:
+    return [{"key": exploits.key(x), "role": f"fixer:{x['id']}", "label": f"fixing exploit {x['id']}", "focus": None,
+             "requirements": [], "instruction": exploits.instruction(x)} for x in broken]
+
+
 def fix_iteration(pid: str, stop_ev, n: int, failing: list[dict], blocked: list[str], gates: dict, stalled: bool,
-                  on_item=None, base: str = branches.DEV_BRANCH) -> None:
+                  on_item=None, base: str = branches.DEV_BRANCH, broken: list[dict] | None = None) -> None:
     """Run the fix agents for iteration n and merge their work into `base` (development, or the feature's branch).
+    broken: the exploits that work (app/loop/attack.py).
     A fix works on the branch on_item gives it (item["branch"]: its ticket's branch), else on iteration-<n>.
     on_item(item, "start") may return text put before the item's instruction and may set item["ref"] (the ticket
     the fix works on) and item["branch"]; on_item(item, "done", result) follows with the fix agent's result."""
@@ -105,7 +112,7 @@ def fix_iteration(pid: str, stop_ev, n: int, failing: list[dict], blocked: list[
         if v.get("check_is_wrong"):
             acceptance.resolve_disputes(pid, stop_ev, [{"req_id": r["id"],
                                                         "reason": "Reviewer: " + v.get("evidence", "")}])
-    for item in fix_items(store.load(pid), failing, blocked, gates, stalled):
+    for item in fix_items(store.load(pid), failing, blocked, gates, stalled) + exploit_items(broken or []):
         runner.phase(pid, "building", f"Iteration {n}: {item['label']}")
         head = (on_item(item, "start") or "") if on_item else ""
         name = item.get("branch") or own

@@ -2,9 +2,9 @@
 approval point, re-run the DevOps agent, skip or reopen a feature, hand a ticket to a worker, discard the plan."""
 from ..agents.briefs import existing_code
 from ..core import store
-from ..project import board, clarify, lifecycle, feature_plan, tickets
+from ..project import board, clarify, exploits, lifecycle, feature_plan, tickets
 from ..workspace import branches, clones
-from . import analysis, delivery, discovery, environment, pipeline, runner, features
+from . import analysis, audit, delivery, discovery, environment, pipeline, runner, features
 
 
 def draft_requirements(pid: str) -> None:
@@ -31,6 +31,38 @@ def answer_clarification(pid: str, cid: str, text: str) -> dict:
     store.git_commit(pid, f"clarification {cid} answered")
     store.emit(pid, "clarification", f"{cid} answered: {text[:300]}")
     return store.load(pid)
+
+
+def set_exploiter(pid: str, mode: str) -> None:
+    """When the project's app is attacked (exploits.MODES; '' = the global setting)."""
+    if mode and mode not in exploits.MODES:
+        raise ValueError(f"unknown mode {mode!r}; use {', '.join(exploits.MODES)}")
+    if runner.is_running(pid):
+        raise RuntimeError("stop the running loop before changing this")
+
+    def change(p: dict) -> None:
+        if mode == exploits.ONLY and not existing_code(p):
+            raise ValueError("exploiter only needs an existing repository: there is no app to attack yet")
+        p["exploiter"] = mode
+        if mode != exploits.ONLY:
+            audit.forget_plan(p)
+    store.mutate(pid, change)
+
+
+def dismiss_exploit(pid: str, xid: str, reason: str) -> dict:
+    """The user accepts an exploit: it blocks nothing any more, and its ticket is cancelled unless somebody works on
+    it (QA then passes it on the exploit)."""
+    def change(p: dict) -> dict:
+        x = exploits.dismiss(p, xid, reason)
+        gone = {exploits.key(e) for e in exploits.all_(p) if e["status"] == "dismissed"}
+        for t in tickets.all_(p):
+            if t.get("key") in gone and t["status"] in ("backlog", "ready", "blocked", "failed"):
+                tickets.set_status(p, t["id"], "cancelled", "user", f"{xid} dismissed: {reason}")
+                tickets.refresh(p, t["feature"])
+        return x
+    x = store.mutate(pid, change)
+    store.emit(pid, "info", f"Exploit {exploits.title(x)} dismissed by you: {x['reason'][:300]}")
+    return x
 
 
 def _reject(p: dict, gate: str, note: str) -> None:

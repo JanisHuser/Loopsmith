@@ -319,3 +319,64 @@ def test_a_sandbox_terraform_cannot_destroy_is_removed_all_the_same(box, monkeyp
     monkeypatch.setattr(sandbox.tf, "destroy", broken)
     sandbox.reset("p1")
     assert c.removed and c.name not in containers.by_name and not state.exists()
+
+
+class NetContainer:
+    name, status = "box", "running"
+
+    def __init__(self, *networks):
+        self.attrs = {"NetworkSettings": {"Networks": {n: {} for n in networks}}}
+
+    def reload(self):
+        pass
+
+
+class NetDocker:
+    """One container, and networks it can be taken off (not "host")."""
+    def __init__(self, container):
+        self.container, self.containers, self.networks = container, self, self
+        self._net = ""
+
+    def get(self, name):
+        self._net = name
+        return self.container if name.startswith("loopsmith-sbx") else self
+
+    def disconnect(self, c, force):
+        if self._net != "host":
+            c.attrs["NetworkSettings"]["Networks"].pop(self._net)
+
+
+def use_docker(monkeypatch, container):
+    client = NetDocker(container)
+    monkeypatch.setattr(sandbox, "_docker", lambda: client)
+
+
+def test_a_sandbox_that_is_cut_off_stays_so_when_it_is_made_again(monkeypatch):
+    monkeypatch.setattr(sandbox, "_cut_off", set())
+    monkeypatch.setattr(sandbox.playbooks, "env_tag", lambda *a: "")
+    monkeypatch.setattr(sandbox, "_current", lambda c, tag: True)
+    first = NetContainer("bridge", "other")
+    use_docker(monkeypatch, first)
+    sandbox.cut_off("p", "attack", "prod")
+    assert sandbox._networks(first) == {}
+    again = NetContainer("bridge")  # dev: a command changed the playbooks
+    use_docker(monkeypatch, again)
+    assert sandbox._networks(sandbox.ensure("p", "attack", "dev")) == {}
+    sandbox.allow_network("p", "attack")
+    fresh = NetContainer("bridge")
+    use_docker(monkeypatch, fresh)
+    assert sandbox._networks(sandbox.ensure("p", "attack", "dev"))
+
+
+def test_a_network_that_cannot_be_cut_is_an_error(monkeypatch):
+    monkeypatch.setattr(sandbox, "_cut_off", set())
+    use_docker(monkeypatch, NetContainer("host"))
+    with pytest.raises(sandbox.SandboxError, match="network"):
+        sandbox.cut_off("p", "attack", "dev")
+
+
+def test_the_arena_is_a_workspace_of_its_own():
+    for sid, box in (("", "attack"), ("F2", "attack-F2")):
+        assert sandbox.arena_box(sid) == box and sandbox.is_arena(box)
+        assert sandbox.key_for(sandbox.workspace_dir("p", box)) == ("p", box)
+    assert not sandbox.is_arena("F2") and not sandbox.is_arena("")

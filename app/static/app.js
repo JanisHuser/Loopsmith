@@ -201,11 +201,26 @@ const NEXT_STEPS = [["thinker", "Thinker", "Turns your idea into user stories an
   ["realist", "Realist", "Challenges them until they are buildable on your models."],
   ["architect", "Architect and Scrum", "Plan the walking skeleton and split the work into features: your first lanes."],
   ["qa", "QA", "Locks the acceptance checks before the first line of code."]];
+// Where "Build and attack" and "Attack only" differ from that.
+const ATTACK_STEP = ["exploiter", "Exploiter", "Attacks a copy of each finished feature in a sandbox without a network. What it breaks goes back to the workers."];
+const AUDIT_STEPS = [["architect", "Analyst", "Reads the repository: what the app does, how it starts, what it promises."],
+  ["devops", "DevOps", "Installs it in an isolated sandbox and gets it running."],
+  ["exploiter", "Exploiter", "Attacks it there, without a network, and proves every bug with a script."],
+  ["reviewer", "Reviewer", "Decides which of them are real defects. You get the list; no code is changed or pushed."]];
+function syncWork() {
+  const f = $("#form-new"), only = f.work.value === "only";
+  $$("#form-new [name=mode]").forEach((r) => r.closest("label").hidden = only && !["clone", "fork"].includes(r.value));
+  if (only && !["clone", "fork"].includes(f.mode.value)) f.mode.value = "clone";
+  const steps = only ? AUDIT_STEPS : f.work.value === "off" ? NEXT_STEPS : [...NEXT_STEPS, ATTACK_STEP];
+  $("#np-next").innerHTML = steps.map(([a, who, text]) => `<li class="ag-${a}"><i></i><div><b class="ag">${who}</b><span>${text}</span></div></li>`).join("");
+  $("#btn-create").textContent = createLabel();
+  syncRepoMode();
+}
+const createLabel = () => $("#form-new").work.value === "only" ? "Create and attack" : "Create and start chat";
 function startNew() {
-  $("#form-new").reset(); syncRepoMode();
+  $("#form-new").reset(); syncWork();
   const gh = state.health?.github;
   $("#np-owner").textContent = `${gh?.owner || gh?.login ? `${gh.owner || gh.login}/` : ""}loopsmith-`;
-  $("#np-next").innerHTML = NEXT_STEPS.map(([a, who, text]) => `<li class="ag-${a}"><i></i><div><b class="ag">${who}</b><span>${text}</span></div></li>`).join("");
   $("#form-new").name.focus();
 }
 function syncRepoMode() {
@@ -216,18 +231,20 @@ $("#btn-new").onclick = openNew;
 $("#np-cancel").onclick = () => { if (state.pid) showProject(); else showPage("empty"); };
 function showProject() { showPage("project"); loadProjects(); switchTab(state.tab); }
 $$("#form-new [name=mode]").forEach((r) => r.onchange = syncRepoMode);
+$$("#form-new [name=work]").forEach((r) => r.onchange = syncWork);
 $("#form-new").onsubmit = guard(async (e) => {
   e.preventDefault();
   const f = e.target;
   $("#btn-create").disabled = true; $("#btn-create").textContent = "Creating…";
   try {
     const p = await api("/api/projects", { method: "POST", body: {
-      name: f.name.value, description: f.description.value,
+      name: f.name.value, description: f.description.value, exploiter: f.work.value,
       repo: { mode: f.mode.value, name: f.repo_name.value, url: f.url.value, branch: f.branch.value, private: f.private.checked,
         fresh: f.fresh.checked } } });
     await openProject(p.id);
-    if (!p.requirements.length) switchTab("chat");
-  } finally { $("#btn-create").disabled = false; $("#btn-create").textContent = "Create and start chat"; }
+    if (p.exploiter === "only") switchTab("quality");
+    else if (!p.requirements.length) switchTab("chat");
+  } finally { $("#btn-create").disabled = false; $("#btn-create").textContent = createLabel(); }
 });
 
 // --------------------------------------------------------------- project
@@ -274,11 +291,11 @@ const statusTone = (s) => ["done"].includes(s) ? "ok" : ["needs_attention", "err
   : s === "awaiting_approval" ? "wait" : ["analysis", "building", "planning", "testing", "verifying", "requirements"].includes(s) ? "run" : "idle";
 function renderControls(p) {
   $("#proj-name").textContent = p.name;
-  $("#btn-build").disabled = p.running || p.archived || !p.requirements.length;
+  $("#btn-build").disabled = p.running || p.archived || (!p.requirements.length && p.exploiter !== "only");
   $("#archived-banner").hidden = !p.archived;
   $("#btn-archive").hidden = !!p.archived;
   if (p.archived) $("#archived-box").open = true;
-  $("#btn-build").textContent = p.status === "done" || p.iteration ? "Continue loop" : "Run loop";
+  $("#btn-build").textContent = p.exploiter === "only" ? (p.attacks ? "Attack again" : "Attack") : p.status === "done" || p.iteration ? "Continue loop" : "Run loop";
   $("#btn-stop").hidden = !p.running;
   $("#btn-build").hidden = p.running;
   window.renderLoopStatus?.(p);
@@ -342,7 +359,9 @@ $("#loop-status").onclick = () => switchTab("features");  // its banner says wha
 $("#btn-build").onclick = guard(async () => {
   await flushReq();
   await api(`/api/projects/${state.pid}/build`, { method: "POST" });
-  toast("Loop started"); switchTab("features"); refreshProject();
+  if (state.project?.exploiter === "only") { toast("Attack started"); switchTab("quality"); }
+  else { toast("Loop started"); switchTab("features"); }
+  refreshProject();
 });
 $("#btn-stop").onclick = guard(async () => {
   await api(`/api/projects/${state.pid}/stop`, { method: "POST" }); toast("Stopping after the current step…");

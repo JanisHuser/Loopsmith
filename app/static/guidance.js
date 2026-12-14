@@ -122,6 +122,7 @@ function renderQuality() {
       <td>${g.skipped ? `<span class="result-pill skipped">Skipped</span>` : `<span class="result-pill ${g.passed ? "met" : "missed"}">${g.passed ? "Met" : "Missed"}</span>`}</td>
       <td>${esc(g.note || "")}</td></tr>`).join("") + "</tbody></table>"
     : `<p class="muted pad-box">${q?.gate === "off" ? "The quality gate is off." : "Appears after the first verification round, or press Analyse now."}</p>`;
+  renderExploits();
   const all = [...(s?.findings || []), ...(q?.findings || [])];
   const cats = [...new Set(all.map((f) => f.category))];
   const cur = $("#q-cat").value;
@@ -132,6 +133,35 @@ function renderQuality() {
   $("#q-tools").innerHTML = Object.keys(tools).length ? Object.entries(tools).map(([k, v]) =>
     `<span class="tool-chip ${v === "ok" ? "" : v === "missing" ? "missing" : "fail"}" title="${esc(v)}">${esc(k)}${v === "ok" ? "" : ` · ${esc(v)}`}</span>`).join("")
     + `<p class="subtle wide">Missing tools are skipped, not failed.</p>` : `<p class="muted">No analysis yet.</p>`;
+}
+// What the exploiter proved against the app (app/project/exploits.py); dismissing one is the user's decision.
+const EXPLOIT_PILL = { open: ["missed", "Open"], noted: ["skipped", "Noted"], fixed: ["met", "Fixed"], dismissed: ["skipped", "Dismissed"] };
+const ATTACK_WORD = { clean: "held", exploited: "broken", incomplete: "attack not finished", unavailable: "not attacked" };
+const EXPLOITER_MODES = { features: "Attack every feature", final: "Attack the finished project", off: "Never attack", only: "Attack only, build nothing" };
+$("#q-exploiter").onchange = guard(async (e) => {
+  try { state.project = await api(`/api/projects/${state.pid}/exploiter`, { method: "PUT", body: { mode: e.target.value } }); toast("Saved"); }
+  finally { await loadQuality(); window.refreshProject?.(true); }
+});
+function renderExploits() {
+  const d = qualityData, modes = Object.entries(EXPLOITER_MODES).filter(([k]) => k !== "only" || d.can_only_attack);
+  $("#q-exploiter").innerHTML = `<option value="">Default: ${esc(EXPLOITER_MODES[d.exploiter_default])}</option>`
+    + modes.map(([k, name]) => `<option value="${k}">${name}</option>`).join("");
+  $("#q-exploiter").value = d.exploiter;
+  const list = qualityData.exploits || [], attacks = Object.entries(qualityData.attacks || {});
+  $("#q-attacks").innerHTML = attacks.map(([w, a]) => `<span title="${esc(a.detail)}">${esc(w)}: ${esc(ATTACK_WORD[a.status] || "attacking")}</span>`).join(" · ");
+  $("#q-exploits").innerHTML = list.length ? `<table class="data-table"><thead><tr><th>Exploit</th><th>Severity</th><th>Status</th><th>Found in</th><th></th></tr></thead><tbody>`
+    + list.map((x) => `<tr><td><details><summary>${esc(x.id)} ${esc(x.title)}</summary><p>${esc(x.impact)}</p><p class="muted">Breaks: ${esc(x.breaks)}</p>
+        ${x.reason ? `<p>Dismissed: ${esc(x.reason)}</p>` : ""}<pre class="mono small">${esc(x.script)}</pre></details></td>
+      <td>${esc(x.severity)}</td><td><span class="result-pill ${EXPLOIT_PILL[x.status][0]}">${EXPLOIT_PILL[x.status][1]}</span></td><td>${esc(x.feature || "main")}</td>
+      <td>${["open", "noted"].includes(x.status) ? `<button class="btn" data-dismiss="${esc(x.id)}">Dismiss</button>` : ""}</td></tr>`).join("") + "</tbody></table>"
+    : `<p class="muted pad-box">${attacks.some(([, a]) => a.status === "clean") ? "The exploiter found nothing that works against the app."
+      : "Appears once a feature passes QA: the exploiter then attacks a copy of the app in an isolated sandbox."}</p>`;
+  $$("#q-exploits [data-dismiss]").forEach((b) => b.onclick = guard(async () => {
+    const reason = prompt(`Why is ${b.dataset.dismiss} no defect, or an accepted risk? It will not block the delivery any more.`);
+    if (!reason?.trim()) return;
+    qualityData = await api(`/api/projects/${state.pid}/exploits/${b.dataset.dismiss}/dismiss`, { method: "POST", body: { reason } });
+    renderQuality(); toast(`${b.dataset.dismiss} dismissed`);
+  }));
 }
 function renderFindings(all) {
   const cat = $("#q-cat").value, onlyNew = $("#q-new").checked;

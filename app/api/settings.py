@@ -2,9 +2,11 @@
 import json
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
+from ..agents.briefs import existing_code
 from ..core import config, guidance, store
-from ..loop import runner, verify
+from ..loop import actions, runner, verify
 from ..workspace import quality
 from .deps import guard
 
@@ -66,7 +68,22 @@ def get_quality(pid: str):
     p = guard(store.load, pid)
     data = json.loads(f.read_text()) if f.exists() else None
     return {"analysis": data, "gates": p.get("gates") or {},
-            "baseline": quality.load_baseline(store.lsdir(pid)) is not None}
+            "baseline": quality.load_baseline(store.lsdir(pid)) is not None,
+            "exploits": p.get("exploits") or [], "attacks": p.get("attacks") or {},
+            "exploiter": p.get("exploiter") or "", "exploiter_default": config.EXPLOITER,
+            "can_only_attack": existing_code(p)}
+
+
+class DismissIn(BaseModel):
+    reason: str
+
+
+@router.post("/api/projects/{pid}/exploits/{xid}/dismiss")
+def dismiss_exploit(pid: str, xid: str, body: DismissIn):
+    """The user accepts the risk, or knows that it is no defect: the exploit blocks nothing any more."""
+    guard(store.load, pid)
+    guard(actions.dismiss_exploit, pid, xid, body.reason)
+    return get_quality(pid)
 
 
 @router.post("/api/projects/{pid}/quality/run")

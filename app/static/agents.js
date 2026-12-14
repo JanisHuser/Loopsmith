@@ -13,6 +13,7 @@ const AGENT_ID = {
   architect: ["Architect", "M12 3v3M6 21l6-15 6 15M8.5 15h7"],
   scrum: ["Scrum", "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"],
   devops: ["DevOps", "M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8"],
+  exploiter: ["Exploiter", "M12 2v4M12 18v4M2 12h4M18 12h4M12 6a6 6 0 1 0 0 12a6 6 0 1 0 0-12M12 12h.01"],
   merge: ["Merge", "M6 3v12M18 9a3 3 0 1 0 0-6a3 3 0 1 0 0 6M6 21a3 3 0 1 0 0-6a3 3 0 1 0 0 6M18 9a9 9 0 0 1-9 9"],
 };
 // Other names the backend writes for these agents: roles in events, usage and ticket comments.

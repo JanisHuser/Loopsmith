@@ -35,6 +35,22 @@ def test_a_new_project_starts_nothing(client):
     assert launched == []
 
 
+def test_what_the_team_does_is_chosen_when_the_project_is_created(client, tmp_path, monkeypatch):
+    c, launched = client
+    assert c.post("/api/projects", json={"name": "calc", "exploiter": "off"}).json()["exploiter"] == "off"
+    assert c.post("/api/projects", json={"name": "calc", "exploiter": "x"}).status_code == 400
+    assert c.post("/api/projects", json={"name": "calc", "exploiter": "only"}).status_code == 400  # no app yet
+    src = tmp_path / "src"
+    src.mkdir()
+    gitrepo.init(src)
+    gitrepo.commit(src, {"calc.py": "print(1)\n"}, "init")
+    body = {"name": "calc", "exploiter": "only", "repo": {"mode": "clone", "url": str(src)}}
+    assert "sandboxes" in c.post("/api/projects", json=body).json()["detail"] and launched == []
+    monkeypatch.setattr(api.sandbox, "enabled", lambda: True)
+    assert c.post("/api/projects", json=body).json()["exploiter"] == "only"
+    assert launched == [api.audit.run]
+
+
 def test_feature_routes_keep_their_old_sprint_urls(client, monkeypatch):
     c, _ = client
     calls = []

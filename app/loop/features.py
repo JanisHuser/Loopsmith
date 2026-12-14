@@ -14,7 +14,8 @@ run commands). Each feature F1..Fn then, on top of it, on branch loopsmith-ai/fe
      FAIL: QA's findings are posted on the ticket and it goes back to the backlog with priority A (so it is fixed
      next, on top of its own work). Then the next ticket,
   4. once no ticket can be started, development (features finished meanwhile) is merged in and QA verifies the
-     feature as a whole (its requirements and those of finished features); what fails goes back to the tickets that
+     feature as a whole (its requirements and those of finished features). Once that passes the exploiter attacks it
+     (app/loop/attack.py); every exploit that works becomes a bug. What fails goes back to the tickets that
      built it (priority A) or becomes a bug, and the workers go on. At most FEATURE_MAX_ITERATIONS such rounds; what
      still fails is carried over or stops the feature for the user (no new feature starts until they continue).
      Requirements that pass are not enough: with a ticket that is not DONE the feature stops for the user just the
@@ -35,11 +36,11 @@ from functools import partial
 from ..agents.scrum_master import ScrumMaster
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
-from ..project import clarify, tickets
+from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, ready, scope, summary,
                                    task_instruction)
 from ..workspace import branches, clones
-from . import acceptance, build, delivery, fixing, pipeline, runner, supervision, ticket_qa, verify
+from . import acceptance, attack, build, delivery, fixing, pipeline, runner, supervision, ticket_qa, verify
 
 _schedule_locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
@@ -316,10 +317,10 @@ def work_on(pid: str, stop_ev, tid: str) -> None:
 
 
 def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[str], gates: dict,
-              label: str) -> list[str]:
+              label: str, broken: list[dict] | None = None) -> list[str]:
     """QA of a whole feature (or the hardening round) failed: invalid checks go to the Verifier; every other failure
     goes back to the done tickets that built it (those the reviewer named, else all; priority A, QA's finding as a
-    comment) or becomes a bug of feature `sid`. Returns the tickets sent back."""
+    comment) or becomes a bug of feature `sid`, like every exploit in `broken`. Returns the tickets sent back."""
     p = store.load(pid)
     reqs = {r["id"]: r for r in p["requirements"]}
     failing = [r for r in results if not r["passed"] and r.get("outcome") != "NEEDS_REVIEW"]
@@ -330,13 +331,15 @@ def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[st
         p = store.load(pid)
     failures = {r["id"]: fixing.fix_instruction(reqs[r["id"]], r, False) for r in failing if r not in disputed}
     failures.update({f"gate:{k}": fixing.gate_instruction(k, gates, False, p) for k in blocked})
+    failures.update({exploits.key(x): exploits.instruction(x) for x in broken or []})
+    titles = {exploits.key(x): exploits.title(x) for x in broken or []}
     requirements = {r["id"]: [r["id"]] for r in failing}
     concerned = {r["id"]: (r.get("verdict") or {}).get("tickets") or [] for r in failing}
     out = store.mutate(pid, lambda p: tickets.feature_findings(p, sid, failures, requirements, label,
                                                                 config.TICKET_QA_MAX_FAILS,
                                                                 config.TICKET_MAX_FAILURES,
                                                                 supervise=supervision.enabled(),
-                                                                concerned=concerned))
+                                                                concerned=concerned, titles=titles))
     if out:
         store.emit(pid, "warn", f"{label}: sent back to the workers with priority A: {', '.join(out)}")
     return out
@@ -391,13 +394,15 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
         store.emit(pid, "iteration", f"{label} · QA round {round_no}/{budget}: {n_pass}/{len(results)} requirements "
                    f"met" + (f" · failing gates: {', '.join(blocked)}" if blocked else ""),
                    passed=n_pass, total=len(results), gates=blocked, feature=sid)
-        if not failing and not blocked:
+        broken = attack.check(pid, stop_ev) if not failing and not blocked and _feature(p, sid)["requirements"] else []
+        if not failing and not blocked and not broken:
             ended = _open_work(pid, sid, label, rounds, last=round_no == budget)
             if ended is None:
                 continue
             return ended
-        send_back(pid, stop_ev, sid, results, blocked, gates, f"{sid} QA round {rounds}")
+        send_back(pid, stop_ev, sid, results, blocked, gates, f"{sid} QA round {rounds}", broken)
         what = [r["id"] for r in failing] + [f"gate:{k}" for k in blocked]
+        what += [f"exploit {x['id']}" for x in broken]
         if round_no == budget:
             _save_feature(pid, sid, rounds=rounds)
             if config.FEATURE_ON_FAIL == "carry_over":
@@ -413,7 +418,8 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
     return False
 
 
-def harden_round(pid: str, stop_ev, results: list[dict], blocked: list[str], gates: dict) -> None:
+def harden_round(pid: str, stop_ev, results: list[dict], blocked: list[str], gates: dict,
+                 broken: list[dict] | None = None) -> None:
     """One hardening round after the last feature: what fails goes back to the tickets of the last feature that
     built it, or becomes a priority-A bug there; workers fix them in a clone of that feature's branch (development
     merged in first), each checked by QA, and the clone is collected into development afterwards."""
@@ -421,7 +427,7 @@ def harden_round(pid: str, stop_ev, results: list[dict], blocked: list[str], gat
     last = p["plan"]["features"][-1]
     sid, branch = last["id"], feature_branch(last)
     label = f"Hardening iteration {p['iteration']}"
-    send_back(pid, stop_ev, sid, results, blocked, gates, label)
+    send_back(pid, stop_ev, sid, results, blocked, gates, label, broken)
     pipeline.to_development(pid)
     clones.ensure(pid, sid, branch)
     with store.in_feature(pid, sid):
