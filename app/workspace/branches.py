@@ -113,6 +113,11 @@ def ref_exists(ws: Path, ref: str) -> bool:
     return bool(ref) and _git(ws, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}").returncode == 0
 
 
+def on_remote(ws: Path, commit: str) -> bool:
+    """Whether the remote has the commit, as far as the last fetch or push tells."""
+    return bool(commit and _git(ws, "branch", "-r", "--contains", commit).stdout.strip())
+
+
 def merged(ws: Path, branch: str, into: str) -> bool:
     """Everything on `branch` is already on `into`."""
     return _git(ws, "merge-base", "--is-ancestor", branch, into).returncode == 0

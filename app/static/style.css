@@ -1769,3 +1769,10 @@ details.ask:not([open]) strong { display: -webkit-box; overflow: hidden; -webkit
   .td-bar { gap: 6px; padding: 10px 12px 8px; } .td-bar > * { flex: none; } .td-bar > .spacer { flex: 1; } .td-bar .td-id svg { display: none; }
   .td-composer { padding: 10px 12px max(14px, env(safe-area-inset-bottom)); } .td-composer-foot { font-size: 0; } .td-composer-foot kbd { display: none; } .td-composer textarea::placeholder { white-space: nowrap; }
 }
+
+/* ---- Plugins page */
+.plugin { margin-bottom: 16px; }
+.plugin-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.plugin-head h3 { margin: 0; }
+.plugin .title-actions { justify-content: flex-start; margin-top: 12px; }
+.plugin-error { color: var(--bad, #c0392b); }

@@ -188,6 +188,16 @@ def default_branch(url: str) -> str:
     return r.json().get("default_branch", "main") if r.status_code == 200 else "main"
 
 
+def issues(url: str, label: str, limit: int = 100) -> list[dict]:
+    """The open issues with `label`, oldest first (pull requests left out). Works without a token on public repos."""
+    owner, repo = _owner_repo(url)
+    r = httpx.get(f"{API}/repos/{owner}/{repo}/issues", headers=_headers() if config.GITHUB_TOKEN else {}, timeout=20,
+                  params={"labels": label, "state": "open", "sort": "created", "direction": "asc", "per_page": limit})
+    if r.status_code != 200:
+        raise RuntimeError(f"GitHub said {r.status_code} for the issues of {owner}/{repo}")
+    return [i for i in r.json() if "pull_request" not in i]
+
+
 def open_pr(url: str, branch: str, base: str, title: str, body: str) -> str:
     owner, repo = _owner_repo(url)
     r = httpx.post(f"{API}/repos/{owner}/{repo}/pulls", headers=_headers(), timeout=30,

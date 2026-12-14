@@ -8,7 +8,7 @@ delivered the same way when it ends.
 """
 from ..core import store
 from ..workspace import branches, clones, github
-from . import build
+from . import build, exchange
 
 
 def end_feature(pid: str, branch: str, label: str) -> None:
@@ -37,10 +37,13 @@ def end_feature(pid: str, branch: str, label: str) -> None:
 
 
 def deliver(pid: str, label: str) -> bool:
-    """Push the development branch to the project's remote branch (when it has a remote and auto-push is on).
+    """Let the project's plugins write what they export, then push the development branch to
+    the project's remote branch (when it has a remote and auto-push is on).
     True when it was pushed."""
     repo = store.load(pid).get("repo") or {}
-    if not (repo.get("url") and repo.get("auto_push")):
+    remote = bool(repo.get("url") and repo.get("auto_push"))
+    exchange.give(pid, published=remote)  # what other systems get travels with the delivery
+    if not remote:
         return False
     ws = store.workspace(pid)
     if not branches.exists(ws, branches.DEV_BRANCH):

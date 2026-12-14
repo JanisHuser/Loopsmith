@@ -328,6 +328,7 @@ function switchTab(tab) {
      requirements: () => window.renderRequirements?.(), stories: renderReqs, chat: () => { loadSessions(); window.loadMockupList?.(); },
      code: () => { window.loadCodeWorkspaces().then(() => { loadFiles(); loadRepo(); }); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
+     plugins: guard(() => window.loadPlugins?.()),
      quality: () => { window.loadQuality?.(); renderLoop(); } }[tab] || (() => {}))();
   window.renderPhone?.();
   syncHash();

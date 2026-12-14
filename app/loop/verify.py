@@ -5,6 +5,7 @@ The project-level gates (tests, run, structure, quality) are decided here; the R
 (app/agents/reviewer.py) judges each requirement."""
 import json
 
+from ..agents import roles
 from ..agents.reviewer import Reviewer
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
@@ -141,7 +142,8 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
             check_txt += (f"\n\nNOTE: this check has failed {streak} verification rounds in a row despite fixes. "
                           f"Read the check script itself critically: if it cannot pass for a correct "
                           f"implementation, set check_is_wrong=true.")
-        verdict = Reviewer(pid, req, check_txt, round_info, should_stop=stop_ev.is_set,
+        reviewer = roles.pick(pid, "reviewer", Reviewer)
+        verdict = reviewer(pid, req, check_txt, round_info, should_stop=stop_ev.is_set,
                            meter=runner.meter(p)).verdict()
         runner.check(stop_ev)
         passed = bool(verdict["passed"]) and (check is None or check["passed"])

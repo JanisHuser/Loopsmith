@@ -17,13 +17,16 @@ app/                   FastAPI backend, one package per layer, one module per co
                          events, sessions), llm, workers (the model servers a call
                          can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider), providers (one adapter per
                          AI system: openai-compatible, anthropic; context windows), livecalls + resources + usage
-                         (Debug page), models
+                         (Debug page), models, plugins (what a plugin can lend, loading, per-project options)
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          headlines (the lines on a project's card), lifecycle, notes (docs/notes/*.md), mockups
                          (docs/mockups/*.html + .json markups), board,
                          feature_plan (the feature plan's rules), plan_commands (the plan's commands and what a
-                         correction may change), skills (loads SKILL.md files)
+                         correction may change), skills (loads SKILL.md files: built-in, plugins', the project's own),
+                         borrow (puts what a plugin imports into the project)
+  plugins/<name>/        built-in plugins (companygraph, github_issues): agents, skills, context, imports and exports
+                         lent to the core; they only return data (docs/plugins.md)
   skills/<name>/SKILL.md what agents know: a description (when to use it), the tools it needs, the jobs that may
                          load it, the instructions. A project's own are in its .loopsmith/skills/
   workspace/             the project's repo and sandboxes, no LLM: shell (run_shell), sandbox (one per workspace:
@@ -43,6 +46,7 @@ app/                   FastAPI backend, one package per layer, one module per co
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
                          supervisor (why a ticket keeps failing),
+                         roles (pick: the built-in agent of a role or a plugin's),
                          designer, chat (the agents a chat addresses with @name, sticky until another is named; ask_user
                          puts questions to the user as a card)
   loop/                  orchestration only: workqueue (one queue for chat turns and loop tasks, workers, chats
@@ -52,7 +56,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          side), ticket_qa, finish_gate (QA's checks when a worker calls finish), supervision (a
                          diagnosis for a ticket stuck on the same failure), plan_repair (corrects a plan whose
                          commands do not work, keeping only what provably gets further), discovery, environment,
-                         changes (queued edits), actions (user decisions), delivery (what reaches the remote: a
+                         changes (queued edits), actions (user decisions), exchange (imports and exports of
+                         the project's plugins), delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)
   chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,
                          blocking question cards), questions (card parsing), files (uploads in
@@ -77,6 +82,8 @@ docs/                  design specs
 - A new role is a skill in `app/skills/` and a subclass of `ToolAgent`, `OneShot`, `Judge` or `ChatAgent` in `agents/`
   (class attributes for what differs, `task()`, its tools as methods named in `hooks()`); it returns its result. The
   loop decides when it runs, what is saved, and raises `runner.Stopped`. Prompt text lives in skills, not in Python.
+- The loop gets the agent of a role with `roles.pick(pid, "<role>", BuiltIn)(...)`, never by calling the class, so a plugin
+  can lend another. What belongs to one other system goes into a plugin, not into the core.
 - A skill gives knowledge and tools; the run gives permission (`access`, `guard` and `grants()` of its class).
   Checking stays a run of its own: the agent that wrote the code never judges it, whatever skill it loads.
 - No dead ends: every refusal a worker gets names what it can do next in the same run (a tool or a skill). Whatever a
@@ -138,7 +145,7 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081
   fixes the bug and disputes the check, so the fix and dispute paths both run.
 - After UI changes, check the page in the browser (Settings → Development guidance; New project (`#/new`); project tabs
   Lanes, Requirements (open one), Chat (answer a question card; open a screen under Mockups in the chat sidebar,
-  draw a box in the full-screen studio, send markups), Code, Sandboxes, the menu of the project's name → Tickets, Stories, Guidance, Quality incl. the
+  draw a box in the full-screen studio, send markups), Code, Sandboxes, the menu of the project's name → Tickets, Stories, Guidance, Plugins, Quality incl. the
   requirement matrix, Usage; Workspace → Models, Debug; light and dark) and the browser console for errors.
 - Project notes are markdown files in the project's `docs/notes/` (`app/project/notes.py`); there is no separate knowledge store.
 - Stop the servers afterwards.

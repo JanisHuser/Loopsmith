@@ -38,8 +38,9 @@ def validate_reqs(d) -> None:
 
 def fresh_req(r: dict) -> dict:
     """A requirement without check or verdict: it is (re-)verified from scratch."""
-    return {**{k: r[k] for k in REQ_FIELDS}, "kind": stories.kind(r.get("kind")), "check": None, "result": None,
-            "passed_review": False, "fail_streak": 0}
+    source = {"source": r["source"]} if r.get("source") else {}  # the plugin it came from (borrow.py)
+    return {**{k: r[k] for k in REQ_FIELDS}, **source, "kind": stories.kind(r.get("kind")), "check": None,
+            "result": None, "passed_review": False, "fail_streak": 0}
 
 
 def _back_to_requirements(p: dict, what: str) -> None:
@@ -50,6 +51,13 @@ def _back_to_requirements(p: dict, what: str) -> None:
 def set_requirements(pid: str, reqs: list[dict]) -> dict:
     """User edits. Changed requirements lose their check and verdict so they get re-verified."""
     p = store.load(pid)
+    put_requirements(p, reqs)
+    store.save(p)
+    return p
+
+
+def put_requirements(p: dict, reqs: list[dict]) -> None:
+    """set_requirements on a loaded project, not saved."""
     old = {r["id"]: r for r in p["requirements"]}
     out, changed = [], []
     for i, r in enumerate(reqs, 1):
@@ -58,10 +66,12 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
         if not r.get("id"):
             r["id"] = f"REQ-{i}"
         prev = old.get(r["id"])
+        if prev and prev.get("source"):
+            r.setdefault("source", prev["source"])
         same = prev and all((prev.get(k) or None) == (r.get(k) or None)  # missing and empty count as the same
                             for k in ("title", "description", "acceptance_criteria", "verification"))
         if prev and same:  # the check stays valid; priority and kind may still change
-            r = {**prev, **{k: r[k] for k in ("priority", "kind") if k in r}}
+            r = {**prev, **{k: r[k] for k in ("priority", "kind", "source") if k in r}}
         else:
             r = fresh_req({**{"description": "", "verification": "automated", "priority": "must"}, **r})
             changed.append(r["id"])
@@ -77,13 +87,18 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
     stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     if changed:
         _back_to_requirements(p, f"requirements changed: {', '.join(changed)}")
-    store.save(p)
-    return p
 
 
 def set_stories(pid: str, items: list[dict]) -> dict:
     """User edits of the user stories (the planning layer; no acceptance test hangs on a story)."""
     p = store.load(pid)
+    put_stories(p, items)
+    store.save(p)
+    return p
+
+
+def put_stories(p: dict, items: list[dict]) -> None:
+    """set_stories on a loaded project, not saved."""
     old = {s["id"]: s for s in p.get("stories") or []}
     out: list[dict] = []
     seen: set[str] = set()
@@ -100,5 +115,3 @@ def set_stories(pid: str, items: list[dict]) -> dict:
     stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     if changed:
         _back_to_requirements(p, f"user stories changed: {', '.join(changed)}")
-    store.save(p)
-    return p

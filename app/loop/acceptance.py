@@ -1,6 +1,7 @@
 """Acceptance checks: the Verifier writes a locked test per requirement before the code exists, and reviews the
 checks the builder (or a reviewer) disputes. Inside a feature's lane the Verifier works in the feature's clone, on
 the locked copy from main, and what it writes goes back to main at once (app/workspace/clones.py)."""
+from ..agents import roles
 from ..agents.verifier import Verifier, dispute_note
 from ..core import store
 from ..workspace import clones
@@ -26,7 +27,8 @@ def run_setup(pid: str) -> None:
 
 
 def write_check(pid: str, stop_ev, req: dict, extra: str = "") -> dict | None:
-    chk = Verifier(pid, req, extra, should_stop=stop_ev.is_set, meter=runner.meter(store.load(pid))).write_check()
+    verifier = roles.pick(pid, "verifier", Verifier)
+    chk = verifier(pid, req, extra, should_stop=stop_ev.is_set, meter=runner.meter(store.load(pid))).write_check()
     runner.check(stop_ev)
     return chk
 
@@ -75,7 +77,8 @@ def settle_dispute(pid: str, stop_ev, req_id: str, reason: str) -> str:
         return f"error: {req_id} has no locked check to dispute"
     clones.sync_checks(pid)
     store.emit(pid, "dispute", f"{req_id}: check disputed: {reason}")
-    chk, said = Verifier(pid, req, should_stop=stop_ev.is_set,
+    verifier = roles.pick(pid, "verifier", Verifier)
+    chk, said = verifier(pid, req, should_stop=stop_ev.is_set,
                          meter=runner.meter(store.load(pid))).review_dispute(reason)
     runner.check(stop_ev)
     if chk is None:
