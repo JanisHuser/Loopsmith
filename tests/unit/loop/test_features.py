@@ -118,7 +118,55 @@ def test_feature_is_done_when_its_requirements_pass(project, monkeypatch):
     assert not on_dev(project, "TKT-1.txt")  # development gets it when the feature ends
 
 
-def test_a_feature_whose_requirements_pass_with_failed_tickets_is_finished_with_open_work(project, monkeypatch):
+def test_a_feature_with_a_failed_ticket_waits_for_the_user_and_so_do_the_features_built_on_it(project, monkeypatch):
+    """TKT-15: the requirements passed, its ticket was FAILED, and the features after it started all the same."""
+    scripted_verify(monkeypatch, [[], []])
+    runs, _ = scripted_workers(monkeypatch)
+    launched = []
+    monkeypatch.setattr(features, "_launch", lambda pid, sid: launched.append(sid))
+    p = store.load(project)
+    first = p["plan"]["features"]
+    first[0]["status"] = "done"
+    first.append({**first[1], "id": "F2", "goal": "b", "requirements": ["REQ-2"], "after": ["F1"]})
+    first[1]["requirements"] = ["REQ-1"]
+    a = tickets.add(p, "F1", "import")
+    b = tickets.add(p, "F1", "uses import", depends_on=[a["id"]])
+    tickets.give_up(p, a["id"], "scrum-master", "failed 8 times in all")
+    store.save(p)
+    pipeline.to_development(project)
+    assert features.run_feature(project, threading.Event(), "F1") is False
+    p = store.load(project)
+    assert (p["plan"]["features"][1]["status"], p["halted"], p["status"]) == ("active", "F1", "needs_attention")
+    assert a["id"] in p["phase_detail"] and b["id"] in p["phase_detail"]
+    assert [t["status"] for t in p["tickets"]] == ["failed", "blocked"] and runs == []
+    assert features.schedule(project) == [] and launched == []
+
+    features.start(project)  # the user continues: the ticket is built again, F2 still waits
+    assert launched == ["F1"]
+    t = tickets.get(store.load(project), a["id"])
+    assert (t["status"], t["priority"], tickets.failures_counted(t)) == ("ready", "A", 0)
+    assert features.run_feature(project, threading.Event(), "F1") is True
+    assert [r[0] for r in runs] == [f"builder:{a['id']}", f"builder:{b['id']}"]
+    assert store.load(project)["plan"]["features"][1]["status"] == "done"
+    assert features.schedule(project) == ["F2"]
+
+
+def test_an_answer_given_during_feature_qa_gets_its_ticket_built_in_the_next_round(project, monkeypatch):
+    runs, _ = scripted_workers(monkeypatch)
+
+    def fake_verify(pid, stop_ev, **kw):
+        if not runs:
+            store.mutate(pid, lambda p: tickets.add(p, "F1", "free to start now"))
+        return [], {}
+    monkeypatch.setattr(verify, "verify", fake_verify)
+    pipeline.to_development(project)
+    with lane(project):
+        assert features._rounds(project, threading.Event(), "F1", "Feature F1") is True
+    assert len(runs) == 1 and store.load(project)["plan"]["features"][1]["status"] == "done"
+
+
+def test_with_carry_over_a_feature_with_failed_tickets_is_finished_with_open_work(project, monkeypatch):
+    monkeypatch.setenv("FEATURE_ON_FAIL", "carry_over")
     scripted_verify(monkeypatch, [[]])
     scripted_workers(monkeypatch)
     p = store.load(project)
@@ -399,7 +447,7 @@ def test_a_worker_checkpoint_goes_to_the_thread_and_the_next_run_continues_from_
     assert cps[0]["by"] == "builder:TKT-1"
 
 
-def test_a_stuck_ticket_gets_a_diagnosis_and_one_more_run_instead_of_failing(project, monkeypatch):
+def test_a_stuck_ticket_gets_a_diagnosis_and_runs_to_follow_it_instead_of_failing(project, monkeypatch):
     """With the default limits: one retry, the supervisor after three failures."""
     from app.agents import supervisor
     instructions = []
@@ -416,7 +464,8 @@ def test_a_stuck_ticket_gets_a_diagnosis_and_one_more_run_instead_of_failing(pro
     store.save(p)
     pipeline.to_development(project)
     features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
-    assert len(instructions) == 3 and "keep the newer one" in instructions[2]
+    assert len(instructions) == 2 + tickets.DIAGNOSED_RUNS
+    assert all("keep the newer one" in i for i in instructions[2:])
     assert store.load(project)["tickets"][0]["status"] == "failed"
 
 
@@ -449,7 +498,7 @@ def test_a_stuck_ticket_is_diagnosed_and_its_next_worker_follows_the_diagnosis(p
     assert all("SUPERVISOR FOUND OUT WHY" not in i for i in instructions[:3])
     assert "SUPERVISOR FOUND OUT WHY" in instructions[3] and "two test files contradict" in instructions[3]
     t = store.load(project)["tickets"][0]
-    assert t["status"] == "failed" and len(t["failures"]) == 4
+    assert t["status"] == "failed" and len(t["failures"]) == 3 + tickets.DIAGNOSED_RUNS
 
 
 def test_a_worker_question_leaves_the_ticket_blocked(project, monkeypatch):
@@ -536,12 +585,15 @@ def test_reopen_a_carried_feature(project, monkeypatch):
     story = tickets.add(p, "F0", "skeleton", "task")
     bug = tickets.add(p, "F0", "run gate fails", "bug")
     for t in (story, bug):
-        tickets.set_status(p, t["id"], "failed", "scrum-master")
+        for _ in range(3):
+            tickets.retry(p, t["id"], "w", "step limit (60) reached", 9, max_failures=3)
+        assert t["status"] == "failed"
     store.save(p)
     actions.reopen_feature(project, "F0")
     p = store.load(project)
     assert [s["status"] for s in p["plan"]["features"]] == ["active", "todo"]
     assert [(t["status"], t["priority"]) for t in p["tickets"]] == [("ready", "A"), ("ready", "A")]
+    assert [tickets.failures_counted(t) for t in p["tickets"]] == [0, 0]  # else the next stumble fails them again
     assert p["decisions"][-1]["text"].startswith("Feature F0 reopened")
     with pytest.raises(RuntimeError, match="not a finished feature"):
         actions.reopen_feature(project, "F1")

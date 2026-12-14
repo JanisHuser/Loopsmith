@@ -98,7 +98,8 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "TICKET_MAX_FAILURES": ("Features", "Failures per ticket (in all)", "int", 8,
                             "every failure of a ticket counts: a worker run that does not finish, a QA failure, the "
                             "feature's QA sending it back. After this many the ticket is FAILED and waits for you; "
-                            "nothing resets the count except you giving it to a worker (0 = no limit)"),
+                            "nothing resets the count except you giving it to a worker, continuing a feature that "
+                            "stopped for you or reopening it (0 = no limit)"),
     "FINISH_MAX_REFUSALS": ("Features", "Refused finishes per worker run", "int", 3,
                             "a worker whose finish QA's checks refuse this many times in one run stops there: the "
                             "run counts as a failure of the ticket (so a stuck ticket reaches the supervisor) instead "
@@ -106,11 +107,13 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "TICKET_SUPERVISE_AFTER": ("Features", "Supervisor after same-reason failures", "int", 3,
                                "a ticket that fails this many times in a row for the same reason (the same tests, "
                                "checks, missing modules or gate) gets a supervisor's diagnosis before its next worker "
-                               "run; a stuck ticket about to be FAILED gets one first, and one more run (0 = never)"),
+                               "run; a stuck ticket about to be FAILED gets one first. Workers get 3 runs to follow a "
+                               "diagnosis, even past the other limits (0 = never)"),
     "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
                               "a worker writes a short status update to its ticket at least this often (0 = off)"),
     "FEATURE_ON_FAIL": ("Features", "When a feature fails QA", "select", "stop",
-                       "stop = the loop stops after the feature's QA rounds and asks you (continue = more rounds, or "
+                       "stop = the loop stops after the feature's QA rounds, or when its requirements pass but a "
+                       "ticket is not done, and asks you (continue = more rounds, or "
                        "skip the feature); carry_over = move on to the next feature automatically",
                        ["stop", "carry_over"]),
     "FEATURE_MAX_ITERATIONS": ("Features", "QA rounds per feature", "int", 3,
