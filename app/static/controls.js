@@ -32,7 +32,7 @@ function orchState(p) {
   return { label, cls, detail: p.phase_detail || (cls === "idle" ? "Start the loop when the stories are ready." : "") };
 }
 
-// The project head: a dot and a word for the loop's state; its tooltip and the Tickets page say what it does or waits for.
+// The project head: a dot and a word for the loop's state; its tooltip and the banner on the Lanes tab say what it does or waits for.
 function renderLoopStatus(p) {
   const o = orchState(p), el = $("#loop-status"), run = p.running && !p.queued;
   el.className = `ph-status ${run ? "run" : o.cls}`;
@@ -76,7 +76,7 @@ function bindClarifications(root) {
   });
 }
 
-// The banner on the Tickets tab while a question blocks an agent: it leads to the answer form in the Chat tab.
+// The banner on the Lanes tab while a question blocks an agent: it leads to the answer form in the Chat tab.
 function renderClarifications(p) {
   const open = openClarifications(p).filter((c) => c.status === "open");
   if (!open.length) return false;

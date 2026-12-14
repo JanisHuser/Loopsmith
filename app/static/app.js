@@ -258,9 +258,9 @@ async function refreshProject(full = false) {
   window.renderChanges?.(p);
   if (full) renderMeta();
   window.renderGuidanceRows?.(p);
-  if (full || statusChanged || ["features", "tickets", "quality", "code"].includes(state.tab)) renderLoop();
+  if (full || statusChanged || ["features", "quality", "code"].includes(state.tab)) renderLoop();
   if (state.tab === "history") renderHistory();
-  window.renderBoard?.(!["features", "tickets"].includes(state.tab) && !$("#ticket-drawer").classList.contains("open"));
+  window.renderBoard?.(state.tab !== "features");
   if (state.tab === "chat") renderWaiting(state.sessions || []);
   window.renderPhone?.();
   if (statusChanged) loadProjects();
@@ -313,20 +313,20 @@ $("#btn-delete-project").onclick = guard(async () => {
 
 // --------------------------------------------------------------- tabs
 // Older tab names (and URLs) land on the tab that took their content over. The Work tab became the Lanes tab (its id is "features").
-const TAB_ALIAS = { lanes: "features", work: "features", overview: "features", loop: "features", board: "tickets", sprints: "features", reqs: "requirements", conversations: "chat", mockups: "chat",
+const TAB_ALIAS = { lanes: "features", work: "features", overview: "features", loop: "features", board: "features", tickets: "features", sprints: "features", reqs: "requirements", conversations: "chat", mockups: "chat",
   knowledge: "code", files: "code", repo: "code", desktop: "demo", app: "demo", sandboxes: "demo" };
 function switchTab(tab) {
   tab = TAB_ALIAS[tab] || tab;
   if (!document.getElementById(`tab-${tab}`)?.matches(".tab")) tab = "features";  // a link to a tab that does not exist
   if (state.tab === "demo" && tab !== "demo") window.closeDemo?.();
   state.tab = tab;
-  $$("#tabs button, #tab-more button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  const more = $(`#tab-more [data-tab="${tab}"]`);  // Tickets, Guidance, Quality and Usage sit in the menu of the project's name
+  $$("#tabs button, #tab-more [data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  const more = $(`#tab-more [data-tab="${tab}"]`);  // Stories, Guidance, Quality and Usage sit in the menu of the project's name
   $("#tab-more").classList.toggle("active", !!more);
   $("#tab-more-cur").textContent = more ? `· ${more.textContent}` : "";
   $("#tab-more").open = false;
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
-  ({ history: renderHistory, features: () => { window.renderBoard?.(); renderLoop(); }, tickets: () => { window.renderBoard?.(); renderLoop(); },
+  ({ history: renderHistory, features: () => { window.renderBoard?.(); renderLoop(); },
      requirements: () => window.renderRequirements?.(), stories: renderReqs, chat: () => { loadSessions(); window.loadMockupList?.(); },
      code: () => { window.loadCodeWorkspaces().then(() => { loadFiles(); loadRepo(); }); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
@@ -335,9 +335,9 @@ function switchTab(tab) {
   window.syncShell?.();
   syncHash();
 }
-$$("#tabs button, #tab-more button").forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
+$$("#tabs button, #tab-more [data-tab]").forEach((b) => b.onclick = () => switchTab(b.dataset.tab));
 document.addEventListener("click", (e) => { if (!$("#tab-more").contains(e.target)) $("#tab-more").open = false; });
-$("#loop-status").onclick = () => switchTab("tickets");  // its banner says what the loop waits for
+$("#loop-status").onclick = () => switchTab("features");  // its banner says what the loop waits for
 
 $("#btn-build").onclick = guard(async () => {
   await flushReq();
@@ -402,7 +402,7 @@ function stateKeys(list) {
 function setHtml(el, html) {
   if (!el || el._html === html) return false;
   const all = (sel) => [...el.querySelectorAll(sel)];
-  const SCROLLERS = "pre, .tk-desc, .scroll-x, .bl-body, .note-view, ol, ul";
+  const SCROLLERS = "pre, .tk-desc, .scroll-x, .note-view, ol, ul";
   const top = el.scrollTop, scrolls = all(SCROLLERS).map((x) => [x.scrollTop, x.scrollLeft]);
   const details = all("details"), open = new Map(stateKeys(details).map((k, i) => [k, details[i].open]));
   const fields = all("input, textarea, select"), keys = stateKeys(fields);
@@ -716,9 +716,9 @@ function featureList(plan, tickets = []) {
       <ol>${items}</ol></div>`;
   }).join("") + `</div>`;
 }
-document.addEventListener("click", (e) => {  // a ticket in the plan opens it on the board
+document.addEventListener("click", (e) => {  // a ticket in the plan opens its panel
   const li = e.target.closest("[data-ticket]");
-  if (li && li.closest("#plan")) window.openTicket?.(li.dataset.feature, li.dataset.ticket);
+  if (li && li.closest("#plan")) window.openTicket?.(li.dataset.ticket);
 });
 // Traceability matrix: one column per verification round ("F1 r2" = feature F1, QA round 2; "TKT-3 QA" = QA of one ticket; "it 5" = hardening).
 const roundLabel = (h) => h.label || `it ${h.iteration}`;
@@ -769,7 +769,7 @@ async function pollEvents() {
   if (events.some((e) => e.session) || events.some((e) => e.kind === "chat_done")) {
     state.sessions = await api(`/api/projects/${state.pid}/sessions`).catch(() => state.sessions);
     updateChatBadge();
-    if (["features", "tickets"].includes(state.tab)) renderLoop();
+    if (state.tab === "features") renderLoop();
     if (state.tab === "chat") loadSessions();
     if (events.some((e) => e.kind === "chat_done")) loadProjects();
   }

@@ -142,6 +142,15 @@ const checksHtml = (p, t) => `<ul class="lp-checks">${ticketChecks(p, t).map(([,
   failingTests(t).length ? `<ul class="lp-fails">${failingTests(t).slice(0, 6).map((n) => `<li>${svgIcon(IC.close, 3)}${esc(n)}</li>`).join("")}</ul>` : ""}`;
 const atChip = (at) => `<span class="lp-at ${at.tone} ${at.agent ? `ag-${at.agent}` : ""}">${esc(at.note)}</span>`;
 
+// An ended lane can be taken up again for the tickets that are open in it.
+const isEnded = (f) => ["done", "carried"].includes(f.status);
+const reopenButton = (f) => isEnded(f) ? `<button class="hbtn" data-lp="reopen:${esc(f.id)}" title="Make it an active feature again: its open tickets are built and QA-checked">Reopen</button>` : "";
+async function reopenLane(id) {
+  if (!confirm(`Reopen feature ${id}? It becomes an active feature again; continue the loop to build and QA its open tickets.`)) return;
+  state.project = await api(`/api/projects/${state.pid}/features/${encodeURIComponent(id)}/reopen`, { method: "POST" });
+  toast(`Feature ${id} reopened: continue the loop`); refreshProject(true);
+}
+
 // ---- the side bar: a lane
 function currentTicket(p, t) {
   const at = ticketAt(p, t), subs = subsOf(p, t), done = subs.filter((x) => x.status === "done").length;
@@ -166,7 +175,7 @@ function lanePanel(p, f) {
       ${sec(mine.length ? `Tickets · ${done.length} of ${mine.length} done` : "Tickets", mine.length
         ? `<div class="lp-rows">${rows.slice(0, LP_ROWS).map((t) => ticketRowLp(p, t)).join("")}</div>${rows.length > LP_ROWS ? `<p class="lp-more">+ ${rows.length - LP_ROWS} more in the full view</p>` : ""}`
         : `<p class="lp-none">Scrum splits this feature into tickets when its planning runs. They show here then.</p>`)}</div>
-    <footer class="lp-foot">${w ? `<button class="hbtn" data-lp="watch:${esc(f.id)}">Watch sandbox</button><button class="hbtn" data-lp="pause:${esc(f.id)}">Pause lane</button>` : ""}
+    <footer class="lp-foot">${w ? `<button class="hbtn" data-lp="watch:${esc(f.id)}">Watch sandbox</button><button class="hbtn" data-lp="pause:${esc(f.id)}">Pause lane</button>` : reopenButton(f)}
       <span class="spacer"></span><button class="hbtn primary" data-lp="full:${esc(f.id)}">Open full view</button></footer>`;
 }
 
@@ -210,7 +219,7 @@ function ticketArticle(p, f, t, current) {
     <div class="lf-act"><h4 class="cap">Activity</h4><div class="lf-seg" role="tablist" aria-label="Activity view">${tab("sum", "Summary")}${tab("raw", "Raw log")}</div><span class="spacer"></span>${at.live ? `<span class="lf-live"><i class="lp-live"></i>live</span>` : ""}</div>
     ${!raw ? `<div class="lf-log">${logHtmlOf(ticketLog(t))}</div>` : events.length
       ? `<pre class="lf-raw">${events.map((e) => `<span><time>${esc(tkClock(e.t))}</time>  <b class="r-${agentKey(e.role) || "none"}">${esc(agentLabel(e.role).toLowerCase().padEnd(9))}</b> ${esc(clip(e.text || "", 600))}</span>`).join("\n")}</pre>`
-      : `<p class="lp-none lf-log">No agent of this ticket is in the latest events. The full log is on the Tickets page.</p>`}</article>`;
+      : `<p class="lp-none lf-log">No agent of this ticket is in the latest events. The full log is in the menu of the project’s name.</p>`}</article>`;
 }
 function laneFull(p, f) {
   const st = laneStage(p, f), lt = laneTickets(p, f), { mine, stuck, busy, back, next, done } = lt, w = lanesOf(p)[f.id];
@@ -219,7 +228,7 @@ function laneFull(p, f) {
     return `<button class="lf-tk ${at.tone} ${at.agent ? `ag-${at.agent}` : ""}" data-lp="ticket:${esc(x.id)}" aria-pressed="${x.id === t?.id}"><span class="lp-line">${at.agent ? agentAvatar(at.agent, "sm") : ""}<b class="mono">${esc(x.id)}</b>${typeTag(x.type)}</span><strong>${esc(x.title)}</strong><small>${esc(at.note)}</small></button>`; };
   const groups = LF_GROUPS.filter(([k]) => lt[k].length).map(([k, name, tone]) =>
     `<section><h4 class="cap"><span class="ov-dot ${tone || "run"}"></span>${name} · ${lt[k].length}</h4>${lt[k].map(card).join("")}</section>`).join("");
-  const actions = w ? `<div class="lf-do"><button class="hbtn" data-lp="watch:${esc(f.id)}">Watch sandbox</button><button class="hbtn" data-lp="pause:${esc(f.id)}">Pause lane</button></div>` : "";
+  const actions = w ? `<div class="lf-do"><button class="hbtn" data-lp="watch:${esc(f.id)}">Watch sandbox</button><button class="hbtn" data-lp="pause:${esc(f.id)}">Pause lane</button></div>` : isEnded(f) ? `<div class="lf-do">${reopenButton(f)}</div>` : "";
   return `<header class="lf-head"><div class="lp-line"><button class="hbtn small" data-lp="map">${svgIcon(IC.back, 2.6)}All lanes</button><b class="mono">${esc(f.id)}</b><h2 title="${esc(f.goal)}">${esc(laneName(f))}</h2>${laneReqs(p, f)}<span class="spacer"></span>${laneSwitch(p, f)}</div>
       ${stagesHtml(p, f, st, true)}</header>
     <div class="lf-cols"><div class="lf-main">${nowHtml(p, f, st, actions)}${t ? ticketArticle(p, f, t, current)
@@ -276,14 +285,15 @@ const LP_DO = {
   full: (id) => moveTo({ lane: id, ticket: id === lv.lane ? lv.ticket : "", full: true }),
   view: (k) => moveTo({ view: k }),
   req: (id) => window.openReq(id),
-  edit: (id) => window.openTicket(lv.lane, id),
+  edit: (id) => window.openTicket(id),
   answer: (id) => openAsk(id),
   pause: (id) => pauseLane(id),
+  reopen: (id) => reopenLane(id),
   ask: (id) => { const t = state.project.tickets.find((x) => x.id === id); return askAbout(`About ${id} (${t?.title || ""}): `); },
   watch: (id) => { switchTab("demo"); demo.sel = `${id}:dev`; loadDemo(); },
   diff: (id) => { const f = featuresOf(state.project).find((x) => x.id === id);  // an ended lane's code is in the main workspace
     Object.assign(cx, { wsPid: state.pid, ws: f?.status === "active" ? id : "" }); setCodeSide("history"); switchTab("code"); },
-  new: (id) => { Object.assign(board, { feature: id, picked: true }); setView("board"); $("#board-new").click(); },
+  new: (id) => newTicket(id),
 };
 // One listener per view: their content is drawn again on every change.
 ["#lane-panel", "#lane-full"].forEach((root) => $(root).addEventListener("click", guard(async (e) => {

@@ -166,7 +166,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build  
 
 | Tab | What it's for |
 |---|---|
-| **Work** | the ticket board and the loop: plan, build, verify, report |
+| **Lanes** | the features with their tickets, what needs you, and the loop: plan, build, verify, report |
 | **Requirements** | requirements chat and the spec with its verification status |
 | **Chat** | Requirements, Ask, Build, Mockup and Implementation chats; questions from the assistant arrive as answer cards. Chat turns and loop jobs share one work queue, chats first |
 | **Mockups** | designer agent screens and your markups |

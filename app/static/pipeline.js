@@ -106,7 +106,7 @@ function renderNextStep(p, ps, sessions) {
     const sp = p.plan.features.find((x) => x.id === p.halted) || p.plan.features.find((x) => x.status === "active");
     title = `Feature ${esc(sp.id)} fails QA`;
     text = `${esc(p.phase_detail || "")} No new feature starts until this one passes, unless you skip it; features already running finish.`;
-    actions = btn("Keep building", "build") + btn(`Skip feature ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn("Open board", "board", "ghost");
+    actions = btn("Keep building", "build") + btn(`Skip feature ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn(`Open ${esc(sp.id)}`, `lane:${sp.id}`, "ghost");
   } else if (p.status === "needs_attention" && !failing.length) {
     title = "Requirements met, but gates still failing";
     text = `${esc(p.phase_detail || "")} Open the Quality tab for the findings, or relax the gate in the project's Guidance tab.`;
@@ -148,7 +148,7 @@ function renderNextStep(p, ps, sessions) {
     else if (a === "add") { switchTab("stories"); $("#btn-add-story").click(); }
     else if (a === "replan") $("#btn-replan").click();
     else if (a.startsWith("req:")) window.openReq?.(a.slice(4));
-    else if (a === "board") switchTab("tickets");
+    else if (a.startsWith("lane:")) openLane(a.slice(5));
     else if (a === "questions") window.discussOpenQuestions?.();
     else if (a.startsWith("skip:")) {
       const sid = a.slice(5);
