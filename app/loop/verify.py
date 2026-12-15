@@ -4,12 +4,13 @@ The prod check (app/loop/prod_check.py) is DevOps': the app must start in a fres
 The project-level gates (tests, run, structure, quality) are decided here; the Reviewer agent
 (app/agents/reviewer.py) judges each requirement."""
 import json
+from pathlib import Path
 
 from ..agents.reviewer import Reviewer
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
-from ..project import clarify
-from ..workspace import clones, phases, quality, sandbox, screenshots, treeguard
+from ..project import clarify, tickets
+from ..workspace import clones, phases, quality, sandbox, screenshots, ticketwork, treeguard
 from ..workspace.shell import run_shell
 from . import acceptance, prod_check, report, runner
 from .report import GATES
@@ -41,11 +42,11 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     round_info = "\n".join([phases.summary("tests", tests), phases.summary("run", run) if run else "run: off",
                             quality.summary(analysis, 15)])
     results = []
-    code = treeguard.code_state(ws)
+    whole = treeguard.code_state(ws)
     for req in reqs:
         runner.check(stop_ev)
         runner.step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
-        result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info, code)
+        result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info, req_code(ws, p, req["id"], whole))
         results.append({"id": req["id"], **result})
     def record(p: dict) -> None:
         p["gates"] = gates
@@ -105,6 +106,14 @@ def _run_app(pid: str, stop_ev, p: dict, g: dict, smoke_blocks: bool, prod_note:
     store.emit(pid, "gate", phases.summary("run", run).split("\n")[0], gate="run", passed=run["passed"],
                **({"screenshot": shot} if shot else {}), **({"screenshot_note": note} if note else {}))
     return run
+
+
+def req_code(ws: Path, p: dict, rid: str, whole: str) -> str:
+    """The state of the code of requirement `rid`: the files its tickets changed (merging another feature's work
+    leaves it as it is), `whole` (the whole tree's) when no ticket of it has changed a file."""
+    tids = {t["id"] for f in p["plan"].get("features") or [] for t in tickets.owners(p, f["id"], rid)}
+    paths = ticketwork.files(ws, tids)
+    return treeguard.code_state(ws, paths) if paths and whole else whole
 
 
 def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info: str,

@@ -1,7 +1,7 @@
 import pytest
 
 from app.workspace import ticketwork
-from tests.unit.gitrepo import commit, init
+from tests.unit.gitrepo import commit, git, init
 
 
 @pytest.fixture
@@ -42,3 +42,13 @@ def test_another_tickets_work_on_the_file_stays(ws):
 def test_without_a_repository_there_is_nothing_to_compare(tmp_path):
     assert ticketwork.start(tmp_path, "TKT-1") == "" and ticketwork.changed(tmp_path, "") == []
     assert ticketwork.undo(tmp_path, "TKT-1", "", "a.py").startswith("error:")
+
+
+def test_the_files_of_tickets_include_those_merged_from_another_branch(ws):
+    git(ws, "checkout", "-q", "-b", "other")
+    commit(ws, {"meal.py": "m\n", ".loopsmith/tickets.json": "[]"}, "TKT-7: meal plans")
+    git(ws, "checkout", "-q", "main")
+    git(ws, "merge", "-q", "--no-ff", "-m", "Merge other", "other")
+    assert ticketwork.files(ws, {"TKT-2"}) == {"vendor.py", "new.py", "recipe.py"}
+    assert ticketwork.files(ws, {"TKT-7", "TKT-9"}) == {"meal.py"}  # Loopsmith's own are left out
+    assert ticketwork.files(ws, set()) == set()

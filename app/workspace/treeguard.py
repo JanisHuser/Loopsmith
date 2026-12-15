@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -78,15 +79,20 @@ def changes(ws: Path, before: str, after: str) -> list[Change]:
     return found
 
 
-def code_state(ws: Path) -> str:
+def code_state(ws: Path, paths: Iterable[str] = ()) -> str:
     """A fingerprint of the code as it is now, the same in every clone; '' when it cannot be told. Not part of it:
-    what PATHS leaves out (Loopsmith's bookkeeping is committed all the time) and the data files of a run."""
+    what PATHS leaves out (Loopsmith's bookkeeping is committed all the time) and the data files of a run. `paths`
+    narrows it to those files (a requirement's own code): a file of them that is gone changes it too."""
     tree = snapshot(ws)
     if not tree:
         return ""
-    files = _git(ws, "diff-tree", "-r", "--no-renames", "--raw", "--no-abbrev", "-z", EMPTY_TREE, tree, "--", *PATHS,
+    only = sorted(set(paths))
+    files = _git(ws, "diff-tree", "-r", "--no-renames", "--raw", "--no-abbrev", "-z", EMPTY_TREE, tree, "--",
+                 *(f":(literal){p}" for p in only), *(PATHS[1:] if only else PATHS),
                  *(f":(exclude,glob)**/{d}" for d in DATA))
-    return hashlib.sha256(files).hexdigest() if files else ""
+    if files is None or not (files or only):
+        return ""
+    return hashlib.sha256("\0".join([*only, ""]).encode() + files).hexdigest()
 
 
 def read(ws: Path, tree: str, path: str) -> str | None:

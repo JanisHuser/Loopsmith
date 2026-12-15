@@ -64,3 +64,17 @@ def test_the_code_state_changes_with_the_code_only(tmp_path):
 
 def test_no_repository_has_no_code_state(tmp_path):
     assert treeguard.code_state(tmp_path) == ""
+
+
+def test_a_code_state_of_some_files_ignores_the_others(tmp_path):
+    ws = init(tmp_path)
+    commit(ws, {"meal.py": "m = 1\n", "recipe.py": "r = 1\n", "gone.py": "g = 1\n"}, "start")
+    mine = treeguard.code_state(ws, {"meal.py", "gone.py"})
+    assert mine and mine != treeguard.code_state(ws) != treeguard.code_state(ws, {"meal.py"})
+    commit(ws, {"recipe.py": "r = 2\n", "new.py": "n = 1\n"}, "another feature's work arrives")
+    assert treeguard.code_state(ws, {"gone.py", "meal.py"}) == mine
+    (ws / "gone.py").unlink()
+    assert treeguard.code_state(ws, {"meal.py", "gone.py"}) != mine
+    (ws / "gone.py").write_text("g = 1\n")
+    (ws / "meal.py").write_text("m = 2\n")
+    assert treeguard.code_state(ws, {"meal.py", "gone.py"}) != mine

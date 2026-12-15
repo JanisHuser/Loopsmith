@@ -26,6 +26,19 @@ def start(ws: Path, tid: str) -> str:
     return _git(ws, "rev-parse", "--verify", "-q", f"{own[-1]}^").strip() if own else branches.head(ws)
 
 
+def files(ws: Path, tids: set[str]) -> set[str]:
+    """The files the tickets' own commits ("TKT-n: ...") changed, over the whole history, merges of other branches
+    included. Loopsmith's own are left out."""
+    if not tids:
+        return set()
+    out: set[str] = set()
+    for entry in _git(ws, "log", "--no-renames", "--name-only", "--format=%x01%s").split("\x01"):
+        subject, _, names = entry.partition("\n")
+        if (m := _TICKET.match(subject)) and m.group(1) in tids:
+            out.update(n for n in names.splitlines() if n and n != PROTECTED and not n.startswith(PROTECTED + "/"))
+    return out
+
+
 def changed(ws: Path, base: str) -> list[str]:
     """The files that differ from `base` now, one line each: "M app/x.py (+12 -3)". Loopsmith's own are left out."""
     now = treeguard.snapshot(ws)

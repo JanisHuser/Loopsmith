@@ -166,9 +166,11 @@ function renderNextStep(p, ps, sessions) {
 }
 
 function renderChart(p) {
-  const h = p.history || [], total = p.requirements.length || 1;
-  if (!h.length) { $("#pipe-chart").innerHTML = `<p class="muted">Appears after the first verification round.</p>`; return; }
-  const W = 420, H = 150, pad = 26, bw = Math.min(36, (W - pad - 8) / h.length - 6);
+  const all = p.history || [], total = p.requirements.length || 1;
+  if (!all.length) { $("#pipe-chart").innerHTML = `<p class="muted">Appears after the first verification round.</p>`; return; }
+  const W = 420, H = 150, pad = 26;
+  const h = all.slice(-Math.floor((W - pad - 8) / 10));  // the latest rounds that fit, each bar at least 4 wide
+  const bw = Math.min(36, (W - pad - 8) / h.length - 6), every = Math.ceil(h.length / 12);  // labels that do not overlap
   let svg = "";
   for (let k = 0; k <= 4; k++) {
     const yy = H - pad - (H - pad - 8) * k / 4;
@@ -178,7 +180,7 @@ function renderChart(p) {
     const x0 = pad + 6 + i * (bw + 6), ok = it.passed.length, bad = it.failed.length, sc = (H - pad - 8) / total;
     svg += `<rect class="bad" x="${x0}" y="${H - pad - (ok + bad) * sc}" width="${bw}" height="${bad * sc}" rx="2"><title>iteration ${it.iteration}: failing ${it.failed.join(", ")}</title></rect>
       <rect class="ok" x="${x0}" y="${H - pad - ok * sc}" width="${bw}" height="${ok * sc}" rx="2"><title>iteration ${it.iteration}: ${ok}/${ok + bad} met</title></rect>
-      <text x="${x0 + bw / 2}" y="${H - pad + 14}" text-anchor="middle">${it.iteration}</text>`;
+      ${(h.length - 1 - i) % every ? "" : `<text x="${x0 + bw / 2}" y="${H - pad + 14}" text-anchor="middle">${it.iteration}</text>`}`;
   });
   setHtml($("#pipe-chart"), `<div class="chart"><svg viewBox="0 0 ${W} ${H}">${svg}</svg></div>`);
 }
