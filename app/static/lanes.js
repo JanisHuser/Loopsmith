@@ -38,8 +38,9 @@ function laneStage(p, f) {
   if (w.step === "write_tests") return stage(AT.tests);
   if (w.step === "feature_planning") return stage(AT.plan);
   if (w.step === "merge") return stage(AT.merge);
-  // The supervisor and a plan repair come between two attempts at a ticket: the lane is still building.
-  if (cur || ["worker", "fixer", "supervisor", "plan_repair"].includes(w.step)) {
+  // The supervisor and a plan repair come between two attempts at a ticket, "tickets" between two tickets: the lane is
+  // still building.
+  if (cur || ["worker", "fixer", "supervisor", "plan_repair", "tickets"].includes(w.step)) {
     const col = cur ? ticketCol(cur, w) : "build";
     return { at: AT.tickets, label: LANE_WORK[col][0], agent: LANE_WORK[col][1], col };
   }

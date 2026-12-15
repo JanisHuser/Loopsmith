@@ -181,6 +181,30 @@ def test_with_carry_over_a_feature_with_failed_tickets_is_finished_with_open_wor
     assert (s["status"], s["carried"]) == ("carried", [a["id"]])
 
 
+def test_after_a_tickets_qa_the_lane_is_back_at_its_tickets(project, monkeypatch):
+    """Ticket QA ends on its own "review" step; the lane map would read that as the feature's Review and skip Gates."""
+    steps = []
+    scripted_workers(monkeypatch)
+    qa = ticket_qa.check
+
+    def check(pid, stop_ev, tid, changed):
+        runner.step(pid, "review", f"QA: reviewing {tid} against its ticket")
+        return qa(pid, stop_ev, tid, changed)
+    monkeypatch.setattr(ticket_qa, "check", check)
+
+    def fake_verify(pid, stop_ev, scope=None, smoke_blocks=True, label=""):
+        steps.append(store.load(pid)["lanes"]["F1"]["step"])  # where the lane stands when its QA round starts
+        return [{"id": r, "passed": True, "check": None, "verdict": None} for r in sorted(scope)], {}
+    monkeypatch.setattr(verify, "verify", fake_verify)
+    p = store.load(project)
+    tickets.add(p, "F1", "x", requirements=["REQ-1"])
+    store.save(p)
+    pipeline.to_development(project)
+    with lane(project):
+        assert features._rounds(project, threading.Event(), "F1", "Feature F1") is True
+    assert steps == ["tickets"]
+
+
 def test_feature_carries_over_after_its_budget(project, monkeypatch):
     monkeypatch.setenv("FEATURE_ON_FAIL", "carry_over")
     monkeypatch.setenv("FEATURE_MAX_ITERATIONS", "2")

@@ -200,6 +200,9 @@ def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str) -> None
     cur = tickets.get(store.load(pid), t["id"]) or t
     if cur["status"] == "review":  # unfinished: nothing to check
         _qa(pid, stop_ev, cur, (res.get("report") or {}).get("files_changed") or [])
+        # The ticket's QA left its last step (a gate, "review", "dispute"): the lane is back at its tickets until the
+        # next one is taken or the feature's own QA round starts, so the lane map shows no station it never reached.
+        runner.step(pid, "tickets", f"{label} · {t['id']} checked, on to the next ticket")
 
 
 def _adopt_ticket_branch(pid: str, tid: str, branch: str) -> None:
