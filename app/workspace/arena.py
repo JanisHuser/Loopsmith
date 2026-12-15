@@ -22,7 +22,7 @@ from pathlib import Path
 
 from ..core import guidance, store
 from ..project import attack_plan
-from . import leases, phases, sandbox
+from . import honeypot, leases, phases, sandbox
 from .shell import run_shell
 
 SCRIPT_TIMEOUT = 90
@@ -45,6 +45,7 @@ class Shot:
     worked: bool
     output: str
     hung: bool = False
+    canary: bool = False  # the output holds the system honeytoken: the app revealed the planted secret
     why: str = ""  # why it does not count, when it did not work
 
 
@@ -53,6 +54,7 @@ class Arena:
     ws: Path
     run: dict
     ready_timeout: int
+    secret: str = ""  # the system honeytoken planted in the app's environment (app/workspace/honeypot.py)
 
     def _app(self, script: str) -> dict:
         self._shell(RESTORE, COPY_TIMEOUT)
@@ -73,7 +75,7 @@ class Arena:
             return Shot(False, output, hung=TIMED_OUT in res["detail"], why=f"the script failed: {res['detail']}")
         if self._works_without_the_app(script):
             return Shot(False, output, why="the script also exits 0 without the app, so it proves nothing about it")
-        return Shot(True, output)
+        return Shot(True, output, canary=honeypot.found(self.secret, output))
 
     def _works_without_the_app(self, script: str) -> bool:
         """A server is simply not running; a command line tool is gone from the folder the script runs in."""
@@ -109,8 +111,9 @@ def _prepare(p: dict, ws: Path, box: str, prof: str, target: dict) -> Arena:
     code, out = run_shell(SAVE, ws, COPY_TIMEOUT)
     if code != 0:
         raise Unavailable(f"saving the installed app failed: {out[-300:]}")
-    run = {k: how[k] for k in ("start", "ready")}
-    arena = Arena(ws, run, int(guidance.effective(p)["RUN_READY_TIMEOUT"]))
+    secret = honeypot.current()
+    run = {"start": honeypot.plant(secret, how["start"]), "ready": how["ready"]}
+    arena = Arena(ws, run, int(guidance.effective(p)["RUN_READY_TIMEOUT"]), secret=secret)
     if run["start"]:
         res = arena._app("true")
         if not res["passed"]:

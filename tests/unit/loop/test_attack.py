@@ -40,7 +40,7 @@ def world(monkeypatch):
 
     class FakeArena:
         def fire(self, script):
-            return Shot(script in w["works"], "out")
+            return Shot(script in w["works"], "out", canary=script in w.get("canary", set()))
 
     @contextmanager
     def opened(pid, target=None):
@@ -267,3 +267,9 @@ def test_the_project_is_not_delivered_while_an_exploit_works(pid, world, monkeyp
     p = store.load(pid)
     assert p["status"] == "needs_attention" and "X-1" in p["phase_detail"]
     assert "X-1" in (store.lsdir(pid) / "REPORT.md").read_text()
+
+def test_a_captured_honeytoken_is_a_defect_without_the_judge(pid, world):
+    world.update(works={"idor"}, canary={"idor"}, finds=[[FINDING]])
+    xs = attack.check(pid, EV())
+    assert xs and xs[0]["honeytoken"] is True and xs[0]["status"] == "open"
+    assert world["judged"] == []  # a live canary is proof enough; the judge is skipped

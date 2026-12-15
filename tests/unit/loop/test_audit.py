@@ -28,6 +28,7 @@ def steps(monkeypatch):
     monkeypatch.setattr(audit.analysis, "ensure", lambda *a: done.append("analysis"))
     monkeypatch.setattr(Surveyor, "survey", lambda self: done.append("plan") or dict(PLAN))
     monkeypatch.setattr(audit.environment, "configure", lambda *a: done.append("environment"))
+    monkeypatch.setattr(audit.plan_repair, "heal", lambda *a: done.append("heal"))
     monkeypatch.setattr(audit.plan_repair, "repair", lambda *a: done.append("commands"))
 
     def check(pid, stop_ev, audit):
@@ -46,7 +47,7 @@ def test_the_run_button_attacks_and_builds_nothing(pid, steps, monkeypatch):
     pipeline.start_build(pid)
     assert launched == [audit.run]
     audit.run(pid, threading.Event())
-    assert steps == ["analysis", "plan", "environment", "commands", "attack"]
+    assert steps == ["analysis", "plan", "environment", "heal", "commands", "attack"]
     p = store.load(pid)
     assert p["status"] == "done" and "attack on main: clean" in (store.lsdir(pid) / "REPORT.md").read_text()
     audit.run(pid, threading.Event())

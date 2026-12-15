@@ -48,6 +48,7 @@ def run(pid: str, stop_ev) -> None:
     analysis.ensure(pid, stop_ev)
     make_plan(pid, stop_ev)
     environment.configure(pid, stop_ev, runner.meter(store.load(pid)))
+    plan_repair.heal(pid, stop_ev)  # a setup command that fails, or a start that starts nothing, is corrected first
     plan_repair.repair(pid, stop_ev, "")
     runner.phase(pid, "verifying", "Exploiter: attacking the app")
     attack.check(pid, stop_ev, audit=True)

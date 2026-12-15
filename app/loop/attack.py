@@ -143,12 +143,12 @@ def _confirm(pid: str, stop_ev, sid: str, found: list[dict], target: dict) -> No
             runner.check(stop_ev)
             shot = a.fire(f["script"])
             if shot.worked:
-                proven.append({**f, "output": shot.output})
+                proven.append({**f, "output": shot.output, "honeytoken": shot.canary})
             else:
                 store.emit(pid, "info", f"Exploit not confirmed in a fresh sandbox, dropped: {f['title']}",
                            role="exploiter")
     for f in proven:
-        why = _judge(pid, stop_ev, f)
+        why = "" if f.get("honeytoken") else _judge(pid, stop_ev, f)
         x = store.mutate(pid, partial(exploits.add, finding=f, feature=sid, blocks_from=config.EXPLOITER_BLOCKS_FROM,
                                       dismissed=why))
         store.emit(pid, "warn" if x["status"] == "open" else "info", f"Exploit {exploits.title(x)} [{x['status']}]"
