@@ -6,8 +6,8 @@ from pydantic import BaseModel
 
 from ..chat import implementation, sessions
 from ..core import store, usage
-from ..loop import actions, analysis, changes, pipeline, runner
-from ..project import board, concept, headlines, requirements
+from ..loop import actions, analysis, audit, changes, pipeline, runner
+from ..project import board, concept, exploits, headlines, requirements
 from ..workspace import sandbox, screenshots
 from .deps import guard, project
 
@@ -28,6 +28,7 @@ class ProjectIn(BaseModel):
     name: str
     description: str = ""
     repo: RepoIn = RepoIn()
+    exploiter: str = ""  # features | final | off | only (attack an existing repo, build nothing); "": the setting
 
 
 @router.get("/api/projects")
@@ -37,7 +38,18 @@ def projects():
 
 @router.post("/api/projects")
 def create(body: ProjectIn):
+    if body.exploiter == exploits.ONLY:  # refused before anything is cloned
+        if not sandbox.enabled():
+            raise HTTPException(400, "the exploiter needs sandboxes: it only attacks an app in an isolated one "
+                                     "(Settings → Sandbox)")
+    elif body.exploiter and body.exploiter not in exploits.MODES:
+        raise HTTPException(400, f"unknown exploiter mode {body.exploiter!r}")
     p = guard(store.create_project, body.name, body.description, body.repo.model_dump())
+    if body.exploiter:
+        p = store.update(p["id"], exploiter=body.exploiter)
+    if exploits.only(p):  # a project that starts empty says what to add before it is attacked
+        guard(audit.created, p["id"])
+        return store.load(p["id"])
     if analysis.needed(p):  # existing code is analysed before any other work
         runner.launch(p["id"], analysis.job)
     return p
@@ -84,6 +96,18 @@ def analyse(pid: str):
 
 @router.get("/api/projects/{pid}")
 def get_project(pid: str):
+    return project(pid)
+
+
+class ExploiterIn(BaseModel):
+    mode: str = ""
+
+
+@router.put("/api/projects/{pid}/exploiter")
+def set_exploiter(pid: str, body: ExploiterIn):
+    """When this project's app is attacked, or that it is only attacked and not built."""
+    guard(store.load, pid)
+    guard(actions.set_exploiter, pid, body.mode)
     return project(pid)
 
 

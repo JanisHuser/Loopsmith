@@ -5,17 +5,18 @@
      (regressions), with the project's test and run gates. A gate blocks the ticket only when the ticket owes it
      (see owed_gates): a gate that already failed before the ticket started is the feature's to fix (one bug
      ticket per gate, filed by the feature's QA round), not every ticket's;
-  2. when all of that passes, the ticket QA agent (app/agents/qa.py) judges the ticket itself ("Done when").
+  2. a bug about an exploit: the exploit is fired again (app/loop/attack.py);
+  3. when all of that passes, the ticket QA agent (app/agents/qa.py) judges the ticket itself ("Done when").
 
 The verdict and the findings go back to app/loop/features.py, which merges the ticket (PASS) or sends it back to the
 backlog with priority A, QA's findings posted as comments (FAIL).
 """
 from ..agents.qa import TicketQA
 from ..core import guidance, store
-from ..project import feature_plan, tickets
+from ..project import exploits, feature_plan, tickets
 from ..project.feature_plan import FUNCTIONAL_GATES
 from ..workspace import phases
-from . import acceptance, fixing, runner, verify
+from . import acceptance, attack, fixing, runner, verify
 
 
 class NoVerdict(Exception):
@@ -110,6 +111,11 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
     findings += [fixing.gate_instruction(k, gates, False, p) for k in blocked]
     if findings:
         return False, findings
+    if xid := exploits.from_key(t.get("key") or ""):
+        still = attack.retest(pid, stop_ev, xid)
+        runner.check(stop_ev)
+        if still:
+            return False, [still]
     runner.step(pid, "review", f"QA: reviewing {tid} against its ticket")
     verdict = TicketQA(pid, tid, changed, round_info(results, gates, [k for k in failing if k not in owed]),
                        should_stop=stop_ev.is_set, meter=runner.meter(p)).verdict()

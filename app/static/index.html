@@ -53,6 +53,7 @@
         <button data-tab="chat">Chat <span id="chat-waiting" class="tab-count wait" title="Waiting for you" hidden></span></button>
         <button data-tab="code">Code</button>
         <button data-tab="demo">Sandboxes</button>
+        <button data-tab="exploitation">Exploitation</button>
       </nav>
     </header>
 
@@ -189,6 +190,32 @@
           chats, events and usage from this machine; a GitHub repository is not touched.</span></div>
         <div class="title-actions"><button class="btn" id="btn-archive">Archive project</button>
           <button class="btn danger" id="btn-delete-project">Delete project…</button></div></div>
+    </div>
+
+    <!-- EXPLOITATION: a lane per attack method, what is attacked, the proven exploits (exploitation.js) -->
+    <div class="tab" id="tab-exploitation" hidden>
+      <div id="xp-lanes"></div>
+      <div class="section-divider"><h3>Exploits</h3></div>
+      <div class="surface table-box" id="xp-exploits"></div>
+      <div class="section-divider"><h3>Setup</h3></div>
+      <form id="xp-form" class="surface pad-box xp-form">
+        <fieldset><legend>Target</legend>
+          <p class="subtle xp-honeypot">The honeypot is the sandbox the exploiter attacks. <button type="button" class="btn small" id="xp-honeypot">Set it up with @honeypot</button></p>
+          <label class="np-check"><input type="radio" name="kind" value="app">The project's app</label>
+          <label class="np-check"><input type="radio" name="kind" value="service">Another service in this repository</label>
+          <p class="subtle mono" id="xp-app"></p>
+          <div id="xp-service" class="xp-service" hidden>
+            <label>Name<input name="t_name" autocomplete="off" placeholder="Admin API"></label>
+            <label>Install command <small>optional</small><input name="t_setup" class="mono" spellcheck="false"></label>
+            <label>Start command<input name="t_start" class="mono" spellcheck="false" placeholder="python3 admin.py --port 9000"></label>
+            <label>Ready check <small>optional</small><input name="t_ready" class="mono" spellcheck="false" placeholder="curl -sf http://localhost:9000/"></label>
+            <label class="wide">What it promises <small>optional</small><textarea name="t_contract" rows="3" placeholder="Who may do what, and how it answers invalid input"></textarea></label></div>
+        </fieldset>
+        <fieldset><legend>Attack methods</legend><div id="xp-methods" class="xp-methods"></div></fieldset>
+        <label>When to attack<select id="xp-mode"></select></label>
+        <div><b>Runs in</b><p class="subtle" id="xp-sandbox"></p></div>
+        <div><button class="btn primary" id="xp-save">Save</button></div>
+      </form>
     </div>
 
     <!-- QUALITY: gates, goals, findings, tools, then the requirement matrix and progress over the rounds -->
@@ -505,6 +532,12 @@
         <div class="np-body">
           <label>Name<input name="name" required autocomplete="off"></label>
           <label>Idea <small>optional</small><textarea name="description" rows="3"></textarea></label>
+          <fieldset><legend>What the team does</legend>
+            <div class="np-modes np-work">
+              <label><span><input type="radio" name="work" value="off">Build</span><small>Plan, build and QA. Nobody attacks the app</small></label>
+              <label><span><input type="radio" name="work" value="features" checked>Build and attack</span><small>The exploiter must fail to break each feature before it is delivered</small></label>
+              <label><span><input type="radio" name="work" value="only">Attack only</span><small>Finds and proves bugs in an app, existing or added later. Changes none of its code</small></label></div>
+          </fieldset>
           <fieldset><legend>Repository</legend>
             <div class="np-modes">
               <label><span><input type="radio" name="mode" value="new" checked>New GitHub repo</span><small>Loopsmith creates it and pushes each finished feature</small></label>
@@ -591,6 +624,7 @@
 <script src="/static/controls.js"></script>
 <script src="/static/mockups.js"></script>
 <script src="/static/demo.js"></script>
+<script src="/static/exploitation.js"></script>
 <script src="/static/debug.js"></script>
 </body>
 </html>

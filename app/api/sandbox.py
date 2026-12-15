@@ -40,11 +40,13 @@ def sandbox_action(pid: str, action: str):
 
 
 def _box(box: str) -> tuple[str, str]:
-    """A sandbox of the project named by the page: '' or 'main' (main workspace), 'demo', a feature id; ':prod' for
+    """A sandbox of the project named by the page: '' or 'main' (main workspace), 'demo', a feature id, 'attack' or
+    'attack-F1' (the exploiter's); ':prod' for
     the run gate's."""
     b, _, prof = box.partition(":")
     b = "" if b == "main" else b
-    if b and b != sandbox.DEMO and not (b[:1] == "F" and b[1:].isdigit()):
+    feature = b.removeprefix(f"{sandbox.ARENA}-")
+    if b not in ("", sandbox.DEMO, sandbox.ARENA) and not (feature[:1] == "F" and feature[1:].isdigit()):
         raise HTTPException(400, f"unknown sandbox {box!r}")
     return b, prof if prof in ("dev", "prod") else "dev"
 

@@ -6,7 +6,7 @@ const ORCH_STEPS = {
   analysis: ["Codebase analysis", "architect"], thinker: ["Thinker", "thinker"], realist: ["Realist", "realist"], architect: ["Architect", "architect"],
   environment: ["Environment setup", "devops"], prod_check: ["Prod check", "devops"], feature_planning: ["Feature planning", "scrum"], write_tests: ["Writing acceptance tests", "qa"], setup: ["Setup", null],
   acceptance_tests: ["Acceptance tests", "verifier"], unit_tests: ["Unit tests", "verifier"], static_analysis: ["Static analysis", "verifier"],
-  run_app: ["Run phase", "verifier"], review: ["QA review", "qa"], worker: ["Worker", "builder"], fixer: ["Fixer (no features)", "builder"],
+  run_app: ["Run phase", "verifier"], attack: ["Attacking the app", "exploiter"], review: ["QA review", "qa"], worker: ["Worker", "builder"], fixer: ["Fixer (no features)", "builder"],
   dispute: ["Dispute review", "qa"], merge: ["Merging", "merge"],
 };
 

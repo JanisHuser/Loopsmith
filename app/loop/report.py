@@ -1,6 +1,6 @@
 """Reports in the project's .loopsmith/: the verification report (REPORT.md) and a QA report per requirement."""
 from ..core import store, usage
-from ..project import feature_plan
+from ..project import exploits, feature_plan
 
 GATES: tuple[str, ...] = ("tests", "run", "structure", "quality")
 
@@ -70,6 +70,7 @@ def write_report(pid: str) -> None:
         lines += ["", "### Quality goals", "", "| Goal | Target | Actual | |", "|---|---|---|---|"]
         lines += [f"| {x['label']} | {x['target']} | {'—' if x['actual'] is None else x['actual']} | "
                   f"{'skipped' if x['skipped'] else ('✅' if x['passed'] else '❌')} {x['note']} |" for x in goals]
+    lines += exploits.report_lines(p)
     lines += ["", "## History", ""]
     lines += [f"- iteration {h['iteration']}: {len(h['passed'])} passed, failing: {', '.join(h['failed']) or 'none'}"
               for h in p["history"]]

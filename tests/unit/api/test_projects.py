@@ -35,6 +35,36 @@ def test_a_new_project_starts_nothing(client):
     assert launched == []
 
 
+def test_what_the_team_does_is_chosen_when_the_project_is_created(client, tmp_path, monkeypatch):
+    c, launched = client
+    assert c.post("/api/projects", json={"name": "calc", "exploiter": "off"}).json()["exploiter"] == "off"
+    assert c.post("/api/projects", json={"name": "calc", "exploiter": "x"}).status_code == 400
+    src = tmp_path / "src"
+    src.mkdir()
+    gitrepo.init(src)
+    gitrepo.commit(src, {"calc.py": "print(1)\n"}, "init")
+    body = {"name": "calc", "exploiter": "only", "repo": {"mode": "clone", "url": str(src)}}
+    assert "sandboxes" in c.post("/api/projects", json=body).json()["detail"] and launched == []
+    monkeypatch.setattr(api.sandbox, "enabled", lambda: True)
+    assert c.post("/api/projects", json=body).json()["exploiter"] == "only"
+    assert launched == [api.audit.run]
+
+
+@pytest.mark.parametrize("repo", ["none", "new"])
+def test_a_project_that_is_only_attacked_can_start_empty_and_says_what_to_add(client, monkeypatch, repo):
+    c, launched = client
+    if repo == "new":
+        url = "https://github.com/me/target.git"  # no GitHub in tests
+        monkeypatch.setattr(api.store.github, "create_repo", lambda *a, **k: url)
+    body = {"name": "target", "exploiter": "only", "repo": {"mode": repo}}
+    assert "sandboxes" in c.post("/api/projects", json=body).json()["detail"]
+    monkeypatch.setattr(api.sandbox, "enabled", lambda: True)
+    p = c.post("/api/projects", json=body).json()
+    assert p["exploiter"] == "only" and p["repo"]["mode"] == repo and launched == []
+    assert "no app to attack yet" in p["phase_detail"] and "Exploitation" in p["phase_detail"]
+    assert "no app to attack yet" in c.post(f"/api/projects/{p['id']}/build").json()["detail"]
+
+
 def test_feature_routes_keep_their_old_sprint_urls(client, monkeypatch):
     c, _ = client
     calls = []

@@ -18,6 +18,9 @@ The web UI shows it live through noVNC (Sandboxes tab); VNC traffic goes through
 published and the network setup does not matter. The app's own web UI is reached the same way (PortStream, tunnel.py,
 app/api/webui.py).
 
+The exploiter attacks the app in a sandbox of its own, `loopsmith-sbx-<project>-attack[-<feature>]`, on a throwaway
+copy of the code (app/workspace/arena.py). Once the app is installed there, its network is cut (cut_off).
+
 Profiles: every workspace has a `dev` sandbox (commands, tests, chats; the project's playbooks base + dev) and, once
 the project has ansible/prod.yml, a `prod` one for the run gate (base + prod, `loopsmith-sbx-…-prod`). A prod sandbox
 lives for one use only (`with fresh_prod(ws)`): made afresh, like a clean deploy, and removed when the use ends. The
@@ -147,10 +150,51 @@ def _quiet_reset(pid: str, sid: str, prof: str) -> None:
 
 
 DEMO = "demo"  # the user's own sandbox and checkout (app/workspace/demo.py), apart from the loop's
+ARENA = "attack"  # the exploiter's throwaway sandbox and checkout (app/workspace/arena.py); "attack-F2" for a feature
+_cut_off: set[str] = set()  # names of the sandboxes that have no network
+
+
+def arena_box(sid: str = "") -> str:
+    """The workspace the code of `sid` ('' main, or a feature) is attacked in."""
+    return f"{ARENA}-{sid}" if sid else ARENA
+
+
+def is_arena(sid: str) -> bool:
+    return sid == ARENA or sid.startswith(f"{ARENA}-")
+
+
+def cut_off(pid: str, sid: str, prof: str) -> None:
+    """Take the workspace's running `prof` sandbox off every network. It stays so for any sandbox of this workspace
+    that is made or started later, whatever its profile (a command could change the playbooks and so get a new one).
+    Raises SandboxError when it still has a network."""
+    with _guard:
+        _cut_off.update(name(pid, sid, p) for p in playbooks.PROFILES)
+    _disconnect(_docker().containers.get(name(pid, sid, prof)))
+
+
+def allow_network(pid: str, sid: str) -> None:
+    """The next sandbox of the workspace gets a network again (a running one that is cut off stays so)."""
+    with _guard:
+        _cut_off.difference_update(name(pid, sid, p) for p in playbooks.PROFILES)
+
+
+def _networks(c) -> dict:
+    return (c.attrs.get("NetworkSettings") or {}).get("Networks") or {}
+
+
+def _disconnect(c) -> None:
+    c.reload()
+    for net in list(_networks(c)):
+        _docker().networks.get(net).disconnect(c, force=True)
+    c.reload()
+    if _networks(c):
+        raise SandboxError(f"{c.name} could not be taken off the network: {', '.join(_networks(c))}")
 
 
 def _rel(sid: str) -> str:
-    """The workspace's folder inside the project's data: main, the user's demo, or a feature's clone."""
+    """The workspace's folder inside the project's data: main, the user's demo, an arena, or a feature's clone."""
+    if is_arena(sid):
+        return f"{ARENA}/{sid}/workspace"
     return "workspace" if not sid else "demo/workspace" if sid == DEMO else f"features/{sid}/workspace"
 
 
@@ -177,7 +221,7 @@ def uses_terraform() -> bool:
 
 def key_for(cwd: Path) -> tuple[str, str] | None:
     """(project id, feature id) of the workspace cwd is in: feature '' for the main workspace, DEMO for the user's
-    demo; None outside one."""
+    demo, arena_box(...) for the exploiter's; None outside one."""
     from ..core import store
     try:
         rel = Path(cwd).resolve().relative_to(Path(store.PROJECTS_DIR).resolve())
@@ -188,7 +232,7 @@ def key_for(cwd: Path) -> tuple[str, str] | None:
         return parts[0], ""
     if len(parts) >= 3 and parts[1] == DEMO and parts[2] == "workspace":
         return parts[0], DEMO
-    if len(parts) >= 4 and parts[1] == "features" and parts[3] == "workspace":
+    if len(parts) >= 4 and parts[1] in ("features", ARENA) and parts[3] == "workspace":
         return parts[0], parts[2]
     return None
 
@@ -336,6 +380,8 @@ def ensure(pid: str, sid: str = "", prof: str | None = None):
                 _apply_env_script(pid, c)
         elif c.status != "running":
             c.start()
+        if sandbox_name in _cut_off:  # whatever made or started it: an attack never reaches the network
+            _disconnect(c)
         return c
 
 
