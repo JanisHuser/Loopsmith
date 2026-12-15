@@ -1,9 +1,11 @@
 """The arena with a scripted app and no Docker: what counts as an exploit, and that nothing runs without a sandbox."""
+import subprocess
 from contextlib import nullcontext
 
 import pytest
 
 from app.core import config, store
+from app.project import honeypot_setup
 from app.workspace import arena, sandbox
 
 OK = {"passed": True, "stage": "ok", "detail": "fine", "output": "pwned", "log": ""}
@@ -77,6 +79,27 @@ def test_opened_cuts_the_network_after_setup_and_before_anything_runs(shells, mo
     assert shells["cmds"][:4] == ["RESET", "pip install x", "CUT attack", arena.SAVE]
     assert shells["cmds"][-1] == "RESET" and not a.ws.exists()
     assert (store.workspace(p["id"]) / "app.py").exists()
+
+
+def test_the_copy_holds_neither_the_honeypot_setup_nor_the_history_with_it(shells, monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    p = store.create_project("api", "x")
+    ws = store.workspace(p["id"])
+    (ws / "app.py").write_text("x")
+    honeypot_setup.write(ws, {"name": "wp", "start": "serve", "contract": "seeded admin: admin/secret"})
+    store.git_commit(p["id"], "honeypot")
+    monkeypatch.setattr(sandbox, "enabled", lambda: True)
+    monkeypatch.setattr(sandbox, "reset", lambda *a, **k: None)
+    monkeypatch.setattr(sandbox, "cut_off", lambda *a: None)
+    monkeypatch.setattr(arena.leases, "hold", lambda *a: nullcontext())
+    with arena.opened(p["id"], {"name": "wp", "setup": "", "start": "serve", "ready": ""}) as a:
+        assert (a.ws / "app.py").exists() and not honeypot_setup.folder(a.ws).exists()
+        log = subprocess.run(["git", "log", "--all", "-p"], cwd=a.ws, capture_output=True, text=True)
+        assert log.returncode == 0 and "app.py" in log.stdout and "admin/secret" not in log.stdout
+        assert subprocess.run(["git", "rev-list", "--count", "--all"], cwd=a.ws, capture_output=True,
+                              text=True).stdout.strip() == "1"
+    assert honeypot_setup.read(ws)["contract"] == "seeded admin: admin/secret"  # the repository keeps it
 
 
 def test_the_honeytoken_is_proven_only_when_the_app_reveals_it(shells, tmp_path):

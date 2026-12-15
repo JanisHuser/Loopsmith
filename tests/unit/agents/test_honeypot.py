@@ -1,4 +1,5 @@
 """@honeypot: the honeypot is tried exactly as an attack brings it up, and only what came up is saved."""
+import subprocess
 from contextlib import contextmanager
 
 import pytest
@@ -7,7 +8,7 @@ from app.agents import chat, honeypot
 from app.chat import sessions
 from app.core import store
 from app.loop import runner
-from app.project import attack_plan, skills
+from app.project import attack_plan, honeypot_setup, skills
 
 WP = {"name": "WordPress 4.7", "setup": "apt-get install -y php", "start": "php -S 0.0.0.0:8080 -t wp",
       "ready": "curl -sf http://localhost:8080/"}
@@ -88,3 +89,18 @@ def test_it_shows_an_empty_project_and_the_sandbox_state(pid, monkeypatch):
     assert "no code" in out and "SANDBOXES: on" in out and "project's own app" in out
     monkeypatch.setattr(honeypot.sandbox, "enabled", lambda: False)
     assert "OFF" in tools(pid)["show_honeypot"]()
+
+
+def test_a_saved_honeypot_is_committed_to_the_repository(pid, lab):
+    tools(pid)["try_honeypot"](**WP)
+    assert ".loopsmith/honeypot/" in tools(pid)["save_honeypot"](contract="admin may post", **WP)
+    ws = store.workspace(pid)
+    assert honeypot_setup.read(ws) == {**WP, "contract": "admin may post"}
+    log = subprocess.run(["git", "log", "-1", "--name-only", "--pretty=%s"], cwd=ws, capture_output=True, text=True)
+    assert log.stdout.startswith("honeypot: WordPress 4.7") and ".loopsmith/honeypot/start.sh" in log.stdout
+    assert subprocess.run(["git", "status", "--porcelain"], cwd=ws, capture_output=True, text=True).stdout == ""
+
+
+def test_a_honeypot_only_in_the_repository_is_shown_as_not_in_use(pid):
+    honeypot_setup.write(store.workspace(pid), {**WP, "contract": ""})
+    assert "not in use: WordPress 4.7" in tools(pid)["show_honeypot"]()

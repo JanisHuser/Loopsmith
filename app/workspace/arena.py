@@ -1,6 +1,7 @@
 """The arena: where the exploiter attacks the project's app (no LLM).
 
-  projects/<pid>/attack/<box>/workspace    a throwaway copy of the code as committed (main's, or a feature's clone)
+  projects/<pid>/attack/<box>/workspace    a throwaway copy of the code as committed (main's, or a feature's clone),
+                                           without the honeypot's setup (.loopsmith/honeypot/) and without its history
 
 opened() makes it: the copy, a fresh sandbox that mounts only it (the prod profile when the project has one), the
 setup command. Then the sandbox's network is CUT (sandbox.cut_off): an attack can reach the app and nothing
@@ -21,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core import guidance, store
-from ..project import attack_plan
+from ..project import attack_plan, honeypot_setup
 from . import honeypot, leases, phases, sandbox
 from .shell import run_shell
 
@@ -104,7 +105,20 @@ def _copy(pid: str, box: str) -> Path:
                        capture_output=True, text=True)
     if r.returncode != 0:
         raise Unavailable(f"copying the code failed: {(r.stdout + r.stderr)[-400:]}")
+    _hide_honeypot(ws)
     return ws
+
+
+def _hide_honeypot(ws: Path) -> None:
+    """The exploiter attacks the honeypot; how it is set up (app/project/honeypot_setup.py) is not for it to read. The
+    folder goes, and so does the history that holds it: the copy gets one commit of what is left."""
+    honeypot_setup.strip(ws)
+    shutil.rmtree(ws / ".git")
+    git = ["git", "-c", "user.name=loopsmith", "-c", "user.email=loopsmith@localhost", "-c", "commit.gpgsign=false"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--allow-empty", "-m", "the code to attack"]):
+        r = subprocess.run([*git, *args], cwd=ws, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Unavailable(f"copying the code failed: {(r.stdout + r.stderr)[-400:]}")
 
 
 def _prepare(p: dict, ws: Path, box: str, prof: str, target: dict) -> Arena:

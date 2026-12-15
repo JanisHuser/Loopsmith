@@ -13,7 +13,7 @@ import json
 from collections.abc import Callable
 
 from ..core import store
-from ..project import attack_plan
+from ..project import attack_plan, honeypot_setup
 from ..workspace import arena, sandbox, survey
 
 TRIED = "honeypot_tried"  # project.json: the fingerprint of the last commands that came up in a trial
@@ -35,7 +35,12 @@ def describe(p: dict) -> str:
         how = attack_plan.commands(p, {})
         what = ("The project's own app, as its plan starts it: "
                 + (f"start `{how['start']}`" if how["start"] else "the plan has no start command yet"))
-    code = survey.has_code(survey.survey(store.workspace(p["id"])))
+    ws = store.workspace(p["id"])
+    code = survey.has_code(survey.survey(ws))
+    kept = honeypot_setup.read(ws)
+    if kept and kept != t:
+        what += (f"\nIN THE REPOSITORY ({honeypot_setup.DIR}/), not in use: {kept.get('name') or '(no name)'}, start "
+                 f"`{kept['start']}`. Try and save it to attack it.")
     return (f"HONEYPOT: {what}\nATTACK METHODS: {', '.join(plan['methods'])}\n"
             f"REPOSITORY: {'has code' if code else 'no code (only what setup installs runs in the honeypot)'}\n"
             f"SANDBOXES: {'on' if sandbox.enabled() else 'OFF: nothing can be tried or attacked'}")
@@ -83,10 +88,10 @@ def tool_hooks(pid: str) -> dict[str, Callable[..., str]]:
             actions.set_attack_plan(pid, attack_plan.of(store.load(pid))["methods"], target)
         except (RuntimeError, ValueError) as e:
             return f"error: {e}"
-        store.git_commit(pid, f"honeypot: {name or start}"[:120])
         store.emit(pid, "info", f"Honeypot saved: {name or start}", role="honeypot")
-        return ("Saved: the exploiter attacks this honeypot from now on (Exploitation tab → Setup shows it). Tell the "
-                "user what runs there, and that Attack starts the attack.")
+        return ("Saved: the exploiter attacks this honeypot from now on (Exploitation tab → Setup shows it), and its "
+                f"setup is committed to the repository in {honeypot_setup.DIR}/ (never shown to the exploiter). Tell "
+                "the user what runs there, and that Attack starts the attack.")
 
     return {"show_honeypot": show_honeypot, "try_honeypot": try_honeypot, "save_honeypot": save_honeypot}
 
