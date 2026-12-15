@@ -207,16 +207,20 @@ const AUDIT_STEPS = [["architect", "Analyst", "Reads the repository: what the ap
   ["devops", "DevOps", "Installs it in an isolated sandbox and gets it running."],
   ["exploiter", "Exploiter", "Attacks it there, without a network, and proves every bug with a script."],
   ["reviewer", "Reviewer", "Decides which of them are real defects. You get the list; no code is changed or pushed."]];
+const EMPTY_STEP = ["honeypot", "Honeypot", "The project starts empty. Tell @honeypot what to attack: it installs it in a sandbox, proves it runs and saves it. Or copy the app's code into the project's folder."];
 function syncWork() {
   const f = $("#form-new"), only = f.work.value === "only";
-  $$("#form-new [name=mode]").forEach((r) => r.closest("label").hidden = only && !["clone", "fork"].includes(r.value));
-  if (only && !["clone", "fork"].includes(f.mode.value)) f.mode.value = "clone";
-  const steps = only ? AUDIT_STEPS : f.work.value === "off" ? NEXT_STEPS : [...NEXT_STEPS, ATTACK_STEP];
+  const empty = ["none", "new"].includes(f.mode.value);  // the repo starts without code: it is added later
+  const steps = only ? (empty ? [EMPTY_STEP, ...AUDIT_STEPS] : AUDIT_STEPS)
+    : f.work.value === "off" ? NEXT_STEPS : [...NEXT_STEPS, ATTACK_STEP];
   $("#np-next").innerHTML = steps.map(([a, who, text]) => `<li class="ag-${a}"><i></i><div><b class="ag">${who}</b><span>${text}</span></div></li>`).join("");
   $("#btn-create").textContent = createLabel();
   syncRepoMode();
 }
-const createLabel = () => $("#form-new").work.value === "only" ? "Create and attack" : "Create and start chat";
+const createLabel = () => {
+  const f = $("#form-new");
+  return f.work.value !== "only" ? "Create and start chat" : ["none", "new"].includes(f.mode.value) ? "Create" : "Create and attack";
+};
 function startNew() {
   $("#form-new").reset(); syncWork();
   const gh = state.health?.github;
@@ -230,7 +234,7 @@ function syncRepoMode() {
 $("#btn-new").onclick = openNew;
 $("#np-cancel").onclick = () => { if (state.pid) showProject(); else showPage("empty"); };
 function showProject() { showPage("project"); loadProjects(); switchTab(state.tab); }
-$$("#form-new [name=mode]").forEach((r) => r.onchange = syncRepoMode);
+$$("#form-new [name=mode]").forEach((r) => r.onchange = syncWork);
 $$("#form-new [name=work]").forEach((r) => r.onchange = syncWork);
 $("#form-new").onsubmit = guard(async (e) => {
   e.preventDefault();
@@ -242,7 +246,8 @@ $("#form-new").onsubmit = guard(async (e) => {
       repo: { mode: f.mode.value, name: f.repo_name.value, url: f.url.value, branch: f.branch.value, private: f.private.checked,
         fresh: f.fresh.checked } } });
     await openProject(p.id);
-    if (p.exploiter === "only") switchTab("exploitation");
+    if (p.exploiter === "only" && ["none", "new"].includes(p.repo.mode)) await newSession("honeypot");  // nothing to attack yet
+    else if (p.exploiter === "only") switchTab("exploitation");
     else if (!p.requirements.length) switchTab("chat");
   } finally { $("#btn-create").disabled = false; $("#btn-create").textContent = createLabel(); }
 });
@@ -819,6 +824,7 @@ let CHAT_AGENTS = [
   { name: "analyst", mode: "ask", hint: "answers questions about the code, plan and status; changes nothing" },
   { name: "builder", mode: "build", hint: "changes and runs the code in the sandbox" },
   { name: "designer", mode: "mockup", hint: "draws UI mockups and revises them from your markups" },
+  { name: "honeypot", mode: "honeypot", hint: "sets up the honeypot the exploiter attacks: what is installed and started in its sandbox" },
   { name: "reporter", mode: "implementation", hint: "reports the progress of the build loop" },
 ];
 api("/api/chat-agents").then((a) => { if (a.length) CHAT_AGENTS = a; }).catch(() => {});
@@ -933,6 +939,7 @@ async function loadSession(sid) {
   $("#btn-chat-stop").textContent = s.status === "queued" ? "Remove from queue" : "Stop";
   $("#chat-input").placeholder = blocked ? "Answer the questions above (or skip them); a message here goes along with your answers."
     : s.mode === "mockup" && !s.messages.length ? "Describe the screen for @designer: what it is for, who uses it, what is on it…"
+    : s.mode === "honeypot" && !s.messages.length ? "Tell @honeypot what the exploiter should attack, e.g. WordPress 4.7 with a seeded admin account…"
     : isPhone() ? "Ask, or use @ for an agent" : "Ask, or give an instruction. Use @ to address an agent.";
   window.showChatMockup?.(s);
   if (changed) { loadSessions(); syncHash(); }

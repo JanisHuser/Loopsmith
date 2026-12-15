@@ -200,6 +200,7 @@
       <div class="section-divider"><h3>Setup</h3></div>
       <form id="xp-form" class="surface pad-box xp-form">
         <fieldset><legend>Target</legend>
+          <p class="subtle xp-honeypot">The honeypot is the sandbox the exploiter attacks. <button type="button" class="btn small" id="xp-honeypot">Set it up with @honeypot</button></p>
           <label class="np-check"><input type="radio" name="kind" value="app">The project's app</label>
           <label class="np-check"><input type="radio" name="kind" value="service">Another service in this repository</label>
           <p class="subtle mono" id="xp-app"></p>
@@ -535,7 +536,7 @@
             <div class="np-modes np-work">
               <label><span><input type="radio" name="work" value="off">Build</span><small>Plan, build and QA. Nobody attacks the app</small></label>
               <label><span><input type="radio" name="work" value="features" checked>Build and attack</span><small>The exploiter must fail to break each feature before it is delivered</small></label>
-              <label><span><input type="radio" name="work" value="only">Attack only</span><small>Finds and proves bugs in an existing app. Changes none of its code</small></label></div>
+              <label><span><input type="radio" name="work" value="only">Attack only</span><small>Finds and proves bugs in an app, existing or added later. Changes none of its code</small></label></div>
           </fieldset>
           <fieldset><legend>Repository</legend>
             <div class="np-modes">

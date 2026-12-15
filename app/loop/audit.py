@@ -1,4 +1,8 @@
-"""Exploiter only: an existing repository is attacked and reported on; nothing is built, fixed or pushed.
+"""Exploiter only: an app is attacked and reported on; nothing is built, fixed or pushed.
+
+Its code comes from an existing repository (clone, fork), or the project starts empty (local, or a new GitHub
+repository): its code is copied into the project's folder later, or the Exploitation tab names a service whose commands
+install and start what is attacked. Until one of them is there, nothing is started (missing()).
 
 A project created that way (p["exploiter"] = "only") has no requirements and no plan. What the attack needs is made
 here, with the parts the build loop uses: the codebase analysis, a small plan (how the app is installed and started, and
@@ -10,11 +14,29 @@ become bugs like any other; the small plan is dropped then, so the Architect mak
 """
 from ..agents.exploiter import Surveyor
 from ..core import store
-from ..project import exploits
-from ..workspace import sandbox
+from ..project import attack_plan, exploits
+from ..workspace import sandbox, survey
 from . import analysis, attack, environment, plan_repair, report, runner
 
 KEY = "audit"  # marks the small plan
+EMPTY = ("none", "new")  # repositories that start without code: it is copied into the project's folder
+NO_CODE = "no_code"  # marks the small plan of a repository without code: it is made again once the code is there
+
+
+def has_code(pid: str) -> bool:
+    """Code copied into a local project's folder counts once it is committed: that is done here."""
+    if store.load(pid)["repo"].get("mode", "none") in EMPTY:
+        store.git_commit(pid, "the app's code")
+    return survey.has_code(survey.survey(store.workspace(pid)))
+
+
+def missing(pid: str) -> str:
+    """Why there is nothing to attack yet, and what brings it; '' when there is."""
+    if attack_plan.of(store.load(pid))["target"] or has_code(pid):
+        return ""
+    return (f"There is no app to attack yet: the repository has no code. Copy the app's code into "
+            f"{store.workspace(pid)}, or let @honeypot set up what is attacked: ask it in a chat, or set the commands "
+            f"that install and start it yourself under Exploitation → Setup. Then press Attack.")
 
 
 def start(pid: str) -> None:
@@ -22,13 +44,28 @@ def start(pid: str) -> None:
     if not sandbox.enabled():
         raise RuntimeError("the exploiter needs sandboxes: it only attacks an app in an isolated one "
                            "(Settings → Sandbox)")
+    if why := missing(pid):
+        raise RuntimeError(why)
     runner.launch(pid, run)
+
+
+def created(pid: str) -> None:
+    """A new project: attacked at once when there is something to attack, else it says what brings it."""
+    if why := missing(pid):
+        runner.phase(pid, "draft", why)
+        return
+    start(pid)
 
 
 def make_plan(pid: str, stop_ev) -> None:
     """How to install and start the app, from the analysis. A repository Loopsmith worked on before brings its plan."""
     p = store.load(pid)
-    if p.get("plan"):
+    code = has_code(pid)
+    if p.get("plan") and not (p["plan"].get(NO_CODE) and code):
+        return
+    if not code:  # only the service of the Exploitation tab is attacked: there is no app of the project to survey
+        store.update(pid, plan={"contract": "", "setup_command": "", "run": {"start": "", "ready": "", "smoke": ""},
+                                KEY: True, NO_CODE: True, "test": {"command": ""}, "tasks": []})
         return
     runner.phase(pid, "planning", "Exploiter: how is the app started, and what does it promise?")
     runner.step(pid, "attack", "Exploiter: how is the app started, and what does it promise?")
@@ -45,7 +82,8 @@ def forget_plan(p: dict) -> None:
 
 
 def run(pid: str, stop_ev) -> None:
-    analysis.ensure(pid, stop_ev)
+    if has_code(pid):
+        analysis.ensure(pid, stop_ev)
     make_plan(pid, stop_ev)
     environment.configure(pid, stop_ev, runner.meter(store.load(pid)))
     plan_repair.heal(pid, stop_ev)  # a setup command that fails, or a start that starts nothing, is corrected first

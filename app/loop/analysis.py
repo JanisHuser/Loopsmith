@@ -1,7 +1,8 @@
-"""The analysis step: before any other work on a project with existing code (cloned or forked), the codebase analyst
-(app/agents/analyst.py) reads the whole repository once. Its analysis and the repository inventory
-(app/workspace/survey.py) are saved as the project note docs/notes/codebase-analysis.md, which every later agent
-reads (app/project/notes.py), and the planner keeps the architecture it describes.
+"""The analysis step: before any other work on a project with existing code (cloned or forked, or copied into a local
+project that is only attacked), the codebase analyst (app/agents/analyst.py) reads the whole repository once. Its
+analysis and the repository inventory (app/workspace/survey.py) are saved as the project note
+docs/notes/codebase-analysis.md, which every later agent reads (app/project/notes.py), and the planner keeps the
+architecture it describes.
 
 It starts in the background when such a project is created, and runs (again) at the start of drafting and of the
 loop if it has not finished yet. A failed run does not block the work: the note then holds the inventory only, and
@@ -12,7 +13,7 @@ import time
 from ..agents.analyst import Analyst
 from ..agents.briefs import existing_code
 from ..core import store
-from ..project import notes
+from ..project import exploits, notes
 from ..workspace import survey
 from . import runner
 
@@ -28,7 +29,8 @@ move or rename modules, or bring in another framework or layout.
 
 
 def needed(p: dict) -> bool:
-    return existing_code(p) and (p.get("analysis") or {}).get("status") != "done"
+    """Imported code, or the code of a local project that is only attacked (it was copied in, app/loop/audit.py)."""
+    return (existing_code(p) or exploits.only(p)) and (p.get("analysis") or {}).get("status") != "done"
 
 
 def note(text: str, inventory: str) -> str:

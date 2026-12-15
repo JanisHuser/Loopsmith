@@ -168,6 +168,27 @@ def _designer(task, steps, prompt):
     return reply(f"Revised **{name}**: worked in {len(marks)} markup(s). Anything else?", prompt=prompt)
 
 
+HONEYPOT = {"name": "Static file server", "setup": "mkdir -p site && echo '<h1>honeypot</h1>' > site/index.html",
+            "start": "python3 -m http.server 8080 --bind 0.0.0.0 --directory site",
+            "ready": "curl -sf http://localhost:8080/"}
+
+
+def _honeypot(msgs, steps, prompt):
+    """@honeypot: look, try a static file server, save it once it came up; a failed trial is reported as it is."""
+    last = (msgs[-1].get("content") or "") if steps else ""
+    if steps == 0:
+        return reply("", [tc("show_honeypot")], prompt)
+    if steps == 1:
+        return reply("", [tc("try_honeypot", probe="curl -s http://localhost:8080/", **HONEYPOT)], prompt)
+    if steps == 2:
+        if last.startswith("error:"):
+            return reply(f"The honeypot did not come up: {last[7:400]}", prompt=prompt)
+        return reply("", [tc("save_honeypot", contract="Anyone may read the files under site/; nothing else is "
+                                                       "served, and nothing can be written.", **HONEYPOT)], prompt)
+    return reply("The honeypot is a **static file server** on port 8080, serving `site/`. It came up in a trial "
+                 "sandbox without a network and is saved: press **Attack** on the Exploitation tab.", prompt=prompt)
+
+
 def on_ticket(task, seq):
     """A ticket task names the ticket only: read it and its thread first, leave a note before finishing."""
     if "read_task" not in task:
@@ -430,6 +451,8 @@ async def chat(req: Request):
                                  evidence="calc.py exits 2 correctly, but the check runs under `set -e`, so the "
                                           "script aborts before it tests the exit code. The check is invalid.")], prompt)
         return reply("", [tc("submit_verdict", passed=True, evidence="Behaviour matches all acceptance criteria.")], prompt)
+    if "You set up the honeypot" in system:
+        return _honeypot(msgs, steps, prompt)
     if "You are the UI designer" in system:
         return _designer(task, steps, prompt)
     if "interactive elicitation" in system and not START_IMPL.search(task):

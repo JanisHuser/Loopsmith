@@ -171,6 +171,27 @@ DEFS = {
 
 # The mockup agent's tools (handlers in designer.tool_hooks: they write only under docs/mockups/).
 DEFS.update({
+    "show_honeypot": _fn("show_honeypot", "Show what the honeypot is now: its commands, the attack methods, whether "
+                         "the repository has code and sandboxes are on.", {}, []),
+    "try_honeypot": _fn("try_honeypot",
+                        "Bring the honeypot up exactly as an attack will: a fresh sandbox, setup with a network, the "
+                        "network cut, start, wait until ready. Takes minutes. Returns what failed, or that it runs.",
+                        {"start": {"type": "string", "description": "runs it in the foreground on a fixed port, "
+                                                                    "listening on 0.0.0.0"},
+                         "setup": {"type": "string", "description": "installs it (the only step with a network)"},
+                         "ready": {"type": "string", "description": "exits 0 once it answers, e.g. curl -sf URL"},
+                         "probe": {"type": "string", "description": "optional: a command run while it is up, to "
+                                                                    "see what answers (e.g. curl -s URL | head)"},
+                         "name": {"type": "string"}}, ["start"]),
+    "save_honeypot": _fn("save_honeypot",
+                         "Save the honeypot the exploiter attacks. Only commands that came up in try_honeypot "
+                         "unchanged are accepted.",
+                         {"start": {"type": "string"}, "setup": {"type": "string"}, "ready": {"type": "string"},
+                          "name": {"type": "string", "description": "what runs there, e.g. 'WordPress 4.7'"},
+                          "contract": {"type": "string", "description": "who may do what in it, and how it should "
+                                                                        "answer invalid input: findings are "
+                                                                        "measured against this"}},
+                         ["start", "name"]),
     "list_mockups": _fn("list_mockups", "List the UI mockups with their open markups.", {}, []),
     "read_mockup": _fn("read_mockup", "Read a mockup: its HTML and the user's numbered open markups.",
                        {"name": {"type": "string"}}, ["name"]),

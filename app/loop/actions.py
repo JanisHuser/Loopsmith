@@ -41,8 +41,6 @@ def set_exploiter(pid: str, mode: str) -> None:
         raise RuntimeError("stop the running loop before changing this")
 
     def change(p: dict) -> None:
-        if mode == exploits.ONLY and not existing_code(p):
-            raise ValueError("exploiter only needs an existing repository: there is no app to attack yet")
         p["exploiter"] = mode
         if mode != exploits.ONLY:
             audit.forget_plan(p)

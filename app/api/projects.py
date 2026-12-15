@@ -39,8 +39,6 @@ def projects():
 @router.post("/api/projects")
 def create(body: ProjectIn):
     if body.exploiter == exploits.ONLY:  # refused before anything is cloned
-        if body.repo.mode not in ("clone", "fork"):
-            raise HTTPException(400, "exploiter only needs an existing repository: there is no app to attack yet")
         if not sandbox.enabled():
             raise HTTPException(400, "the exploiter needs sandboxes: it only attacks an app in an isolated one "
                                      "(Settings → Sandbox)")
@@ -49,9 +47,9 @@ def create(body: ProjectIn):
     p = guard(store.create_project, body.name, body.description, body.repo.model_dump())
     if body.exploiter:
         p = store.update(p["id"], exploiter=body.exploiter)
-    if exploits.only(p):
-        guard(audit.start, p["id"])
-        return p
+    if exploits.only(p):  # a project that starts empty says what to add before it is attacked
+        guard(audit.created, p["id"])
+        return store.load(p["id"])
     if analysis.needed(p):  # existing code is analysed before any other work
         runner.launch(p["id"], analysis.job)
     return p

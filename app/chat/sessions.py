@@ -37,7 +37,7 @@ from ..loop import changes, runner, workqueue
 from ..workspace import history
 from . import files as attachments, implementation, questions, realist_review
 
-MODES = ("requirements", "realist", "ask", "build", implementation.MODE, "mockup")
+MODES = ("requirements", "realist", "ask", "build", implementation.MODE, "mockup", "honeypot")
 REQ_MODES = ("requirements", "realist")  # they edit stories and requirements: change requests while the loop runs
 READ_ONLY = ("ask", implementation.MODE)  # these run beside the project's loop task
 WAIT = {"busy": "after the current answer", "question": "with your answers to the questions"}

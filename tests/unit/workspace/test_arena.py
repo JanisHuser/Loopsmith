@@ -85,3 +85,12 @@ def test_the_honeytoken_is_proven_only_when_the_app_reveals_it(shells, tmp_path)
     assert a.fire("x").canary  # the live token is in the output
     shells["app"] = OK
     assert not a.fire("x").canary
+
+
+def test_a_probe_shows_what_answers_and_judges_nothing(shells, tmp_path):
+    a = arena.Arena(tmp_path, {"start": "serve", "ready": ""}, 5)
+    shells["app"] = failed("smoke")
+    assert "pwned" not in a.probe("curl -s localhost") and "smoke command failed" in a.probe("curl -s localhost")
+    shells["app"] = {**OK, "output": "<h1>WordPress 4.7</h1>", "log": "listening"}
+    seen = a.probe("curl -s localhost")
+    assert "WordPress 4.7" in seen and "[app log]\nlistening" in seen and shells["cmds"][-1] == arena.RESTORE

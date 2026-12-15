@@ -1,6 +1,6 @@
 """The chat agents: the Thinker (requirements), the Realist (critical review of stories and requirements), the
-analyst (read-only questions), an interactive builder, the UI designer (app/agents/designer.py) and the progress
-reporter of a running build. The user talks to them in one chat
+analyst (read-only questions), an interactive builder, the UI designer (app/agents/designer.py), the honeypot's
+setup (app/agents/honeypot.py) and the progress reporter of a running build. The user talks to them in one chat
 and addresses one with @name; each is a ChatAgent class with its mode, skills and tools (CHATS).
 app/chat/sessions.py runs the turns.
 """
@@ -12,7 +12,7 @@ from ..core import guidance, store
 from ..project import lifecycle, mockups, notes, stories
 from ..project.concept import CONCEPT_KEYS, concept_text, normalize_concept
 from ..project.requirements import normalize_criteria, set_requirements, set_stories
-from . import builder, designer
+from . import builder, designer, honeypot
 from .base import ToolAgent
 from .briefs import all_reqs, all_stories, file_tree, user_notes
 from .tools import ToolBox
@@ -358,6 +358,17 @@ class DesignerChat(ChatAgent):
                 "list_requirements": _story_hooks(self.pid)["list_requirements"]}
 
 
+class HoneypotChat(ChatAgent):
+    """Commands only: what runs in the honeypot is installed by setup, never written into the project's code."""
+    handle, mode = "honeypot", "honeypot"
+    does = "sets up the honeypot the exploiter attacks: what is installed and started in its sandbox"
+    skills = ("honeypot",)
+    tools = ("show_honeypot", "try_honeypot", "save_honeypot", "run_command")
+
+    def hooks(self) -> dict[str, Callable[..., str]]:
+        return {**super().hooks(), **honeypot.tool_hooks(self.pid)}
+
+
 class ReporterChat(ChatAgent):
     """The loop may be running: read-only, no commands."""
     handle, mode = "reporter", IMPLEMENTATION
@@ -366,7 +377,7 @@ class ReporterChat(ChatAgent):
 
 
 CHATS: dict[str, type[ChatAgent]] = {a.mode: a for a in (
-    ThinkerChat, RealistChat, AnalystChat, BuilderChat, DesignerChat, ReporterChat)}
+    ThinkerChat, RealistChat, AnalystChat, BuilderChat, DesignerChat, HoneypotChat, ReporterChat)}
 _MENTION = re.compile(r"(?<![\w@.])@(" + "|".join(a.handle for a in CHATS.values()) + r")\b", re.IGNORECASE)
 
 

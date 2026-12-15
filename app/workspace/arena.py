@@ -77,6 +77,12 @@ class Arena:
             return Shot(False, output, why="the script also exits 0 without the app, so it proves nothing about it")
         return Shot(True, output, canary=honeypot.found(self.secret, output))
 
+    def probe(self, command: str) -> str:
+        """What `command` prints while the app runs: how the honeypot's setup agent looks at what it set up. It
+        judges nothing."""
+        res = self._app(command)
+        return (f"{res['detail']}\n{res['output'][-2500:]}\n[app log]\n{res['log'][-1200:]}").strip()
+
     def _works_without_the_app(self, script: str) -> bool:
         """A server is simply not running; a command line tool is gone from the folder the script runs in."""
         self._shell(RESTORE, COPY_TIMEOUT)
