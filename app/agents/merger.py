@@ -21,9 +21,10 @@ class Merger(ToolAgent):
     access = "merger"
     max_steps = 60
 
-    def __init__(self, pid: str, ws: Path, source: str, target: str, files: list[str], **kw):
+    def __init__(self, pid: str, ws: Path, source: str, target: str, files: list[str], problems: str = "", **kw):
         super().__init__(pid, **kw)
         self.ws, self.source, self.target, self.files = ws, source, target, files
+        self.problems = problems  # what a resolution before this run broke: the files no longer parse
 
     def workspace(self) -> Path:
         return self.ws
@@ -37,4 +38,6 @@ class Merger(ToolAgent):
                 + "\n".join(f"- {f}" for f in self.files)
                 + f"\n\nCommits on {self.target} (ours) since the branches split:\n{_log(self.ws, 'MERGE_HEAD..HEAD')}"
                 + f"\n\nCommits on {self.source} (theirs) since the branches split:\n"
-                + _log(self.ws, "HEAD..MERGE_HEAD"))
+                + _log(self.ws, "HEAD..MERGE_HEAD")
+                + (f"\n\nThe conflicts are resolved, but these files no longer parse. Repair them (read each one "
+                   f"whole, keep what both sides meant):\n{self.problems}" if self.problems else ""))

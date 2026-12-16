@@ -42,3 +42,9 @@ def test_the_agent_may_write_only_the_conflicted_files(conflicted, monkeypatch):
     assert res["result"] == "combined" and seen["role"] == "merger" and "merge engineer" in seen["system"]
     assert "run_command" not in seen["tools"] and "finish" in seen["tools"]
     assert (conflicted / "app.py").read_text() == "x = 5\n" and (conflicted / "other.py").read_text() == "o\n"
+
+
+def test_a_repair_run_is_told_what_no_longer_parses(conflicted):
+    assert "no longer parse" not in Merger("p", conflicted, "feature", "main", ["app.py"]).task()
+    text = Merger("p", conflicted, "feature", "main", ["app.py"], problems="- app.py: line 1: unexpected indent").task()
+    assert "these files no longer parse" in text and "- app.py: line 1: unexpected indent" in text

@@ -5,8 +5,10 @@ from pathlib import Path
 
 from ..agents.merger import Merger
 from ..core import store
-from ..workspace import branches
+from ..workspace import branches, syntax
 from . import runner
+
+REPAIRS = 1  # more runs of the merge agent when the files it resolved no longer parse
 
 
 def resolver(pid: str, stop_ev) -> branches.Resolver:
@@ -25,9 +27,29 @@ def resolver(pid: str, stop_ev) -> branches.Resolver:
         left = branches.unresolved(ws, files)
         if left:
             raise RuntimeError(f"the merge agent left conflicts in {', '.join(left)}: {str(res.get('result'))[:300]}")
+        broken = _repair(pid, stop_ev, ws, source, target, files)
+        if broken:  # the gates fail on it and send it to the workers; the merge itself goes on
+            store.emit(pid, "warn", f"Merging {source} into {target}: these files still do not parse:\n"
+                                    f"{syntax.text(broken)}", role="merger")
         store.emit(pid, "info", f"Merge conflicts resolved ({source} into {target}): {str(res.get('result'))[:500]}",
                    role="merger")
         if orch:
             store.update(pid, orch=orch)  # back to the step the merge interrupted
 
     return resolve
+
+
+def _repair(pid: str, stop_ev, ws: Path, source: str, target: str, files: list[str]) -> dict[str, str]:
+    """The resolved files that do not parse go back to the merge agent with what is wrong (REPAIRS times). Returns
+    what still does not parse."""
+    broken = syntax.errors(ws, files)
+    for _ in range(REPAIRS):
+        if not broken:
+            break
+        store.emit(pid, "info", f"Merging {source} into {target} left files that do not parse:\n"
+                                f"{syntax.text(broken)}\nThe merge agent repairs them", role="merger")
+        Merger(pid, ws, source, target, list(broken), problems=syntax.text(broken), should_stop=stop_ev.is_set,
+               meter=runner.meter(store.load(pid))).run()
+        runner.check(stop_ev)
+        broken = syntax.errors(ws, files)
+    return broken

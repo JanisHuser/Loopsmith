@@ -74,3 +74,36 @@ def test_every_job_merges_with_the_merge_agent(pid, monkeypatch):
     runner.launch(pid, lambda p, ev: branches.finish(ws, feature, "development"))
     assert runner.wait(pid, 10)
     assert (ws / "app.py").read_text() == "x = 5\n" and store.load(pid).get("status") != "error"
+
+
+def test_a_resolution_that_does_not_parse_goes_back_to_the_merge_agent(pid, monkeypatch):
+    """RecipeManager F4: the merge agent left recipe_service.py broken and the loop went on with it."""
+    ws = store.workspace(pid)
+    feature = _diverged(ws)
+    runs = []
+
+    def run(self):
+        runs.append(self.problems)
+        (self.ws / "app.py").write_text("x = 5\n" if self.problems else "    x = (\n")
+        return {"ok": True, "result": "done"}
+
+    monkeypatch.setattr(Merger, "run", run)
+    with branches.resolving(merging.resolver(pid, threading.Event())):
+        assert branches.finish(ws, feature, "development")
+    assert runs[0] == "" and runs[1].startswith("- app.py: line 1:") and len(runs) == 2
+    assert (ws / "app.py").read_text() == "x = 5\n"
+
+
+def test_a_resolution_that_still_does_not_parse_is_reported_and_the_merge_goes_on(pid, monkeypatch):
+    ws = store.workspace(pid)
+    feature = _diverged(ws)
+
+    def run(self):
+        (self.ws / "app.py").write_text("    x = (\n")
+        return {"ok": True, "result": "done"}
+
+    monkeypatch.setattr(Merger, "run", run)
+    with branches.resolving(merging.resolver(pid, threading.Event())):
+        assert branches.finish(ws, feature, "development")
+    warns = [e["text"] for e in store.read_events(pid, 0)[0] if e["kind"] == "warn"]
+    assert any("still do not parse" in w and "app.py" in w for w in warns)
