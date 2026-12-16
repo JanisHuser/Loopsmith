@@ -26,7 +26,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          attack_plan (what is attacked, the attack methods and how far each one is),
                          feature_plan (the feature plan's rules), plan_commands (the plan's commands and what a
                          correction may change), skills (loads SKILL.md files)
-  skills/<name>/SKILL.md what agents know: a description (when to use it), the tools it needs, the jobs that may
+  skills/<group>/<name>/SKILL.md what agents know, grouped by role (builder, attacker, devops, planner,
+                         product, reviewer, chat): a description (when to use it), the tools it needs, the jobs that may
                          load it, the instructions. A project's own are in its .loopsmith/skills/
   workspace/             the project's repo and sandboxes, no LLM: shell (run_shell), sandbox (one per workspace:
                          main, each feature's clone and the user's demo; prod ones live for one use, fresh_prod),
@@ -83,7 +84,7 @@ docs/                  design specs
   `api/` router. core, project and workspace never import agents, loop, chat or api; agents never
   import loop or chat at module level. Where an agent tool must start loop work (the Thinker's handover,
   start_implementation), import the loop module inside the tool.
-- A new role is a skill in `app/skills/` and a subclass of `ToolAgent`, `OneShot`, `Judge` or `ChatAgent` in `agents/`
+- A new role is a skill in `app/skills/<group>/` (the group of the role that uses it) and a subclass of `ToolAgent`, `OneShot`, `Judge` or `ChatAgent` in `agents/`
   (class attributes for what differs, `task()`, its tools as methods named in `hooks()`); it returns its result. The
   loop decides when it runs, what is saved, and raises `runner.Stopped`. Prompt text lives in skills, not in Python.
 - A skill gives knowledge and tools; the run gives permission (`access`, `guard` and `grants()` of its class).

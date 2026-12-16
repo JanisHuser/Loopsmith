@@ -4,7 +4,7 @@ p["attack_plan"]: {methods: [id], target: {}}. Without it: every method, against
   target    the honeypot. {}: the app as the plan starts it. Else another service of the same repository:
             {name, setup, start, ready, contract}. It is always started in the arena (app/workspace/arena.py); an
             address of something that runs elsewhere cannot be given, as the arena has no network.
-  methods   each one is a hunt of its own, with its own skill (app/skills/attack-<method>), and a lane on the tab
+  methods   each one is a hunt of its own, with its own skill (skills/attacker/attack-<method>), and a lane on the tab
 
 p["attacks"][workspace]["lanes"]: {method: {stage, detail, at}}, how far each method got in the last attack there.
 """

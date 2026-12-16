@@ -8,7 +8,9 @@ A skill is a folder with a SKILL.md: a frontmatter block, then the instructions.
   jobs                the runs that may load it while they work: work, review, chat. Empty: only Loopsmith loads it
                       (it is the role of a run)
 
-Built-in skills are in app/skills/. A project adds its own, or replaces the text of a built-in one, with
+Built-in skills are in app/skills/<group>/<name>/SKILL.md, one group per role that uses them: builder, attacker,
+devops, planner, product, reviewer, chat. The group only sorts them: a skill is known by its name alone, and names
+are unique over all groups. A project adds its own, or replaces the text of a built-in one, with
 .loopsmith/skills/<name>/SKILL.md in its repository; agents cannot write there.
 """
 import re
@@ -18,6 +20,7 @@ from pathlib import Path
 from ..core import store
 
 BUILT_IN = Path(__file__).resolve().parent.parent / "skills"
+BUILT_IN_PATTERN = "*/*/SKILL.md"  # <group>/<name>/SKILL.md
 JOBS = ("work", "review", "chat")
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 _FRONT = re.compile(r"\A---\n(.*?)\n---\n(.*)\Z", re.S)
@@ -49,9 +52,9 @@ def parse(text: str, folder: str, default_jobs: tuple[str, ...] = ()) -> Skill |
     return Skill(folder, front["description"], m.group(2).strip(), _words(front.get("tools", "")), jobs)
 
 
-def _folder(root: Path, default_jobs: tuple[str, ...] = ()) -> dict[str, Skill]:
+def _folder(root: Path, default_jobs: tuple[str, ...] = (), pattern: str = "*/SKILL.md") -> dict[str, Skill]:
     out = {}
-    for f in sorted(root.glob("*/SKILL.md")):
+    for f in sorted(root.glob(pattern)):
         skill = parse(f.read_text(errors="replace"), f.parent.name, default_jobs)
         if skill:
             out[skill.name] = skill
@@ -61,7 +64,7 @@ def _folder(root: Path, default_jobs: tuple[str, ...] = ()) -> dict[str, Skill]:
 def load(pid: str = "") -> dict[str, Skill]:
     """Every skill by name: the built-in ones, with the project's own on top. A project that replaces a built-in one
     changes its text only: its tools and who may load it stay."""
-    out = _folder(BUILT_IN)
+    out = _folder(BUILT_IN, pattern=BUILT_IN_PATTERN)
     if pid:
         for name, own in _folder(store.main_workspace(pid) / store.LS / "skills", ("work", "chat")).items():
             base = out.get(name)

@@ -1,6 +1,6 @@
 # Harness architecture (redesign proposal)
 
-Status: phases 1 (stop the loops) and 2 (providers) are implemented. Phase 3 (skills) is implemented differently from section 4: every agent is a class on one base agent (`app/agents/base.py`), and skills are `app/skills/<name>/SKILL.md` files that a run starts with or loads on the way; `CLAUDE.md` describes it. 4–5 are proposals. Providers live in `app/core/providers/` (not `app/providers/`), so `core` stays the bottom layer. Covers the adaptations asked for:
+Status: phases 1 (stop the loops) and 2 (providers) are implemented. Phase 3 (skills) is implemented differently from section 4: every agent is a class on one base agent (`app/agents/base.py`), and skills are `app/skills/<group>/<name>/SKILL.md` files that a run starts with or loads on the way; `CLAUDE.md` describes it. 4–5 are proposals. Providers live in `app/core/providers/` (not `app/providers/`), so `core` stays the bottom layer. Covers the adaptations asked for:
 
 - keep: tickets and swimming lanes (feature lanes, work queue, per-feature clones);
 - fix: the Scrum Master, tickets that do more than one thing, failing tickets that loop forever;
