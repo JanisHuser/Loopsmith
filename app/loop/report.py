@@ -36,6 +36,20 @@ def _gate_detail(k: str, r: dict) -> str:
     return f"gate {r.get('gate')} · {r.get('new', 0)} new / {r.get('total', 0)} {what}"
 
 
+def history_line(h: dict) -> str:
+    """One verification round: what it was, the requirements it judged and its gates. A round of the architecture
+    or of one ticket judges no requirement; "0 passed, failing: none" said nothing about it."""
+    head = f"- {h['label']} (iteration {h['iteration']}): " if h.get("label") else f"- iteration {h['iteration']}: "
+    judged = [*h.get("passed", []), *h.get("failed", [])]
+    if not judged:
+        verdict = "no requirement in scope"
+    else:
+        verdict = (f"passing {', '.join(h['passed']) or 'none'}"
+                   + (f", failing {', '.join(h['failed'])}" if h.get("failed") else ""))
+    gates = [f"{k} {'✅' if v else '❌'}" for k, v in (h.get("gates") or {}).items() if v is not None]
+    return head + verdict + (f" · gates: {' '.join(gates)}" if gates else "")
+
+
 def _num(n: int) -> str:  # 533'848
     return f"{n:,}".replace(",", "'")
 
@@ -72,8 +86,7 @@ def write_report(pid: str) -> None:
                   f"{'skipped' if x['skipped'] else ('✅' if x['passed'] else '❌')} {x['note']} |" for x in goals]
     lines += exploits.report_lines(p)
     lines += ["", "## History", ""]
-    lines += [f"- iteration {h['iteration']}: {len(h['passed'])} passed, failing: {', '.join(h['failed']) or 'none'}"
-              for h in p["history"]]
+    lines += [history_line(h) for h in p["history"]]
     t = u["total"]
     lines += ["", "## Token usage", "",
               f"{t['calls']} LLM calls · {_num(t['prompt'])} prompt + {_num(t['completion'])} completion tokens · "

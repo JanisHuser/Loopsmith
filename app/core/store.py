@@ -32,7 +32,11 @@ from .config import PROJECTS_DIR
 _lock = threading.RLock()
 repo_lock = _lock  # held by every commit; whoever rewrites a project's history holds it too
 LS = ".loopsmith"
-GITIGNORE = "node_modules/\n.venv/\nvenv/\n__pycache__/\n*.pyc\n.pytest_cache/\ndist/\nbuild/\n.env\n.env.*\n*.log\n"
+# Run output the app and its tools write (coverage data, caches, a local SQLite database): committed, it travelled
+# with every feature and conflicted in each merge.
+GITIGNORE = ("node_modules/\n.venv/\nvenv/\n__pycache__/\n*.pyc\n.pytest_cache/\n.mypy_cache/\n.ruff_cache/\n"
+             ".coverage\n.coverage.*\nhtmlcov/\ncoverage/\ndist/\nbuild/\n.env\n.env.*\n*.log\n"
+             "*.db\n*.sqlite\n*.sqlite3\n")
 
 
 def _slug(name: str) -> str:

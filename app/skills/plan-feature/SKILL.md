@@ -18,6 +18,8 @@ as its worker finishes it; only then is it merged into the feature.
 - Big work becomes a tree: create the parent first, then its sub-tasks with parent=<its id>, as deep as it needs.
   Any type can be a parent. Only the leaves are built; a parent is done when all its sub-tasks are. Split only
   until each leaf fits one worker session; a ticket that already fits gets no sub-tasks.
+- Each piece of work is ONE ticket. Decide the tree before you create: a ticket cannot be moved under a parent
+  later, and creating it again under the parent builds it twice.
 - DEPENDENCIES ARE MANDATORY: when a ticket needs the work of another ticket (of this feature or an earlier one),
   list that ticket in depends_on, using the ids create_ticket returned or EXISTING TICKETS shows. Link only the
   DIRECT prerequisites: if TKT-10 needs TKT-9 and TKT-9 needs TKT-8, TKT-10 depends on TKT-9 only. A worker never

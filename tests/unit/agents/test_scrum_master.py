@@ -89,6 +89,23 @@ def test_scrum_master_builds_a_ticket_tree(project, monkeypatch):
     assert [(x["id"], x["parent"]) for x in t] == [("TKT-1", ""), ("TKT-2", "TKT-1"), ("TKT-3", "TKT-2")]
 
 
+def test_a_ticket_is_created_once(project, monkeypatch):
+    outs = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        assert "Each piece of work is ONE ticket" in system
+        outs.append(tb.execute("create_ticket", {"title": "Vendor API endpoints", "type": "task"})[0])
+        top = tb.execute("create_ticket", {"title": "Vendors", "type": "story"})[0].split()[1]
+        outs.append(tb.execute("create_ticket", {"title": "vendor API  endpoints.", "type": "task",
+                                                 "parent": top})[0])
+        return {"result": "planned"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    ScrumMaster(project, store.load(project)["plan"]["features"][1]).plan()
+    assert outs[1].startswith('error: TKT-1 already is "Vendor API endpoints" in F1') and "depends_on" in outs[1]
+    assert [t["title"] for t in store.load(project)["tickets"]] == ["Vendor API endpoints", "Vendors"]
+
+
 def test_an_imported_repository_is_planned_as_existing_code(project, monkeypatch):
     seen = {}
     monkeypatch.setattr(base, "run_agent", lambda pid, role, system, task, tb, **kw: seen.update(task=task)

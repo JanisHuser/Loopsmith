@@ -24,11 +24,13 @@ def _tmp() -> str:
 
 
 def _coverage_wrap(cmd: str, tmp: str) -> tuple[str, str | None]:
-    """Add coverage collection to a pytest or node test command. Returns (command, kind)."""
+    """Add coverage collection to a pytest or node test command. Returns (command, kind). Coverage's data file goes
+    to `tmp` with the report: in the workspace, .coverage was committed with the product."""
     c = cmd.strip()
     if re.match(r"^(python3?\s+-m\s+)?pytest\b", c):
         rc = ".loopsmith/quality/coveragerc"
-        return (f"{c} --cov=. --cov-config={rc} --cov-report=json:{tmp}/cov.json -p no:cacheprovider", "py")
+        return (f"COVERAGE_FILE={tmp}/.coverage {c} --cov=. --cov-config={rc} --cov-report=json:{tmp}/cov.json "
+                f"-p no:cacheprovider", "py")
     if re.match(r"^(npm\s+(run\s+)?test|npx\s+|node\s+--test|vitest|jest)", c):
         return (f"c8 --reporter=json-summary --report-dir={tmp} --exclude='.loopsmith/**' --exclude='**/*.test.*' "
                 f"--exclude='test/**' --exclude='tests/**' {c}", "js")

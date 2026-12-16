@@ -1,5 +1,7 @@
 """The Scrum Master agent: feature planning. Turns one feature into the tickets the workers then take, with the
 direct dependencies between them."""
+import re
+
 from ..core import store
 from ..project import stories, tickets
 from ..project.feature_plan import ARCH_ID
@@ -55,6 +57,17 @@ def _fallback(pid: str, feature: dict) -> list[str]:
     return out
 
 
+def _same(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+
+
+def duplicate(p: dict, sid: str, title: str) -> dict | None:
+    """The ticket of feature `sid` that already has `title` (case, spaces and punctuation aside). A Scrum Master
+    planned a feature flat and then again as a tree under a story, and every task was built twice."""
+    key = _same(title)
+    return next((t for t in tickets.for_feature(p, sid) if t["type"] != "bug" and _same(t["title"]) == key), None)
+
+
 class ScrumMaster(ToolAgent):
     """Writes the backlog of `feature`."""
     name = "scrum"
@@ -75,6 +88,9 @@ class ScrumMaster(ToolAgent):
                       parent="", **kw) -> str:
         sid = self.sid
         p = store.load(self.pid)
+        if (twin := duplicate(p, sid, str(title))) is not None:
+            return (f"error: {twin['id']} already is \"{twin['title']}\" in {sid}: each piece of work is one "
+                    f"ticket. Name it in depends_on where another ticket needs its work, or go on with the next one")
         kind = str(kw.get("type") or "task")  # the tool argument is called `type`
         parent = str(parent or "").strip()
         if parent and parent not in self.created:

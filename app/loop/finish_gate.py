@@ -12,7 +12,12 @@ When the unit tests miss a package, the refusal says so: the worker adds it to t
 Anything failing refuses the finish, with the output, so the worker fixes it in the same run instead of QA finding it
 a round later. A check the worker disputed is settled by then (acceptance.settle_dispute). What passed replaces the
 worker's own claim in its report. A ticket waiting on the user's answer is not checked: the worker stops there.
+
+Backup copies the ticket added (recipe.py.backup, plan.json.bak, ...) refuse it too: workers kept them "to be safe"
+and they were committed with the product.
 """
+import re
+
 from ..agents import builder
 from ..core import config, guidance, store
 from ..project import tickets
@@ -22,6 +27,7 @@ from . import acceptance, ticket_qa, verify
 
 OUTPUT_TAIL = 1500
 CHANGED_SHOWN = 30
+BACKUP = re.compile(r"(\.(bak|backup|orig|old|fixed|rej|swp|tmp)|~)$", re.IGNORECASE)
 
 
 def check(pid: str, tid: str) -> dict:
@@ -60,6 +66,9 @@ def check(pid: str, tid: str) -> dict:
         run = verify.smoke_not_blocking(run)
         lines.append(phases.summary("run", run) + builder.setup_hint(run))
         failed = failed or run.get("passed") is False
+    if spare := leftovers(ws, t["id"]):
+        failed = True
+        lines.append(spare)
     store.emit(pid, "check", f"{tid} finish gate: {'FAIL' if failed else 'PASS'}", passed=not failed)
     return {"passed": not failed, "text": "\n".join(x for x in lines if x) or "nothing to check for this ticket"}
 
@@ -76,6 +85,18 @@ def broken_by(pid: str, t: dict) -> str:
     return ("These failures are NOT old: all unit tests passed before this ticket started. Something it changed since, "
             "in this run or an earlier one, causes them:\n" + "\n".join(files[:CHANGED_SHOWN]) + "\n"
             "undo_changes puts a file of this list back when the ticket does not need its change.")
+
+
+def leftovers(ws, tid: str) -> str:
+    """The backup copies the ticket added since it started, as the refusal names them; '' when there are none."""
+    added = [ln.split(" ", 1)[1].split(" (")[0] for ln in ticketwork.changed(ws, ticketwork.start(ws, tid))
+             if ln.startswith("A ")]
+    spare = [a for a in added if BACKUP.search(a)]
+    if not spare:
+        return ""
+    return ("backup copies: FAIL. Your ticket added these files, which would be committed with the product:\n"
+            + "\n".join(spare[:CHANGED_SHOWN]) + "\n"
+            "git keeps every earlier state, so no copy is needed: remove them with undo_changes.")
 
 
 # Said when the unit tests failed: workers took "never the locked checks" to cover the unit tests too, and kept

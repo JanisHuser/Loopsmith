@@ -1,3 +1,5 @@
+import subprocess
+
 import pytest
 
 from app.core import store
@@ -128,3 +130,15 @@ def test_damaged_event_lines_are_skipped_and_still_scrubbed(tmp_path, monkeypatc
     store._scrub_events("p", "s1")
     evs, offset = store.read_events("p", 0)
     assert [e["kind"] for e in evs] == ["a", "c"] and offset == size
+
+
+def test_a_new_project_ignores_run_output(projects):
+    p = store.create_project("calc", "")
+    ws = store.workspace(p["id"])
+    for name in (".coverage", "htmlcov/index.html", "recipes.db", ".ruff_cache/x"):
+        (ws / name).parent.mkdir(parents=True, exist_ok=True)
+        (ws / name).write_text("x")
+    (ws / "app.py").write_text("print(1)\n")
+    store.git_commit(p["id"], "TKT-1: work")
+    tracked = subprocess.run(["git", "ls-files"], cwd=ws, capture_output=True, text=True).stdout.split()
+    assert "app.py" in tracked and not {".coverage", "htmlcov/index.html", "recipes.db", ".ruff_cache/x"} & set(tracked)

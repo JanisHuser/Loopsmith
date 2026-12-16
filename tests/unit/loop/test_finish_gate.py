@@ -111,3 +111,19 @@ def test_tests_the_ticket_broke_are_not_an_old_problem(project):
     assert set(tickets.failure_keys(text)) == {"gate:tests", "tests/test_v.py::test_x"}
     store.mutate(project, lambda p: change(p, None))  # never verified before: nobody knows who broke them
     assert "NOT old" not in finish_gate.check(project, "TKT-1")["text"]
+
+
+def test_backup_copies_the_ticket_added_refuse_the_finish(project):
+    ws = store.workspace(project)
+    (ws / "recipe.py").write_text("a\n")
+    store.git_commit(project, "TKT-9: before")
+    (ws / "recipe.py").write_text("b\n")
+    (ws / "recipe.py.backup").write_text("a\n")
+    (ws / "notes.txt").write_text("fine\n")
+    store.git_commit(project, "TKT-1: an earlier run")
+    res = finish_gate.check(project, "TKT-1")
+    assert not res["passed"] and "backup copies: FAIL" in res["text"] and "recipe.py.backup" in res["text"]
+    assert "notes.txt" not in res["text"] and "undo_changes" in res["text"]
+    (ws / "recipe.py.backup").unlink()
+    store.git_commit(project, "TKT-1: removed it")
+    assert finish_gate.check(project, "TKT-1")["passed"]

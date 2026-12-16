@@ -169,6 +169,11 @@ def test_coverage_wrap_only_for_known_runners():
     assert phases._coverage_wrap("make check", "/tmp/x") == ("make check", None)
 
 
+def test_coverage_data_stays_out_of_the_workspace():
+    cmd, _ = phases._coverage_wrap("pytest -q", "/tmp/x")
+    assert cmd.startswith("COVERAGE_FILE=/tmp/x/.coverage pytest -q --cov=.")
+
+
 def test_run_app_runs_the_after_ready_step_while_the_app_is_up(tmp_path):
     port = free_port()
     (tmp_path / "index.html").write_text("hi")
