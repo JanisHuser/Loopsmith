@@ -54,6 +54,8 @@ function laneWhy(p, f) {
   if (f.status === "carried") return `Finished with open work${f.carried?.length ? ` (${f.carried.join(", ")})` : ""}: merged into development.`;
   const features = p.plan?.features || [];
   const ended = new Set(features.filter((s) => ["done", "carried"].includes(s.status)).map((s) => s.id));
+  const queued = p.queued_lanes?.[f.id];
+  if (queued) return `${queued[0].toUpperCase()}${queued.slice(1)}.`;  // its job waits in the queue: why (workqueue.note)
   const waits = [...(f.id !== "F0" && features.some((s) => s.id === "F0") ? ["F0"] : []), ...(f.after || [])].filter((a) => !ended.has(a));
   if (f.status === "active") return p.running ? "Waiting for a free worker." : "Stopped part-way: the next run continues it.";
   if (waits.length) return `Starts once ${[...new Set(waits)].join(", ")} ${waits.length === 1 ? "has" : "have"} ended.`;

@@ -105,7 +105,7 @@ def snapshot(pid: str | None = None) -> list[dict]:
     with _cv:
         running = [i for i in _items if i.state == "running"]
         waiting = sorted((i for i in _items if i.state == "queued"), key=_order)
-        rows = [_row(i, n, running) for n, i in enumerate(running + waiting)]
+        rows = [_row(i, n, running, workers()) for n, i in enumerate(running + waiting)]
     return [r for r in rows if pid is None or r["pid"] == pid]
 
 
@@ -115,9 +115,9 @@ def note(item: Item) -> str:
         running = [i for i in _items if i.state == "running"]
         if item.state == "running":
             return "running"
-        blocker = next((r for r in running if _clash(item, r)), None)
-        if blocker:
-            return f"waits for {blocker.label}"
+        why = _waits_for(item, running, workers())
+        if why:
+            return f"waits for {why}"
         ahead = sum(1 for i in _items if i.state == "queued" and _order(i) < _order(item))
         return f"{ahead} ahead in the queue" if ahead else "next in the queue"
 
@@ -139,11 +139,21 @@ def _order(i: Item) -> tuple:
     return _PRIORITY[i.kind], i.queued, int(i.id[2:])
 
 
-def _row(i: Item, n: int, running: list[Item]) -> dict:
-    blocker = next((r for r in running if _clash(i, r)), None) if i.state == "queued" else None
+def _waits_for(i: Item, running: list[Item], limit: int) -> str:
+    """What a queued item waits for, in words: work it clashes with, or the worker pick keeps free for chats; ''
+    when it only waits its turn."""
+    blocker = next((r for r in running if _clash(i, r)), None)
+    if blocker:
+        return blocker.label
+    if i.kind == TASK and limit > 1 and len(running) == limit - 1:
+        return f"a free worker ({len(running)} of {limit} busy, the last one is kept free for chats)"
+    return ""
+
+
+def _row(i: Item, n: int, running: list[Item], limit: int) -> dict:
     return {"id": i.id, "pid": i.pid, "kind": i.kind, "label": i.label, "session": i.session, "state": i.state,
             "lane": i.lane, "queued": round(i.queued, 1), "started": i.started and round(i.started, 1), "position": n,
-            "waits_for": blocker.label if blocker else ""}
+            "waits_for": _waits_for(i, running, limit) if i.state == "queued" else ""}
 
 
 def _clash(a: Item, b: Item) -> bool:

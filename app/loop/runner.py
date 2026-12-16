@@ -45,6 +45,12 @@ def queue_note(pid: str) -> str:
     return workqueue.note(job) if job and job.state == "queued" else ""
 
 
+def lane_notes(pid: str) -> dict[str, str]:
+    """Why each feature's job waits in the queue, by lane; lanes whose job runs (or that have none) are left out."""
+    return {j.lane: workqueue.note(j) for j in workqueue.find_all(pid, kind=workqueue.TASK)
+            if j.lane and j.state == "queued"}
+
+
 def stop(pid: str) -> None:
     """Stop every job of the project, in every lane."""
     for job in workqueue.find_all(pid, kind=workqueue.TASK):

@@ -132,6 +132,27 @@ def test_a_lane_reports_its_own_step(project):
     assert not p.get("orch") and p["status"] == "draft"  # the project's own status is untouched
 
 
+def test_a_task_held_back_for_chats_says_so(project, monkeypatch):
+    monkeypatch.setattr(config, "WORKERS", 2, raising=False)
+    gate = threading.Event()
+    runner.launch(project, lambda pid, ev: gate.wait(5), lane="F1")
+    runner.launch(project, lambda pid, ev: None, lane="F2")
+    assert workqueue.wait_idle(0.2, pid=project) is False  # F1 runs, F2 waits
+    why = "waits for a free worker (1 of 2 busy, the last one is kept free for chats)"
+    assert runner.lane_notes(project) == {"F2": why}
+    row = next(r for r in workqueue.snapshot(project) if r["lane"] == "F2")
+    assert row["state"] == "queued" and row["waits_for"] == why.removeprefix("waits for ")
+    gate.set()
+    assert workqueue.wait_idle(pid=project) and runner.lane_notes(project) == {}
+
+
+def test_a_clash_names_the_work_it_waits_for():
+    running = [item("a", TASK, 1, "running", lane="F1")]
+    assert workqueue._waits_for(item("a", TASK, 2, lane="F1"), running, 5) == "task-1"
+    assert workqueue._waits_for(item("a", TASK, 3, lane="F2"), running, 5) == ""  # only waits its turn
+    assert workqueue._waits_for(item("a", CHAT, 4, writes=False), running, 2) == ""  # chats may take the last one
+
+
 def test_on_done_runs_before_the_item_leaves_the_queue(project):
     seen = []
 
