@@ -682,3 +682,23 @@ def test_all_owners_go_back_when_the_reviewer_names_none_of_them(p):
     for tid in both:
         tickets.set_status(p, tid, "done", "qa")
     assert tickets.feature_findings(p, "S1", {"REQ-1": "x"}, {}, "r1", concerned={"REQ-1": ["TKT-99"]}) == both
+
+
+def test_a_failed_ticket_is_done_once_what_it_was_for_passes_the_features_verification(p):
+    """RecipeManager F2: three tickets ran out of attempts, then their requirements passed all the same."""
+    covered = tickets.add(p, "F2", "meal plans", requirements=["REQ-1"])
+    half = tickets.add(p, "F2", "search", requirements=["REQ-1", "REQ-2"])
+    gate = tickets.add(p, "F2", "the tests gate fails QA", "bug", key="gate:tests")
+    loose = tickets.add(p, "F2", "no requirement")
+    after = tickets.add(p, "F2", "uses meal plans", depends_on=[covered["id"]])
+    for t in (covered, half, gate, loose):
+        tickets.give_up(p, t["id"], "scrum-master", "failed 10 times in all")
+    tickets.refresh(p, "F2")
+    assert after["status"] == "blocked"
+
+    closed = tickets.settle_verified(p, "F2", {"REQ-1", "gate:tests"}, "F2 QA round 7")
+    assert closed == [covered["id"], gate["id"]]
+    assert states(p) == {covered["id"]: "done", half["id"]: "failed", gate["id"]: "done",
+                         loose["id"]: "failed", after["id"]: "ready"}
+    assert "REQ-1 passes the feature's verification" in covered["comments"][-1]["text"]
+    assert tickets.settle_verified(p, "F2", {"REQ-1", "gate:tests"}, "again") == []

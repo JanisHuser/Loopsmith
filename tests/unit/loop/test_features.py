@@ -705,3 +705,22 @@ def test_a_feature_is_planned_before_its_checks_are_written_and_built(project, m
     monkeypatch.setattr(features, "_rounds", lambda *a: order.append("tickets") or False)
     assert features._run_feature(project, threading.Event(), "F1") is False
     assert order == ["plan", ("checks", ["REQ-1", "REQ-2"]), "tickets"]
+
+
+def test_a_feature_whose_failed_tickets_requirements_pass_finishes_without_the_user(project, monkeypatch):
+    """RecipeManager F2: its tickets ran out of attempts, then REQ-1 and REQ-2 passed; it stopped for the user."""
+    calls = scripted_verify(monkeypatch, [[], []])  # the second round verifies the ticket it no longer blocks
+    runs, _ = scripted_workers(monkeypatch)
+    p = store.load(project)
+    a = tickets.add(p, "F1", "meal plans", requirements=["REQ-1"])
+    b = tickets.add(p, "F1", "uses meal plans", depends_on=[a["id"]])
+    tickets.give_up(p, a["id"], "scrum-master", "failed 10 times in all")
+    store.save(p)
+    pipeline.to_development(project)
+    with lane(project):
+        assert features._rounds(project, threading.Event(), "F1", "Feature F1") is True
+    p = store.load(project)
+    assert [t["status"] for t in p["tickets"]] == ["done", "done"]  # the one it blocked was built meanwhile
+    assert [r[0] for r in runs] == [f"builder:{b['id']}"] and len(calls) == 2
+    assert p["plan"]["features"][1]["status"] == "done" and not p.get("halted")
+    assert "REQ-1 passes the feature's verification" in p["tickets"][0]["comments"][-1]["text"]

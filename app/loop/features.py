@@ -348,6 +348,20 @@ def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[st
     return out
 
 
+def _settle(pid: str, sid: str, results: list[dict], gates: dict, label: str) -> list[str]:
+    """The feature passed QA: its failed tickets whose requirements (or gate) passed in it are done, so they do not
+    stop the feature for the user. Returns them."""
+    passed = {r["id"] for r in results if r["passed"]}
+    passed |= {f"gate:{k}" for k, g in gates.items()
+               if isinstance(g, dict) and g.get("passed") and not g.get("skipped")}
+    closed = store.mutate(pid, lambda p: tickets.settle_verified(p, sid, passed, label))
+    if closed:
+        store.emit(pid, "info", f"Feature {sid}: {', '.join(closed)} done: what "
+                                f"{'it was' if len(closed) == 1 else 'they were'} for passes QA, although "
+                                f"{'its' if len(closed) == 1 else 'their'} own attempts ran out", feature=sid)
+    return closed
+
+
 def _open_work(pid: str, sid: str, label: str, rounds: int, last: bool) -> bool | None:
     """The feature's requirements pass. True: finished (with FEATURE_ON_FAIL=carry_over even with open tickets).
     False: a ticket is not DONE, so the feature, and everything that builds on it, waits for the user. None: a ticket
@@ -399,6 +413,7 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
                    passed=n_pass, total=len(results), gates=blocked, feature=sid)
         broken = attack.check(pid, stop_ev) if not failing and not blocked and _feature(p, sid)["requirements"] else []
         if not failing and not blocked and not broken:
+            _settle(pid, sid, results, gates, f"{sid} QA round {rounds}")
             ended = _open_work(pid, sid, label, rounds, last=round_no == budget)
             if ended is None:
                 continue

@@ -844,6 +844,29 @@ def needing_rework(p: dict, sid: str) -> list[str]:
     return [t["id"] for t in for_feature(p, sid) if t["status"] == "failed" and is_leaf(p, t)]
 
 
+def settle_verified(p: dict, sid: str, passed: set[str], label: str) -> list[str]:
+    """The feature's verification passed: a FAILED leaf whose requirements (or, without any, its failure key) all
+    pass in it is DONE now. Its workers ran out of attempts, but the code does what the ticket was for, and the
+    requirement's QA is the measure, not the ticket's own. A failed ticket tied to nothing that was verified still
+    waits for the user. Returns the tickets closed."""
+    out = []
+    for tid in needing_rework(p, sid):
+        t = _need(p, tid)
+        covers = list(t["requirements"]) or ([t["key"]] if t.get("key") else [])
+        if not covers or not set(covers) <= passed:
+            continue
+        what = ", ".join(covers)
+        comment(p, tid, "qa", f"QA ({label}): {what} pass{'es' if len(covers) == 1 else ''} the feature's "
+                              f"verification, so this ticket is done although its own attempts ran out.")
+        set_status(p, tid, "done", "qa", f"PASS ({label}): {what} verified")
+        t["qa_fails"] = 0
+        out.append(tid)
+    if out:
+        rollup(p, sid)
+        refresh(p, sid)
+    return out
+
+
 def unfinished(p: dict, sid: str) -> list[str]:
     """The feature's leaves that are neither DONE nor cancelled: FAILED, blocked by one that is, or waiting for the
     user. While there are any, the feature is not finished."""
