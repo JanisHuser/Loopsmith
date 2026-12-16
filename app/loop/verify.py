@@ -43,10 +43,12 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
                             quality.summary(analysis, 15)])
     results = []
     whole = treeguard.code_state(ws)
+    broken = tests.get("passed") is False or (run is not None and run.get("passed") is False)
     for req in reqs:
         runner.check(stop_ev)
         runner.step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
-        result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info, req_code(ws, p, req["id"], whole))
+        result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info, req_code(ws, p, req["id"], whole),
+                        broken=broken)
         results.append({"id": req["id"], **result})
     def record(p: dict) -> None:
         p["gates"] = gates
@@ -117,9 +119,9 @@ def req_code(ws: Path, p: dict, rid: str, whole: str) -> str:
 
 
 def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info: str,
-           code: str = "") -> dict:
+           code: str = "", broken: bool = False) -> dict:
     """REVIEW: the verdict on one requirement, saved on it (with its QA report). `code`: the state of the code it is
-    about (treeguard.code_state)."""
+    about (treeguard.code_state). broken: the app's tests or its start failed this round."""
     cmd = (req.get("check") or {}).get("command")
     verdict = None
     streak = (req.get("fail_streak", 0) + 1) if (check and not check["passed"]) else 0
@@ -137,7 +139,7 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
         verdict = (req.get("result") or {}).get("verdict")
         store.emit(pid, "verdict", f"{req['id']} review PASS: kept, the code has not changed since it passed",
                    req=req["id"], passed=True)
-    elif (open_c := clarify.open_for(p, "story", req["id"])) is not None:
+    elif (open_c := clarify.open_for(p, "story", req["id"])) is not None and not _moot(open_c, code):
         # NEEDS REVIEW is waiting for the user's answer: no point in reviewing again.
         passed = False
         verdict = {"passed": False, "outcome": "NEEDS_REVIEW", "evidence": f"waiting for {open_c['id']}",
@@ -155,8 +157,7 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
         runner.check(stop_ev)
         passed = bool(verdict["passed"]) and (check is None or check["passed"])
         unjudged = verdict.get("no_verdict") and check is not None and not check["passed"]
-        if verdict.get("outcome") == "NEEDS_REVIEW" and not unjudged:  # a failing check says enough
-            escalate(pid, req, verdict)
+        verdict = _settle_question(pid, req, verdict, code, broken, bool(unjudged))
         store.emit(pid, "verdict", f"{req['id']} review {'PASS' if verdict['passed'] else 'FAIL'}: "
                                    f"{verdict['evidence'][:400]}", req=req["id"], passed=passed)
     result = {"passed": passed, "check": check, "verdict": verdict, "iteration": p["iteration"],
@@ -185,11 +186,37 @@ def outcome(passed: bool, check: dict | None, verdict: dict | None) -> str:
     return "FAIL"
 
 
-def escalate(pid: str, req: dict, verdict: dict) -> None:
-    """QA could not verify a story: ask the user (once per open question)."""
+def _moot(c: dict, code: str) -> bool:
+    """QA's open question on a story was asked about other code: QA looks again instead of waiting for the user."""
+    return c["by"].startswith("reviewer:") and bool(code) and c.get("code") != code
+
+
+def _settle_question(pid: str, req: dict, verdict: dict, code: str, broken: bool, unjudged: bool) -> dict:
+    """What QA's verdict means for the user. NEEDS REVIEW while the app's tests or its start fail is the workers' to
+    fix (a FAIL), not a question for the user; otherwise it is asked (a failing check says enough). Any other verdict
+    withdraws QA's open question on the story. Returns the verdict."""
+    open_c = clarify.open_for(store.load(pid), "story", req["id"])
+    if verdict.get("outcome") == "NEEDS_REVIEW" and broken:
+        fix = verdict.get("fix_instructions") or verdict.get("missing") or verdict.get("evidence") or ""
+        verdict = {**verdict, "outcome": "FAIL", "fix_instructions": "The app's tests or its start fail, so QA "
+                   f"could not verify this story: make them pass first.\n{fix}".strip()}
+    elif verdict.get("outcome") == "NEEDS_REVIEW":
+        if not unjudged:
+            escalate(pid, req, verdict, code)
+        return verdict
+    if open_c and open_c["by"].startswith("reviewer:"):
+        store.mutate(pid, lambda p: clarify.withdraw(p, open_c["id"], "QA judged the story again"))
+        store.emit(pid, "clarification", f"{open_c['id']} {req['id']} withdrawn: QA judged the story again")
+    return verdict
+
+
+def escalate(pid: str, req: dict, verdict: dict, code: str = "") -> None:
+    """QA could not verify a story: ask the user (once per open question), noting the code it was about."""
     p = store.load(pid)
     c = clarify.ask(p, "story", req["id"], verdict.get("missing") or verdict.get("evidence") or "QA needs more "
                     "information to verify this story", f"reviewer:{req['id']}")
+    if code:
+        c["code"] = code
     store.save(p)
     store.emit(pid, "clarification", f"{c['id']} {req['id']} NEEDS REVIEW: {c['question'][:300]}")
 

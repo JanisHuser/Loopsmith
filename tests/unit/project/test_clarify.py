@@ -79,3 +79,11 @@ def test_changed_files(tmp_path):
     commit(tmp_path, {"b.py": "2", "a.py": "3"}, "b")
     assert sorted(branches.changed_files(tmp_path, base)) == ["a.py", "b.py"]
     assert branches.changed_files(tmp_path, "") == []
+
+
+def test_withdraw_takes_an_open_request_off_the_users_list():
+    p = {"requirements": [{"id": "REQ-1"}], "tickets": []}
+    c = clarify.ask(p, "story", "REQ-1", "can't verify", "reviewer:REQ-1")
+    clarify.withdraw(p, c["id"], "QA judged the story again")
+    assert c["status"] == "withdrawn" and clarify.pending(p) == [] and clarify.open_for(p, "story", "REQ-1") is None
+    assert clarify.withdraw(p, c["id"], "again")["answer"] == "QA judged the story again"

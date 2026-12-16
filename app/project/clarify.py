@@ -75,6 +75,19 @@ def answer(p: dict, cid: str, text: str, by: str = "user") -> dict:
     return c
 
 
+def withdraw(p: dict, cid: str, why: str, by: str = "qa") -> dict:
+    """An open request nobody needs an answer to any more (QA can judge the story again): it no longer waits for
+    the user."""
+    c = next((c for c in all_(p) if c["id"] == cid), None)
+    if c is None:
+        raise KeyError(cid)
+    if c["status"] != "open":
+        return c
+    c.update(status="withdrawn", answer=why.strip()[:1000], answered=_now())
+    lifecycle.log(p, "clarification", f"{c['ref']}: {cid} withdrawn: {why[:300]}", by, cid)
+    return c
+
+
 def story_lines(r: dict) -> str:
     items = r.get("clarifications") or []
     return "\n".join(["  Clarifications from the user:"] + [f"    - Q: {x['q']}\n      A: {x['a']}" for x in items]) \

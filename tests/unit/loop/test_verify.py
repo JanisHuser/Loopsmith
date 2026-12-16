@@ -91,3 +91,59 @@ def test_a_requirements_code_is_what_its_tickets_changed(project, tmp_path):
     commit(ws, {"meal.py": "m = 2\n"}, "a fix")
     assert verify.req_code(ws, p, "REQ-1", verify.treeguard.code_state(ws)) != mine
     assert verify.req_code(ws, p, "REQ-9", whole) == whole  # no ticket of it changed a file
+
+
+@pytest.fixture
+def unsure(monkeypatch):
+    """A reviewer that cannot verify the story (NEEDS REVIEW) while `answers` holds verdicts to come."""
+    answers: list[dict] = []
+    asked = []
+
+    class Unsure:
+        def __init__(self, pid, req, *a, **kw):
+            asked.append(req["id"])
+
+        def verdict(self):
+            return answers.pop(0) if answers else {"passed": False, "outcome": "NEEDS_REVIEW", "evidence": "?",
+                                                   "missing": "the app cannot be started"}
+
+    monkeypatch.setattr(verify, "Reviewer", Unsure)
+    return answers, asked
+
+
+def judged(pid, code, broken=False):
+    p = store.load(pid)
+    return verify._judge(pid, threading.Event(), p, p["requirements"][0], None, "", code, broken=broken)
+
+
+def test_qa_asks_nobody_while_the_app_is_broken_it_sends_the_story_back(project, unsure):
+    """RecipeManager REQ-4 (CLR-2): a merge broke the app, QA asked the user instead of the workers."""
+    r = judged(project, "c1", broken=True)
+    assert (r["passed"], r["outcome"]) == (False, "FAIL")
+    assert "tests or its start fail" in r["verdict"]["fix_instructions"]
+    assert store.load(project).get("clarifications", []) == []
+
+
+def test_qa_asks_the_user_once_and_looks_again_when_the_code_changed(project, unsure):
+    answers, asked = unsure
+    assert judged(project, "c1")["outcome"] == "NEEDS_REVIEW"
+    (c,) = store.load(project)["clarifications"]
+    assert (c["status"], c["code"]) == ("open", "c1")
+    assert judged(project, "c1")["outcome"] == "NEEDS_REVIEW" and asked == ["REQ-1"]  # waits for the answer
+
+    answers.append({"passed": True, "outcome": "PASS", "evidence": "fixed"})
+    assert judged(project, "c2")["passed"] and asked == ["REQ-1", "REQ-1"]
+    (c,) = store.load(project)["clarifications"]
+    assert c["status"] == "withdrawn"
+
+
+def test_a_question_asked_before_its_code_was_noted_is_looked_at_again(project, unsure):
+    answers, asked = unsure
+    p = store.load(project)
+    p["clarifications"] = [{"id": "CLR-2", "kind": "story", "ref": "REQ-1", "question": "app broken", "by":
+                            "reviewer:REQ-1", "status": "open", "answer": "", "assumption": "", "asked": 1,
+                            "answered": None}]
+    store.save(p)
+    answers.append({"passed": False, "outcome": "FAIL", "evidence": "still wrong", "fix_instructions": "fix it"})
+    assert judged(project, "c1")["outcome"] == "FAIL" and asked == ["REQ-1"]
+    assert store.load(project)["clarifications"][0]["status"] == "withdrawn"
