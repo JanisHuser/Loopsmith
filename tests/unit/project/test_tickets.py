@@ -702,3 +702,16 @@ def test_a_failed_ticket_is_done_once_what_it_was_for_passes_the_features_verifi
                          loose["id"]: "failed", after["id"]: "ready"}
     assert "REQ-1 passes the feature's verification" in covered["comments"][-1]["text"]
     assert tickets.settle_verified(p, "F2", {"REQ-1", "gate:tests"}, "again") == []
+
+
+def test_an_open_bug_for_a_requirement_is_done_once_the_requirement_passes(p):
+    """TKT-21 "REQ-1 fails QA": its own QA failed it again just after REQ-1 passed the feature's verification."""
+    bug = tickets.add(p, "F2", "REQ-1 fails QA", "bug", requirements=["REQ-1"], key="REQ-1")
+    other = tickets.add(p, "F2", "REQ-2 fails QA", "bug", requirements=["REQ-2"], key="REQ-2")
+    task = tickets.add(p, "F2", "more of REQ-1", requirements=["REQ-1"])
+    busy = tickets.add(p, "F2", "the run gate fails QA", "bug", key="gate:run")
+    tickets.set_status(p, busy["id"], "in_progress", "builder")
+    assert tickets.settle_verified(p, "F2", {"REQ-1", "gate:run"}, "F2 QA round 8") == [bug["id"]]
+    assert states(p) == {bug["id"]: "done", other["id"]: "ready", task["id"]: "ready", busy["id"]: "in_progress"}
+    assert "REQ-1 passes the feature's verification" in bug["comments"][-1]["text"]
+    assert "although it was still open" in bug["comments"][-1]["text"]

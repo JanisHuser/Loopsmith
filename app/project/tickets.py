@@ -847,20 +847,26 @@ def needing_rework(p: dict, sid: str) -> list[str]:
 def settle_verified(p: dict, sid: str, passed: set[str], label: str) -> list[str]:
     """The feature's verification passed: a FAILED leaf whose requirements (or, without any, its failure key) all
     pass in it is DONE now. Its workers ran out of attempts, but the code does what the ticket was for, and the
-    requirement's QA is the measure, not the ticket's own. A failed ticket tied to nothing that was verified still
+    requirement's QA is the measure, not the ticket's own. So is an open bug QA filed for a failure key that passes now
+    (a requirement or a gate): what it reported is gone. A failed ticket tied to nothing that was verified still
     waits for the user. Returns the tickets closed."""
     out = []
-    for tid in needing_rework(p, sid):
-        t = _need(p, tid)
-        covers = list(t["requirements"]) or ([t["key"]] if t.get("key") else [])
+    for t in for_feature(p, sid):
+        if not is_leaf(p, t) or t["status"] in ("done", "cancelled", *WORKING):
+            continue
+        bug = t["type"] == "bug" and t.get("key") in passed
+        if t["status"] != "failed" and not bug:
+            continue
+        covers = [t["key"]] if bug else list(t["requirements"]) or ([t["key"]] if t.get("key") else [])
         if not covers or not set(covers) <= passed:
             continue
         what = ", ".join(covers)
-        comment(p, tid, "qa", f"QA ({label}): {what} pass{'es' if len(covers) == 1 else ''} the feature's "
-                              f"verification, so this ticket is done although its own attempts ran out.")
-        set_status(p, tid, "done", "qa", f"PASS ({label}): {what} verified")
+        why = "its own attempts ran out" if t["status"] == "failed" else "it was still open"
+        comment(p, t["id"], "qa", f"QA ({label}): {what} pass{'es' if len(covers) == 1 else ''} the feature's "
+                                  f"verification, so this ticket is done although {why}.")
+        set_status(p, t["id"], "done", "qa", f"PASS ({label}): {what} verified")
         t["qa_fails"] = 0
-        out.append(tid)
+        out.append(t["id"])
     if out:
         rollup(p, sid)
         refresh(p, sid)
