@@ -147,3 +147,22 @@ def test_a_question_asked_before_its_code_was_noted_is_looked_at_again(project, 
     answers.append({"passed": False, "outcome": "FAIL", "evidence": "still wrong", "fix_instructions": "fix it"})
     assert judged(project, "c1")["outcome"] == "FAIL" and asked == ["REQ-1"]
     assert store.load(project)["clarifications"][0]["status"] == "withdrawn"
+
+
+def test_an_open_question_does_not_wait_for_the_user_while_the_app_is_broken(project, unsure):
+    """RecipeManager REQ-4: asked about the same code, the question waited although the app could not start."""
+    _, asked = unsure
+    assert judged(project, "c1")["outcome"] == "NEEDS_REVIEW"  # asked while the app looked fine
+    r = judged(project, "c1", broken=True)  # same code, but now the app's start fails
+    assert (r["outcome"], asked) == ("FAIL", ["REQ-1", "REQ-1"])
+    assert store.load(project)["clarifications"][0]["status"] == "withdrawn"
+
+
+def test_a_failing_check_withdraws_qas_open_question(project, unsure):
+    _, asked = unsure
+    assert judged(project, "c1")["outcome"] == "NEEDS_REVIEW"
+    p = store.load(project)
+    failing = {"exit": 1, "passed": False, "output": "ImportError: recipe_service"}
+    r = verify._judge(project, threading.Event(), p, p["requirements"][0], failing, "", "c1")
+    assert r["outcome"] == "FAIL" and asked == ["REQ-1"]  # no review spent on a deterministic failure
+    assert store.load(project)["clarifications"][0]["status"] == "withdrawn"

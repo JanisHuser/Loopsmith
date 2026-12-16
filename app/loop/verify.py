@@ -139,7 +139,7 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
         verdict = (req.get("result") or {}).get("verdict")
         store.emit(pid, "verdict", f"{req['id']} review PASS: kept, the code has not changed since it passed",
                    req=req["id"], passed=True)
-    elif (open_c := clarify.open_for(p, "story", req["id"])) is not None and not _moot(open_c, code):
+    elif (open_c := clarify.open_for(p, "story", req["id"])) is not None and not _moot(open_c, code, broken):
         # NEEDS REVIEW is waiting for the user's answer: no point in reviewing again.
         passed = False
         verdict = {"passed": False, "outcome": "NEEDS_REVIEW", "evidence": f"waiting for {open_c['id']}",
@@ -162,6 +162,8 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
                                    f"{verdict['evidence'][:400]}", req=req["id"], passed=passed)
     result = {"passed": passed, "check": check, "verdict": verdict, "iteration": p["iteration"],
               "outcome": outcome(passed, check, verdict), "code": code}
+    if result["outcome"] != "NEEDS_REVIEW":
+        _withdraw_question(pid, req["id"])
     report.qa_report(pid, req, result)
     acceptance.set_req(pid, req["id"], result=result, fail_streak=streak,
                        passed_review=bool(passed and verdict and verdict.get("passed")))
@@ -186,27 +188,31 @@ def outcome(passed: bool, check: dict | None, verdict: dict | None) -> str:
     return "FAIL"
 
 
-def _moot(c: dict, code: str) -> bool:
-    """QA's open question on a story was asked about other code: QA looks again instead of waiting for the user."""
-    return c["by"].startswith("reviewer:") and bool(code) and c.get("code") != code
+def _moot(c: dict, code: str, broken: bool = False) -> bool:
+    """QA's open question on a story was asked about other code, or the app's tests or its start fail (the workers'
+    to fix, not the user's to answer): QA looks again instead of waiting for the user."""
+    return c["by"].startswith("reviewer:") and (broken or (bool(code) and c.get("code") != code))
+
+
+def _withdraw_question(pid: str, rid: str) -> None:
+    """The story has a verdict other than NEEDS REVIEW (a pass, a failing check, a FAIL): QA's open question on it no
+    longer waits for the user."""
+    open_c = clarify.open_for(store.load(pid), "story", rid)
+    if open_c and open_c["by"].startswith("reviewer:"):
+        store.mutate(pid, lambda p: clarify.withdraw(p, open_c["id"], "QA judged the story again"))
+        store.emit(pid, "clarification", f"{open_c['id']} {rid} withdrawn: QA judged the story again")
 
 
 def _settle_question(pid: str, req: dict, verdict: dict, code: str, broken: bool, unjudged: bool) -> dict:
     """What QA's verdict means for the user. NEEDS REVIEW while the app's tests or its start fail is the workers' to
-    fix (a FAIL), not a question for the user; otherwise it is asked (a failing check says enough). Any other verdict
-    withdraws QA's open question on the story. Returns the verdict."""
-    open_c = clarify.open_for(store.load(pid), "story", req["id"])
+    fix (a FAIL), not a question for the user; otherwise it is asked (a failing check says enough). Returns the
+    verdict."""
     if verdict.get("outcome") == "NEEDS_REVIEW" and broken:
         fix = verdict.get("fix_instructions") or verdict.get("missing") or verdict.get("evidence") or ""
         verdict = {**verdict, "outcome": "FAIL", "fix_instructions": "The app's tests or its start fail, so QA "
                    f"could not verify this story: make them pass first.\n{fix}".strip()}
-    elif verdict.get("outcome") == "NEEDS_REVIEW":
-        if not unjudged:
-            escalate(pid, req, verdict, code)
-        return verdict
-    if open_c and open_c["by"].startswith("reviewer:"):
-        store.mutate(pid, lambda p: clarify.withdraw(p, open_c["id"], "QA judged the story again"))
-        store.emit(pid, "clarification", f"{open_c['id']} {req['id']} withdrawn: QA judged the story again")
+    elif verdict.get("outcome") == "NEEDS_REVIEW" and not unjudged:
+        escalate(pid, req, verdict, code)
     return verdict
 
 
