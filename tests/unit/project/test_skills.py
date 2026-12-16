@@ -31,7 +31,11 @@ def test_parse():
 
 def test_the_built_in_skills_are_complete():
     found = skills.load()
-    assert set(found) == {f.name for f in skills.BUILT_IN.iterdir() if f.is_dir()}  # every one of them parses
+    folders = [f.parent.name for f in skills.BUILT_IN.rglob("SKILL.md")]
+    assert len(folders) == len(set(folders))  # a name is unique over all groups
+    assert set(found) == set(folders)  # every one of them parses, and each sits in a group
+    assert {f.name for f in skills.BUILT_IN.iterdir() if f.is_dir()} == {
+        "attacker", "builder", "chat", "devops", "planner", "product", "reviewer"}
     assert builder  # its import defines write_playbook
     for s in found.values():
         assert set(s.tools) <= set(DEFS), s.name
