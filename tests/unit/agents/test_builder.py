@@ -207,3 +207,43 @@ def test_a_test_command_is_only_replaced_when_it_runs_no_tests(project):
 def test_a_failed_setup_names_the_way_out():
     assert "set_run_commands(setup=...)" in builder.setup_hint({"stage": "setup", "passed": False})
     assert builder.setup_hint({"stage": "start", "passed": False}) == builder.setup_hint({"skipped": True}) == ""
+
+
+def test_a_worker_runs_its_finish_checks_without_a_refused_finish(ticket):
+    answers = iter([(False, "REQ-1 check: FAIL (exit 1)"), (True, "REQ-1 check: PASS")])
+    tb = box(ticket, finish_gate=lambda: (False, "x"), run_checks=lambda: next(answers), checks="- REQ-1 check: `c`")
+    assert "run_checks" in tb.names and tb.names[-1] == "finish"
+    out = tb.execute("run_checks", {})[0]
+    assert "would refuse your finish" in out and "did not count" in out and tb.refusals == 0
+    assert tb.execute("run_checks", {})[0].endswith("All of it passes: call finish.")
+    assert "run_checks" not in box(ticket).names  # no gate, nothing to run
+
+
+def test_the_worker_is_told_what_its_finish_checks(ticket):
+    pid, tid = ticket
+    store.mutate(pid, lambda p: p["plan"].update(setup_command=""))
+    w = builder.Builder(pid, f"builder:{tid}", "do it", ref=("ticket", tid), checks="- REQ-1 check: `bash r.sh`")
+    task = w.task()
+    assert "WHAT YOUR FINISH CHECKS" in task and "- REQ-1 check: `bash r.sh`" in task
+    assert task.index("WHAT YOUR FINISH CHECKS") < task.index("YOUR TASK ===")
+    assert "WHAT YOUR FINISH CHECKS" not in builder.Builder(pid, f"builder:{tid}", "do it", ref=("ticket", tid)).task()
+
+
+REGRESSED = f"REQ-1 check: FAIL (exit 1) (`c`) {builder.REGRESSION}\nREQ-2 check: PASS"
+
+
+def test_a_regression_that_fails_twice_is_settled_not_edited_around(ticket):
+    # TKT-60: REQ-6 asked for a login, REQ-1's check calls the API without one: 970 calls of editing back and forth
+    tb = box(ticket, finish_gate=lambda: (False, REGRESSED), dispute=lambda r, w: "UPHELD")
+    first, second = (tb.execute("finish", {"summary": "s"})[0] for _ in range(2))
+    assert "contradiction" not in first
+    assert "REQ-1 passed before this ticket and fails again" in second and "undo_changes" in second
+    assert "dispute_check" in second and "SKILL: disputed-check" in second
+    assert "SKILL: debugging" not in second  # not one more round of debugging the same thing
+
+
+def test_a_contradiction_goes_to_the_user_when_no_dispute_is_left(ticket):
+    tb = box(ticket, run_checks=lambda: (False, REGRESSED), finish_gate=lambda: (False, REGRESSED))
+    tb.execute("run_checks", {})
+    out = tb.execute("finish", {"summary": "s"})[0]  # run_checks and finish see the same regression
+    assert "fails again" in out and "ask_clarification" in out and "dispute_check" not in out

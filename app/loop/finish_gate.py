@@ -10,8 +10,12 @@ When the unit tests miss a package, the refusal says so: the worker adds it to t
 `environment`).
 
 Anything failing refuses the finish, with the output, so the worker fixes it in the same run instead of QA finding it
-a round later. A check the worker disputed is settled by then (acceptance.settle_dispute). What passed replaces the
-worker's own claim in its report. A ticket waiting on the user's answer is not checked: the worker stops there.
+a round later. Each check says whose it is: the ticket's own requirement, or one that passed before the ticket (a
+regression: builder.REGRESSION), so a worker that keeps breaking another requirement's check is told it may be a
+contradiction to dispute (Builder.check_finish). The worker's task lists these checks from the start (listing), and
+run_checks runs them without a refused finish. A check the worker disputed is settled by then
+(acceptance.settle_dispute). What passed replaces the worker's own claim in its report. A ticket waiting on the
+user's answer is not checked: the worker stops there.
 
 Backup copies the ticket added (recipe.py.backup, plan.json.bak, ...) refuse it too: workers kept them "to be safe"
 and they were committed with the product.
@@ -41,13 +45,10 @@ def check(pid: str, tid: str) -> dict:
     acceptance.run_setup(pid)
     lines: list[str] = []
     failed = False
-    scope = ticket_qa.scope_for(p, t)
-    for req in p["requirements"]:
-        cmd = (req.get("check") or {}).get("command")
-        if req["id"] not in scope or not cmd:
-            continue
+    for rid, (own, cmd) in checks(p, t).items():
         code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
-        lines.append(f"{req['id']} check: {'PASS' if code == 0 else f'FAIL (exit {code})'} (`{cmd}`)"
+        whose = "" if code == 0 else f" {OWN if own else builder.REGRESSION}"
+        lines.append(f"{rid} check: {'PASS' if code == 0 else f'FAIL (exit {code})'} (`{cmd}`){whose}"
                      + ("" if code == 0 else f"\n{out[-OUTPUT_TAIL:]}"))
         failed = failed or code != 0
     owed = ticket_qa.owed_gates(t)
@@ -71,6 +72,37 @@ def check(pid: str, tid: str) -> dict:
         lines.append(spare)
     store.emit(pid, "check", f"{tid} finish gate: {'FAIL' if failed else 'PASS'}", passed=not failed)
     return {"passed": not failed, "text": "\n".join(x for x in lines if x) or "nothing to check for this ticket"}
+
+
+OWN = "(this ticket's requirement: yours to make pass)"
+
+
+def checks(p: dict, t: dict) -> dict[str, tuple[bool, str]]:
+    """The acceptance checks QA runs on ticket `t`, in requirement order: {id: (the ticket's own, command)}. Own: a
+    requirement the ticket completes; the others passed before it and must not regress (ticket_qa.scope_for)."""
+    scope, own = ticket_qa.scope_for(p, t), ticket_qa.completes(p, t)
+    return {r["id"]: (r["id"] in own, r["check"]["command"]) for r in p["requirements"]
+            if r["id"] in scope and (r.get("check") or {}).get("command")}
+
+
+def listing(pid: str, tid: str) -> str:
+    """What the finish gate will run on ticket `tid`, for the worker's task: workers learned about a check that
+    passed before only from a refused finish, after they had built around it. '' when nothing is checked."""
+    p = store.load(pid)
+    t = tickets.get(p, tid)
+    if t is None:
+        return ""
+    out = [f"- {rid} check: `{cmd}` "
+           + ("(this ticket completes it)" if own else "(passed before this ticket: must keep passing)")
+           for rid, (own, cmd) in checks(p, t).items()]
+    owed = ticket_qa.owed_gates(t)
+    if "tests" in owed:
+        test = ((p.get("plan") or {}).get("test") or {}).get("command")
+        out.append(f"- the unit tests: `{test}`" if test else "- the unit tests (no test command yet)")
+    if "run" in owed and guidance.effective(p)["RUN_IN_VERIFY"]:
+        out.append("- the app's run, as run_app does it")
+    out.append("- no backup copies (*.bak, *.backup, *.orig, ...) added by the ticket")
+    return "\n".join(out)
 
 
 def broken_by(pid: str, t: dict) -> str:

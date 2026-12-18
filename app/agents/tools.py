@@ -74,6 +74,7 @@ DEFS = {
                             ["reason"]),
     "run_quality": _fn("run_quality", "Check the quality goals and structure rules (lint, format, types, "
                        "complexity, length, duplication, security, secrets, suppressions).", {}, []),
+    "run_checks": _fn("run_checks", "Run what finish checks (listed in your task) without finishing.", {}, []),
     "finish": _fn("finish", "End the run: the task is complete, or you are blocked. Workers fill in every field.",
                   {"summary": {"type": "string", "description": "what changed and how it works"},
                    "tests_run": _lines("commands"),

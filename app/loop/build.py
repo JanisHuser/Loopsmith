@@ -23,10 +23,13 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
         ref = ("story", focus[0])
     ws = store.workspace(pid)
     base = branches.head(ws)
-    gate = _finish_gate(pid, ref[1]) if ref is not None and ref[0] == "ticket" else None
+    tid = ref[1] if ref is not None and ref[0] == "ticket" else ""
+    gate = _finish_gate(pid, tid) if tid else None
     res, tb = Builder(pid, role, instruction, focus, ref, should_stop=stop_ev.is_set,
                       meter=runner.meter(store.load(pid)), finish_gate=gate,
-                      dispute=partial(acceptance.settle_dispute, pid, stop_ev)).build()
+                      dispute=partial(acceptance.settle_dispute, pid, stop_ev),
+                      run_checks=_run_checks(pid, tid) if tid else None,
+                      checks=finish_gate.listing(pid, tid) if tid else "").build()
     runner.check(stop_ev)
     store.emit(pid, "summary", res["result"][:3000], role=role)
     if fixer if squash is None else squash:  # exactly one commit for this piece of work
@@ -48,6 +51,14 @@ def _finish_gate(pid: str, tid: str):
         res = finish_gate.check(pid, tid)
         return (True, res["text"]) if res["passed"] else (False, finish_gate.refusal(res["text"]))
     return gate
+
+
+def _run_checks(pid: str, tid: str):
+    """The worker's run_checks on ticket `tid`: the finish gate's checks, without finishing."""
+    def run() -> tuple[bool, str]:
+        res = finish_gate.check(pid, tid)
+        return res["passed"], res["text"]
+    return run
 
 
 def work_title(pid: str, role: str, instruction: str, ref: tuple[str, str] | None) -> str:

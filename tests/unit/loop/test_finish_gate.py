@@ -1,6 +1,7 @@
 import pytest
 
 from app.core import store
+from app.agents import builder
 from app.loop import finish_gate
 from app.project import feature_plan, tickets
 
@@ -127,3 +128,22 @@ def test_backup_copies_the_ticket_added_refuse_the_finish(project):
     (ws / "recipe.py.backup").unlink()
     store.git_commit(project, "TKT-1: removed it")
     assert finish_gate.check(project, "TKT-1")["passed"]
+
+
+def test_a_failing_check_says_whose_it_is(project):
+    # TKT-60: a worker took REQ-1's failing check for its own job and edited around it for three runs
+    script(project, "REQ-1", "exit 1")
+    script(project, "REQ-2", "exit 1")
+    text = finish_gate.check(project, "TKT-1")["text"]
+    assert f"REQ-1 check: FAIL (exit 1) (`bash REQ-1.sh`) {builder.REGRESSION}" in text
+    assert f"REQ-2 check: FAIL (exit 1) (`bash REQ-2.sh`) {finish_gate.OWN}" in text
+    assert builder.REGRESSED.findall(text) == ["REQ-1"]
+    assert set(tickets.failure_keys(text)) >= {"REQ-1", "REQ-2"}
+
+
+def test_the_worker_is_told_up_front_what_its_finish_checks(project):
+    text = finish_gate.listing(project, "TKT-1")
+    assert "- REQ-1 check: `bash REQ-1.sh` (passed before this ticket: must keep passing)" in text
+    assert "- REQ-2 check: `bash REQ-2.sh` (this ticket completes it)" in text
+    assert "REQ-3" not in text and "the unit tests (no test command yet)" in text and "backup copies" in text
+    assert finish_gate.listing(project, "TKT-99") == ""

@@ -24,6 +24,18 @@ from .tools import ToolBox
 TOOLS = ("list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
          "allow_rewrite", "ask_clarification", "finish")
 DISPUTES = 2  # per requirement and run
+# How the finish gate (app/loop/finish_gate.py) marks a failing check of a requirement that passed before the ticket.
+REGRESSION = "(passed before this ticket: a regression)"
+REGRESSED = re.compile(r"\b(REQ-\d+) check: FAIL[^\n]*" + re.escape(REGRESSION))
+# Said when the same regression fails again: TKT-60 made REQ-6 require a login, REQ-1's locked check calls the API
+# without one, and its worker edited back and forth for three runs instead of saying the two contradict.
+CONTRADICTION = (
+    "\n\n{reqs} passed before this ticket and fails again: what your ticket changed breaks it. Either undo that "
+    "change (undo_changes) and do your task another way, or, when your task and that check cannot both hold (your "
+    "task asks for X, the check asserts the opposite), it is a contradiction: do not edit around it. {how}")
+SETTLE = "Dispute that check now (dispute_check) with both sides as evidence:\n"
+ASK = ("Call ask_clarification now with both sides and the assumption you go on with, then finish and name it in "
+       "open_issues.")
 
 
 def missing_hint(output: str, ws: Path) -> str:
@@ -177,7 +189,8 @@ def context(p: dict, focus: list[str] | None = None) -> str:
 
 class Builder(ToolAgent):
     """A worker. role: "builder:TKT-3", "fixer:REQ-1"; ref: what it works on, ("ticket", id) or ("story", id).
-    finish_gate() -> (passed, refusal or what passed) runs when it calls finish.
+    finish_gate() -> (passed, refusal or what passed) runs when it calls finish; run_checks() -> (passed, what ran)
+    runs the same checks without finishing, and checks lists them for its task.
     dispute(requirement, reason) -> the verifier's answer."""
     name = "builder"
     skills = ("implement",)
@@ -187,14 +200,16 @@ class Builder(ToolAgent):
 
     def __init__(self, pid: str, role: str = "builder", instruction: str = "", focus: list[str] | None = None,
                  ref: tuple[str, str] | None = None, *, finish_gate: Callable[[], tuple[bool, str]] | None = None,
-                 dispute: Callable[[str, str], str] | None = None, **kw):
+                 dispute: Callable[[str, str], str] | None = None,
+                 run_checks: Callable[[], tuple[bool, str]] | None = None, checks: str = "", **kw):
         super().__init__(pid, **kw)
         self.role, self.instruction, self.focus, self.ref = role, instruction, focus, ref
         self.tid = ref[1] if ref is not None and ref[0] == "ticket" else ""
         self.clock = task_tools.StatusClock(config.WORKER_STATUS_MINUTES) if self.tid else None
-        self.finish_gate, self.dispute = finish_gate, dispute
+        self.finish_gate, self.dispute, self.checks, self.gate_listing = finish_gate, dispute, run_checks, checks
         self.disputes: Counter[str] = Counter()
         self.last_failure: set[str] = set()  # what the finish gate refused last
+        self.last_regressed: set[str] = set()  # the regressions the checks showed last (finish or run_checks)
 
     # ---- its prompt and tools
     def first_skills(self) -> list[str]:
@@ -202,14 +217,18 @@ class Builder(ToolAgent):
                 if n in self.skills or n in self.toolbox.offered]
 
     def task(self) -> str:
-        return f"{context(self.project, self.focus)}\n\n=== YOUR TASK ===\n{self.instruction}"
+        gate = (f"\n\n=== WHAT YOUR FINISH CHECKS (run_checks runs it now) ===\n{self.gate_listing}"
+                if self.gate_listing else "")
+        return f"{context(self.project, self.focus)}{gate}\n\n=== YOUR TASK ===\n{self.instruction}"
 
     def tool_names(self) -> list[str]:
-        return [*self.tools[:-1], *(["undo_changes", *task_tools.NAMES] if self.tid else []), self.tools[-1]]
+        return [*self.tools[:-1], *(["undo_changes", *task_tools.NAMES] if self.tid else []),
+                *(["run_checks"] if self.checks is not None else []), self.tools[-1]]
 
     def hooks(self) -> dict[str, Callable[..., str]]:
         ticket = task_tools.hooks(self.pid, self.role, self.tid, self.clock) if self.tid else {}
-        return {"ask_clarification": self.ask_clarification, **ticket, **phase_tool_hooks(self.pid)}
+        own = {"run_checks": self.run_checks} if self.checks is not None else {}
+        return {"ask_clarification": self.ask_clarification, **ticket, **own, **phase_tool_hooks(self.pid)}
 
     def grants(self) -> dict[str, Callable[..., str]]:
         out = skill_tools(self.pid, self.role)
@@ -271,13 +290,41 @@ class Builder(ToolAgent):
             store.mutate(self.pid, lambda p: tickets.comment(p, self.tid, self.role, text))
         store.emit(self.pid, "warn", text, role=self.role)
 
+    def run_checks(self) -> str:
+        """The finish gate's checks without finishing: what fails here is not a refused finish."""
+        assert self.checks is not None
+        passed, text = self.checks()
+        if passed:
+            return f"{text}\n\nAll of it passes: call finish."
+        return (f"{text}\n\nThis would refuse your finish (it did not count as a refused finish). Fix the code, "
+                f"never the locked checks.{self.contradiction(text) or ''}")
+
+    def contradiction(self, text: str) -> str:
+        """The way out when a requirement that passed before the ticket fails twice in a row ('' otherwise): a
+        contradiction between the ticket and that check is the verifier's or the user's to settle."""
+        regressed = set(REGRESSED.findall(text))
+        again, self.last_regressed = regressed & self.last_regressed, regressed
+        if not again:
+            return ""
+        reqs = ", ".join(sorted(again))
+        tb = self.toolbox
+        if self.dispute is None or all(self.disputes[r] >= DISPUTES for r in again):
+            return CONTRADICTION.format(reqs=reqs, how=ASK)
+        skill = "disputed-check"
+        how = SETTLE + (tb.t_use_skill(skill) if skill in tb.offered.keys() - tb.started - tb.loaded.keys()
+                        else "use the skill `disputed-check` you loaded")
+        return CONTRADICTION.format(reqs=reqs, how=how)
+
     def check_finish(self) -> tuple[bool, str]:
-        """The finish gate, and the skill `debugging` along with a refusal that repeats the last one's reason: small
-        models rarely notice by themselves that they are going in circles."""
+        """The finish gate. A refusal that repeats a regression names the way out of a contradiction; one that
+        repeats the last one's reason otherwise brings the skill `debugging`: small models rarely notice by
+        themselves that they are going in circles."""
         assert self.finish_gate is not None
         passed, text = self.finish_gate()
         keys = set() if passed else set(tickets.failure_keys(text))
         again, self.last_failure = keys & self.last_failure, keys
+        if way_out := self.contradiction("" if passed else text):
+            return passed, text + way_out
         tb = self.toolbox
         if again and "debugging" in tb.offered.keys() - tb.started - tb.loaded.keys():
             text += (f"\n\nThis is the same failure as last time ({', '.join(sorted(again))}). Follow this now:\n"

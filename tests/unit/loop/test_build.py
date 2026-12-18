@@ -26,6 +26,7 @@ def fake_builder(monkeypatch, report, gates=None):
     def run(self):
         if gates is not None:
             gates.append(self.finish_gate)
+            gates.append((self.checks, self.gate_listing))
         ws = store.workspace(self.pid)
         (ws / "calc.py").write_text("def sub(a, b):\n    return a - b\n")
         store.git_commit(self.pid, "wip")  # an agent's own commit is folded into the one commit of the run
@@ -65,10 +66,13 @@ def test_only_a_ticket_run_gets_the_finish_gate(project, monkeypatch):
     build.run_builder(pid, threading.Event(), f"builder:{tid}", f"TICKET {tid}: x", ref=("ticket", tid))
     build.run_builder(pid, threading.Event(), "fixer:REQ-1", "Requirement REQ-1 FAILS verification",
                       focus=["REQ-1"])
-    assert callable(gates[0]) and gates[1] is None
+    assert callable(gates[0]) and gates[2] is None and gates[3] == (None, "")
+    run_checks, listing = gates[1]
+    assert "backup copies" in listing  # what the finish will check, for the worker's task
     monkeypatch.setattr(build.finish_gate, "check", lambda p, t: {"passed": False, "text": t})
     passed, text = gates[0]()
     assert not passed and text.startswith("error: finish refused") and tid in text
+    assert run_checks() == (False, tid)  # the same checks, without the refusal
 
 
 def test_a_run_whose_finish_was_refused_says_what_still_failed(project, monkeypatch):
