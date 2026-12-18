@@ -15,10 +15,12 @@ from ..core import config, guidance, store
 from ..project import clarify, feature_plan, mockups, notes, plan_commands, tickets
 from ..project.stories import lines
 from ..workspace import phases, plancheck, quality, sandbox, structure, testfiles, ticketwork
+from ..domain import criteria
+from . import context as leaf
 from . import devops, task_tools
 from .base import ToolAgent
 from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
-from .tools import ToolBox
+from .tools import ToolBox, digest
 
 # What every worker has from the start. The rest comes with the skills it loads (Builder.grants).
 TOOLS = ("list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
@@ -179,14 +181,37 @@ def context(p: dict, focus: list[str] | None = None, later: set[str] | None = No
         reqs = f"REQUIREMENTS FOR THIS TASK:\n{full}\n\nOTHER REQUIREMENTS (do not break them):\n{others or '-'}"
     else:
         reqs = f"ALL REQUIREMENTS:\n{all_reqs(p)}"
-    checks = [f"- {r['id']}: `{r['check']['command']}`" for r in p["requirements"]
-              if (r.get("check") or {}).get("command") and (not wanted or r["id"] in wanted)]
+    return (f"{basics(p, p['plan']['contract'])}{reqs}\n\n{check_commands(p, wanted)}\n\n"
+            f"CURRENT FILES:\n{file_tree(p['id'])}{knowledge(p)}")
+
+
+def basics(p: dict, contract_text: str) -> str:
+    """What every worker needs of the project: what it is, its stack, commands and contract."""
     return (f"Project: {p['name']}\n{p['description']}\n\nStack: {p['plan']['stack']}\n"
             f"Setup command: {p['plan']['setup_command']}\n{commands(p['plan'])}\n\n"
-            f"CONTRACT:\n{p['plan']['contract']}\n\n"
-            f"{reqs}\n\nACCEPTANCE CHECK COMMANDS:\n{chr(10).join(checks) or '(none for this task)'}\n\n"
-            f"CURRENT FILES:\n{file_tree(p['id'])}{notes.context(p['id'])}{mockups.context(p['id'])}{user_notes(p)}"
-            f"{guidance.prompt(p, 'builder')}")
+            f"CONTRACT:\n{contract_text}\n\n")
+
+
+def check_commands(p: dict, wanted: set[str]) -> str:
+    """The acceptance check commands of the requirements `wanted` (empty: all of them)."""
+    checks = [f"- {r['id']}: `{r['check']['command']}`" for r in p["requirements"]
+              if (r.get("check") or {}).get("command") and (not wanted or r["id"] in wanted)]
+    return f"ACCEPTANCE CHECK COMMANDS:\n{chr(10).join(checks) or '(none for this task)'}"
+
+
+def knowledge(p: dict) -> str:
+    """The project's notes, mockups, the user's guidance and the development guidance for a builder."""
+    return f"{notes.context(p['id'])}{mockups.context(p['id'])}{user_notes(p)}{guidance.prompt(p, 'builder')}"
+
+
+def leaf_context(p: dict, t: dict, ws: Path, later: set[str]) -> tuple[str, set[str]]:
+    """context() for a spec'd leaf: the project's basics with the leaf's part of the contract, and its bundle
+    (app/agents/context.py) in place of the requirements and the file tree. Also the files it gave in full."""
+    head = basics(p, leaf.contract(t))
+    own = {criteria.requirement(c) for c in t.get("criteria") or []}
+    rest = f"\n\n{check_commands(p, own)}{knowledge(p)}"
+    text, shown = leaf.bundle(p, t, ws, later, leaf.BUDGET - leaf.tokens(head + rest))
+    return f"{head}{text}{rest}", shown
 
 
 class Builder(ToolAgent):
@@ -212,6 +237,8 @@ class Builder(ToolAgent):
         self.disputes: Counter[str] = Counter()
         self.last_failure: set[str] = set()  # what the finish gate refused last
         self.last_regressed: set[str] = set()  # the regressions the checks showed last (finish or run_checks)
+        if self.tid and leaf.is_leaf(tickets.get(self.project, self.tid)):
+            self.max_steps = leaf.LEAF_STEPS  # a leaf that needs more is too big: split_ticket
 
     # ---- its prompt and tools
     def first_skills(self) -> list[str]:
@@ -225,7 +252,17 @@ class Builder(ToolAgent):
         t = tickets.get(p, self.tid) if self.tid else None
         feature = next((x for x in (p.get("plan") or {}).get("features") or [] if t and x["id"] == t["feature"]), None)
         later = feature_plan.later_criteria(p["plan"], feature) if feature else set()
+        if t is not None and leaf.is_leaf(t):
+            text, shown = leaf_context(p, t, self.workspace(), later)
+            self.toolbox.known = self.known(shown)
+            self.toolbox.known_as = f"{t['id']} bundle"
+            return f"{text}{gate}\n\n=== YOUR TASK ===\n{self.instruction}"
         return f"{context(p, self.focus, later)}{gate}\n\n=== YOUR TASK ===\n{self.instruction}"
+
+    def known(self, files: set[str]) -> dict[str, str]:
+        """The files its bundle gave in full, by digest: read_file says so instead of repeating one unchanged."""
+        ws = self.workspace()
+        return {rel: digest((ws / rel).read_text(errors="replace")) for rel in files if (ws / rel).is_file()}
 
     def tool_names(self) -> list[str]:
         return [*self.tools[:-1], *(["undo_changes", *task_tools.NAMES] if self.tid else []),

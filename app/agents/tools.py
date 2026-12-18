@@ -1,5 +1,6 @@
 """Sandboxed file/shell tools the agents use. Everything is confined to the project workspace."""
 import difflib
+import hashlib
 import json
 import re
 from collections.abc import Callable
@@ -360,6 +361,21 @@ def _closest(text: str, old: str) -> str:
             f"Copy `old` from these lines exactly (without the line numbers).")
 
 
+def numbered(text: str, start: int | None = None, end: int | None = None) -> str:
+    """The text with line numbers, as read_file shows it ('' for an empty one)."""
+    rows = text.splitlines()
+    s, e = max(1, start or 1), min(len(rows), end or len(rows))
+    return "\n".join(f"{i:5}| {rows[i - 1]}" for i in range(s, e + 1))
+
+
+def digest(text: str) -> str:
+    """What tells whether a file changed since an agent was given it (ToolBox.known)."""
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+KNOWN = "already in your context ({where}): {path} — read it again only after you changed it"
+
+
 def _truncate(s: str, limit: int | None = None) -> str:
     limit = limit or config.TOOL_OUTPUT_LIMIT
     if len(s) <= limit:
@@ -402,6 +418,10 @@ class ToolBox:
         self.refusals = 0  # how often the gate refused finish in this run
         self.max_refusals = 0  # after this many the run ends as failed (0 = no limit)
         self.ended = ""  # set when the run must end as failed: why (runtime ends it after this call)
+        # files the agent was given in full at the start (a leaf's bundle, app/agents/context.py): rel path -> digest.
+        # Its first read_file of one that is unchanged says so instead of repeating it; known_as names where it is.
+        self.known: dict[str, str] = {}
+        self.known_as = "bundle"
 
     @property
     def schemas(self):
@@ -620,11 +640,11 @@ class ToolBox:
 
     def t_read_file(self, path: str, start_line: int | None = None, end_line: int | None = None):
         full = self._path(path)
-        text = full.read_text(errors="replace").splitlines()
-        s = max(1, start_line or 1)
-        e = min(len(text), end_line or len(text))
-        body = "\n".join(f"{i:5}| {text[i - 1]}" for i in range(s, e + 1))
-        return _truncate(body or "(empty file)", config.TOOL_OUTPUT_LIMIT * 2)
+        text = full.read_text(errors="replace")
+        rel = self._rel(full)
+        if self.known.pop(rel, None) == digest(text):
+            return KNOWN.format(where=self.known_as, path=rel)
+        return _truncate(numbered(text, start_line, end_line) or "(empty file)", config.TOOL_OUTPUT_LIMIT * 2)
 
     def t_write_file(self, path: str, content: str):
         full = self._path(path)

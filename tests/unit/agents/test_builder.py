@@ -247,3 +247,65 @@ def test_a_contradiction_goes_to_the_user_when_no_dispute_is_left(ticket):
     tb.execute("run_checks", {})
     out = tb.execute("finish", {"summary": "s"})[0]  # run_checks and finish see the same regression
     assert "fails again" in out and "ask_clarification" in out and "dispute_check" not in out
+
+
+@pytest.fixture
+def leaf(ticket):
+    """TKT-1 as a spec'd leaf: it changes calc.py and writes tests/test_calc.py::test_add first."""
+    pid, tid = ticket
+    ws = store.workspace(pid)
+    (ws / "calc.py").write_text("def add(a, b):\n    return 0\n")
+    p = store.load(pid)
+    p["requirements"] = [{"id": "REQ-1", "title": "adds", "acceptance_criteria": ["add 2 3 prints 5"]},
+                         {"id": "REQ-2", "title": "subtracts", "acceptance_criteria": ["sub 7 2 prints 5"]}]
+    p["plan"].update(setup_command="", contract="FULL CONTRACT: every module of the app")
+    tickets.get(p, tid).update(criteria=["REQ-1.1"], files=["calc.py", "util.py"], interface="def add(a, b) -> int",
+                               done_when=["tests/test_calc.py::test_add"])
+    store.save(p)
+    return pid, tid
+
+
+def worker(leaf):
+    pid, tid = leaf
+    return builder.Builder(pid, f"builder:{tid}", "do it", ref=("ticket", tid))
+
+
+def test_a_leaf_starts_with_its_bundle_and_its_part_of_the_contract(leaf):
+    task = worker(leaf).task()
+    assert "=== YOUR LEAF: TKT-1 ===" in task and "- REQ-1.1 (REQ-1: adds): add 2 3 prints 5" in task
+    assert "    2|     return 0" in task and "--- util.py (new file)" in task
+    assert "- REQ-2: subtracts" in task and "sub 7 2 prints 5" not in task
+    assert "CONTRACT:\ndef add(a, b) -> int" in task and "FULL CONTRACT" not in task and "CONTRACT.md" in task
+    assert task.index("YOUR LEAF") < task.index("YOUR TASK ===")
+
+
+def test_a_ticket_without_files_keeps_the_full_context(ticket):
+    pid, tid = ticket
+    store.mutate(pid, lambda p: p["plan"].update(setup_command=""))
+    w = builder.Builder(pid, f"builder:{tid}", "do it", ref=("ticket", tid))
+    task = w.task()
+    assert "YOUR LEAF" not in task and "CONTRACT:\nc\n" in task and "REQUIREMENTS FOR THIS TASK" not in task
+    assert w.max_steps is None and w.toolbox.known == {}
+
+
+def test_a_leaf_has_its_own_step_budget(leaf):
+    from app.agents import context
+    assert worker(leaf).max_steps == context.LEAF_STEPS == 40
+    assert builder.Builder.max_steps is None  # the others keep the configured limit
+
+
+def test_reading_a_file_of_the_bundle_says_it_is_in_the_context_once(leaf):
+    w = worker(leaf)
+    w.task()
+    tb = w.toolbox
+    first = tb.execute("read_file", {"path": "calc.py"})[0]
+    assert first == "already in your context (TKT-1 bundle): calc.py — read it again only after you changed it"
+    assert "    2|     return 0" in tb.execute("read_file", {"path": "calc.py"})[0]  # asked again: the content
+
+
+def test_a_file_changed_since_the_bundle_is_read_normally(leaf):
+    w = worker(leaf)
+    w.task()
+    tb = w.toolbox
+    tb.execute("edit_file", {"path": "calc.py", "old": "return 0", "new": "return a + b"})
+    assert "    2|     return a + b" in tb.execute("read_file", {"path": "calc.py"})[0]

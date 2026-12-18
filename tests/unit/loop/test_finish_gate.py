@@ -147,3 +147,55 @@ def test_the_worker_is_told_up_front_what_its_finish_checks(project):
     assert "- REQ-2 check: `bash REQ-2.sh` (this ticket completes it)" in text
     assert "REQ-3" not in text and "the unit tests (no test command yet)" in text and "backup copies" in text
     assert finish_gate.listing(project, "TKT-99") == ""
+
+
+@pytest.mark.parametrize("test, command", [
+    ("tests/test_pdf.py::test_parses_title", "python3 -m pytest -q -rA tests/test_pdf.py::test_parses_title"),
+    ("tests/test_pdf.py", "python3 -m pytest -q -rA tests/test_pdf.py"),
+    ("test/pdf.test.js::parses a title", "node --test --test-name-pattern='parses a title' test/pdf.test.js"),
+    ("test/pdf.test.mjs::parse(x)", "node --test --test-name-pattern='parse\\(x\\)' test/pdf.test.mjs"),
+    ("test/pdf.test.ts", "node --test test/pdf.test.ts")])
+def test_a_done_when_test_runs_on_its_own(test, command):
+    assert finish_gate.done_when_command(test) == command
+
+
+def leaf(pid, done_when):
+    def change(p):
+        tickets.get(p, "TKT-1").update(files=["calc.py"], criteria=["REQ-2.1"], done_when=done_when)
+        return p
+    store.mutate(pid, change)
+
+
+def test_a_leaf_owes_its_done_when_tests(project, monkeypatch):
+    ran = []
+    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: ran.append(cmd) or
+                        ((0, "PASSED") if "test_ok" in cmd else (1, "FAILED tests/test_calc.py::test_bad")))
+    ws = store.workspace(project)
+    (ws / "tests").mkdir()
+    (ws / "tests/test_calc.py").write_text("def test_ok(): pass\n")
+    leaf(project, ["tests/test_calc.py::test_ok", "tests/test_calc.py::test_bad", "tests/test_div.py::test_div"])
+    res = finish_gate.check(project, "TKT-1")
+    assert not res["passed"]
+    assert "done_when tests/test_calc.py::test_ok: PASS" in res["text"]
+    assert "done_when tests/test_calc.py::test_bad: FAIL (exit 1)" in res["text"]
+    assert finish_gate.LEAF_OWN in res["text"]
+    assert "done_when tests/test_div.py::test_div: FAIL (missing)" in res["text"]
+    assert "write this test first" in res["text"]
+    assert len(ran) == 2  # a missing file is not run
+    listing = finish_gate.listing(project, "TKT-1")
+    assert "- done_when tests/test_calc.py::test_bad: `python3 -m pytest -q -rA tests/test_calc.py::test_bad`" \
+        in listing
+
+
+def test_a_node_test_name_that_matches_nothing_fails(project, monkeypatch):
+    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: (0, "ℹ tests 0\nℹ pass 0\n"))
+    (store.workspace(project) / "calc.test.js").write_text("")
+    ok, line = finish_gate.done_when(store.workspace(project), "calc.test.js::adds")
+    assert not ok and "FAIL (not found)" in line and "with exactly that name" in line
+
+
+def test_a_ticket_that_is_no_leaf_owes_no_done_when_tests(project):
+    store.mutate(project, lambda p: tickets.get(p, "TKT-1").update(done_when=["tests/x.py::test_x"]) or p)
+    assert "done_when" not in finish_gate.check(project, "TKT-1")["text"]
+    assert "done_when" not in finish_gate.listing(project, "TKT-1")
+

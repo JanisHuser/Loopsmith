@@ -17,15 +17,22 @@ run_checks runs them without a refused finish. A check the worker disputed is se
 (acceptance.settle_dispute). What passed replaces the worker's own claim in its report. A ticket waiting on the
 user's answer is not checked: the worker stops there.
 
+A spec'd leaf (app/agents/context.py) also owes its done_when tests: the unit tests it names, each run on its own; one
+whose file is missing fails with the instruction to write it first.
+
 Backup copies the ticket added (recipe.py.backup, plan.json.bak, ...) refuse it too: workers kept them "to be safe"
 and they were committed with the product.
 """
 import re
+import shlex
+from pathlib import Path
 
 from ..agents import builder
+from ..agents import context as leaf
 from ..core import guidance, store
 from ..project import tickets
 from ..workspace import clones, phases, sandbox, ticketwork
+from ..workspace.shell import run_shell
 from . import acceptance, ticket_qa, verify
 
 OUTPUT_TAIL = 1500
@@ -54,6 +61,10 @@ def check(pid: str, tid: str) -> dict:
         lines.append(f"{rid} check: {verdict} (`{cmd}`){note}{whose}"
                      + ("" if c["passed"] else f"\n{c['output'][-OUTPUT_TAIL:]}"))
         failed = failed or not c["passed"]
+    for test in owed_tests(t):
+        ok, line = done_when(ws, test)
+        lines.append(line)
+        failed = failed or not ok
     owed = ticket_qa.owed_gates(t)
     plan = p.get("plan") or {}
     if "tests" in owed:
@@ -78,6 +89,42 @@ def check(pid: str, tid: str) -> dict:
 
 
 OWN = "(this ticket's requirement: yours to make pass)"
+LEAF_OWN = "(this leaf's own test: yours to write and make pass)"
+DONE_WHEN_TIMEOUT = 300
+_JS_SPECIAL = re.compile(r"[.*+?^${}()|[\]\\/]")  # special in a JavaScript regex (--test-name-pattern)
+_NO_TESTS = re.compile(r"^\S*\s*tests 0\s*$", re.MULTILINE)  # node --test whose name pattern matched nothing
+
+
+def owed_tests(t: dict) -> list[str]:
+    """The done_when tests a spec'd leaf owes; none for any other ticket."""
+    return [x for x in t.get("done_when") or [] if x.strip()] if leaf.is_leaf(t) else []
+
+
+def done_when_command(test: str) -> str:
+    """The command that runs one done_when test "path::name" on its own: pytest for a .py file, node --test for the
+    rest (.js, .mjs, .ts)."""
+    path, _, name = (x.strip() for x in test.partition("::"))
+    if path.endswith(".py"):
+        return f"python3 -m pytest -q -rA {shlex.quote(f'{path}::{name}' if name else path)}"
+    escaped = _JS_SPECIAL.sub(lambda m: "\\" + m.group(0), name)
+    pattern = f" --test-name-pattern={shlex.quote(escaped)}" if name else ""
+    return f"node --test{pattern} {shlex.quote(path)}"
+
+
+def done_when(ws: Path, test: str) -> tuple[bool, str]:
+    """One done_when test of a leaf, run in workspace `ws`: (passed, the line the gate shows)."""
+    path = test.partition("::")[0].strip()
+    label = f"done_when {test.strip()}"
+    if not (ws / path).is_file():
+        return False, f"{label}: FAIL (missing) {LEAF_OWN}\n{path} does not exist: write this test first, then the code"
+    cmd = done_when_command(test)
+    code, out = run_shell(cmd, ws, DONE_WHEN_TIMEOUT)
+    if code == 0 and _NO_TESTS.search(out):
+        return False, (f"{label}: FAIL (not found) (`{cmd}`) {LEAF_OWN}\nNo test of that name ran: write it in {path} "
+                       "with exactly that name.")
+    if code == 0:
+        return True, f"{label}: PASS (`{cmd}`)"
+    return False, f"{label}: FAIL (exit {code}) (`{cmd}`) {LEAF_OWN}\n{out[-OUTPUT_TAIL:]}"
 
 
 def checks(p: dict, t: dict) -> dict[str, tuple[bool, str]]:
@@ -98,6 +145,9 @@ def listing(pid: str, tid: str) -> str:
     out = [f"- {rid} check: `{cmd}` "
            + ("(this ticket completes it)" if own else "(passed before this ticket: must keep passing)")
            for rid, (own, cmd) in checks(p, t).items()]
+    if owed_tests(t):
+        out += [f"- done_when {x.strip()}: `{done_when_command(x)}` (this leaf's own test: write it first)"
+                for x in owed_tests(t)]
     owed = ticket_qa.owed_gates(t)
     if "tests" in owed:
         test = ((p.get("plan") or {}).get("test") or {}).get("command")
