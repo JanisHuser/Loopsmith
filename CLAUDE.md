@@ -20,7 +20,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
                          events, sessions), jsonl (reads the append-only logs, skipping damaged lines), llm, workers (the model servers a call
                          can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider), providers (one adapter per
-                         AI system: openai-compatible, anthropic; context windows), livecalls + resources + usage
+                         AI system: openai-compatible, anthropic; context windows), swap (one model at a time on the GPU:
+                         models take turns, a run holds its model's turn, LLM_SWAP), livecalls + resources + usage
                          (Debug page), models
   domain/                what the work is made of, no LLM, imports only core: criteria (stable ids REQ-1.3: a changed
                          text is a new criterion), tickets (the state machine: which status may follow which; set_status

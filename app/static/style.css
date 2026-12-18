@@ -1779,3 +1779,4 @@ p.xp-canary { color: var(--warn, #b8860b); font-size: 12px; margin: 4px 0; } spa
 .xp-form input[type=radio], .xp-form input[type=checkbox] { width: auto; } .xp-methods { display: flex; flex-wrap: wrap; gap: 8px 18px; } .xp-form select { max-width: 320px; display: block; margin-top: 6px; }
 .xp-service { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; } .xp-service[hidden] { display: none; } .xp-service .wide { grid-column: 1 / -1; }
 @media (max-width: 700px) { .xp-lane { grid-template-columns: 1fr auto; } .xp-lane { gap: 8px 14px; } .xp-steps, .xp-found { grid-column: 1 / -1; } .xp-steps { order: 3; } .xp-found { order: 4; min-width: 0; } .xp-service { grid-template-columns: 1fr; } .xp-head { flex-wrap: wrap; } }
+.srv-swap { color: var(--soft); font-size: 12px; } .srv-swap b { color: var(--text); font-size: 11.5px; }

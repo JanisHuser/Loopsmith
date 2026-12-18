@@ -10,7 +10,11 @@ the limits, the coverage check asks once more for a criterion no leaf delivers),
 context bundle (agents/context.py) and at most 40 steps, the finish gate runs its done_when tests, QA holds a leaf to
 its checks and reviews its parent once all its sub-tasks are done (loop/parent_review.py). A leaf runs on MODEL_LEAF
 (falls back to MODEL_BUILDER) and climbs domain/ladder.py when it fails; a run that makes no progress ends
-(agents/runtime.py, outcome "no_progress"). Old-style tickets (no files) keep the old path. Not built yet: steps 7
+(agents/runtime.py, outcome "no_progress"). Old-style tickets (no files) keep the old path. One GPU, several models (LLM_SWAP, core/swap.py): the server
+holds one model at a time (llama-server router mode, --models-max 1); models take turns, a run or a ticket's work
+holds its model's turn, the turn passes only when the loaded model has no work left; every feature is planned and
+every check written on the planning model before the first leaf is built (features.plan_ahead), a lane takes the
+tickets of the loaded model first and holds a parent's review until the review model's turn. Not built yet: steps 7
 (resume after restarts) and 8 (remove the old loop), batching of leaves on one model call.
 
 Everything behind the UI may be redesigned. The UI stays as it is, and with it the HTTP API it calls. This concept

@@ -34,6 +34,15 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "MODEL_PLANNING": ("Models per role", "Planning (plan, contract, feature planning)", "str", "",
                        "few calls: use your strongest model"),
     "MODEL_BUILDER": ("Models per role", "Builder (build, fix, build chats)", "str", "", "most tokens go here: fast + good at code"),
+    "LLM_SWAP": ("Model", "One model at a time on the default server", "bool", False,
+                 "the default model server holds one model at a time and loads the one a call names (llama-server "
+                 "router mode with --models-max 1, or Ollama): Loopsmith gives the models turns, does all the work a "
+                 "loaded model has before switching, and plans every feature ahead on the planning model"),
+    "SWAP_MAX_HOLD": ("Model", "Longest model turn (s)", "int", 1800,
+                      "with one model at a time: after this long a model takes no new runs while another waits"),
+    "SWAP_LINGER": ("Model", "Model turn grace (s)", "int", 20,
+                    "with one model at a time: a model that just went idle keeps its turn this long, for the next "
+                    "ticket of a lane"),
     "MODEL_LEAF": ("Models per role", "Leaf worker (small specified tickets)", "str", "",
                    "a fast 7-8B coder that fits the GPU; empty = the builder model"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),

@@ -38,6 +38,15 @@ def due(p: dict, tid: str) -> dict | None:
     return None
 
 
+def due_in(p: dict, sid: str) -> list[dict]:
+    """The feature's parents that are due for their review (`due`), deepest first."""
+    out: dict[str, dict] = {}
+    for t in tickets.for_feature(p, sid):
+        if t["status"] == "done" and tickets.is_leaf(p, t) and (parent := due(p, t["id"])) is not None:
+            out.setdefault(parent["id"], parent)
+    return list(out.values())
+
+
 def files_of(p: dict, parent: dict) -> list[str]:
     """What its leaves changed: their declared files and the files of their done_when tests."""
     out: list[str] = []

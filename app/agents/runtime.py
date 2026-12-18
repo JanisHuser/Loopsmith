@@ -10,7 +10,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from ..core import config, llm, store, usage
+from ..core import config, llm, store, swap, usage
 from ..domain import runs
 from ..project import tickets
 from ..workspace import leases
@@ -394,10 +394,14 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
     meter = {**(meter or {}), "tally": run["tally"]}  # its calls are counted into the run's record
     res = None
     try:
-        with leases.acting_as(pid, role, should_stop):
-            res = _loop(pid, role, messages, tools, mode=mode, model=model, max_steps=max_steps,
-                        should_stop=should_stop, terminal=terminal, meter=meter, on_step=on_step, tag=tag, lean=lean,
-                        remind=remind, last_call=last_call, verdict=verdict)
+        # One model at a time (core/swap.py): the whole run holds its model's turn, not each call.
+        with swap.claim(role, model, meter, cancel=should_stop) as turn, leases.acting_as(pid, role, should_stop):
+            res = _loop(pid, role, messages, tools, mode=mode, model=model if turn == (model or config.model_for(role))
+                        else turn, max_steps=max_steps, should_stop=should_stop, terminal=terminal, meter=meter,
+                        on_step=on_step, tag=tag, lean=lean, remind=remind, last_call=last_call, verdict=verdict)
+        return res
+    except swap.Cancelled:
+        res = {"ok": False, "tool": None, "result": "stopped while it waited for its model's turn"}
         return res
     finally:
         runs.end(run, res, terminal if mode == "task" else "")

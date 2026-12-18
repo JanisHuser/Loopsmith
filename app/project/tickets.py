@@ -50,6 +50,7 @@ past the budget.
 """
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 from ..domain import budgets
@@ -552,13 +553,15 @@ def requeue_orphans(p: dict, sid: str) -> list[str]:
     return out
 
 
-def take(p: dict, sid: str, worker: str) -> dict | None:
+def take(p: dict, sid: str, worker: str, first: Callable[[dict], bool] | None = None) -> dict | None:
     """Assign the next READY leaf to `worker`. None while a ticket of the feature waits for its QA verdict (the
     feature is locked until QA decided) and when nothing is ready: a ticket whose dependencies are not DONE is
-    never started."""
+    never started. `first`: the ready tickets it holds true for go before the others (in their order)."""
     if awaiting_qa(p, sid):
         return None
     r = ready(p, sid)
+    if first is not None:
+        r = sorted(r, key=lambda t: not first(t))
     return set_status(p, r[0]["id"], "assigned", worker) if r else None
 
 

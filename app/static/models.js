@@ -47,9 +47,16 @@ async function loadRoleModels() {
 }
 
 // Every model server (LLM_BASE_URL + LLM_WORKERS), checked live: reachable, the models its roles use, its load.
-const GROUP_LABEL = { requirements: "Requirements", planning: "Planning", builder: "Builder", tests: "Tests",
+const GROUP_LABEL = { requirements: "Requirements", planning: "Planning", builder: "Builder", leaf: "Leaf", tests: "Tests",
   review: "Review", ask: "Ask chats" };
-function serverCard(w) {
+// One model at a time (LLM_SWAP): the model whose turn it is, and what waits for the GPU.
+function swapLine(s) {
+  if (!s || !s.on) return "";
+  const wait = Object.entries(s.waiting || {}).map(([m, n]) => `${n} for ${m}`).join(", ");
+  return `<div class="srv-swap small">Loaded now: <b class="mono">${esc(s.loaded || "none yet")}</b>${
+    wait ? ` · waiting: ${esc(wait)}` : ""} · ${s.swaps} switch${s.swaps === 1 ? "" : "es"}</div>`;
+}
+function serverCard(w, s) {
   const [tone, state_] = !w.ok ? ["bad", "Unreachable"] : w.down ? ["warn", "Skipped"] : ["ok", "Reachable"];
   const byModel = {};
   Object.entries(w.models).forEach(([g, m]) => (byModel[m] ||= []).push(GROUP_LABEL[g] || g));
@@ -61,12 +68,12 @@ function serverCard(w) {
   }).join("");
   return `<div class="srv"><div class="srv-head"><i class="sdot ${tone}"></i><b>${esc(hostOf(w.url))}</b>${w.default ? `<span class="srv-tag">Default</span>` : ""}${
       w.provider && w.provider !== "openai" ? `<span class="srv-tag">${esc(w.provider)}</span>` : ""}<span class="srv-st ${tone}">${state_}</span></div>
-    <span class="mono srv-url">${esc(w.url)}</span>${w.ok ? "" : `<span class="srv-err">${esc(w.error)}</span>`}<div class="srv-models">${rows}</div>
+    <span class="mono srv-url">${esc(w.url)}</span>${w.ok ? "" : `<span class="srv-err">${esc(w.error)}</span>`}<div class="srv-models">${rows}</div>${w.default ? swapLine(s) : ""}
     <div class="srv-load"><span>${w.slots ? `${w.busy} of ${w.slots} slot${w.slots === 1 ? "" : "s"} busy` : `${w.busy} call(s) now`}</span><span class="srv-bar"><i style="width:${w.slots ? Math.min(100, w.busy / w.slots * 100) : 0}%"></i></span></div></div>`;
 }
 async function loadModelServers() {
   const r = await api("/api/models/servers").catch((e) => ({ servers: [], error: e.message }));
-  setHtml($("#model-servers"), (r.error ? `<p class="small bad-text">More model servers: ${esc(r.error)}</p>` : "") + r.servers.map(serverCard).join(""));
+  setHtml($("#model-servers"), (r.error ? `<p class="small bad-text">More model servers: ${esc(r.error)}</p>` : "") + r.servers.map((w) => serverCard(w, r.swap)).join(""));
 }
 // More servers are lines of the LLM_WORKERS setting.
 $("#btn-add-server").onclick = () => window.openSetting("LLM_WORKERS");

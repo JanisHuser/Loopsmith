@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from . import config, livecalls, providers, usage, workers
+from . import config, livecalls, providers, swap, usage, workers
 from .providers import LLMError, Stalled, Unreachable
 
 __all__ = [
@@ -89,15 +89,16 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
         body["tools"] = tools
         body["tool_choice"] = "auto"
     tried: set[str] = set()
-    while True:
-        with gate.slot(urgent=bool((meter or {}).get("session")), role=role, skip=tried) as w:  # chats meter a session
-            try:
-                return _call({**body, "model": w.model or wanted}, w, meter, len(tools or []))
-            except Unreachable:
-                workers.mark_down(w)
-                tried.add(w.url)
-                if not workers.able(role, tried):
-                    raise
+    with swap.claim(role, wanted, meter) as turn:  # one model at a time: the call waits for its model's turn
+        while True:
+            with gate.slot(urgent=bool((meter or {}).get("session")), role=role, skip=tried) as w:  # chats: session
+                try:
+                    return _call({**body, "model": w.model or turn}, w, meter, len(tools or []))
+                except Unreachable:
+                    workers.mark_down(w)
+                    tried.add(w.url)
+                    if not workers.able(role, tried):
+                        raise
 
 
 def _call(body: dict, w: workers.Worker, meter: dict | None, ntools: int) -> dict:

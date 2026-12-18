@@ -814,3 +814,36 @@ def test_a_run_without_progress_is_the_tickets_failure_with_what_it_found(projec
     t = store.load(project)["tickets"][0]
     assert t["failures"][-1]["summary"].startswith("no progress: 15 tool steps")
     assert t["failures"][-1]["keys"] == ["gate:tests"]
+
+
+# --------------------------------------------------------------------------- one model at a time (core/swap.py)
+def test_with_one_model_at_a_time_every_feature_is_planned_and_checked_before_any_is_built(project, monkeypatch):
+    p = store.load(project)
+    p["plan"]["features"][-1]["requirements"] = ["REQ-1"]
+    p["plan"]["features"].append({"id": "F2", "goal": "b", "requirements": ["REQ-2"], "after": ["F1"]})
+    feature_plan.normalize(p["plan"], REQS[:2])
+    store.save(p)
+    order = []
+    monkeypatch.setattr(features, "_plan", lambda pid, ev, f, label: order.append(f["id"]))
+    monkeypatch.setattr(acceptance, "ensure_checks", lambda pid, ev, only=None: order.append(("checks", only)))
+    features.plan_ahead(project, threading.Event())
+    assert order == []  # one model at a time is off: each feature is planned when it starts
+    config.update({"LLM_SWAP": True})
+    features.plan_ahead(project, threading.Event())
+    assert order == ["F0", "F1", "F2", ("checks", None)]  # in plan order, the architecture first
+
+
+def test_the_ticket_for_the_loaded_model_is_taken_first(project, monkeypatch):
+    from app.core import swap
+    config.update({"MODEL_LEAF": "small", "LLM_MODEL": "big"})
+    p = store.load(project)
+    a = tickets.add(p, "F1", "escalated", requirements=["REQ-1"], files=["a.py"])
+    b = tickets.add(p, "F1", "fresh", requirements=["REQ-2"], files=["b.py"])
+    for _ in range(2):  # a failed twice on the leaf model: its next run is the builder's
+        tickets.retry(p, a["id"], "w", "boom", max_retries=9, max_failures=0)
+    store.save(p)
+    monkeypatch.setattr(swap, "loaded", lambda: "small")
+    took = tickets.take(store.load(project), "F1", "w", first=features._on_loaded)
+    assert took["id"] == b["id"]
+    monkeypatch.setattr(swap, "loaded", lambda: "big")
+    assert tickets.take(store.load(project), "F1", "w", first=features._on_loaded)["id"] == a["id"]

@@ -38,7 +38,7 @@ from functools import partial
 from ..agents.scrum_master import ScrumMaster
 from ..agents.briefs import existing_code
 from ..agents.builder import is_contradiction
-from ..core import config, guidance, store
+from ..core import config, guidance, store, swap
 from ..domain import ladder
 from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, later_criteria, number, pending, ready,
@@ -158,6 +158,17 @@ def feature_branch(feature: dict) -> str:
     return feature.get("branch") or branches.feature_branch(number(feature), feature.get("goal", ""))
 
 
+def plan_ahead(pid: str, stop_ev) -> None:
+    """One model at a time (LLM_SWAP): every feature is planned into tickets and every requirement gets its locked
+    check now, on the planning and test models, before any leaf is built on the leaf model; so the switch to the leaf
+    model comes once, not once per feature."""
+    if not swap.enabled():
+        return
+    for feature in pending(store.load(pid)["plan"]):
+        _plan(pid, stop_ev, feature, f"Feature {feature['id']}: {feature['goal']}")
+    acceptance.ensure_checks(pid, stop_ev)
+
+
 def _plan(pid: str, stop_ev, feature: dict, label: str) -> str:
     """Feature planning (Scrum Master) when it has no tickets yet. Returns the feature branch (checked out in the
     feature's clone)."""
@@ -178,9 +189,12 @@ def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str) -> int:
     checked by QA before the next one starts. Returns how many ran."""
     store.mutate(pid, lambda p: tickets.requeue_orphans(p, sid))  # a resumed run: nobody works on those any more
     n = 0
-    while (t := store.mutate(pid, lambda p: tickets.take(p, sid, worker(sid)))) is not None:
-        _work(pid, stop_ev, sid, t, label, branch)
-        n += 1
+    while True:
+        while (t := store.mutate(pid, lambda p: tickets.take(p, sid, worker(sid), first=_on_loaded))) is not None:
+            _work(pid, stop_ev, sid, t, label, branch)
+            n += 1
+        if not _reviews_due(pid, stop_ev, sid):  # reviews held back for the model turn: they may reopen tickets
+            break
 
     def tidy(p: dict) -> dict:
         for task in p["plan"]["tasks"]:
@@ -195,7 +209,38 @@ def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str) -> int:
     return n
 
 
+def _model_of(t: dict) -> str:
+    """The model the ticket's next run uses: its ladder step's (a leaf), the builder's (any other ticket)."""
+    role = ladder.role(t, ladder.step(t)) if ladder.on_ladder(t) else f"builder:{t['id']}"
+    return config.model_for(role)
+
+
+def _on_loaded(t: dict) -> bool:
+    """With one model at a time (core/swap.py): the ticket runs on the model whose turn it is, so it goes first."""
+    return swap.loaded() in (None, _model_of(t))
+
+
+def _reviews_due(pid: str, stop_ev, sid: str) -> bool:
+    """The reviews of the feature's parents whose sub-tasks are all done and that were held back while another
+    model had its turn (_qa). Returns whether one failed: its finding reopened or created work."""
+    failed = False
+    for parent in parent_review.due_in(store.load(pid), sid):
+        _review_parent(pid, stop_ev, parent)
+        failed = failed or not (tickets.get(store.load(pid), parent["id"]) or {}).get(parent_review.REVIEWED)
+    return failed
+
+
 def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str) -> None:
+    """One ticket, holding its model's turn (core/swap.py) from its run through its QA, so the next ticket of the lane
+    follows on the same model."""
+    try:
+        with swap.claim(f"builder:{t['id']}", _model_of(t), cancel=stop_ev.is_set):
+            _work_ticket(pid, stop_ev, sid, t, label, branch)
+    except swap.Cancelled as e:
+        raise runner.Stopped() from e
+
+
+def _work_ticket(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str) -> None:
     """One ticket: the worker builds it on its feature's branch `branch` (one commit), QA checks it there. PASS:
     DONE. FAIL: back to the backlog with priority A; the work stays on the branch for the next worker."""
     _adopt_ticket_branch(pid, t["id"], branch)
@@ -277,8 +322,9 @@ def _qa(pid: str, stop_ev, t: dict, changed: list[str]) -> bool:
         store.mutate(pid, lambda p: tickets.qa_pass(p, tid, qa_label))
         store.git_commit(pid, f"{tid}: passed QA")
         store.emit(pid, "info", f"{tid} passed QA")
-        if climbs and (parent := parent_review.due(store.load(pid), tid)) is not None:
-            _review_parent(pid, stop_ev, parent)
+        parent = parent_review.due(store.load(pid), tid) if climbs else None
+        if parent is not None and swap.loaded() in (None, config.model_for(f"qa:{parent['id']}")):
+            _review_parent(pid, stop_ev, parent)  # else it waits for the review model's turn (_reviews_due)
         return True
     if climbs:  # its ladder decides when it ends, not QA's limits
         store.mutate(pid, lambda p: tickets.qa_fail(p, tid, findings, qa_label))

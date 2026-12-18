@@ -79,3 +79,10 @@ def test_a_finding_no_leaf_owns_becomes_a_new_leaf(project, monkeypatch):
     assert not parent_review.review(pid, threading.Event(), top, lambda f, p: made.append((f, p["id"])) or "TKT-9")
     assert made == [("there is no CLI help", top)]
     assert "no CLI help" in tickets.get(store.load(pid), top)["comments"][-1]["text"]
+
+
+def test_the_due_reviews_of_a_feature_are_its_parents_with_all_sub_tasks_done(project):
+    pid, (top, a, b) = project
+    assert parent_review.due_in(store.load(pid), "F1") == []
+    done(pid, a, b)
+    assert [x["id"] for x in parent_review.due_in(store.load(pid), "F1")] == [top]
