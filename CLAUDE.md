@@ -56,7 +56,8 @@ app/                   FastAPI backend, one package per layer, one module per co
   agents/                one base agent (base.py: Agent, with ToolAgent for runs with tools and OneShot for one JSON
                          answer); a role is a subclass that declares its skills, tools, permissions and task; judge.py
                          is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control
-                         runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
+                         runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text), context (the bundle a
+                         worker on a spec'd leaf starts with),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
                          exploiter (attacks the app in the arena and proves what it finds; ExploitJudge decides
                          whether that is a defect),

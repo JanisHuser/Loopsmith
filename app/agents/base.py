@@ -66,7 +66,7 @@ class ToolAgent(Agent):
     guard: ClassVar[bool] = False  # what its shell commands change is checked and undone (ToolBox)
     job: ClassVar[str] = ""  # it may load more skills, those made for this job (skills.JOBS); "": none
     terminal: ClassVar[str] = "finish"
-    max_steps: ClassVar[int | None] = None  # None: the configured limit
+    max_steps: int | None = None  # None: the configured limit; an instance may set its own (a worker on a leaf)
     options: ClassVar[dict[str, Any]] = {}  # further options of runtime.loop
 
     # ---- what a role fills in
