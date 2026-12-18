@@ -85,8 +85,8 @@ VERDICT = Texts(
 VERDICT_CALLS = 3  # how often a judge is asked for its verdict at the end
 COMPACT_AT = 0.9  # share of the context budget (llm.context_budget) at which a task summarises and drops its history
 MIN_FREED = 0.25  # ... only when that frees at least this share of it (else it would compact at every step)
-REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "read_task", "read_comments",
-              "use_skill"}
+REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "run_checks", "read_task",
+              "read_comments", "use_skill"}
 SAME = "[same output as your earlier {name} call above: nothing changed]"
 
 
