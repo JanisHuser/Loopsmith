@@ -830,7 +830,7 @@ def test_with_one_model_at_a_time_every_feature_is_planned_and_checked_before_an
     assert order == []  # one model at a time is off: each feature is planned when it starts
     config.update({"LLM_SWAP": True})
     features.plan_ahead(project, threading.Event())
-    assert order == ["F0", "F1", "F2", ("checks", None)]  # in plan order, the architecture first
+    assert order == ["F0", "F1", "F2", ("checks", {"REQ-1", "REQ-2"})]  # in plan order, the architecture first
 
 
 def test_the_ticket_for_the_loaded_model_is_taken_first(project, monkeypatch):
@@ -847,3 +847,14 @@ def test_the_ticket_for_the_loaded_model_is_taken_first(project, monkeypatch):
     assert took["id"] == b["id"]
     monkeypatch.setattr(swap, "loaded", lambda: "big")
     assert tickets.take(store.load(project), "F1", "w", first=features._on_loaded)["id"] == a["id"]
+
+
+def test_the_scrum_master_plans_the_features_that_may_start_and_at_most_two_after_them():
+    plan = {"features": [{"id": f"F{i}", "status": "todo", "after": [f"F{i - 1}"] if i else []} for i in range(5)]}
+    config.update({"PLAN_AHEAD": 2})
+    assert [f["id"] for f in features.ahead(plan, set())] == ["F0", "F1", "F2"]
+    plan["features"][0]["status"] = "done"
+    plan["features"][1]["status"] = "active"
+    assert [f["id"] for f in features.ahead(plan, {"F1"})] == ["F1", "F2", "F3"]
+    config.update({"PLAN_AHEAD": 0})
+    assert [f["id"] for f in features.ahead(plan, {"F1"})] == ["F1"]

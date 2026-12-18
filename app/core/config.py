@@ -96,6 +96,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "AGENT_STEP_ROUNDS": ("Loop", "Step-limit rounds per worker run", "int", 3,
                           "at the step limit a worker writes a checkpoint (changes, next steps), its conversation is "
                           "compacted to it and it gets the step limit again; after this many rounds it must report"),
+    "PLAN_AHEAD": ("Features", "Features planned ahead", "int", 2,
+                   "with one model at a time: the Scrum Master plans the features that may start now and at most this "
+                   "many after them; the next one is planned when a feature ends"),
     "BUILD_MODE": ("Features", "Build mode", "select", "features",
                    "features = the architecture (F0) for the whole system, then feature by feature, every ticket "
                    "checked by QA; all_at_once = build every task, then verify and fix everything. Applies to new "

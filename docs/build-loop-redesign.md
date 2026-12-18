@@ -12,8 +12,9 @@ its checks and reviews its parent once all its sub-tasks are done (loop/parent_r
 (falls back to MODEL_BUILDER) and climbs domain/ladder.py when it fails; a run that makes no progress ends
 (agents/runtime.py, outcome "no_progress"). Old-style tickets (no files) keep the old path. One GPU, several models (LLM_SWAP, core/swap.py): the server
 holds one model at a time (llama-server router mode, --models-max 1); models take turns, a run or a ticket's work
-holds its model's turn, the turn passes only when the loaded model has no work left; every feature is planned and
-every check written on the planning model before the first leaf is built (features.plan_ahead), a lane takes the
+holds its model's turn, the turn passes only when the loaded model has no work left; the features that may start
+and the next two (PLAN_AHEAD) are planned and their checks written on the planning model before their leaves
+are built, the next one whenever a feature ends (features.plan_ahead), a lane takes the
 tickets of the loaded model first and holds a parent's review until the review model's turn. Leaves of one feature side by side, on
 the GPU's slots and the Mac: docs/parallel-leaves.md (designed, not built). Not built yet: steps 7
 (resume after restarts) and 8 (remove the old loop), batching of leaves on one model call.

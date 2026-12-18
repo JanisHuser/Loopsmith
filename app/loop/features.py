@@ -148,6 +148,7 @@ def _run_feature(pid: str, stop_ev, sid: str) -> bool:
         return False  # the clone and its branch stay; the next run continues there
     feature = _feature(store.load(pid), sid)
     delivery.end_feature(pid, branch, f"Feature {sid} {feature['status']}")
+    plan_ahead(pid, stop_ev)  # one model at a time: the next feature is planned while the planning model is loaded
     store.emit(pid, "feature", f"{label}: {feature['status']}"
                + (f" · carried over: {', '.join(feature['carried'])}" if feature["carried"] else ""), feature=sid)
     return True
@@ -158,15 +159,32 @@ def feature_branch(feature: dict) -> str:
     return feature.get("branch") or branches.feature_branch(number(feature), feature.get("goal", ""))
 
 
+def ahead(plan: dict, running: set[str]) -> list[dict]:
+    """The features to plan now: those running or free to start, and at most PLAN_AHEAD of the pending ones after them
+    (in plan order)."""
+    now = {f["id"] for f in ready(plan, running)} | {f["id"] for f in pending(plan)
+                                                      if f["id"] in running or f["status"] == "active"}
+    out, later = [], max(0, int(config.PLAN_AHEAD))
+    for f in pending(plan):
+        if f["id"] in now:
+            out.append(f)
+        elif later:
+            later -= 1
+            out.append(f)
+    return out
+
+
 def plan_ahead(pid: str, stop_ev) -> None:
-    """One model at a time (LLM_SWAP): every feature is planned into tickets and every requirement gets its locked
-    check now, on the planning and test models, before any leaf is built on the leaf model; so the switch to the leaf
-    model comes once, not once per feature."""
+    """One model at a time (LLM_SWAP): the features that may start now and the next PLAN_AHEAD are planned into
+    tickets and their requirements get their locked checks, on the planning and test models, before their leaves are
+    built on the leaf model; so the leaf model's turns are long. Runs again when a feature ends (_run_feature)."""
     if not swap.enabled():
         return
-    for feature in pending(store.load(pid)["plan"]):
-        _plan(pid, stop_ev, feature, f"Feature {feature['id']}: {feature['goal']}")
-    acceptance.ensure_checks(pid, stop_ev)
+    todo = ahead(store.load(pid)["plan"], runner.lanes_running(pid))
+    with store.on_main(pid):  # the Scrum Master reads what is merged so far; the checks' copy is main's
+        for feature in todo:
+            _plan(pid, stop_ev, feature, f"Feature {feature['id']}: {feature['goal']}")
+        acceptance.ensure_checks(pid, stop_ev, only={r for f in todo for r in f["requirements"]})
 
 
 def _plan(pid: str, stop_ev, feature: dict, label: str) -> str:
