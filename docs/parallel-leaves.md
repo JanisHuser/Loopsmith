@@ -1,4 +1,4 @@
-# Leaves side by side (design, not built yet)
+# Leaves side by side (design; steps 2 and 3 built)
 
 Today a feature builds its tickets one at a time: a worker builds a leaf, QA checks it, then the next leaf starts.
 Features run side by side only when they do not build on each other, and in RecipeManager every feature builds on F0.
@@ -47,7 +47,7 @@ projects/<pid>/features/<sid>/workspace               the feature's clone, on th
 projects/<pid>/features/<sid>/leaves/<tid>/workspace  a leaf's clone, on leaf/<tid> off the feature branch's head
 ```
 
-- `leaves.ensure(pid, sid, tid)` clones the feature branch's head. A leaf that failed keeps its clone and is refreshed
+- `leafclones.ensure(pid, sid, tid)` clones the feature branch's head. A leaf that failed keeps its clone and is refreshed
   (the feature branch merged into it) before its next run, as `clones.refresh` does for features.
 - Each leaf clone gets a sandbox of its own (workspace/sandbox.py: one per workspace). It starts from the feature's
   provisioned image, so no playbook runs again. `SANDBOX_MAX` caps the sandboxes in use, as today.
@@ -144,8 +144,9 @@ with `roles=leaf,ask,review`.
 
 1. Slots per model on one server, and runs placed on one server (core/workers.py, llm.py, swap.py). On its own it
    lets the Mac take leaves.
-2. `take_many` with the file rules and the per-leaf lock (project/tickets.py, domain/leaves.py).
-3. Leaf clones and `store.in_leaf` (workspace/leafclones.py), merge with the test after it.
+2. `take_many` with the file rules and the per-leaf lock (project/tickets.py, domain/leaves.py). **Built.**
+3. Leaf clones and `store.in_leaf` (workspace/leafclones.py), merge with the test after it. **Built**: a leaf's
+   sandbox is `sandbox.leaf_box(sid, tid)` ("F1.TKT-7"), its branch `leaf/<tid>`, its clone's remote `feature`.
 4. The leaf scheduler and the round job (loop/leaves.py, loop/features.py).
 5. UI check of several running leaves, settings, mock: two leaves of F1 with disjoint files run side by side.
 

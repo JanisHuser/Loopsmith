@@ -53,7 +53,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from ..domain import budgets
+from ..domain import budgets, leaves
 from ..domain import tickets as machine
 from . import ticket_deps
 
@@ -563,6 +563,43 @@ def take(p: dict, sid: str, worker: str, first: Callable[[dict], bool] | None = 
     if first is not None:
         r = sorted(r, key=lambda t: not first(t))
     return set_status(p, r[0]["id"], "assigned", worker) if r else None
+
+
+def take_many(p: dict, sid: str, running: list[dict], n: int, worker: str | Callable[[dict], str],
+              first: Callable[[dict], bool] | None = None) -> list[dict]:
+    """Assign up to `n` READY leaves of the feature that may run beside the running ones and each other
+    (domain/leaves.may_run_beside: disjoint files, a leaf with a shared file or an old-style ticket alone), in the
+    order of `take`. `running` are the leaves being built now; the feature's leaves that are ASSIGNED, IN_PROGRESS or
+    wait for QA count as running too (their work is not on the feature branch yet). The lock is per leaf: a spec'd
+    leaf waiting for QA blocks only what shares its files, an old-style ticket waiting for QA the whole feature, as
+    in `take`. A ticket that must run alone and cannot start yet stops the taking: the running ones drain and it
+    goes next. `worker`: the worker's name, or a function giving it for a ticket. The caller passes
+    n = LEAF_PARALLEL minus the leaves running."""
+    if n <= 0:
+        return []
+    qa = awaiting_qa(p, sid)
+    if any(not leaves.is_spec(t) for t in qa):
+        return []
+    busy = {t["id"]: t for t in running}
+    busy.update({t["id"]: t for t in for_feature(p, sid)
+                 if t["status"] in (*WORKING, "review", "qa") and is_leaf(p, t)})
+    r = ready(p, sid)
+    if first is not None:
+        r = sorted(r, key=lambda t: not first(t))
+    out: list[dict] = []
+    for t in r:
+        if len(out) >= n:
+            break
+        if t["id"] in busy:
+            continue
+        if not leaves.may_run_beside(t, list(busy.values())):
+            if leaves.alone(t):  # it waits until nothing runs: nothing after it starts meanwhile, so it gets its turn
+                break
+            continue
+        name = worker(t) if callable(worker) else worker
+        out.append(set_status(p, t["id"], "assigned", name))
+        busy[t["id"]] = t
+    return out
 
 
 def _new_budget(t: dict, by: str, why: str) -> None:

@@ -760,3 +760,65 @@ def test_failures_count_for_life_and_a_new_budget_is_a_recorded_grant(p):
     grant = t["budget"]["grants"][-1]
     assert grant["by"] == "user" and grant["failures"] == 1 and t["attempts"] == 0
     assert t["budget"]["failures"] == 1  # nothing was reset
+
+
+def spec(p, title, f, test, **kw):
+    return tickets.add(p, "S1", title, files=[f], done_when=[f"{test}::test_{title}"], **kw)
+
+
+def test_take_many_takes_disjoint_leaves_in_order_up_to_n(p):
+    a = spec(p, "a", "a.py", "tests/test_a.py")
+    b = spec(p, "b", "b.py", "tests/test_b.py")
+    c = spec(p, "c", "c.py", "tests/test_a.py")  # shares a's test file
+    d = spec(p, "d", "d.py", "tests/test_d.py", priority="A")
+    e = spec(p, "e", "e.py", "tests/test_e.py")
+    got = tickets.take_many(p, "S1", [], 3, lambda t: f"w-{t['id']}")
+    assert [t["id"] for t in got] == [d["id"], a["id"], b["id"]]  # priority A first, then creation order; c clashes
+    assert a["status"] == "assigned" and a["assignee"] == "w-TKT-1" and c["status"] == "ready"
+    assert tickets.take_many(p, "S1", [], 0, "w") == []
+    assert [t["id"] for t in tickets.take_many(p, "S1", [], 5, "w")] == [e["id"]]  # the assigned ones count
+    tickets.set_status(p, a["id"], "in_progress", "w")
+    tickets.submit(p, a["id"], "w")
+    assert tickets.take_many(p, "S1", [], 5, "w") == []  # a waits for QA: c still shares its file
+    tickets.qa_start(p, a["id"])
+    tickets.qa_pass(p, a["id"], "QA")
+    assert [t["id"] for t in tickets.take_many(p, "S1", [], 5, "w")] == [c["id"]]
+
+
+def test_take_many_a_spec_leaf_waiting_for_qa_locks_only_its_files(p):
+    a = spec(p, "a", "a.py", "tests/test_a.py")
+    b = spec(p, "b", "b.py", "tests/test_b.py")
+    tickets.take_many(p, "S1", [], 1, "w")
+    tickets.set_status(p, a["id"], "in_progress", "w")
+    tickets.submit(p, a["id"], "w")
+    assert tickets.take(p, "S1", "w") is None  # take keeps today's lock
+    assert [t["id"] for t in tickets.take_many(p, "S1", [], 2, "w")] == [b["id"]]
+
+
+def test_take_many_old_style_tickets_and_shared_files_run_alone(p):
+    old = tickets.add(p, "S1", "old")
+    a = spec(p, "a", "a.py", "tests/test_a.py")
+    assert [t["id"] for t in tickets.take_many(p, "S1", [], 3, "w")] == [old["id"]]  # alone: nothing beside it
+    assert tickets.take_many(p, "S1", [], 3, "w") == []
+    tickets.set_status(p, old["id"], "in_progress", "w")
+    tickets.submit(p, old["id"], "w")
+    assert tickets.take_many(p, "S1", [], 3, "w") == []  # an old-style ticket waiting for QA locks the feature
+    tickets.qa_start(p, old["id"])
+    tickets.qa_pass(p, old["id"], "QA")
+    dep = spec(p, "dep", "requirements.txt", "tests/test_dep.py")
+    b = spec(p, "b", "b.py", "tests/test_b.py")
+    assert [t["id"] for t in tickets.take_many(p, "S1", [], 3, "w")] == [a["id"]]  # dep waits for a to end, so b too
+    assert dep["status"] == b["status"] == "ready"
+    tickets.set_status(p, a["id"], "in_progress", "w")
+    tickets.submit(p, a["id"], "w")
+    tickets.qa_start(p, a["id"])
+    tickets.qa_pass(p, a["id"], "QA")
+    assert [t["id"] for t in tickets.take_many(p, "S1", [], 3, "w")] == [dep["id"]]
+
+
+def test_take_many_respects_the_running_leaves_passed_in(p):
+    a = spec(p, "a", "a.py", "tests/test_a.py")
+    b = spec(p, "b", "b.py", "tests/test_b.py")
+    elsewhere = {"id": "TKT-99", "files": ["a.py"], "done_when": ["tests/test_x.py::t"]}
+    assert [t["id"] for t in tickets.take_many(p, "S1", [elsewhere], 2, "w", first=lambda t: t is b)] == [b["id"]]
+    assert a["status"] == "ready"

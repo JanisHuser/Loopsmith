@@ -71,10 +71,13 @@ def project_dir(pid: str) -> Path:
     return d
 
 
-# The feature the current job works on, (pid, feature id): its code lives in a clone of its own
-# (app/workspace/clones.py), so workspace() of that project points there. Queue workers start without one.
-_lane: ContextVar[tuple[str, str] | None] = ContextVar("loopsmith_lane", default=None)
+# The feature the current job works on, (pid, feature id, leaf id): its code lives in a clone of its own
+# (app/workspace/clones.py), a leaf of it built side by side with others in a clone of the feature's clone
+# (app/workspace/leafclones.py), so workspace() of that project points there. Leaf id '' = the feature's own clone.
+# Queue workers start without one.
+_lane: ContextVar[tuple[str, str, str] | None] = ContextVar("loopsmith_lane", default=None)
 T = TypeVar("T")
+_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def main_workspace(pid: str) -> Path:
@@ -84,29 +87,55 @@ def main_workspace(pid: str) -> Path:
 
 
 def feature_dir(pid: str, sid: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
+    if not _ID.fullmatch(sid):
         raise ValueError("bad feature id")
     return project_dir(pid) / "features" / sid
 
 
+def leaf_dir(pid: str, sid: str, tid: str) -> Path:
+    """Where a leaf of the feature built beside others keeps its clone (projects/<pid>/features/<sid>/leaves/<tid>)."""
+    if not _ID.fullmatch(tid):
+        raise ValueError("bad leaf id")
+    return feature_dir(pid, sid) / "leaves" / tid
+
+
 def workspace(pid: str) -> Path:
-    """The checkout the current job works in: its feature's clone inside store.in_feature(), else the main one."""
+    """The checkout the current job works in: its leaf's clone inside store.in_leaf(), its feature's clone inside
+    store.in_feature(), else the main one."""
     lane_ = _lane.get()
     if lane_ and lane_[0] == pid:
-        return feature_dir(pid, lane_[1]) / "workspace"
+        return (leaf_dir(pid, lane_[1], lane_[2]) if lane_[2] else feature_dir(pid, lane_[1])) / "workspace"
     return main_workspace(pid)
 
 
 def lane(pid: str) -> str:
-    """The feature the current job works on for this project, '' on the main checkout."""
+    """The feature the current job works on for this project (also inside one of its leaves), '' on the main
+    checkout."""
     lane_ = _lane.get()
     return lane_[1] if lane_ and lane_[0] == pid else ""
+
+
+def leaf(pid: str) -> str:
+    """The leaf the current job builds in a clone of its own (store.in_leaf), '' otherwise."""
+    lane_ = _lane.get()
+    return lane_[2] if lane_ and lane_[0] == pid else ""
 
 
 @contextmanager
 def in_feature(pid: str, sid: str) -> Iterator[None]:
     """Inside the block, workspace(pid) is the feature's clone."""
-    token = _lane.set((pid, sid))
+    token = _lane.set((pid, sid, ""))
+    try:
+        yield
+    finally:
+        _lane.reset(token)
+
+
+@contextmanager
+def in_leaf(pid: str, sid: str, tid: str) -> Iterator[None]:
+    """Inside the block, workspace(pid) is the clone of leaf `tid` of feature `sid`; lane(pid) is still `sid`."""
+    leaf_dir(pid, sid, tid)  # a bad id fails here, not at the first workspace()
+    token = _lane.set((pid, sid, tid))
     try:
         yield
     finally:
