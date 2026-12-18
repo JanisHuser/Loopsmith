@@ -3,12 +3,14 @@ leaves whose files do not meet (tickets.take_many) and launches a queue job for 
 ("F1/TKT-7"). Each leaf is built and checked in a clone of its own (workspace/leafclones.py) with its own sandbox,
 then merged onto the feature branch, where its finish gate runs once more beside the leaves merged meanwhile: green,
 it is DONE; a conflict or red, it is built again on the new head (tickets.merge_back), at no cost to its ladder.
+Its runs are placed on a model server each (core/workers.placed): the GPU first, then the Mac, which only gets leaves
+no other open ticket waits for (awaited); only a run on the GPU takes the model's turn (core/swap.py).
 
 The feature's job waits while its leaves run (it does no LLM work itself) and takes more as they end. When none runs
 and none can start, it returns: the parents' reviews and the feature's round follow (loop/features.py)."""
 import threading
 
-from ..core import config, store
+from ..core import config, store, workers
 from ..project import tickets
 from ..workspace import leafclones
 from . import features, finish_gate, runner
@@ -78,10 +80,17 @@ def job(pid: str, stop_ev: threading.Event, sid: str, tid: str, label: str, bran
         t = tickets.get(store.load(pid), tid)
         if t is None:
             return
-        features._work(pid, stop_ev, sid, t, label, branch, merge=lambda: leafclones.merge(
-            pid, sid, tid, lambda _hub: _verify_merged(pid, sid, tid)))
+        with workers.only_default(awaited(store.load(pid), sid, tid)):  # the slow worker gets no bottleneck
+            features._work(pid, stop_ev, sid, t, label, branch, merge=lambda: leafclones.merge(
+                pid, sid, tid, lambda _hub: _verify_merged(pid, sid, tid)))
     if (tickets.get(store.load(pid), tid) or {}).get("status") == "done":
         leafclones.close(pid, sid, tid)
+
+
+def awaited(p: dict, sid: str, tid: str) -> bool:
+    """Another open ticket of the feature waits for this one: its runs stay on the default (fast) server."""
+    return any(tid in tickets.inherited_deps(p, x) for x in tickets.for_feature(p, sid)
+               if x["id"] != tid and x["status"] not in ("done", "cancelled", "failed"))
 
 
 def _verify_merged(pid: str, sid: str, tid: str) -> tuple[bool, str]:

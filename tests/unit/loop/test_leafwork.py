@@ -101,3 +101,12 @@ def test_a_leaf_red_after_the_merge_is_built_again_at_no_cost(project, monkeypat
 
 def test_a_leaf_lane_counts_for_its_feature():
     assert leafwork.lane("F1", "TKT-7") == "F1/TKT-7"
+
+
+def test_a_leaf_another_ticket_waits_for_stays_on_the_fast_server(project):
+    p = store.load(project)
+    assert not leafwork.awaited(p, "F1", "TKT-1")
+    tickets.get(p, "TKT-2")["depends_on"] = ["TKT-1"]
+    assert leafwork.awaited(p, "F1", "TKT-1") and not leafwork.awaited(p, "F1", "TKT-2")
+    tickets.get(p, "TKT-2")["status"] = "done"
+    assert not leafwork.awaited(p, "F1", "TKT-1")

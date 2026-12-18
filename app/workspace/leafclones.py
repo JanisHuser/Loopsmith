@@ -151,16 +151,17 @@ def merge(pid: str, sid: str, tid: str, verify: Verify) -> tuple[bool, str]:
     hub = _hub(pid, sid)
     _save_leaf(pid, sid, tid, f"save before merging {branch(tid)}")
     with merge_lock(pid, sid):
-        _save_feature(pid, sid, f"save before merging {branch(tid)}")
-        feature = branches.current_branch(hub)
-        before = branches.head(hub)
         _ok(hub, "fetch", "-q", str(leaf), f"+{branch(tid)}:{branch(tid)}")
-        try:
-            with branches.resolving(_refuse):  # a leaf in conflict is rebuilt on the new head, not resolved here
-                branches.merge(hub, branch(tid), f"Merge {branch(tid)} into {feature}")
-        except RuntimeError as e:
-            _undo(hub, before)
-            return False, f"conflict: {e}"
+        with store.writes_held():  # the feature's job keeps mirroring its bookkeeping into the clone
+            _save_feature(pid, sid, f"save before merging {branch(tid)}")
+            feature = branches.current_branch(hub)
+            before = branches.head(hub)
+            try:
+                with branches.resolving(_refuse):  # a leaf in conflict is rebuilt on the new head, not resolved here
+                    branches.merge(hub, branch(tid), f"Merge {branch(tid)} into {feature}")
+            except RuntimeError as e:
+                _undo(hub, before)
+                return False, f"conflict: {e}"
         with store.in_feature(pid, sid):
             if clones.sync_checks(pid):  # whatever the leaf's branch did to the locked checks
                 store.git_commit(pid, f"locked acceptance checks restored after {branch(tid)}")
@@ -179,9 +180,10 @@ def _refuse(ws: Path, source: str, files: list[str]) -> None:
 
 
 def _undo(hub: Path, before: str) -> None:
-    if (hub / ".git" / "MERGE_HEAD").exists():
-        _git(hub, "merge", "--abort")
-    _ok(hub, "reset", "-q", "--hard", before)
+    with store.writes_held():
+        if (hub / ".git" / "MERGE_HEAD").exists():
+            _git(hub, "merge", "--abort")
+        _ok(hub, "reset", "-q", "--hard", before)
 
 
 def close(pid: str, sid: str, tid: str) -> None:

@@ -447,6 +447,15 @@ def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
 
 
 # --------------------------------------------------------------------------- git
+@contextmanager
+def writes_held() -> Iterator[None]:
+    """Inside the block no project is saved (nor mirrored into its workspace) and nothing is committed by another
+    thread: a merge into a clone the loop keeps writing to (workspace/leafclones.merge) sees no file change under it.
+    Keep it short: every save waits."""
+    with _lock:
+        yield
+
+
 def git_commit(pid: str, message: str) -> None:
     """Commit everything in the workspace on the checked-out branch (local only: the remote gets finished features,
     app/loop/delivery.py). The first line of `message` is the subject, the rest the body

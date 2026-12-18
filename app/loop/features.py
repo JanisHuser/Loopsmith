@@ -260,6 +260,9 @@ def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str, merge: 
     """One ticket, holding its model's turn (core/swap.py) from its run through its QA, so the next ticket of the lane
     follows on the same model. merge: a leaf built in a clone of its own, merged onto the feature branch before QA's
     PASS counts (loop/leafwork.py)."""
+    if merge is not None:  # a leaf beside others: each run takes its turn where it is placed (on the GPU only)
+        _work_ticket(pid, stop_ev, sid, t, label, branch, merge)
+        return
     try:
         with swap.claim(f"builder:{t['id']}", _model_of(t), cancel=stop_ev.is_set):
             _work_ticket(pid, stop_ev, sid, t, label, branch, merge)
