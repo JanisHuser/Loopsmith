@@ -402,6 +402,7 @@ class ToolBox:
         self.refusals = 0  # how often the gate refused finish in this run
         self.max_refusals = 0  # after this many the run ends as failed (0 = no limit)
         self.ended = ""  # set when the run must end as failed: why (runtime ends it after this call)
+        self.changes = 0  # how often a tool changed files (a write, an edit, a command; runtime's no-progress rule)
 
     @property
     def schemas(self):
@@ -459,6 +460,7 @@ class ToolBox:
         done = treeguard.changes(self.root, before, after)
         if not done:
             return ""
+        self.changes += 1
         if self.mode == "reviewer":
             treeguard.restore(self.root, before, set().union(*(c.paths for c in done)))
             known = sorted(c.old or c.path for c in done if c.kind != "A")
@@ -599,6 +601,7 @@ class ToolBox:
         if not rels:
             return "error: give the files to put back"
         self._snapshot()  # the start of the run, if this is its first change
+        self.changes += 1
         return "\n".join(ticketwork.undo(self.root, self.ticket, self.ticket_start, rel) for rel in rels)
 
     def t_list_files(self, path: str = ".", depth: int = 3):
@@ -635,6 +638,7 @@ class ToolBox:
         if err := self._rewrite_error(self._rel(full), now, content):
             return err
         full.write_text(content)
+        self.changes += 1
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""
         return f"wrote {self._rel(full)} ({len(content.splitlines())} lines){warn}"
 
@@ -653,6 +657,7 @@ class ToolBox:
         if err := self._rewrite_error(self._rel(full), text, result):
             return err
         full.write_text(result)
+        self.changes += 1
         return f"edited {self._rel(full)}"
 
     def _rewrite_error(self, rel: str, now: str | None, result: str) -> str:

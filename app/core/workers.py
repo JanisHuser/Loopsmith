@@ -7,7 +7,7 @@ the next one. Each LLM_WORKERS line is one worker:
     http://macbook.local:8080/v1  model=qwen2.5-coder-7b  roles=ask,review  slots=1  key=secret
 
 model = the model that worker serves (empty: the model the role asks for); roles = Models-per-role groups it takes
-(requirements, planning, builder, tests, review, ask; empty: all); slots = calls it runs at once; key = API key;
+(requirements, planning, builder, leaf, tests, review, ask; empty: all); slots = calls it runs at once; key = API key;
 provider = the kind of AI system it is (app/core/providers: openai, anthropic; default openai).
 The default endpoint (LLM_PROVIDER) takes every role, with LLM_PARALLEL slots (0 = no limit).
 """
@@ -21,7 +21,7 @@ import httpx
 from . import config, providers
 
 COOLDOWN = 60  # seconds an unreachable worker is skipped
-GROUPS = ("requirements", "planning", "builder", "tests", "review", "ask")
+GROUPS = ("requirements", "planning", "builder", "leaf", "tests", "review", "ask")
 _OPTIONS = ("model", "roles", "slots", "key", "provider")
 
 _lock = threading.Lock()
@@ -201,6 +201,30 @@ def _role_of(group: str) -> str:
     """A role name of a Models-per-role group, for config.model_for (e.g. 'review' -> 'reviewer')."""
     key = f"MODEL_{group.upper()}"
     return next(r for r, k in config.ROLE_KEYS.items() if k == key)
+
+
+def serves(w: Worker, group: str, available: list[str] | None = None) -> bool:
+    """Whether `w` serves the model the role group `group` is configured with: it takes the group (its roles name it,
+    or it has none) and it runs that model (it names the same one, or none). available: the models the server says it
+    has (probe); then a server that names no model serves the group only when it has the group's model."""
+    if w.roles and group not in w.roles:
+        return False
+    wanted = config.model_for(_role_of(group))
+    if w.model:
+        return w.model == wanted
+    return available is None or wanted in available
+
+
+def unserved(groups: tuple[str, ...] | list[str] = GROUPS, available: dict[str, list[str]] | None = None) -> list[str]:
+    """The role groups whose configured model no worker serves: their calls go to a server that runs another model,
+    or to none (the Models page warns about them). available: url -> the models that server reported (probe); a
+    server missing from it was not reachable and serves nothing."""
+    def ok(w: Worker, g: str) -> bool:
+        if available is None:
+            return serves(w, g)
+        return w.url in available and serves(w, g, available[w.url])
+    servers = pool()
+    return [g for g in groups if not any(ok(w, g) for w in servers)]
 
 
 def probe(timeout: float = 3) -> list[dict]:

@@ -149,7 +149,7 @@ def summary(pid: str) -> dict:
     }
 
 
-STEP_LABEL = {"builder": "Build", "fixer": "Fix", "verifier": "Write test", "reviewer": "Review",
+STEP_LABEL = {"builder": "Build", "leaf": "Build", "fixer": "Fix", "verifier": "Write test", "reviewer": "Review",
               "supervisor": "Diagnose", "exploiter": "Attack",
               "planning": "Plan", "requirements": "Draft requirements"}
 

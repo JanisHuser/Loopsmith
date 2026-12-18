@@ -12,7 +12,9 @@ run commands). Each feature F1..Fn then, on top of it, on branch loopsmith-ai/fe
      branch: one branch per feature, every ticket is a commit on it ("<ticket id>: <title>"). QA checks it right
      away (app/loop/ticket_qa.py); meanwhile no other ticket of the feature is started. PASS: the ticket is DONE.
      FAIL: QA's findings are posted on the ticket and it goes back to the backlog with priority A (so it is fixed
-     next, on top of its own work). Then the next ticket,
+     next, on top of its own work). Then the next ticket. A spec'd leaf (a ticket that names its files) climbs its
+     escalation ladder instead of the retry limits (app/domain/ladder.py): the leaf model twice, the builder model,
+     the supervisor's diagnosis, the user,
   4. once no ticket can be started, development (features finished meanwhile) is merged in and QA verifies the
      feature as a whole (its requirements and those of finished features). Once that passes the exploiter attacks it
      (app/loop/attack.py); every exploit that works becomes a bug. What fails goes back to the tickets that
@@ -35,7 +37,9 @@ from functools import partial
 
 from ..agents.scrum_master import ScrumMaster
 from ..agents.briefs import existing_code
+from ..agents.builder import is_contradiction
 from ..core import config, guidance, store
+from ..domain import ladder
 from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, later_criteria, number, pending, ready,
                                    scope, summary, task_instruction)
@@ -194,15 +198,50 @@ def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str) -> None
     """One ticket: the worker builds it on its feature's branch `branch` (one commit), QA checks it there. PASS:
     DONE. FAIL: back to the backlog with priority A; the work stays on the branch for the next worker."""
     _adopt_ticket_branch(pid, t["id"], branch)
-    if not supervision.before_work(pid, stop_ev, t["id"]):
+    at = ""
+    if ladder.on_ladder(tickets.get(store.load(pid), t["id"]) or t):
+        if not (at := _climb(pid, stop_ev, t["id"])):
+            return  # FAILED for the user, or the supervisor's question waits for them
+    elif not supervision.before_work(pid, stop_ev, t["id"]):
         return  # the supervisor's question waits for the user
-    res = _worker(pid, stop_ev, sid, t, label)
+    res = _worker(pid, stop_ev, sid, t, label, at)
     cur = tickets.get(store.load(pid), t["id"]) or t
     if cur["status"] == "review":  # unfinished: nothing to check
         _qa(pid, stop_ev, cur, (res.get("report") or {}).get("files_changed") or [])
         # The ticket's QA left its last step (a gate, "review", "dispute"): the lane is back at its tickets until the
         # next one is taken or the feature's own QA round starts, so the lane map shows no station it never reached.
         runner.step(pid, "tickets", f"{label} · {t['id']} checked, on to the next ticket")
+
+
+def _climb(pid: str, stop_ev, tid: str) -> str:
+    """A spec'd leaf's step on its escalation ladder (app/domain/ladder.py): the step its run takes, "" when it does
+    not run (FAILED for the user, or the diagnosis asked the user a question). The diagnosis step runs the supervisor
+    once, then the builder follows it."""
+    t = tickets.get(store.load(pid), tid) or {}
+    at = ladder.step(t)
+    if at == "diagnose":
+        store.emit(pid, "warn", f"{tid} failed on the leaf model twice and on the builder model: the supervisor "
+                                f"looks for the root cause")
+        if not supervision.diagnose(pid, stop_ev, tid, ladder.keys(t)):
+            return ""
+        at = ladder.step(tickets.get(store.load(pid), tid) or t)
+    if at == "user":
+        _give_up_ladder(pid, tid)
+        return ""
+    return at
+
+
+def _give_up_ladder(pid: str, tid: str) -> None:
+    why = ladder.why_user(tickets.get(store.load(pid), tid) or {})
+    store.mutate(pid, lambda p: tickets.give_up(p, tid, "scrum-master", why))
+    store.emit(pid, "warn", f"{tid}: {why}: FAILED, waits for you")
+
+
+def _after_ladder_failure(pid: str, tid: str) -> None:
+    """A spec'd leaf failed (its run, or QA): when that was its ladder's last step it is FAILED now, not taken again."""
+    t = tickets.get(store.load(pid), tid) or {}
+    if t.get("status") != "failed" and ladder.step(t) == "user":
+        _give_up_ladder(pid, tid)
 
 
 def _adopt_ticket_branch(pid: str, tid: str, branch: str) -> None:
@@ -232,14 +271,20 @@ def _qa(pid: str, stop_ev, t: dict, changed: list[str]) -> bool:
         store.emit(pid, "clarification", f"{c['id']} {tid}: its checks pass, but QA gave no verdict: waits for you")
         return False
     qa_label = f"QA of {tid}"
+    climbs = ladder.on_ladder(tickets.get(store.load(pid), tid) or t)
     if passed:
         store.mutate(pid, lambda p: tickets.qa_pass(p, tid, qa_label))
         store.git_commit(pid, f"{tid}: passed QA")
         store.emit(pid, "info", f"{tid} passed QA")
         return True
-    t = store.mutate(pid, lambda p: tickets.qa_fail(p, tid, findings, qa_label, config.TICKET_QA_MAX_FAILS,
-                                                  max_failures=config.TICKET_MAX_FAILURES,
-                                                  supervise=supervision.enabled()))
+    if climbs:  # its ladder decides when it ends, not QA's limits
+        store.mutate(pid, lambda p: tickets.qa_fail(p, tid, findings, qa_label))
+        _after_ladder_failure(pid, tid)
+        t = tickets.get(store.load(pid), tid) or t
+    else:
+        t = store.mutate(pid, lambda p: tickets.qa_fail(p, tid, findings, qa_label, config.TICKET_QA_MAX_FAILS,
+                                                      max_failures=config.TICKET_MAX_FAILURES,
+                                                      supervise=supervision.enabled()))
     store.git_commit(pid, f"{tid}: failed QA")
     store.emit(pid, "warn", f"{tid} failed QA ({len(findings)} finding(s)): "
                + ("FAILED: out of attempts, waits for you" if t["status"] == "failed"
@@ -260,6 +305,9 @@ def _instruction(p: dict, sid: str, t: dict) -> str:
     if cp := tickets.latest_checkpoint(t):
         work += (f"\n\nCHECKPOINT OF THE LAST RUN ON THIS TICKET (its changes are on this branch):\n{cp}\n"
                  f"Continue from its next steps. Do not read again what it already lists unless you need exact lines.")
+    if ladder.on_ladder(t) and (last := ladder.latest_failure(t)) and last.get("kind") != "qa":
+        work += (f"\n\nTHE LAST RUN ON THIS TICKET FAILED: {last.get('summary') or 'no result'}\n"
+                 f"Start from that: fix what it names first, then finish.")
     return task_instruction(p["plan"], feature, work, existing_code(p)) if feature else work
 
 
@@ -270,8 +318,10 @@ def _start(p: dict, tid: str, role: str) -> dict:
     return t
 
 
-def _worker(pid: str, stop_ev, sid: str, t: dict, label: str) -> dict:
-    role = f"builder:{t['id']}"
+def _worker(pid: str, stop_ev, sid: str, t: dict, label: str, at: str = "") -> dict:
+    """One worker run on ticket `t`. at: a spec'd leaf's ladder step (its run is on the leaf model or the builder's,
+    and its failure is the ladder's to count); "" for any other ticket."""
+    role = ladder.role(t, at) if at else f"builder:{t['id']}"
     store.mutate(pid, lambda p: _start(p, t["id"], role))
     runner.phase(pid, "building", f"{label} · {t['id']}: {t['title']}")
     p = store.load(pid)
@@ -286,8 +336,13 @@ def _worker(pid: str, stop_ev, sid: str, t: dict, label: str) -> dict:
         return res  # the worker asked the user; the ticket stays BLOCKED until the answer
     if res.get("ok"):
         store.mutate(pid, lambda p: tickets.submit(p, t["id"], role, res.get("report")))
+    elif at:  # the ladder counts it; no retry limit ends the ticket before the ladder's last step
+        reason = res["result"] if res.get("no_progress") else res.get("refused") or res["result"]
+        kind = "contradiction" if is_contradiction(reason) else "run"
+        store.mutate(pid, lambda p: tickets.retry(p, t["id"], role, reason, len(ladder.STEPS), kind=kind))
+        _after_ladder_failure(pid, t["id"])
     else:
-        reason = res.get("refused") or res["result"]
+        reason = res["result"] if res.get("no_progress") else res.get("refused") or res["result"]
         store.mutate(pid, lambda p: tickets.retry(p, t["id"], role, reason, config.TASK_MAX_RETRIES,
                                                  config.TICKET_MAX_FAILURES, supervise=supervision.enabled()))
     return res

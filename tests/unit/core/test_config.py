@@ -71,3 +71,15 @@ def test_settings_saved_under_the_old_sprint_names_still_apply(monkeypatch):
     assert next(r for r in config.public() if r["key"] == "FEATURE_ON_FAIL")["source"] == "settings"
     config.update({"FEATURE_ON_FAIL": "stop"})  # saving under the new name drops the old one
     assert config.FEATURE_ON_FAIL == "stop" and "SPRINT_ON_FAIL" not in config.SETTINGS_FILE.read_text()
+
+
+def test_the_leaf_worker_falls_back_to_the_builder_model_then_the_default(monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "default-model")
+    assert config.model_for("leaf:TKT-3") == "default-model"
+    monkeypatch.setenv("MODEL_BUILDER", "coder-30b")
+    assert config.model_for("leaf:TKT-3") == "coder-30b" and config.model_for("builder:TKT-3") == "coder-30b"
+    monkeypatch.setenv("MODEL_LEAF", "coder-7b")
+    assert config.model_for("leaf:TKT-3") == "coder-7b" and config.model_for("builder:TKT-3") == "coder-30b"
+    assert ("MODEL_LEAF", "Leaf worker") in config.ROLES and config.FIELDS["MODEL_LEAF"][0] == "Models per role"
+    leaf = next(r for r in config.role_models() if r["key"] == "MODEL_LEAF")
+    assert leaf["effective"] == "coder-7b"

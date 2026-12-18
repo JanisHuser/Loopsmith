@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 from ..core import config, llm, store, usage
 from ..domain import runs
+from ..project import tickets
 from ..workspace import leases
 from .tools import ToolBox
 
@@ -89,6 +90,50 @@ MIN_FREED = 0.25  # ... only when that frees at least this share of it (else it 
 REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "run_checks", "read_task",
               "read_comments", "use_skill"}
 SAME = "[same output as your earlier {name} call above: nothing changed]"
+# No progress ends a worker's run as a failure (docs/build-loop-redesign.md §7): two refused finishes in a row with the
+# same failure keys, or IDLE_STEPS tool steps without a file change or a new test result.
+NO_PROGRESS_ROLES = ("builder", "leaf", "fixer")
+IDLE_STEPS = 15
+RESULT_TOOLS = ("run_tests", "run_checks", "run_command")
+
+
+@dataclass
+class Progress:
+    """Whether a worker's run still gets anywhere, told after every tool call (after())."""
+    changes: int = 0  # the toolbox's count of file changes seen last
+    refusals: int = 0  # ... and of refused finishes
+    refused_keys: list[str] = field(default_factory=list)  # what the last refused finish was about
+    idle: int = 0  # tool steps since the last file change or new test result
+    results: dict[str, str] = field(default_factory=dict)  # the last output of each RESULT_TOOLS tool
+    last: str = ""  # the latest test result, said when the run ends
+
+    def after(self, name: str, out: str, tools: ToolBox) -> str:
+        """Why the run makes no progress after this call, "" while it does."""
+        refusals = int(getattr(tools, "refusals", 0) or 0)
+        if name == "finish" and refusals > self.refusals:
+            refused = str(getattr(tools, "refused", "") or out)
+            keys = tickets.failure_keys(refused)
+            if keys and keys == self.refused_keys:
+                return (f"finish was refused twice in a row for the same reason ({', '.join(keys)}). Last "
+                        f"refusal:\n{refused[-3000:]}")
+            self.refused_keys = keys
+        self.refusals = refusals
+        changes = int(getattr(tools, "changes", 0) or 0)
+        moved, self.changes = changes > self.changes, changes
+        fresh = name in RESULT_TOOLS and self.results.get(name) != out
+        if name in RESULT_TOOLS:
+            self.results[name] = out
+            self.last = f"{name}: {out[-1500:]}"
+        self.idle = 0 if moved or fresh else self.idle + 1
+        if self.idle < IDLE_STEPS:
+            return ""
+        return (f"{IDLE_STEPS} tool steps without a file change or a new test result."
+                + (f" Latest test result:\n{self.last}" if self.last else " No tests were run."))
+
+
+def watches_progress(role: str, mode: str, terminal: str) -> bool:
+    """The no-progress rule holds for workers' task runs (builder, leaf, fixer), not for judges or chats."""
+    return mode == "task" and terminal == "finish" and (role or "").split(":")[0] in NO_PROGRESS_ROLES
 
 
 def _malformed_tool_call(e: Exception) -> bool:
@@ -386,6 +431,7 @@ class _Run:
     compactions: int = 0
     nudges: int = 0
     seen: dict[str, dict] = field(default_factory=dict)  # read-only outputs already sent (_repeat)
+    progress: Progress | None = None  # a worker's run: the no-progress rule
 
     def compacted(self, summary: str) -> None:
         self.checkpoint = summary
@@ -411,7 +457,8 @@ def _loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: st
     limit = max_steps or config.MAX_AGENT_STEPS
     reports = last_call and mode == "task" and terminal in tools.names
     rounds = max(1, int(config.AGENT_STEP_ROUNDS)) if reports else 1
-    state = _Run(reports, VERDICT if verdict else WORK)
+    state = _Run(reports, VERDICT if verdict else WORK,
+                 progress=Progress() if watches_progress(role, mode, terminal) else None)
     for rnd in range(1, rounds + 1):
         done = _round(pid, role, messages, tools, mode=mode, model=model, limit=limit, should_stop=should_stop,
                       terminal=terminal, meter=meter, on_step=on_step, tag=tag, lean=lean, remind=remind,
@@ -485,7 +532,7 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
             messages.append({"role": "user", "content": NUDGE.format(term=terminal)})
             continue
         state.nudges = 0
-        done = _run_calls(pid, role, tag, reply, calls, tools, messages, state.seen, on_step, meter)
+        done = _run_calls(pid, role, tag, reply, calls, tools, messages, state.seen, on_step, meter, state.progress)
         if done is not None:  # task: finish / submit_verdict; chat: ask_user ends the turn
             return done
         note = remind() if remind else None
@@ -500,8 +547,9 @@ def _with(checkpoint: str, res: dict) -> dict:
 
 
 def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], tools: ToolBox, messages: list[dict],
-               seen: dict, on_step, meter: dict) -> dict | None:
-    """Run the reply's tool calls in order; the result once a terminal tool succeeded, else None."""
+               seen: dict, on_step, meter: dict, progress: Progress | None = None) -> dict | None:
+    """Run the reply's tool calls in order; the result once a terminal tool succeeded, the toolbox ended the run, or
+    the run makes no progress (progress), else None."""
     for call in calls:
         call.setdefault("id", uuid.uuid4().hex[:12])
         call.setdefault("type", "function")
@@ -529,6 +577,9 @@ def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], t
             return {"ok": True, "tool": name, "result": out}
         if getattr(tools, "ended", ""):  # the toolbox ended the run as failed (finish refused too often)
             return {"ok": False, "tool": name, "result": tools.ended}
+        if progress is not None and (why := progress.after(name, out, tools)):
+            store.emit(pid, "warn", f"no progress, the run ends: {why[:300]}", role=role, **tag)
+            return {"ok": False, "tool": None, "result": f"no progress: {why}", "no_progress": True}
     return None
 
 

@@ -15,7 +15,7 @@ import time
 from ..core import jsonl, store
 
 FILE = "runs.jsonl"
-OUTCOMES = ("finished", "step_limit", "stopped", "failed", "error")
+OUTCOMES = ("finished", "step_limit", "no_progress", "stopped", "failed", "error")
 _lock = threading.Lock()
 _counters: dict[str, itertools.count] = {}
 _TICKET = re.compile(r"\b(TKT-\d+)\b")
@@ -49,6 +49,8 @@ def outcome(res: dict | None, terminal: str) -> str:
         return "stopped"
     if res.get("ok") and (res.get("tool") == terminal or not terminal):  # a chat's turn ends without a tool
         return "finished"
+    if res.get("no_progress"):  # runtime's no-progress rule ended it
+        return "no_progress"
     return "step_limit" if res.get("step_limit") else "failed"
 
 

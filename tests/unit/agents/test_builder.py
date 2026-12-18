@@ -247,3 +247,10 @@ def test_a_contradiction_goes_to_the_user_when_no_dispute_is_left(ticket):
     tb.execute("run_checks", {})
     out = tb.execute("finish", {"summary": "s"})[0]  # run_checks and finish see the same regression
     assert "fails again" in out and "ask_clarification" in out and "dispute_check" not in out
+
+
+def test_a_refusal_that_names_the_contradiction_is_told_apart():
+    from app.agents import builder as b
+    assert b.is_contradiction("error: finish refused\nREQ-1 check: FAIL"
+                              + b.CONTRADICTION.format(reqs="REQ-1", how=b.ASK))
+    assert not b.is_contradiction("error: finish refused\nREQ-1 check: FAIL") and not b.is_contradiction("")

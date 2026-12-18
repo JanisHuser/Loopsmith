@@ -121,6 +121,38 @@ def test_probe_reports_each_server_its_models_per_role_and_what_is_missing(monke
 
 
 
+def test_a_leaf_worker_takes_the_leaf_calls(monkeypatch):
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} model=coder-7b roles=leaf slots=2")
+    assert workers.group_of("leaf:TKT-3") == "leaf"
+    [_, mac] = workers.pool()
+    assert mac.roles == ("leaf",) and mac.accepts("leaf:TKT-3") and not mac.accepts("builder:TKT-3")
+    assert [w.url for w in workers.able("leaf:TKT-3")] == [config.LLM_BASE_URL, MAC]
+    assert workers._role_of("leaf") == "leaf" and workers._role_of("builder") != "leaf"
+
+
+def test_unserved_names_the_groups_whose_model_no_worker_runs(monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "big")
+    monkeypatch.setenv("MODEL_REVIEW", "judge")
+    monkeypatch.setenv("MODEL_LEAF", "coder-7b")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} model=small roles=ask,review")
+    # the default server names no model: it runs whatever a call asks for
+    assert workers.unserved() == []
+    # told what the servers have: the default only "big", the Mac only its "small"
+    available = {config.LLM_BASE_URL: ["big"], MAC: ["small"]}
+    assert workers.unserved(workers.GROUPS, available) == ["leaf", "review"]
+    # a server that was not reachable serves nothing
+    assert workers.unserved(("planning",), {MAC: ["small"]}) == ["planning"]
+
+
+def test_a_worker_with_a_model_serves_only_the_groups_with_that_model(monkeypatch):
+    monkeypatch.setenv("LLM_MODEL", "big")
+    monkeypatch.setenv("MODEL_REVIEW", "judge")
+    w = workers.Worker(url=MAC, model="judge", roles=("review", "ask"))
+    assert workers.serves(w, "review") and not workers.serves(w, "ask") and not workers.serves(w, "builder")
+    assert workers.serves(workers.Worker(url=MAC), "builder", ["big"])
+    assert not workers.serves(workers.Worker(url=MAC), "review", ["big"])
+
+
 # --------------------------------------------------------------------------- providers and context windows
 def test_a_worker_names_its_provider(monkeypatch):
     (w,) = workers.parse("https://api.anthropic.com/v1 provider=anthropic roles=planning key=sk")
