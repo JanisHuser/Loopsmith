@@ -290,6 +290,19 @@ def test_brief_and_listing(p):
     assert tickets.listing(p, "S9") == "(none)"
 
 
+def test_a_leaf_keeps_its_spec_and_brief_shows_it(p):
+    old = tickets.add(p, "S1", "Old")
+    assert (old["criteria"], old["files"], old["interface"], old["done_when"]) == ([], [], "", [])
+    assert "Criteria" not in tickets.brief(old) and "Files" not in tickets.brief(old)
+    del old["criteria"], old["files"], old["interface"], old["done_when"]  # a ticket from before the spec
+    assert tickets.brief(old).startswith("TICKET TKT-1")
+    t = tickets.add(p, "S1", "Add", criteria=["REQ-1.1", " ", "REQ-1.1"], files=["calc.py"],
+                    interface=" add(a: int, b: int) -> int ", done_when=["tests/test_calc.py::test_add"])
+    assert t["criteria"] == ["REQ-1.1"] and t["files"] == ["calc.py"] and t["interface"] == "add(a: int, b: int) -> int"
+    assert ("Criteria: REQ-1.1\nFiles: calc.py\nInterface:\nadd(a: int, b: int) -> int\n"
+            "Done when tests (write them first):\n- tests/test_calc.py::test_add") in tickets.brief(t)
+
+
 def test_brief_shows_the_tree_and_the_thread_holds_the_finding(p):
     top = tickets.add(p, "S1", "Calculator", "story")
     a = tickets.add(p, "S1", "Parse", requirements=["REQ-1"], parent=top["id"])

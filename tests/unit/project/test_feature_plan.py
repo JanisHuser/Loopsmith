@@ -175,3 +175,16 @@ def test_a_later_feature_claims_the_criteria_that_need_its_work():
     assert "REQ-1" in feature_plan.scope(p, f2)  # it verifies the criterion it claims
     f2["status"] = "done"
     assert feature_plan.later_criteria(p, f3) == set()
+
+
+def test_own_criteria_are_those_of_its_requirements_not_claimed_later_and_its_claims():
+    p = {"requirements": [{"id": "REQ-1", "acceptance_criteria": ["a", "b", "c"]},
+                          {"id": "REQ-2", "acceptance_criteria": ["d"]}],
+         "plan": {"features": [{"id": "F1", "requirements": ["REQ-1"], "status": "todo"},
+                               {"id": "F2", "requirements": ["REQ-2"], "status": "todo",
+                                "criteria": ["REQ-1.3", "REQ-1.9"]}]}}
+    f1, f2 = p["plan"]["features"]
+    assert feature_plan.own_criteria(p, f1) == ["REQ-1.1", "REQ-1.2"]
+    assert feature_plan.own_criteria(p, f2) == ["REQ-2.1", "REQ-1.3"]  # REQ-1.9 does not exist
+    f2["status"] = "done"
+    assert feature_plan.own_criteria(p, f1) == ["REQ-1.1", "REQ-1.2", "REQ-1.3"]

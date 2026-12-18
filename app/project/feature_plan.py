@@ -229,6 +229,17 @@ def later_criteria(plan: dict, feature: dict | None) -> set[str]:
             for c in s.get("criteria") or []}
 
 
+def own_criteria(p: dict, feature: dict) -> list[str]:
+    """The criteria this feature delivers, in order: those of its requirements that no unfinished feature claims
+    (later_criteria), then those it claims of other requirements (feature["criteria"], those that still exist)."""
+    reqs = {r["id"]: r for r in p.get("requirements") or []}
+    later = later_criteria(p.get("plan") or {}, feature)
+    own = [c for rid in feature.get("requirements") or [] if rid in reqs for c in criteria.ids(reqs[rid])
+           if c not in later]
+    known = criteria.of(p)
+    return list(dict.fromkeys([*own, *(c for c in feature.get("criteria") or [] if c in known)]))
+
+
 def others_work(plan: dict, requirements: list[str]) -> str:
     """The unfinished features that do not own `requirements`, as a judge reads them: their work is not missing, it
     comes later. '' when there are none. Without it a reviewer took a "not implemented yet (F4)" for a gap of the

@@ -136,7 +136,14 @@ DEFS = {
                           "requirements": _ids("requirement ids it serves"),
                           "depends_on": _ids("REQUIRED when it needs another ticket's work: its DIRECT "
                                              "prerequisites only"),
-                          "parent": {"type": "string", "description": "ticket id this is a sub-task of"}},
+                          "parent": {"type": "string", "description": "ticket id this is a sub-task of"},
+                          "criteria": _ids("a leaf: the criterion ids of this feature it delivers (REQ-1.3), 1-3"),
+                          "files": _ids("a leaf: the files it creates or changes, workspace-relative, at most 3 "
+                                        "(tests not counted); a parent gives none"),
+                          "interface": {"type": "string",
+                                        "description": "a leaf: the signatures it implements, copied from the "
+                                                       "contract"},
+                          "done_when": _lines("a leaf: 1-3 unit tests it writes first, as path::test_name")},
                          ["title", "type", "description"]),
     "read_task": _fn("read_task", "Read a ticket: description, done-when criteria, user stories, parent and "
                      "sub-tasks.",

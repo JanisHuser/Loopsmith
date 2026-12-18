@@ -336,9 +336,13 @@ def thread_text(t: dict, last: int = 20) -> str:
 def add(p: dict, feature: str, title: str, kind: str = "task", description: str = "",
         acceptance: list[str] | None = None, requirements: list[str] | None = None,
         depends_on: list[str] | None = None, by: str = "scrum-master", key: str = "", story: str = "",
-        parent: str = "", links: list[dict] | None = None, priority: str = DEFAULT_PRIORITY) -> dict:
+        parent: str = "", links: list[dict] | None = None, priority: str = DEFAULT_PRIORITY,
+        criteria: list[str] | None = None, files: list[str] | None = None, interface: str = "",
+        done_when: list[str] | None = None) -> dict:
     """A new ticket in the BACKLOG. depends_on keeps only known tickets and only the direct ones. A story that is not
-    given (or unknown) is repaired: the parent's, the one holding its requirements, else its feature's first."""
+    given (or unknown) is repaired: the parent's, the one holding its requirements, else its feature's first.
+    A leaf's spec (domain/leaves.py): the criterion ids it delivers, the non-test files it changes, the signatures it
+    implements and the unit tests it writes first ("path::name"); older tickets have none of them."""
     tickets = all_(p)
     n = max((_num(t) for t in tickets), default=0) + 1
     known = {t["id"] for t in tickets}
@@ -354,12 +358,18 @@ def add(p: dict, feature: str, title: str, kind: str = "task", description: str 
         "links": [{"type": x["type"], "ticket": x["ticket"]} for x in links or []
                   if x.get("type") in LINK_TYPES and x.get("ticket") in known],
         "reopens": 0, "comments": [],
+        "criteria": _strs(criteria), "files": _strs(files), "interface": str(interface or "").strip(),
+        "done_when": _strs(done_when),
         "created_by": by, "assignee": "", "attempts": 0, "waiting_on": "",
         "history": [{"t": _now(), "status": "backlog", "by": by, "note": "created"}]}
     if not t["story"]:
         t["story"] = story_for(p, feature, t["requirements"], t["parent"])
     tickets.append(t)
     return t
+
+
+def _strs(xs: list[str] | None) -> list[str]:
+    return list(dict.fromkeys(str(x).strip() for x in xs or [] if str(x).strip()))
 
 
 SPLIT_MAX = 4  # follow-up tickets of one split
@@ -920,6 +930,7 @@ def brief(t: dict, p: dict | None = None) -> str:
         serves.append(f"Requirements: {', '.join(t['requirements'])}")
     if serves:
         lines += ["", *serves]
+    lines += _spec_lines(t)
     if t.get("depends_on"):
         status = {x["id"]: x["status"] for x in all_(p)} if p is not None else {}
         lines += ["", "Depends on: " + ", ".join(f"{d} [{status.get(d, '?')}]" for d in t["depends_on"])]
@@ -928,6 +939,20 @@ def brief(t: dict, p: dict | None = None) -> str:
     n = len(t.get("comments") or [])
     lines += ["", f"Comments: {n} — read them with read_comments." if n else "Comments: none yet."]
     return "\n".join(lines)
+
+
+def _spec_lines(t: dict) -> list[str]:
+    """A leaf's spec, the parts it has."""
+    out = []
+    if t.get("criteria"):
+        out.append(f"Criteria: {', '.join(t['criteria'])}")
+    if t.get("files"):
+        out.append(f"Files: {', '.join(t['files'])}")
+    if t.get("interface"):
+        out += ["Interface:", t["interface"]]
+    if t.get("done_when"):
+        out += ["Done when tests (write them first):", *[f"- {d}" for d in t["done_when"]]]
+    return ["", *out] if out else []
 
 
 def pointer(t: dict) -> str:

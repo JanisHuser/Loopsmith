@@ -147,3 +147,117 @@ def test_every_ticket_names_a_user_story_of_its_feature(project, monkeypatch):
     assert outs[1].startswith("error: US-2 is not a user story of this feature")
     assert outs[2] == "created TKT-1 for US-1" and outs[3] == "created TKT-2 under TKT-1 for US-1"
     assert [t["story"] for t in store.load(project)["tickets"]] == ["US-1", "US-1"]
+
+
+def two_criteria(project):
+    p = store.load(project)
+    p["requirements"][0]["acceptance_criteria"] = ["2+3=5", "-2+5=3"]
+    store.save(p)
+    return store.load(project)["plan"]["features"][1]
+
+
+def leaf(title, crit, **kw):
+    return {"title": title, "type": "story", "description": "d", "requirements": ["REQ-1"], "criteria": crit,
+            "files": ["calc.py"], "interface": "add(a, b) -> int", "done_when": ["tests/test_calc.py::test_add"], **kw}
+
+
+def warnings(project):
+    return [e["text"] for e in store.read_events(project, 0)[0] if e.get("kind") == "warn"]
+
+
+def test_create_ticket_refuses_leaves_that_are_too_big_or_unspecified(project, monkeypatch):
+    outs, seen = [], {}
+
+    def agent(pid, role, system, task, tb, **kw):
+        seen.update(system=system, task=task)
+        for args in (leaf("Add", ["REQ-1.9"]), leaf("Add", ["REQ-1.1"], files=["a.py", "b.py", "c.py", "d.py"]),
+                     leaf("Add", ["REQ-1.1"], done_when=""), leaf("Add and subtract", ["REQ-1.1"]),
+                     leaf("Add", ["REQ-1.1"], files=""), {"title": "Group", "type": "story", "description": "g"},
+                     leaf("Add", ["REQ-1.1"], files="calc.py, tests/test_calc.py, tests/conftest.py", parent="TKT-1"),
+                     leaf("Signs", ["req-1.2"], parent="TKT-2")):
+            outs.append(tb.execute("create_ticket", args)[0])
+        return {"result": "planned"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    ScrumMaster(project, two_criteria(project)).plan()
+    assert "LEAVES ARE THE WORK" in seen["system"] and "EXACTLY ONE LEAF" in seen["system"]
+    assert ("CRITERIA THIS FEATURE DELIVERS (each in exactly one leaf):\n- REQ-1.1: 2+3=5\n- REQ-1.2: -2+5=3"
+            in seen["task"])
+    assert "Leaf limits: at most 3 criteria, at most 3 files (tests not counted), done_when tests named path::name" \
+        in seen["task"]
+    assert outs[0] == ("error: REQ-1.9 is not a criterion of F1: criteria are ids of this feature's criteria "
+                       "(REQ-1.1, REQ-1.2)")
+    assert outs[1].startswith('error: "Add" is not a valid leaf:\n- split it: 4 files') and "parent=" in outs[1]
+    assert "- name done_when" in outs[2] and "- split it: the title" in outs[3]
+    assert outs[4].startswith("error: criteria belong to a leaf")
+    assert outs[5] == "created TKT-1" and outs[6] == "created TKT-2 under TKT-1"
+    assert outs[7].startswith("error: TKT-2 is a leaf (it names files)")
+    t = store.load(project)["tickets"][1]
+    assert t["criteria"] == ["REQ-1.1"] and t["files"] == ["calc.py", "tests/test_calc.py", "tests/conftest.py"]
+    assert t["interface"] == "add(a, b) -> int" and t["done_when"] == ["tests/test_calc.py::test_add"]
+
+
+def test_a_missing_criterion_gets_one_more_run(project, monkeypatch):
+    tasks = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        tasks.append(task)
+        if len(tasks) == 1:
+            tb.execute("create_ticket", leaf("Add", ["REQ-1.1"]))
+        else:
+            assert "TKT-1 [backlog]" in task  # it sees what it created
+            tb.execute("create_ticket", leaf("Negatives", ["REQ-1.2"], depends_on="TKT-1"))
+        return {"result": "planned"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    ids = ScrumMaster(project, two_criteria(project)).plan()
+    assert len(tasks) == 2 and ids == ["TKT-1", "TKT-2"]
+    assert tasks[1].startswith("COVERAGE CHECK: no leaf delivers REQ-1.2. Create the missing leaves now")
+    assert warnings(project) == []
+
+
+def test_the_coverage_retry_is_bounded_and_doubles_are_warned(project, monkeypatch):
+    tasks = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        tasks.append(task)
+        if len(tasks) == 1:
+            tb.execute("create_ticket", leaf("Add", ["REQ-1.1"]))
+            tb.execute("create_ticket", leaf("Add again", ["REQ-1.1"]))
+        return {"result": "planned"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    ScrumMaster(project, two_criteria(project)).plan()
+    assert len(tasks) == 2 and "REQ-1.1 is delivered by TKT-1, TKT-2: TKT-1 keeps it" in tasks[1]
+    assert warnings(project) == ["No leaf of F1 delivers REQ-1.2", "REQ-1.1 is delivered by TKT-1, TKT-2 in F1: "
+                                                                   "TKT-1 keeps it"]
+
+
+def test_only_doubles_get_a_warning_and_no_second_run(project, monkeypatch):
+    tasks = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        tasks.append(task)
+        tb.execute("create_ticket", leaf("Add", ["REQ-1.1"]))
+        tb.execute("create_ticket", leaf("Add again", ["REQ-1.1"]))
+        return {"result": "planned"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    ScrumMaster(project, store.load(project)["plan"]["features"][1]).plan()
+    assert len(tasks) == 1 and warnings(project) == ["REQ-1.1 is delivered by TKT-1, TKT-2 in F1: TKT-1 keeps it"]
+
+
+def test_old_style_plans_and_the_architecture_skip_coverage(project, monkeypatch):
+    tasks = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        tasks.append(task)
+        tb.execute("create_ticket", {"title": f"Work {len(tasks)}", "type": "task", "description": "x"})
+        return {"result": "planned"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    f0, f1 = store.load(project)["plan"]["features"]
+    ScrumMaster(project, f0).plan()
+    assert len(tasks) == 1 and warnings(project) == []
+    ScrumMaster(project, f1).plan()
+    assert len(tasks) == 2 and len(warnings(project)) == 1 and "without spec'd leaves" in warnings(project)[0]

@@ -340,20 +340,43 @@ def implementation_reply(system, task, msgs, steps, prompt):
                  if last.startswith("Implementation started") else f"I could not start yet: {last}", prompt=prompt)
 
 
+def _scrum_leaves(task):
+    """The Scrum Master's create_ticket arguments for the feature in `task`: valid leaves (app/domain/leaves.py)."""
+    planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)(?: · story (US-\d+))?$", task, re.M)
+    block = re.search(r"^CRITERIA THIS FEATURE DELIVERS.*\n((?:- .*\n)*)", task, re.M)
+    crits = re.findall(r"^- (REQ-\d+\.\d+):", block.group(1) if block else "", re.M)
+    usage = re.search(r"^Usage: (.+)$", task, re.M)
+    out, left = [], list(crits)
+
+    def leaf(title, kind, reqs, story, mine):
+        name = re.sub(r"\W+", "_", title.lower()).strip("_")
+        return {"title": title, "type": kind, "description": f"Implement: {title}", "acceptance": [f"{title} works"],
+                "requirements": reqs, "story": story, "criteria": mine,
+                "files": ["README.md"] if "README" in title else ["calc.py"],
+                "interface": usage.group(1) if usage else "", "done_when": [f"tests/test_calc.py::test_{name}"]}
+    for title, reqs, story in planned:
+        ids = [r.strip() for r in reqs.split(",") if r.strip()]
+        mine = [c for c in left if c.rsplit(".", 1)[0] in ids][:3]
+        left = [c for c in left if c not in mine]
+        out.append(leaf(re.sub(r"\s(?:and|&)\s|,", "/", title), "story" if ids else "task", ids, story, mine))
+    while out and left and len(out[-1]["criteria"]) < 3:  # a claimed criterion: with the last leaf (F2: REQ-1.2)
+        out[-1]["criteria"].append(left.pop(0))
+    story = planned[-1][2] if planned else ""
+    out += [leaf(f"Deliver {c}", "story", [c.rsplit(".", 1)[0]], story, [c]) for c in left]
+    return out
+
+
 def _team_reply(system, task, msgs, steps, prompt):
     """The Scrum Master and the ticket QA engineer (None for every other agent)."""
     if "Scrum Master" in system:
-        # One ticket per planned task (story when it serves requirements) for the user story the task names, each
-        # depending on the one created before it in this feature (a direct dependency only), then finish.
-        planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)(?: · story (US-\d+))?$", task, re.M)
-        if steps < len(planned):
-            title, reqs, story = planned[steps]
-            ids = [r.strip() for r in reqs.split(",") if r.strip()]
+        # One leaf per planned task (story when it serves requirements) for the user story the task names, delivering
+        # the feature's criteria of the task's requirements; a criterion the feature claims of another requirement
+        # (F2: REQ-1.2) goes with its last leaf. Each depends on the one created before it (direct dependency only).
+        leaves = _scrum_leaves(task)
+        if steps < len(leaves):
             made = re.findall(r"^created (TKT-\d+)", "\n".join(m.get("content") or "" for m in msgs
                                                                 if m["role"] == "tool"), re.M)
-            return reply("", [tc("create_ticket", title=title, type="story" if ids else "task",
-                                 description=f"Implement: {title}", acceptance=[f"{title} works"],
-                                 requirements=ids, depends_on=made[-1:], story=story)], prompt)
+            return reply("", [tc("create_ticket", **leaves[steps], depends_on=made[-1:])], prompt)
         return reply("", [tc("finish", summary="feature backlog ready")], prompt)
     if "ticket QA engineer" in system:
         seq = [tc("read_task"), tc("read_comments"),

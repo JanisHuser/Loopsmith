@@ -1,10 +1,12 @@
 """The Scrum Master agent: feature planning. Turns one feature into the tickets the workers then take, with the
 direct dependencies between them."""
 import re
+from typing import Any
 
 from ..core import store
+from ..domain import criteria, leaves
 from ..project import stories, tickets
-from ..project.feature_plan import ARCH_ID
+from ..project.feature_plan import ARCH_ID, own_criteria
 from ..project.stories import lines
 from .base import ToolAgent
 from .briefs import existing_code, existing_note, file_tree, req_brief
@@ -28,6 +30,8 @@ def _context(p: dict, feature: dict) -> str:
         return f" · story {story}" if story else ""
     later = [s for s in p["plan"]["features"] if int(s["id"][1:]) > int(feature["id"][1:])]
     tree = file_tree(p["id"])
+    texts = criteria.of(p)
+    own = own_criteria(p, feature) if feature["id"] != ARCH_ID else []
     return "\n".join([
         f"Project: {p['name']}\nStack: {p['plan']['stack']}\n\nCONTRACT:\n{p['plan']['contract']}", "",
         f"FEATURE TO PLAN: {feature['id']}: {feature['goal']}"
@@ -37,6 +41,10 @@ def _context(p: dict, feature: dict) -> str:
                                            if st["id"] in (feature.get("stories") or [])] or ["(none)"]), "",
         "REQUIREMENTS OF THIS FEATURE (each is verified by its own acceptance test):",
         *([req_brief(reqs[r]) for r in feature["requirements"] if r in reqs] or ["(none: technical feature)"]), "",
+        "CRITERIA THIS FEATURE DELIVERS (each in exactly one leaf):",
+        *([f"- {c}: {texts.get(c, '')}" for c in own] or ["(none)"]),
+        f"Leaf limits: at most {leaves.MAX_CRITERIA} criteria, at most {leaves.MAX_FILES} files (tests not counted), "
+        f"done_when tests named path::name", "",
         "PLANNED TASKS (from the architect; refine them into tickets):",
         *[f"PLANNED TASK {t['id']}: {t['title']}: {t.get('details', '')} ({', '.join(t['requirements'])})"
           + serves(t) for t in planned], "",
@@ -68,6 +76,16 @@ def duplicate(p: dict, sid: str, title: str) -> dict | None:
     return next((t for t in tickets.for_feature(p, sid) if t["type"] != "bug" and _same(t["title"]) == key), None)
 
 
+def _followup(gaps: dict) -> str:
+    """The second run's correction: what the coverage check found and how to fix it."""
+    out = [f"COVERAGE CHECK: no leaf delivers {', '.join(gaps['missing'])}. Create the missing leaves now "
+           f"(create_ticket with criteria, files, interface and done_when), each criterion in exactly one leaf; "
+           f"the tickets you created are kept (list_tickets shows them)."]
+    out += [f"{c} is delivered by {', '.join(ts)}: {ts[0]} keeps it; give it to no other leaf."
+            for c, ts in gaps["twice"].items()]
+    return "\n".join(out) + "\n\n"
+
+
 class ScrumMaster(ToolAgent):
     """Writes the backlog of `feature`."""
     name = "scrum"
@@ -80,14 +98,17 @@ class ScrumMaster(ToolAgent):
         self.feature, self.sid = feature, feature["id"]
         self.role = f"{self.name}:{self.sid}"
         self.created: list[str] = []
+        self.followup = ""  # the coverage check's correction, before the context of the second run
 
     def hooks(self):
         return {"create_ticket": self.create_ticket, "list_tickets": self.list_tickets}
 
     def create_ticket(self, title, description="", acceptance=None, requirements=None, depends_on=None, story="",
-                      parent="", **kw) -> str:
+                      parent="", criteria=None, files=None, interface="", done_when=None, **kw) -> str:
         sid = self.sid
         p = store.load(self.pid)
+        spec: dict[str, Any] = {"title": str(title), "criteria": [c.upper() for c in stories.ids(criteria)],
+                                "files": stories.ids(files), "done_when": lines(done_when)}
         if (twin := duplicate(p, sid, str(title))) is not None:
             return (f"error: {twin['id']} already is \"{twin['title']}\" in {sid}: each piece of work is one "
                     f"ticket. Name it in depends_on where another ticket needs its work, or go on with the next one")
@@ -96,6 +117,8 @@ class ScrumMaster(ToolAgent):
         if parent and parent not in self.created:
             return (f"error: parent {parent} is not a ticket you created in this feature "
                     f"({', '.join(self.created) or 'none'})")
+        if refused := self._refuse_spec(p, spec, parent):
+            return refused
         story = str(story or "").strip().upper()
         own = tickets.feature_stories(p, sid)
         if own and not story and parent:
@@ -109,7 +132,8 @@ class ScrumMaster(ToolAgent):
         if unknown:
             return f"error: depends_on names unknown tickets {', '.join(unknown)}: create them first"
         t = tickets.add(p, sid, str(title), kind, str(description), lines(acceptance), stories.ids(requirements),
-                        wanted, story=story if own else "", parent=parent)
+                        wanted, story=story if own else "", parent=parent, criteria=spec["criteria"],
+                        files=spec["files"], interface=str(interface or ""), done_when=spec["done_when"])
         store.save(p)
         self.created.append(t["id"])
         dropped = [d for d in wanted if d not in t["depends_on"]]
@@ -119,11 +143,59 @@ class ScrumMaster(ToolAgent):
                 + (f" (dropped indirect dependencies {', '.join(dropped)}: they come through the others)"
                    if dropped else ""))
 
+    def _refuse_spec(self, p: dict, spec: dict, parent: str) -> str:
+        """Why the ticket cannot be created as it is ('' when it can): criteria not of this feature, a parent that is
+        a leaf, criteria without files, or a leaf that is too big or underspecified (domain/leaves.py)."""
+        valid = own_criteria(p, self.feature) if self.sid != ARCH_ID else []
+        if unknown := [c for c in spec["criteria"] if c not in valid]:
+            return (f"error: {', '.join(unknown)} {'is' if len(unknown) == 1 else 'are'} not a criterion of "
+                    f"{self.sid}: criteria are ids of this feature's criteria ({', '.join(valid) or 'none'})")
+        if parent and leaves.is_spec(tickets.get(p, parent) or {}):
+            return (f"error: {parent} is a leaf (it names files): only a ticket without files gets sub-tasks. "
+                    f"Create a parent without files, or make this work part of {parent}'s own leaves")
+        if spec["criteria"] and not spec["files"]:
+            return ("error: criteria belong to a leaf: name its files and done_when too (a leaf), or leave criteria "
+                    "off a parent (its sub-tasks deliver them)")
+        if spec["files"] and (found := leaves.problems(spec)):
+            return (f"error: \"{spec['title']}\" is not a valid leaf:\n" + "\n".join(f"- {x}" for x in found)
+                    + "\nSplit it into sub-tasks (create a parent without files, then leaves with parent=<its id>), "
+                      "or fix the field")
+        return ""
+
     def list_tickets(self) -> str:
         return tickets.listing(store.load(self.pid), self.sid)
 
     def task(self) -> str:
-        return _context(self.project, self.feature)
+        return self.followup + _context(self.project, self.feature)
+
+    def coverage(self) -> dict | None:
+        """leaves.coverage of this feature's criteria over its spec'd leaves; None when it is not checked: the
+        architecture, a feature without criteria, a plan without spec'd leaves (old-style)."""
+        p = store.load(self.pid)
+        wanted = own_criteria(p, self.feature) if self.sid != ARCH_ID else []
+        built = [t for t in tickets.for_feature(p, self.sid)
+                 if t["status"] != "cancelled" and leaves.is_spec(t) and tickets.is_leaf(p, t)]
+        if not wanted or not built:
+            return None
+        cov = leaves.coverage(wanted, built)
+        return cov if cov["missing"] or cov["twice"] else None
+
+    def _warn_coverage(self) -> None:
+        p = store.load(self.pid)
+        if self.sid != ARCH_ID and own_criteria(p, self.feature) and not any(
+                leaves.is_spec(t) for t in tickets.for_feature(p, self.sid)):
+            store.emit(self.pid, "warn", f"{self.sid} was planned without spec'd leaves (no ticket names its files): "
+                                         f"which ticket delivers which criterion is not checked", feature=self.sid)
+            return
+        gaps = self.coverage()
+        if not gaps:
+            return
+        if gaps["missing"]:
+            store.emit(self.pid, "warn", f"No leaf of {self.sid} delivers {', '.join(gaps['missing'])}",
+                       feature=self.sid)
+        for c, ts in gaps["twice"].items():
+            store.emit(self.pid, "warn", f"{c} is delivered by {', '.join(ts)} in {self.sid}: {ts[0]} keeps it",
+                       feature=self.sid)
 
     def plan(self) -> list[str]:
         """The ids of the tickets it wrote. Falls back to one ticket per planned task, each depending on the one
@@ -135,6 +207,13 @@ class ScrumMaster(ToolAgent):
             self.created = _fallback(self.pid, self.feature)
             store.emit(self.pid, "warn", f"Scrum Master created no tickets for {self.sid} ({res['result'][:200]}); "
                                          f"using the planned tasks instead")
+        elif (gaps := self.coverage()) and gaps["missing"]:
+            self.followup = _followup(gaps)
+            self.__dict__.pop("project", None)  # the second run sees the tickets of the first
+            self.run()  # one more run: it creates the missing leaves
+            if self.should_stop():
+                return self.created
+        self._warn_coverage()
         store.emit(self.pid, "feature", f"Feature {self.sid} planned: {len(self.created)} tickets\n"
                                         f"{self.list_tickets()}", feature=self.sid)
         return self.created
