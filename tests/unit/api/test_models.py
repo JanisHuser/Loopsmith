@@ -14,3 +14,4 @@ def test_the_models_page_lists_the_servers(monkeypatch):
     r = TestClient(app).get("/api/models/servers").json()
     assert [s["url"] for s in r["servers"]] == [config.LLM_BASE_URL, MAC] and r["error"] == ""
     assert all(s["ok"] and not s["missing"] for s in r["servers"])
+    assert r["unserved"] == []  # both have the one model every role asks for

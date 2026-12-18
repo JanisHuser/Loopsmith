@@ -429,6 +429,7 @@ class ToolBox:
         # Its first read_file of one that is unchanged says so instead of repeating it; known_as names where it is.
         self.known: dict[str, str] = {}
         self.known_as = "bundle"
+        self.changes = 0  # how often a tool changed files (a write, an edit, a command; runtime's no-progress rule)
 
     @property
     def schemas(self):
@@ -486,6 +487,7 @@ class ToolBox:
         done = treeguard.changes(self.root, before, after)
         if not done:
             return ""
+        self.changes += 1
         if self.mode == "reviewer":
             treeguard.restore(self.root, before, set().union(*(c.paths for c in done)))
             known = sorted(c.old or c.path for c in done if c.kind != "A")
@@ -626,6 +628,7 @@ class ToolBox:
         if not rels:
             return "error: give the files to put back"
         self._snapshot()  # the start of the run, if this is its first change
+        self.changes += 1
         return "\n".join(ticketwork.undo(self.root, self.ticket, self.ticket_start, rel) for rel in rels)
 
     def t_list_files(self, path: str = ".", depth: int = 3):
@@ -662,6 +665,7 @@ class ToolBox:
         if err := self._rewrite_error(self._rel(full), now, content):
             return err
         full.write_text(content)
+        self.changes += 1
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""
         return f"wrote {self._rel(full)} ({len(content.splitlines())} lines){warn}"
 
@@ -680,6 +684,7 @@ class ToolBox:
         if err := self._rewrite_error(self._rel(full), text, result):
             return err
         full.write_text(result)
+        self.changes += 1
         return f"edited {self._rel(full)}"
 
     def _rewrite_error(self, rel: str, now: str | None, result: str) -> str:

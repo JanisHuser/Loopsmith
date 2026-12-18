@@ -309,3 +309,10 @@ def test_a_file_changed_since_the_bundle_is_read_normally(leaf):
     tb = w.toolbox
     tb.execute("edit_file", {"path": "calc.py", "old": "return 0", "new": "return a + b"})
     assert "    2|     return a + b" in tb.execute("read_file", {"path": "calc.py"})[0]
+
+
+def test_a_refusal_that_names_the_contradiction_is_told_apart():
+    from app.agents import builder as b
+    assert b.is_contradiction("error: finish refused\nREQ-1 check: FAIL"
+                              + b.CONTRADICTION.format(reqs="REQ-1", how=b.ASK))
+    assert not b.is_contradiction("error: finish refused\nREQ-1 check: FAIL") and not b.is_contradiction("")

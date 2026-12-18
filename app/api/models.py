@@ -46,8 +46,12 @@ def ollama_use(body: NameIn):
 
 @router.get("/api/models/servers")
 def model_servers():
-    """Every model server a call can go to (LLM_BASE_URL + LLM_WORKERS), checked live, and the setting's error."""
-    return {"servers": workers.probe(), "error": workers.status()["error"]}
+    """Every model server a call can go to (LLM_BASE_URL + LLM_WORKERS), checked live, the setting's error, and the
+    role groups whose model no server runs (unserved)."""
+    servers = workers.probe()
+    available = {s["url"]: s["available"] for s in servers if s.get("ok")}
+    return {"servers": servers, "error": workers.status()["error"],
+            "unserved": workers.unserved(workers.GROUPS, available)}
 
 
 @router.get("/api/models/roles")

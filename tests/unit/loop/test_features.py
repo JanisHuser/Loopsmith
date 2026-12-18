@@ -729,3 +729,88 @@ def test_a_feature_whose_failed_tickets_requirements_pass_finishes_without_the_u
     assert [r[0] for r in runs] == [f"builder:{b['id']}"] and len(calls) == 2
     assert p["plan"]["features"][1]["status"] == "done" and not p.get("halted")
     assert "REQ-1 passes the feature's verification" in p["tickets"][0]["comments"][-1]["text"]
+
+
+# --------------------------------------------------------------------------- the escalation ladder of a spec'd leaf
+def spec_leaf(pid: str) -> None:
+    p = store.load(pid)
+    t = tickets.add(p, "F1", "add()", "task", requirements=["REQ-1"])
+    t["files"] = ["calc.py"]  # a spec'd leaf names its files
+    store.save(p)
+    pipeline.to_development(pid)
+
+
+def test_a_spec_leaf_climbs_the_ladder_and_no_retry_limit_ends_it_before(project, monkeypatch):
+    from app.agents import supervisor
+    runs, instructions, diagnosed = [], [], []
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        runs.append(role)
+        instructions.append(instruction)
+        return {"ok": False, "result": "no", "refused": f"error: finish refused\nFAILED tests/t.py::test_{len(runs)}"}
+
+    def diagnose(self):
+        diagnosed.append((self.tid, len(runs)))
+        return {"cause": "add() returns a string", "category": "code", "plan": "1. return an int"}
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(supervisor.Supervisor, "verdict", diagnose)
+    monkeypatch.setattr(ticket_qa, "check", lambda *a: pytest.fail("an unfinished ticket is not QA'd"))
+    monkeypatch.setenv("TASK_MAX_RETRIES", "1")
+    monkeypatch.setenv("TICKET_MAX_FAILURES", "2")
+    spec_leaf(project)
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
+    assert runs == ["leaf:TKT-1", "leaf:TKT-1", "builder:TKT-1", "builder:TKT-1"]
+    assert diagnosed == [("TKT-1", 3)]  # once, after the builder model failed too
+    assert "THE LAST RUN ON THIS TICKET FAILED" not in instructions[0]
+    assert "THE LAST RUN ON THIS TICKET FAILED" in instructions[1] and "test_1" in instructions[1]
+    assert "return an int" in instructions[3]
+    t = store.load(project)["tickets"][0]
+    assert t["status"] == "failed" and "escalation ladder" in t["history"][-1]["note"]
+
+
+def test_a_spec_leaf_that_hits_a_contradiction_goes_to_the_user_at_once(project, monkeypatch):
+    runs = []
+    way_out = builder_agent.CONTRADICTION.format(reqs="REQ-2", how=builder_agent.ASK)
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        runs.append(role)
+        return {"ok": False, "result": "no", "refused": f"error: finish refused\nREQ-2 check: FAIL{way_out}"}
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    spec_leaf(project)
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
+    t = store.load(project)["tickets"][0]
+    assert runs == ["leaf:TKT-1"] and t["status"] == "failed" and t["failures"][-1]["kind"] == "contradiction"
+    assert "contradiction" in t["history"][-1]["note"]
+
+
+def test_qa_failures_take_a_spec_leaf_up_the_ladder_too(project, monkeypatch):
+    from app.agents import supervisor
+    monkeypatch.setattr(supervisor.Supervisor, "verdict", lambda self: {
+        "cause": "c", "category": "code", "plan": "1. p"})
+    runs, _ = scripted_workers(monkeypatch, verdicts=[(False, ["REQ-1 check: FAIL"])] * 4)
+    monkeypatch.setenv("TICKET_QA_MAX_FAILS", "1")
+    spec_leaf(project)
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
+    assert [r[0] for r in runs] == ["leaf:TKT-1", "leaf:TKT-1", "builder:TKT-1", "builder:TKT-1"]
+    assert store.load(project)["tickets"][0]["status"] == "failed"
+
+
+def test_a_run_without_progress_is_the_tickets_failure_with_what_it_found(project, monkeypatch):
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        return {"ok": False, "tool": None, "no_progress": True, "refused": "error: finish refused\ntests: FAIL",
+                "result": "no progress: 15 tool steps without a file change or a new test result. Latest test "
+                          "result:\nrun_tests: tests: FAIL"}
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setenv("TASK_MAX_RETRIES", "0")
+    monkeypatch.setenv("TICKET_SUPERVISE_AFTER", "0")
+    p = store.load(project)
+    tickets.add(p, "F1", "old style", "story", requirements=["REQ-1"])
+    store.save(p)
+    pipeline.to_development(project)
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
+    t = store.load(project)["tickets"][0]
+    assert t["failures"][-1]["summary"].startswith("no progress: 15 tool steps")
+    assert t["failures"][-1]["keys"] == ["gate:tests"]

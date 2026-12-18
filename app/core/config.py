@@ -27,13 +27,15 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                     "key=<api key> provider=openai|anthropic, e.g. http://macbook.local:8080/v1 "
                     "model=qwen2.5-coder-7b roles=ask slots=1. "
                     "Each model call goes to the least busy server that takes its role; an unreachable one is skipped "
-                    "for a minute. Roles: requirements, planning, builder, tests, review, ask"),
+                    "for a minute. Roles: requirements, planning, builder, leaf, tests, review, ask"),
     "REVIEW_MODEL": ("Models per role", "Legacy: reviewer + test-writer model", "str", "",
                      "superseded by the per-role models below"),
     "MODEL_REQUIREMENTS": ("Models per role", "Thinker + Realist (concept, user stories, chat)", "str", "", "empty = default model"),
     "MODEL_PLANNING": ("Models per role", "Planning (plan, contract, feature planning)", "str", "",
                        "few calls: use your strongest model"),
     "MODEL_BUILDER": ("Models per role", "Builder (build, fix, build chats)", "str", "", "most tokens go here: fast + good at code"),
+    "MODEL_LEAF": ("Models per role", "Leaf worker (small specified tickets)", "str", "",
+                   "a fast 7-8B coder that fits the GPU; empty = the builder model"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
     "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "", "ideally a different model than the builder"),
     "MODEL_ASK": ("Models per role", "Ask chats", "str", "", "anything fast"),
@@ -319,20 +321,24 @@ ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_R
              "thinker": "MODEL_REQUIREMENTS", "realist": "MODEL_REQUIREMENTS",
              "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "devops": "MODEL_BUILDER",
              "merger": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
-             "chat-build": "MODEL_BUILDER",
+             "chat-build": "MODEL_BUILDER", "leaf": "MODEL_LEAF",
              "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW", "qa": "MODEL_REVIEW", "supervisor": "MODEL_REVIEW",
              "exploiter": "MODEL_REVIEW",
              "chat-ask": "MODEL_ASK"}
 ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),
-         ("MODEL_TESTS", "Test-writer"), ("MODEL_REVIEW", "Reviewer"), ("MODEL_ASK", "Ask chats")]
+         ("MODEL_LEAF", "Leaf worker"), ("MODEL_TESTS", "Test-writer"), ("MODEL_REVIEW", "Reviewer"),
+         ("MODEL_ASK", "Ask chats")]
 
 
 def model_for(role: str | None) -> str:
-    """Model for an agent role like 'builder:T3' or 'chat-requirements'; falls back to the default model."""
+    """Model for an agent role like 'builder:T3' or 'chat-requirements'; falls back to the default model. A leaf
+    worker without a model of its own gets the builder's."""
     phase = (role or "").split(":")[0]
     key = ROLE_KEYS.get(phase)
     if key and value(key):
         return value(key)
+    if key == "MODEL_LEAF" and value("MODEL_BUILDER"):
+        return value("MODEL_BUILDER")
     if phase in ("verifier", "reviewer", "qa", "supervisor", "exploiter") and value("REVIEW_MODEL"):  # legacy setting
         return value("REVIEW_MODEL")
     return value("LLM_MODEL")

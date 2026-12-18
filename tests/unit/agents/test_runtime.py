@@ -431,3 +431,67 @@ def test_every_run_is_recorded(monkeypatch, tmp_path):
     [row] = runs.read("p")
     assert row["role"] == "chat-requirements" and row["session"] == "s1" and row["outcome"] == "finished"
     assert row["tools"] == {"list_files": 1} and row["steps"] == 1
+
+
+# ---- no progress ends a worker's run (docs/build-loop-redesign.md §7)
+def test_two_refused_finishes_for_the_same_reason_end_the_run_as_no_progress(monkeypatch, tmp_path):
+    scripted(monkeypatch, [call("finish", '{"summary": "done"}'), call("list_files"),
+                           call("finish", '{"summary": "done now"}'), call("finish", '{"summary": "never"}')])
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    tb.finish_gate = lambda: (False, "error: finish refused:\nFAILED tests/test_a.py::test_x - assert 1 == 2")
+    res = runtime.loop("p", "leaf:TKT-3", [{"role": "user", "content": "t"}], tb)
+    assert res["no_progress"] and not res["ok"] and res["tool"] is None
+    assert res["result"].startswith("no progress: finish was refused twice in a row for the same reason "
+                                    "(tests/test_a.py::test_x)")
+    assert "assert 1 == 2" in res["result"]  # what it found, for the next step of the ladder
+
+
+def test_refused_finishes_for_other_reasons_are_progress(monkeypatch, tmp_path):
+    scripted(monkeypatch, [call("finish", '{"summary": "a"}'), call("finish", '{"summary": "b"}'),
+                           call("finish", '{"summary": "c"}')])
+    refusals = ["error: finish refused:\nFAILED tests/test_a.py::test_x",
+                "error: finish refused:\nFAILED tests/test_a.py::test_y"]
+    tb = ToolBox(tmp_path, "builder", ["finish"])
+    tb.finish_gate = lambda: (False, refusals.pop(0)) if refusals else (True, "all checks pass")
+    res = runtime.loop("p", "builder:TKT-3", [{"role": "user", "content": "t"}], tb)
+    assert res["ok"] and res["result"] == "c"
+
+
+def test_fifteen_steps_without_a_change_or_a_new_test_result_end_the_run(monkeypatch, tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    write = call("write_file", json.dumps({"path": "b.py", "content": "y = 2\n"}))
+    reads = [tool_call("read_file", '{"path": "a.py"}', f"r{i}") for i in range(30)]
+    scripted(monkeypatch, [*reads[:10], write, *reads[10:]])
+    tb = ToolBox(tmp_path, "builder", ["read_file", "write_file", "finish"])
+    res = runtime.loop("p", "builder:TKT-3", [{"role": "user", "content": "t"}], tb, max_steps=40)
+    assert res["no_progress"] and res["result"].startswith(
+        f"no progress: {runtime.IDLE_STEPS} tool steps without a file change or a new test result")
+    assert "No tests were run" in res["result"]
+    assert tb.changes == 1  # the write in between counted: 10 + 1 + 15 steps
+
+
+def test_a_new_test_result_is_progress_the_same_one_is_not(tmp_path):
+    tb = ToolBox(tmp_path, "builder", ["run_tests", "finish"])
+    watch = runtime.Progress()
+    assert not watch.after("run_tests", "tests: FAIL 3", tb) and watch.idle == 0
+    for _ in range(runtime.IDLE_STEPS - 1):
+        assert not watch.after("run_tests", "tests: FAIL 3", tb)
+    why = watch.after("run_tests", "tests: FAIL 3", tb)
+    assert why and "Latest test result:\nrun_tests: tests: FAIL 3" in why
+    watch.idle = 0
+    assert not watch.after("run_tests", "tests: FAIL 2", tb) and watch.idle == 0
+
+
+def test_only_workers_runs_are_held_to_the_no_progress_rule():
+    assert runtime.watches_progress("leaf:TKT-1", "task", "finish")
+    assert runtime.watches_progress("builder:TKT-1", "task", "finish")
+    assert runtime.watches_progress("fixer:REQ-1", "task", "finish")
+    assert not runtime.watches_progress("qa:TKT-1", "task", "submit_verdict")
+    assert not runtime.watches_progress("chat-build", "chat", "finish")
+
+
+def test_a_run_without_progress_is_recorded_as_such():
+    from app.domain import runs
+    assert runs.outcome({"ok": False, "tool": None, "result": "no progress: x", "no_progress": True},
+                        "finish") == "no_progress"
+    assert "no_progress" in runs.OUTCOMES

@@ -42,6 +42,13 @@ def before_work(pid: str, stop_ev, tid: str) -> bool:
         store.mutate(pid, lambda p: tickets.give_up(p, tid, "supervisor", why))
         store.emit(pid, "warn", f"{tid}: {why}: FAILED, waits for you")
         return False
+    return diagnose(pid, stop_ev, tid, common)
+
+
+def diagnose(pid: str, stop_ev, tid: str, common: list[str]) -> bool:
+    """The supervisor's diagnosis of ticket `tid`, failing on `common`, posted to it and acted on (a plan repair, a
+    question for the user). False when it now waits for the user. Also the "diagnose" step of a spec'd leaf's
+    escalation ladder (app/domain/ladder.py), whatever its failures share."""
     role = f"supervisor:{tid}"
     runner.step(pid, "supervisor", f"Supervisor: why {tid} keeps failing ({', '.join(common)[:80]})")
     store.emit(pid, "warn", f"{tid} keeps failing on {', '.join(common)}: "

@@ -626,14 +626,15 @@ def submit(p: dict, tid: str, worker: str, report: dict | None = None) -> dict:
 
 
 def retry(p: dict, tid: str, worker: str, reason: str, max_retries: int, max_failures: int = 0,
-          supervise: bool = False) -> dict:
+          supervise: bool = False, kind: str = "run") -> dict:
     """A worker run that did not finish: back to READY, or FAILED when out of retries or out of its failure budget.
-    `reason` (what refused its finish, or why it stopped) is recorded as the failure. supervise: a ticket that is
-    stuck gets a diagnosis before its retries end (_needs_diagnosis); the budget is final. Neither ends a ticket whose
-    workers still follow a diagnosis (following_diagnosis)."""
+    `reason` (what refused its finish, or why it stopped) is recorded as the failure, of `kind` ("run", or
+    "contradiction" when the ticket and a check cannot both hold). supervise: a ticket that is stuck gets a diagnosis
+    before its retries end (_needs_diagnosis); the budget is final. Neither ends a ticket whose workers still follow a
+    diagnosis (following_diagnosis)."""
     t = _need(p, tid)
     budgets.spend(t, "runs")
-    record_failure(t, "run", reason)
+    record_failure(t, kind, reason)
     reason = reason.strip().splitlines()[0][:200] if reason.strip() else "no result"
     if out_of_budget(t, max_failures):
         return give_up(p, tid, "scrum-master", f"{reason}; failed {failures_counted(t)} times in all")
@@ -698,7 +699,8 @@ def give_up(p: dict, tid: str, by: str, why: str) -> dict:
 
 
 def record_failure(t: dict, kind: str, text: str) -> dict:
-    """Note a failure of the ticket: QA's ("qa") or a worker run that did not finish ("run")."""
+    """Note a failure of the ticket: QA's ("qa"), a worker run that did not finish ("run"), or one that ended on a
+    contradiction between the ticket and a check ("contradiction", domain/ladder.py sends it to the user)."""
     budgets.spend(t, "failures")
     f = {"t": _now(), "kind": kind, "keys": failure_keys(text), "summary": (text or "").strip()[:300]}
     t.setdefault("failures", []).append(f)

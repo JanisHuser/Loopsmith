@@ -373,3 +373,13 @@ class Builder(ToolAgent):
             text += (f"\n\nThis is the same failure as last time ({', '.join(sorted(again))}). Follow this now:\n"
                      + tb.t_use_skill("debugging"))
         return passed, text
+
+
+CONTRADICTED = "it is a contradiction: do not edit around it"  # in CONTRADICTION, which check_finish adds
+
+
+def is_contradiction(refusal: str) -> bool:
+    """Whether a refused finish ended on a suspected contradiction (check_finish named the way out): a regression
+    that failed again, which the worker neither undid nor settled. Its ticket goes to the user, not to a stronger
+    model (app/domain/ladder.py)."""
+    return CONTRADICTED in (refusal or "")
