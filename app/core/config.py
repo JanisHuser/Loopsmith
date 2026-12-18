@@ -87,6 +87,16 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "WORKERS": ("Queue", "Workers", "int", 3,
                 "how many queue items (chat turns and loop tasks) run at once; chats are picked first and one worker "
                 "is always kept free for them"),
+    "LEAF_PARALLEL": ("Queue", "Leaves at once", "int", 1,
+                      "specified leaves of one feature built side by side, each in a clone of its own "
+                      "(docs/parallel-leaves.md); 1 = one at a time. Workers must be at least this + 1 (one stays "
+                      "free for chats)"),
+    "LEAF_SHARED_FILES": ("Queue", "Files leaves never share", "text", "",
+                          "one glob per line: a leaf that names one of them runs alone (a name without / matches in "
+                          "any folder, dir/** everything under it); empty = dependency manifests and lock files "
+                          "(requirements*.txt, pyproject.toml, setup.py/cfg, package.json, package-lock.json, "
+                          "yarn.lock, pnpm-lock.yaml, Cargo.toml/lock, go.mod/sum), __init__.py, migrations/**, "
+                          "alembic/**"),
     "LLM_PARALLEL": ("Queue", "Model calls at once", "int", 1,
                      "on the default model server; calls beyond this (and beyond the slots of the other model "
                      "servers) wait, chats first; raise it when the server serves several requests at once "

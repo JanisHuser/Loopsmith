@@ -1,0 +1,194 @@
+"""Leaf clones (plain git, no LLM): leaves of one feature built side by side, each in a clone of its own
+(docs/parallel-leaves.md §2, §3). The feature's clone is to its leaves what main is to its features (clones.py):
+
+  projects/<pid>/features/<sid>/workspace                the feature's clone, on the feature branch: the leaves' hub
+  projects/<pid>/features/<sid>/leaves/<tid>/workspace   a leaf's clone, on leaf/<tid> off the feature branch's head;
+                                                         its remote `feature` is the feature's clone. Its sandbox is
+                                                         sandbox.leaf_box(sid, tid).
+
+ensure() clones the feature branch's head onto leaf/<tid>; a leaf that failed keeps its clone and refresh() merges the
+feature branch into it before its next run. merge() brings a leaf that passed into the feature branch, one leaf at a
+time per feature, and tests it there once more: a conflict or a red test undoes the merge. close() throws the clone
+and its sandbox away. Inside store.in_leaf(pid, sid, tid) the project's workspace is the leaf's clone, so
+store.git_commit and clones.sync_checks work on it.
+"""
+import shutil
+import subprocess
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+from ..core import store
+from . import branches, clones, leases, sandbox
+
+REMOTE = "feature"
+PREFIX = "leaf/"
+_merge_locks: dict[tuple[str, str], threading.Lock] = {}
+_guard = threading.Lock()
+
+Verify = Callable[[Path], tuple[bool, str]]
+
+
+def _git(ws: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=ws, capture_output=True, text=True)
+
+
+def _ok(ws: Path, *args: str) -> str:
+    r = _git(ws, *args)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {(r.stdout + r.stderr)[-400:]}")
+    return r.stdout.strip()
+
+
+def branch(tid: str) -> str:
+    """The leaf's branch, in its clone and (once merged or fetched) in the feature's clone."""
+    return f"{PREFIX}{tid}"
+
+
+def path(pid: str, sid: str, tid: str) -> Path:
+    return store.leaf_dir(pid, sid, tid) / "workspace"
+
+
+def exists(pid: str, sid: str, tid: str) -> bool:
+    return (path(pid, sid, tid) / ".git").exists()
+
+
+def box(sid: str, tid: str) -> str:
+    """The name of the leaf's workspace for its sandbox and its leases (sandbox.name(pid, box(sid, tid), prof))."""
+    return sandbox.leaf_box(sid, tid)
+
+
+def listing(pid: str, sid: str) -> list[str]:
+    """The leaves of the feature that have a clone right now."""
+    root = store.feature_dir(pid, sid) / "leaves"
+    return sorted(d.name for d in root.iterdir() if (d / "workspace" / ".git").exists()) if root.exists() else []
+
+
+def merge_lock(pid: str, sid: str) -> threading.Lock:
+    """Held while anything is cloned from or merged into the feature's clone."""
+    with _guard:
+        return _merge_locks.setdefault((pid, sid), threading.Lock())
+
+
+def _hub(pid: str, sid: str) -> Path:
+    hub = clones.path(pid, sid)
+    if not clones.exists(pid, sid):
+        raise RuntimeError(f"{sid} has no clone: its leaves are cloned from it")
+    return hub
+
+
+def _save_feature(pid: str, sid: str, message: str) -> None:
+    with store.in_feature(pid, sid):
+        store.git_commit(pid, message)
+
+
+def _save_leaf(pid: str, sid: str, tid: str, message: str) -> None:
+    with store.in_leaf(pid, sid, tid):
+        store.git_commit(pid, message)
+
+
+def _identity(src: Path, dst: Path) -> None:
+    for key in ("user.name", "user.email", "commit.gpgsign"):
+        value = _git(src, "config", "--get", key).stdout.strip()
+        if value:
+            _ok(dst, "config", key, value)
+
+
+def ensure(pid: str, sid: str, tid: str) -> Path:
+    """The leaf's clone on leaf/<tid>, made now off the feature branch's head if it does not exist yet. A leaf that
+    keeps its clone continues there (refresh() brings the feature branch in)."""
+    clone = path(pid, sid, tid)
+    if exists(pid, sid, tid):
+        return clone
+    hub = _hub(pid, sid)
+    feature = branches.current_branch(hub)
+    clone.parent.mkdir(parents=True, exist_ok=True)
+    if clone.exists():
+        shutil.rmtree(clone)  # a clone that was never finished
+    with merge_lock(pid, sid):
+        _save_feature(pid, sid, f"save before {branch(tid)}")
+        r = subprocess.run(["git", "clone", "-q", "-o", REMOTE, "--branch", feature, str(hub), str(clone)],
+                           capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"cloning {feature} for {tid} failed: {(r.stdout + r.stderr)[-400:]}")
+    _identity(hub, clone)
+    _ok(clone, "checkout", "-q", "-b", branch(tid))
+    _ok(clone, "config", f"branch.{branch(tid)}.{branches.BASE_KEY}", feature)
+    return clone
+
+
+def _feature_branch(clone: Path) -> str:
+    """The feature branch the leaf was started from (recorded when its clone was made)."""
+    base = branches.base_of(clone, branches.current_branch(clone))
+    if not base:
+        raise RuntimeError(f"{clone} is no leaf clone (no feature branch recorded)")
+    return base
+
+
+def refresh(pid: str, sid: str, tid: str) -> bool:
+    """Merge the feature branch's head into the leaf (leaves merged meanwhile), for its next run. True when anything
+    came in. Pending work in the leaf's clone is committed first; a conflict raises RuntimeError (or goes to the
+    resolver of the caller's branches.resolving block)."""
+    clone = path(pid, sid, tid)
+    feature = _feature_branch(clone)
+    _save_leaf(pid, sid, tid, f"save before refreshing {branch(tid)}")
+    with merge_lock(pid, sid):
+        _ok(clone, "fetch", "-q", REMOTE, feature)
+    upstream = f"{REMOTE}/{feature}"
+    if branches.merged(clone, upstream, "HEAD"):
+        return False
+    branches.merge(clone, upstream, f"Merge {feature} into {branch(tid)}")
+    return True
+
+
+def merge(pid: str, sid: str, tid: str, verify: Verify) -> tuple[bool, str]:
+    """Merge the leaf into the feature branch, one leaf at a time per feature, then `verify(feature_clone)` (the
+    caller's run of the leaf's done_when tests and the feature's checks there). (True, "") when it merged and verify
+    passed. (False, "conflict: ...") when git could not merge it, (False, verify's output) when verify failed: either
+    way the feature branch is back where it was. Pending work in both clones is committed first; the locked checks
+    are restored in the feature's clone after the merge, as clones.collect does in main."""
+    leaf = path(pid, sid, tid)
+    hub = _hub(pid, sid)
+    _save_leaf(pid, sid, tid, f"save before merging {branch(tid)}")
+    with merge_lock(pid, sid):
+        _save_feature(pid, sid, f"save before merging {branch(tid)}")
+        feature = branches.current_branch(hub)
+        before = branches.head(hub)
+        _ok(hub, "fetch", "-q", str(leaf), f"+{branch(tid)}:{branch(tid)}")
+        try:
+            with branches.resolving(_refuse):  # a leaf in conflict is rebuilt on the new head, not resolved here
+                branches.merge(hub, branch(tid), f"Merge {branch(tid)} into {feature}")
+        except RuntimeError as e:
+            _undo(hub, before)
+            return False, f"conflict: {e}"
+        with store.in_feature(pid, sid):
+            if clones.sync_checks(pid):  # whatever the leaf's branch did to the locked checks
+                store.git_commit(pid, f"locked acceptance checks restored after {branch(tid)}")
+        try:
+            ok, out = verify(hub)
+        except Exception as e:  # a verify that cannot run is no pass
+            ok, out = False, f"verify failed to run: {e}"
+        if not ok:
+            _undo(hub, before)
+            return False, out
+        return True, ""
+
+
+def _refuse(ws: Path, source: str, files: list[str]) -> None:
+    raise RuntimeError(f"{source} conflicts with the feature branch in {', '.join(files)}")
+
+
+def _undo(hub: Path, before: str) -> None:
+    if (hub / ".git" / "MERGE_HEAD").exists():
+        _git(hub, "merge", "--abort")
+    _ok(hub, "reset", "-q", "--hard", before)
+
+
+def close(pid: str, sid: str, tid: str) -> None:
+    """Throw the leaf's clone and its sandbox away (its work is on the feature branch once merged), and its branch
+    in the feature's clone."""
+    sandbox.remove_feature(pid, box(sid, tid))
+    leases.forget(pid, box(sid, tid))
+    if clones.exists(pid, sid):
+        _git(clones.path(pid, sid), "branch", "-q", "-D", branch(tid))
+    shutil.rmtree(store.leaf_dir(pid, sid, tid), ignore_errors=True)

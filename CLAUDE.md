@@ -18,7 +18,7 @@ app/                   FastAPI backend, one package per layer, one module per co
                          webui (an app of its own on SANDBOX_WEB_PORT: relays the web UI of the app in a sandbox)
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
-                         events, sessions), jsonl (reads the append-only logs, skipping damaged lines), llm, workers (the model servers a call
+                         events, sessions; in_feature / in_leaf: which clone workspace() is), jsonl (reads the append-only logs, skipping damaged lines), llm, workers (the model servers a call
                          can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider), providers (one adapter per
                          AI system: openai-compatible, anthropic; context windows), swap (one model at a time on the GPU:
                          models take turns, a run holds its model's turn, LLM_SWAP), livecalls + resources + usage
@@ -31,7 +31,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          checks (a check's result per criterion from its TAP/pytest output; held to the criteria in
                          scope: a later feature may claim criteria, `"criteria": ["REQ-1.9"]`, feature_plan.later_criteria),
                          leaves (a specified leaf: at most 3 criteria and 3 files, its interface, done_when tests named
-                         before the code; each criterion of a feature in exactly one leaf), ladder (a leaf's escalation:
+                         before the code; each criterion of a feature in exactly one leaf; its footprint, shared files
+                         (LEAF_SHARED_FILES) and which leaves may run beside each other), ladder (a leaf's escalation:
                          leaf model, again, builder model, supervisor's diagnosis, the user)
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
@@ -48,7 +49,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          main, each feature's clone and the user's demo; prod ones live for one use, fresh_prod),
                          idle (removes the main sandbox when unused), plancheck (tries the plan's commands out), leases (agents request a
                          sandbox with their first command, SANDBOX_MAX at once), demo (the user's own checkout; a new sandbox on every Start app, removed on Stop), clones (a clone per feature; main is the hub; the locked
-                         checks' authoritative copy), provision (Terraform behind pluggable providers, Docker first),
+                         checks' authoritative copy), leafclones (a clone per leaf built beside others, off the feature's
+                         clone, its hub; merge tests it on the feature branch and undoes it when red), provision (Terraform behind pluggable providers, Docker first),
                          arena (a throwaway copy of the app in a sandbox without a network, the only place it is
                          attacked), tunnel (a local port that leads to a port inside a sandbox), playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
                          (one per feature), commits (messages), gitview, github, structure (rules), phases (Test:

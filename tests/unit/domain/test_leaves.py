@@ -40,3 +40,35 @@ def test_coverage_finds_missing_and_doubled_criteria():
                                                           "twice": {"REQ-1.1": ["TKT-1", "TKT-2"]}}
     assert leaves.coverage(["REQ-1.1"], ls[:1]) == {"missing": [], "twice": {}}
     assert leaves.coverage([], []) == {"missing": [], "twice": {}}
+
+
+def test_a_leafs_footprint_is_its_files_and_the_files_of_its_tests():
+    t = leaf(files=["./calc.py", "app\\ui.py"], done_when=["tests/test_calc.py::test_add", "tests/test_calc.py::t2"])
+    assert leaves.footprint(t) == {"calc.py", "app/ui.py", "tests/test_calc.py"}
+    assert leaves.footprint({"title": "old"}) == set()
+
+
+def test_shared_files_by_default_and_from_the_setting(monkeypatch):
+    assert not leaves.shared(leaf())
+    for f in ("requirements-dev.txt", "pyproject.toml", "web/package.json", "app/__init__.py", "Cargo.lock",
+              "go.sum", "app/migrations/0002_x.py", "alembic/versions/a.py"):
+        assert leaves.shared(leaf(files=[f])), f
+    assert not leaves.shared(leaf(files=["app/migrations.py", "docs/package.json.md"]))
+    assert leaves.shared(leaf(done_when=["tests/__init__.py::test_x"]))  # a test's file counts too
+    monkeypatch.setenv("LEAF_SHARED_FILES", "# ours\napp/main.py\nschema/**\n")
+    assert leaves.shared_patterns() == ["app/main.py", "schema/**"]
+    assert leaves.shared(leaf(files=["app/main.py"])) and leaves.shared(leaf(files=["schema/v1/a.sql"]))
+    assert not leaves.shared(leaf(files=["pyproject.toml"])) and not leaves.shared(leaf(files=["main.py"]))
+
+
+def test_leaves_run_beside_each_other_only_with_disjoint_footprints():
+    a = leaf(id="TKT-1", files=["a.py"], done_when=["tests/test_a.py::test_a"])
+    b = leaf(id="TKT-2", files=["b.py"], done_when=["tests/test_b.py::test_b"])
+    c = leaf(id="TKT-3", files=["c.py"], done_when=["tests/test_a.py::test_c"])  # shares a's test file
+    assert leaves.may_run_beside(a, []) and leaves.may_run_beside(a, [a])  # itself is no other
+    assert leaves.may_run_beside(b, [a]) and not leaves.may_run_beside(c, [a]) and leaves.may_run_beside(c, [b])
+    shared = leaf(id="TKT-4", files=["requirements.txt"], done_when=["tests/test_d.py::test_d"])
+    old = {"id": "TKT-5", "title": "old style"}
+    for alone in (shared, old):
+        assert leaves.alone(alone) and leaves.may_run_beside(alone, [])
+        assert not leaves.may_run_beside(alone, [a]) and not leaves.may_run_beside(a, [alone])
