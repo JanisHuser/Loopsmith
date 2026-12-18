@@ -95,9 +95,13 @@ def _root(url: str) -> str:
 
 
 def window(w: Endpoint, key: str, model: str, timeout: float) -> int | None:
-    """llama.cpp tells its window at /props, Ollama the model's num_ctx at /api/show; other servers do not say."""
+    """llama.cpp tells its window at /props (in router mode each model's --ctx-size at /models), Ollama the model's
+    num_ctx at /api/show; other servers do not say."""
     headers = {"Authorization": f"Bearer {key}"}
     try:
+        r = httpx.get(f"{w.url}/models", headers=headers, timeout=timeout)
+        if r.status_code == 200 and (n := _router_window(r.json(), model)):
+            return n
         r = httpx.get(f"{_root(w.url)}/props", headers=headers, timeout=timeout)
         if r.status_code == 200:
             n = (r.json().get("default_generation_settings") or {}).get("n_ctx")
@@ -108,6 +112,17 @@ def window(w: Endpoint, key: str, model: str, timeout: float) -> int | None:
             return _ollama_window(r.json())
     except (httpx.HTTPError, ValueError):
         return None
+    return None
+
+
+def _router_window(listing: dict, model: str) -> int | None:
+    """llama-server in router mode: the --ctx-size its preset starts `model` with (the listing's own context_length
+    is the model's trained length, not what it runs with)."""
+    for m in listing.get("data") or [] if isinstance(listing, dict) else []:
+        args = ((m.get("status") or {}).get("args") or []) if isinstance(m, dict) else []
+        if m.get("id") == model and "--ctx-size" in args[:-1]:
+            val = str(args[args.index("--ctx-size") + 1])
+            return int(val) if val.isdigit() else None
     return None
 
 

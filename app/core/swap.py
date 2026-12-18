@@ -12,8 +12,8 @@ router mode with --models-max 1, or Ollama). Switching costs a load, so models t
   while it waits and takes it back afterwards: no thread waits on a turn while blocking it.
 - A chat claim of the ask group is flexible: it takes the loaded model instead of waiting for its own.
 
-Calls of a role that an extra worker with a model of its own serves (LLM_WORKERS) are not claimed: they do not go to
-this server. With LLM_SWAP off every claim is free.
+Every call takes part, also one an extra worker (LLM_WORKERS) may serve: when that worker is down it lands here. With
+LLM_SWAP off every claim is free.
 """
 import threading
 import time
@@ -166,11 +166,9 @@ def enabled() -> bool:
 
 
 def applies(role: str | None) -> bool:
-    """The role's calls go to the one-model server: no extra worker with a model of its own takes its group."""
-    if not enabled():
-        return False
-    group = workers.group_of(role)
-    return not any(w.model and (not w.roles or group in w.roles) for w in workers.pool()[1:])
+    """Every call takes part while LLM_SWAP is on: the default server takes every role, so even a role an extra
+    worker serves lands on it when that worker is down (a call outside the turns would make the server switch)."""
+    return enabled()
 
 
 def flexible(role: str | None, meter: dict | None) -> bool:

@@ -28,11 +28,13 @@ def test_the_budget_never_exceeds_the_smallest_known_window():
     assert providers.budget(73000, 4096, [2000]) == 1000  # never below a floor
 
 
-def _server(monkeypatch, props=None, show=None):
+def _server(monkeypatch, props=None, show=None, models=None):
     calls = []
 
     def get(url, headers=None, timeout=None):
         calls.append(url)
+        if url.endswith("/models"):
+            return httpx.Response(200 if models else 404, json=models or {}, request=httpx.Request("GET", url))
         if props is None:
             return httpx.Response(404, request=httpx.Request("GET", url))
         return httpx.Response(200, json=props, request=httpx.Request("GET", url))
@@ -50,7 +52,7 @@ def _server(monkeypatch, props=None, show=None):
 def test_llama_cpp_tells_its_window(monkeypatch):
     calls = _server(monkeypatch, props={"default_generation_settings": {"n_ctx": 106496}})
     assert providers.window("openai", W("http://pc:8080/v1"), "", "qwen") == 106496
-    assert calls == ["http://pc:8080/props"]
+    assert calls == ["http://pc:8080/v1/models", "http://pc:8080/props"]
 
 
 def test_ollama_tells_the_num_ctx_of_the_model(monkeypatch):
@@ -63,4 +65,14 @@ def test_a_server_that_does_not_say_gives_none_and_is_asked_once(monkeypatch):
     w = W("http://vllm:8000/v1")
     assert providers.window("openai", w, "", "m") is None
     assert providers.window("openai", w, "", "m") is None
-    assert len(calls) == 2  # /props and /api/show, the first time only
+    assert len(calls) == 3  # /models, /props and /api/show, the first time only
+
+
+def test_llama_cpp_in_router_mode_tells_each_models_ctx_size(monkeypatch):
+    listing = {"data": [
+        {"id": "qwen3-coder-30b", "context_length": 262144,
+         "status": {"value": "loaded", "args": ["llama-server", "--ctx-size", "106496", "--n-cpu-moe", "38"]}},
+        {"id": "qwen3-8b", "context_length": 40960, "status": {"value": "unloaded", "args": ["--ctx-size", "32768"]}}]}
+    _server(monkeypatch, props={"role": "router"}, models=listing)
+    assert providers.window("openai", W("http://pc:8080/v1"), "", "qwen3-8b") == 32768
+    assert providers.window("openai", W("http://pc:8080/v1"), "", "qwen3-coder-30b") == 106496

@@ -150,6 +150,6 @@ def test_a_stopped_run_stops_waiting():
     assert isinstance(out.get("error"), swap.Cancelled)
 
 
-def test_a_role_an_extra_worker_serves_with_its_own_model_is_not_claimed():
+def test_a_role_an_extra_worker_serves_still_takes_turns():
     config.update({"LLM_WORKERS": f"http://mac.local:11434/v1 model={SMALL} roles=leaf"})
-    assert not swap.applies("leaf:T1") and swap.applies("architect")
+    assert swap.applies("leaf:T1") and swap.applies("architect")  # the Mac may be off: then it lands on the GPU
