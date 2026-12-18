@@ -120,6 +120,10 @@ docs/                  design specs
 - Tests are fast and offline: no LLM, no Docker, no network. Use `tmp_path` workspaces; the `conftest.py`
   fixture isolates settings.
 - Never weaken a test to make it pass.
+- `tests/unit/api/test_contract.py` pins what every GET route answers (keys and types) on a fixed project: the UI's
+  contract while the backend is redesigned (docs/build-loop-redesign.md). A route may add keys, never drop or retype
+  one. Record again only after a deliberate change: `CONTRACT_RECORD=1 .venv/bin/python -m pytest -q
+  tests/unit/api/test_contract.py`.
 
 ## Quality
 

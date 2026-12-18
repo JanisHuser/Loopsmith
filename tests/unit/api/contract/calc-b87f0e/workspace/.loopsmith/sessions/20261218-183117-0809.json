@@ -1,0 +1,42 @@
+{
+ "id": "20261218-183117-0809",
+ "mode": "realist",
+ "title": "Realist review",
+ "messages": [
+  {
+   "role": "assistant",
+   "content": "**I wrote 3 user stories and 4 requirements.**\n\n**Concerns:**\n1. Integer-only input may surprise users\n\nAnswer the questions on the card, or skip it and discuss them with me here.",
+   "agent": "realist"
+  }
+ ],
+ "created": 1797615077.55585,
+ "updated": 1797615077.557106,
+ "busy": false,
+ "question": {
+  "items": [
+   {
+    "id": "q1",
+    "text": "Should it support floats?",
+    "kind": "one",
+    "options": [
+     "Integers only",
+     "Floats too"
+    ],
+    "raw": "Should it support floats? [one: Integers only | Floats too]"
+   },
+   {
+    "id": "q2",
+    "text": "Do you need multiplication or division?",
+    "kind": "many",
+    "options": [
+     "Multiplication",
+     "Division"
+    ],
+    "raw": "Do you need multiplication or division? [many: Multiplication | Division]"
+   }
+  ],
+  "asked": 1797615077.6,
+  "by": "realist"
+ },
+ "needs_input": true
+}
