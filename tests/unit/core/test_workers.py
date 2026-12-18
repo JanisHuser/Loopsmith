@@ -172,3 +172,104 @@ def test_windows_are_asked_only_when_switched_on(monkeypatch):
     monkeypatch.setenv("CONTEXT_FROM_SERVER", "true")
     monkeypatch.setenv("LLM_MODEL", "qwen")
     assert workers.windows("builder:T1") == [32768] and asked == ["qwen"]
+
+
+# --------------------------------------------------------------------------- slots per model, runs placed on one server
+GPU_8B = "qwen3-8b"
+
+
+def _router(monkeypatch, parallel=2):
+    """The default server says its 8b preset runs `parallel` calls at once (llama-server's router)."""
+    from app.core import providers
+    monkeypatch.setenv("CONTEXT_FROM_SERVER", "true")
+    asked = []
+
+    def slots(provider, w, key, model, timeout=3):
+        asked.append((w.url, model))
+        n = parallel if w.url == config.LLM_BASE_URL and model == GPU_8B else None
+        with providers._lock:
+            providers._slots[(w.url, model)] = (0, n)
+        return n
+    monkeypatch.setattr(providers, "slots", slots)
+    monkeypatch.setattr(providers, "window", lambda *a, **k: None)
+    return asked
+
+
+def test_a_model_with_slots_of_its_own_counts_its_calls_apart(monkeypatch):
+    _router(monkeypatch)
+    monkeypatch.setenv("LLM_PARALLEL", "1")
+    gpu = workers.pool()[0]
+    first = workers.try_acquire("leaf:T1", model=GPU_8B)
+    assert first and workers.try_acquire("leaf:T2", model=GPU_8B) is None  # not asked yet: the server's one slot
+    workers.release(first, GPU_8B, "leaf:T1")
+    workers.model_slots(gpu, GPU_8B)  # asked (probe, placement, a run's step)
+    a = workers.try_acquire("leaf:T1", model=GPU_8B)
+    b = workers.try_acquire("leaf:T2", model=GPU_8B)
+    assert a and b and workers.try_acquire("leaf:T3", model=GPU_8B) is None  # 2 of 2
+    assert workers.try_acquire("builder:T4", model="qwen3-coder-30b") is None  # the server's 1 slot: 2 calls run
+    [row] = workers.status()["workers"]
+    assert row["busy"] == 2 and row["per_model"] == [{"model": GPU_8B, "busy": 2, "slots": 2, "own": True, "runs": 0}]
+    workers.release(a, GPU_8B, "leaf:T1")
+    assert workers.try_acquire("leaf:T3", model=GPU_8B)
+
+
+def test_acquire_never_asks_a_server(monkeypatch):
+    asked = _router(monkeypatch)
+    workers.try_acquire("leaf:T1", model=GPU_8B)
+    assert asked == []
+
+
+def test_a_run_is_placed_on_the_default_server_first_then_on_the_mac(monkeypatch):
+    _router(monkeypatch)
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} model=qwen3:8b-ctx32k roles=leaf,ask,review slots=1")
+    with workers.placed("leaf:T1", GPU_8B) as a, workers.placed("leaf:T2", GPU_8B) as b, \
+            workers.placed("leaf:T3", GPU_8B) as c, workers.placed("leaf:T4", GPU_8B) as d:
+        assert [p.worker.url for p in (a, b, c)] == [config.LLM_BASE_URL, config.LLM_BASE_URL, MAC]
+        assert d.worker.url == config.LLM_BASE_URL  # all full: it waits for a slot on the default
+        rows = {r["url"]: r["per_model"] for r in workers.status()["workers"]}
+        assert rows[MAC] == [{"model": "qwen3:8b-ctx32k", "busy": 0, "slots": 1, "own": False, "runs": 1}]
+    assert all(r["runs"] == 0 for row in workers.status()["workers"] for r in row["per_model"])
+
+
+def test_a_role_the_mac_does_not_take_stays_on_the_default(monkeypatch):
+    monkeypatch.setenv("LLM_PARALLEL", "1")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} roles=leaf")
+    with workers.placed("builder:T1") as a, workers.placed("builder:T2") as b:
+        assert a.worker.url == b.worker.url == config.LLM_BASE_URL
+
+
+def test_the_loop_can_keep_a_run_off_the_slow_worker(monkeypatch):
+    monkeypatch.setenv("LLM_PARALLEL", "1")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} roles=leaf")
+    with workers.placed("leaf:T1"):
+        with workers.placed("leaf:T2", default_only=True) as kept:
+            assert kept.worker.url == config.LLM_BASE_URL
+        with workers.only_default(), workers.placed("leaf:T3") as kept:
+            assert kept.worker.url == config.LLM_BASE_URL and kept.default_only
+        with workers.placed("leaf:T4") as free:
+            assert free.worker.url == MAC
+
+
+def test_a_down_mac_gets_no_new_runs_and_a_run_moves_off_it(monkeypatch):
+    monkeypatch.setenv("LLM_PARALLEL", "1")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} roles=leaf")
+    with workers.placed("leaf:T1"), workers.placed("leaf:T2") as p:
+        assert p.worker.url == MAC
+        workers.mark_down(p.worker)
+        assert workers.move(p, p.worker) and p.worker.url == config.LLM_BASE_URL and p.moves == 1
+        with workers.placed("leaf:T3") as q:
+            assert q.worker.url == config.LLM_BASE_URL
+        workers.mark_down(p.worker)
+        assert workers.move(p, p.worker) and p.worker.url == MAC  # both down: the other one is tried anyway
+    with workers.placed("leaf:T4", default_only=True) as only:
+        assert not workers.move(only, only.worker)
+
+
+def test_a_placement_covers_the_calls_of_its_role_only():
+    with workers.placed("leaf:T1") as p:
+        assert workers.placement_for("leaf:T1") is p
+        assert workers.placement_for("verifier") is None
+        with workers.placed("verifier") as inner:
+            assert workers.placement_for("verifier") is inner and workers.placement_for("leaf:T1") is None
+        assert workers.placement_for("leaf:T1") is p
+    assert workers.placement_for("leaf:T1") is None

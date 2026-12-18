@@ -495,3 +495,27 @@ def test_a_run_without_progress_is_recorded_as_such():
     assert runs.outcome({"ok": False, "tool": None, "result": "no progress: x", "no_progress": True},
                         "finish") == "no_progress"
     assert "no_progress" in runs.OUTCOMES
+
+
+# ---- a run stays on one model server (core/workers.py, core/swap.py)
+def test_a_run_is_placed_for_all_its_calls_and_on_the_mac_takes_no_gpu_turn(monkeypatch, tmp_path):
+    from app.core import config, swap, workers
+    mac = "http://mac.local:11434/v1"
+    config.update({"LLM_SWAP": True, "LLM_PARALLEL": 1, "LLM_WORKERS": f"{mac} model=small roles=leaf"})
+    monkeypatch.setattr(swap, "arbiter", swap.Arbiter())
+    seen = []
+
+    def chat(messages, tools=None, model=None, meter=None):
+        seen.append((workers.placement_for(meter["role"]).worker.url, dict(swap.state()["running"])))
+        return call("list_files") if len(seen) < 3 else call("finish", '{"summary": "ok"}')
+    monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(runtime.store, "emit", lambda *a, **k: None)
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    with workers.placed("leaf:T0"):  # the GPU's one slot is taken
+        assert runtime.loop("p", "leaf:T1", [{"role": "user", "content": "t"}], tb)["ok"]
+    assert seen == [(mac, {})] * 3
+    seen.clear()
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    with workers.only_default():  # the loop keeps this one off the slow worker
+        assert runtime.loop("p", "leaf:T2", [{"role": "user", "content": "t"}], tb)["ok"]
+    assert seen == [(config.LLM_BASE_URL, {config.model_for("leaf:T2"): 1})] * 3

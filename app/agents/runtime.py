@@ -8,9 +8,10 @@ Two modes:
 import json
 import time
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 
-from ..core import config, llm, store, swap, usage
+from ..core import config, llm, store, swap, usage, workers
 from ..domain import runs
 from ..project import tickets
 from ..workspace import leases
@@ -389,13 +390,21 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
     verdict: the run is a judge's: it ends with its terminal tool whatever happens. Out of steps, out of context for the
     second time or no longer calling tools, it is offered only that tool (VERDICT_CALLS times).
     The run is a sandbox holder: its first command requests the sandbox of its workspace, which it keeps until the
-    run ends (app/workspace/leases.py). It is recorded (app/domain/runs.py): role, ticket, calls, tokens, outcome."""
+    run ends (app/workspace/leases.py). It is recorded (app/domain/runs.py): role, ticket, calls, tokens, outcome.
+    It is placed on one model server for all its calls (core/workers.placed; the loop keeps it on the default server
+    with workers.only_default())."""
     run = runs.begin(pid, role, {**(meter or {}), **(tag or {})})
     meter = {**(meter or {}), "tally": run["tally"]}  # its calls are counted into the run's record
     res = None
     try:
-        # One model at a time (core/swap.py): the whole run holds its model's turn, not each call.
-        with swap.claim(role, model, meter, cancel=should_stop) as turn, leases.acting_as(pid, role, should_stop):
+        with ExitStack() as held:
+            # The run stays on one model server (core/workers.py), placed before anything waits. On the one-model
+            # server (core/swap.py) the whole run holds its model's turn, not each call; elsewhere it takes no turn.
+            calls_as = (meter or {}).get("role") or role  # the role its calls carry (_loop's meter)
+            spot = held.enter_context(workers.placed(calls_as, model or config.model_for(role), cancel=should_stop))
+            turn = swap.take_turn(spot, meter) if spot else held.enter_context(
+                swap.claim(role, model, meter, cancel=should_stop))
+            held.enter_context(leases.acting_as(pid, role, should_stop))
             res = _loop(pid, role, messages, tools, mode=mode, model=model if turn == (model or config.model_for(role))
                         else turn, max_steps=max_steps, should_stop=should_stop, terminal=terminal, meter=meter,
                         on_step=on_step, tag=tag, lean=lean, remind=remind, last_call=last_call, verdict=verdict)

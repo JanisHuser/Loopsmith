@@ -1,4 +1,4 @@
-# Leaves side by side (design; steps 2 and 3 built)
+# Leaves side by side (built; the office settings below turn it on)
 
 Today a feature builds its tickets one at a time: a worker builds a leaf, QA checks it, then the next leaf starts.
 Features run side by side only when they do not build on each other, and in RecipeManager every feature builds on F0.
@@ -142,12 +142,17 @@ with `roles=leaf,ask,review`.
 
 ## Build order
 
-1. Slots per model on one server, and runs placed on one server (core/workers.py, llm.py, swap.py). On its own it
-   lets the Mac take leaves.
+1. **Built.** Slots per model on one server, and runs placed on one server (core/workers.py, llm.py, swap.py). On its
+   own it lets the Mac take leaves. `workers.placed()` places a run (runtime.loop does it for every run), the loop
+   keeps a run off the Mac with `with workers.only_default(): agent.run()`. The per-model slots are read with
+   CONTEXT_FROM_SERVER on, as the windows are.
 2. `take_many` with the file rules and the per-leaf lock (project/tickets.py, domain/leaves.py). **Built.**
 3. Leaf clones and `store.in_leaf` (workspace/leafclones.py), merge with the test after it. **Built**: a leaf's
    sandbox is `sandbox.leaf_box(sid, tid)` ("F1.TKT-7"), its branch `leaf/<tid>`, its clone's remote `feature`.
-4. The leaf scheduler and the round job (loop/leaves.py, loop/features.py).
+4. **Built.** The leaf scheduler (loop/leafwork.py): the feature's job launches a queue job per leaf (lane
+   "F1/TKT-7") and waits; once none runs and none can start, the parents' reviews and the feature's round follow, as
+   before. A leaf runs without the ticket-level model turn: each of its runs takes the turn only when placed on the
+   GPU. A leaf another open ticket depends on stays off the Mac (workers.only_default).
 5. UI check of several running leaves, settings, mock: two leaves of F1 with disjoint files run side by side.
 
 Expected on RecipeManager's later features (5–15 leaves each): about 2× faster leaf building with the GPU's two 8b

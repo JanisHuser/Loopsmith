@@ -153,3 +153,38 @@ def test_a_stopped_run_stops_waiting():
 def test_a_role_an_extra_worker_serves_still_takes_turns():
     config.update({"LLM_WORKERS": f"http://mac.local:11434/v1 model={SMALL} roles=leaf"})
     assert swap.applies("leaf:T1") and swap.applies("architect")  # the Mac may be off: then it lands on the GPU
+
+
+MAC = "http://mac.local:11434/v1"
+
+
+def test_a_run_placed_on_the_mac_takes_no_turn_on_the_gpu():
+    from app.core import workers
+    config.update({"LLM_PARALLEL": 1, "LLM_WORKERS": f"{MAC} model={SMALL} roles=leaf"})
+    go = threading.Event()
+
+    def architect():
+        with swap.claim("architect"):
+            go.wait(5)
+    in_thread(architect)
+    assert wait_until(lambda: swap.loaded() == BIG)
+    try:
+        with workers.placed("leaf:T1") as gpu_run, workers.placed("leaf:T2") as mac_run:
+            assert mac_run.worker.url == MAC
+            assert swap.take_turn(mac_run) == SMALL and not mac_run.turn  # does not wait for the 30b's turn
+            assert swap.state()["waiting"] == {} and swap.state()["running"] == {BIG: 1}
+            th, out = in_thread(lambda: swap.take_turn(gpu_run))  # on the GPU it waits for its model's turn
+            assert wait_until(lambda: swap.state()["waiting"] == {SMALL: 1})
+            go.set()
+            th.join(5)
+            assert out["value"] == SMALL and gpu_run.turn
+    finally:
+        go.set()
+
+
+def test_a_run_on_the_gpu_holds_its_turn_until_it_ends():
+    from app.core import workers
+    with workers.placed("leaf:T1") as p:
+        assert swap.take_turn(p) == SMALL and swap.take_turn(p) == SMALL
+        assert swap.state()["running"] == {SMALL: 1}
+    assert swap.state()["running"] == {}

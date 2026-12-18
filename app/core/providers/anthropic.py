@@ -136,3 +136,7 @@ def models(w: Endpoint, key: str, timeout: float) -> list[str]:
 
 def window(w: Endpoint, key: str, model: str, timeout: float) -> int | None:
     return WINDOW
+
+
+def slots(w: Endpoint, key: str, model: str, timeout: float) -> int | None:
+    return None  # the hosted API does not say: the worker's own slots count

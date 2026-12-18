@@ -76,3 +76,24 @@ def test_llama_cpp_in_router_mode_tells_each_models_ctx_size(monkeypatch):
     _server(monkeypatch, props={"role": "router"}, models=listing)
     assert providers.window("openai", W("http://pc:8080/v1"), "", "qwen3-8b") == 32768
     assert providers.window("openai", W("http://pc:8080/v1"), "", "qwen3-coder-30b") == 106496
+
+
+ROUTER = {"data": [
+    {"id": "qwen3-coder-30b", "status": {"args": ["llama-server", "--ctx-size", "106496", "--n-cpu-moe", "38"]}},
+    {"id": "qwen3-8b", "status": {"args": ["--ctx-size", "65536", "--parallel", "2"]}}]}
+
+
+def test_router_mode_gives_each_preset_its_parallel_slots(monkeypatch):
+    calls = _server(monkeypatch, props={"role": "router"}, models=ROUTER)
+    w = W("http://pc:8080/v1")
+    assert providers.slots("openai", w, "", "qwen3-8b") == 2
+    assert providers.slots("openai", w, "", "qwen3-coder-30b") is None  # no --parallel: the server's own slots
+    assert providers.slots("openai", w, "", "qwen3-8b") == 2 and len(calls) == 2  # asked once per model
+    assert providers.known_slots("http://pc:8080/v1") == {"qwen3-8b": 2}
+    assert providers.slots("anthropic", w, "", "claude") is None
+
+
+def test_a_window_split_between_slots_is_what_one_call_can_use(monkeypatch):
+    _server(monkeypatch, props={"role": "router"}, models=ROUTER)
+    assert providers.window("openai", W("http://pc:8080/v1"), "", "qwen3-8b") == 32768
+    assert providers.window("openai", W("http://pc:8080/v1"), "", "qwen3-coder-30b") == 106496

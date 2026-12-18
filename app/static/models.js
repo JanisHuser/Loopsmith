@@ -69,7 +69,17 @@ function serverCard(w, s) {
   return `<div class="srv"><div class="srv-head"><i class="sdot ${tone}"></i><b>${esc(hostOf(w.url))}</b>${w.default ? `<span class="srv-tag">Default</span>` : ""}${
       w.provider && w.provider !== "openai" ? `<span class="srv-tag">${esc(w.provider)}</span>` : ""}<span class="srv-st ${tone}">${state_}</span></div>
     <span class="mono srv-url">${esc(w.url)}</span>${w.ok ? "" : `<span class="srv-err">${esc(w.error)}</span>`}<div class="srv-models">${rows}</div>${w.default ? swapLine(s) : ""}
-    <div class="srv-load"><span>${w.slots ? `${w.busy} of ${w.slots} slot${w.slots === 1 ? "" : "s"} busy` : `${w.busy} call(s) now`}</span><span class="srv-bar"><i style="width:${w.slots ? Math.min(100, w.busy / w.slots * 100) : 0}%"></i></span></div></div>`;
+    ${serverLoad(w)}</div>`;
+}
+// Busy slots: per model when the server gives a model slots of its own (llama-server's --parallel), else the server's.
+function loadLine(busy, slots, runs, model) {
+  return `<div class="srv-load"><span>${slots ? `${busy} of ${slots} slot${slots === 1 ? "" : "s"} busy` : `${busy} call(s) now`}${
+    model ? ` · <span class="mono">${esc(model)}</span>` : ""}${runs ? ` · ${runs} run${runs === 1 ? "" : "s"} placed` : ""}</span><span class="srv-bar"><i style="width:${slots ? Math.min(100, busy / slots * 100) : 0}%"></i></span></div>`;
+}
+function serverLoad(w) {
+  const per = w.per_model || [], own = per.filter((m) => m.own);
+  if (!own.length) return loadLine(w.busy, w.slots, per.reduce((n, m) => n + m.runs, 0), "");
+  return own.map((m) => loadLine(m.busy, m.slots, m.runs, m.model)).join("");
 }
 async function loadModelServers() {
   const r = await api("/api/models/servers").catch((e) => ({ servers: [], error: e.message }));

@@ -261,3 +261,57 @@ def test_the_context_budget_fits_the_servers_window(monkeypatch):
     assert llm.context_budget("builder") == 40000  # not asked: as configured
     monkeypatch.setenv("CONTEXT_FROM_SERVER", "true")
     assert llm.context_budget("builder") == int(32768 * 0.95) - 4096
+
+
+# --------------------------------------------------------------------------- a run stays on one server
+def _ok(text="ok"):
+    return FakeResponse(sse({"choices": [{"delta": {"content": text}}]}))
+
+
+def _on_the_mac(monkeypatch):
+    """The default server has one slot, taken by a placed run; the Mac takes leaves."""
+    monkeypatch.setenv("LLM_PARALLEL", "1")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} model=small roles=leaf")
+
+
+def test_every_call_of_a_placed_run_goes_to_its_server(server, monkeypatch):
+    from app.core import workers
+    queue, sent = server
+    _on_the_mac(monkeypatch)
+    queue.extend([_ok() for _ in range(4)])
+    with workers.placed("leaf:T1"), workers.placed("leaf:T2") as p:
+        assert p.worker.url == MAC
+        for _ in range(3):  # the default is free now (no call runs there), yet the run stays on the Mac
+            llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "verifier"})  # another role: not placed
+    assert [s["url"].split("/chat")[0] for s in sent] == [MAC, MAC, MAC, config.LLM_BASE_URL]
+    assert {s["body"]["model"] for s in sent[:3]} == {"small"}
+
+
+def test_a_run_whose_mac_goes_away_moves_to_the_gpu_and_takes_its_models_turn(server, monkeypatch):
+    from app.core import swap, workers
+    queue, sent = server
+    _on_the_mac(monkeypatch)
+    monkeypatch.setenv("LLM_SWAP", "true")
+    monkeypatch.setenv("MODEL_LEAF", "leaf-8b")
+    monkeypatch.setattr(swap, "arbiter", swap.Arbiter())
+    queue.extend([_ok("one"), httpx.ConnectError("lid closed"), _ok("two"), _ok("three")])
+    with workers.placed("leaf:T1"), workers.placed("leaf:T2") as p:
+        assert swap.take_turn(p) == "leaf-8b" and not p.turn  # on the Mac: no turn on the GPU
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
+        assert swap.state()["running"] == {}
+        assert llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})["content"] == "two"
+        assert p.worker.url == config.LLM_BASE_URL and p.turn and swap.state()["running"] == {"leaf-8b": 1}
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
+        assert {w["url"]: w["down"] for w in workers.status()["workers"]}[MAC]
+    assert swap.state()["running"] == {}  # the turn ends with the run
+    assert [s["url"].split("/chat")[0] for s in sent] == [MAC, MAC, config.LLM_BASE_URL, config.LLM_BASE_URL]
+    assert [s["body"]["model"] for s in sent] == ["small", "small", "leaf-8b", "leaf-8b"]
+
+
+def test_a_placed_run_with_nowhere_else_to_go_raises(server, monkeypatch):
+    from app.core import workers
+    queue, _ = server
+    queue.append(httpx.ConnectError("refused"))
+    with workers.placed("leaf:T1"), pytest.raises(llm.Unreachable, match="cannot reach"):
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T1"})

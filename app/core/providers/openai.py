@@ -115,15 +115,37 @@ def window(w: Endpoint, key: str, model: str, timeout: float) -> int | None:
     return None
 
 
-def _router_window(listing: dict, model: str) -> int | None:
-    """llama-server in router mode: the --ctx-size its preset starts `model` with (the listing's own context_length
-    is the model's trained length, not what it runs with)."""
+def slots(w: Endpoint, key: str, model: str, timeout: float) -> int | None:
+    """llama-server in router mode: the --parallel its preset starts `model` with (calls of that model it runs at
+    once); other servers do not say per model."""
+    try:
+        r = httpx.get(f"{w.url}/models", headers={"Authorization": f"Bearer {key}"}, timeout=timeout)
+        return _router_arg(r.json(), model, ("--parallel", "-np")) if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+def _router_arg(listing: dict, model: str, names: tuple[str, ...]) -> int | None:
+    """The whole-number value of the first of `names` in the args llama-server's router starts `model` with."""
     for m in listing.get("data") or [] if isinstance(listing, dict) else []:
         args = ((m.get("status") or {}).get("args") or []) if isinstance(m, dict) else []
-        if m.get("id") == model and "--ctx-size" in args[:-1]:
-            val = str(args[args.index("--ctx-size") + 1])
-            return int(val) if val.isdigit() else None
+        if m.get("id") != model:
+            continue
+        for flag in names:
+            if flag in args[:-1]:
+                val = str(args[args.index(flag) + 1])
+                return int(val) if val.isdigit() and int(val) > 0 else None
     return None
+
+
+def _router_window(listing: dict, model: str) -> int | None:
+    """llama-server in router mode: the --ctx-size its preset starts `model` with (the listing's own context_length
+    is the model's trained length, not what it runs with), divided by its --parallel: llama.cpp splits the context
+    between the slots, so that is what one call can use."""
+    ctx = _router_arg(listing, model, ("--ctx-size", "-c"))
+    if ctx is None:
+        return None
+    return ctx // (_router_arg(listing, model, ("--parallel", "-np")) or 1)
 
 
 def _ollama_window(show: dict) -> int | None:

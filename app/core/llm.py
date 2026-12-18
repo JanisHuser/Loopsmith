@@ -38,21 +38,24 @@ class Gate:
         self._busy = 0
         self._urgent = 0  # chat calls waiting for a slot
 
-    def _take(self, urgent: bool, role: str | None, skip: set[str]) -> workers.Worker | None:
+    def _take(self, urgent: bool, role: str | None, skip: set[str], model: str | None,
+              only: str | None) -> workers.Worker | None:
         if not urgent and self._urgent:
             return None
-        return workers.try_acquire(role, skip)
+        return workers.try_acquire(role, skip, model, only)
 
     @contextmanager
-    def slot(self, urgent: bool, role: str | None = None, skip: set[str] | None = None) -> Iterator[workers.Worker]:
+    def slot(self, urgent: bool, role: str | None = None, skip: set[str] | None = None, model: str | None = None,
+             only: str | None = None) -> Iterator[workers.Worker]:
+        """A slot for a call of `role` asking for `model`; only: on that server (the call's run is placed there)."""
         skip = skip or set()
-        if not workers.able(role, skip):
+        if not [w for w in workers.able(role, skip) if only is None or w.url == only]:
             raise LLMError(f"no model server takes the role {role or 'default'!r}")
         with self._cv:
             if urgent:
                 self._urgent += 1
             try:
-                while (w := self._take(urgent, role, skip)) is None:
+                while (w := self._take(urgent, role, skip, model, only)) is None:
                     self._cv.wait(5)  # also picks up a worker whose cooldown ended or a changed setting
             finally:
                 if urgent:
@@ -61,7 +64,7 @@ class Gate:
         try:
             yield w
         finally:
-            workers.release(w)
+            workers.release(w, model, role)
             with self._cv:
                 self._busy -= 1
                 self._cv.notify_all()
@@ -88,10 +91,13 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
+    urgent = bool((meter or {}).get("session"))  # chats: session
+    if (spot := workers.placement_for(role)) is not None:
+        return _placed(spot, body, meter, len(tools or []), urgent)
     tried: set[str] = set()
     with swap.claim(role, wanted, meter) as turn:  # one model at a time: the call waits for its model's turn
         while True:
-            with gate.slot(urgent=bool((meter or {}).get("session")), role=role, skip=tried) as w:  # chats: session
+            with gate.slot(urgent=urgent, role=role, skip=tried, model=turn) as w:
                 try:
                     return _call({**body, "model": w.model or turn}, w, meter, len(tools or []))
                 except Unreachable:
@@ -99,6 +105,24 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
                     tried.add(w.url)
                     if not workers.able(role, tried):
                         raise
+
+
+def _placed(spot: workers.Placement, body: dict, meter: dict | None, ntools: int, urgent: bool) -> dict:
+    """A call of a placed run (workers.placed): on the run's server. When that one cannot be reached it is skipped
+    for a while and the run moves (workers.move); landing on the one-model server it takes its model's turn there
+    (swap.take_turn). The run's messages are its own, so it goes on where it was."""
+    while True:
+        if not any(w.url == spot.worker.url for w in workers.able(spot.role)) and not workers.move(spot, spot.worker):
+            raise LLMError(f"no model server takes the role {spot.role or 'default'!r}")
+        turn = swap.take_turn(spot, meter)
+        model = turn if spot.turn else body["model"]
+        with gate.slot(urgent=urgent, role=spot.role, model=model, only=spot.worker.url) as w:
+            try:
+                return _call({**body, "model": w.model or model}, w, meter, ntools)
+            except Unreachable:
+                workers.mark_down(w)
+                if not workers.move(spot, w):
+                    raise
 
 
 def _call(body: dict, w: workers.Worker, meter: dict | None, ntools: int) -> dict:

@@ -614,6 +614,11 @@
              "string"
             ]
            },
+           "per_model": {
+            "types": [
+             "list"
+            ]
+           },
            "provider": {
             "types": [
              "string"
@@ -1178,6 +1183,11 @@
            "string"
           ]
          },
+         "leaf": {
+          "types": [
+           "string"
+          ]
+         },
          "planning": {
           "types": [
            "string"
@@ -1208,6 +1218,11 @@
          "bool"
         ]
        },
+       "per_model": {
+        "types": [
+         "list"
+        ]
+       },
        "provider": {
         "types": [
          "string"
@@ -1231,6 +1246,60 @@
       },
       "types": [
        "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "swap": {
+     "keys": {
+      "loaded": {
+       "types": [
+        "null"
+       ]
+      },
+      "log": {
+       "types": [
+        "list"
+       ]
+      },
+      "on": {
+       "types": [
+        "bool"
+       ]
+      },
+      "running": {
+       "keys": {},
+       "types": [
+        "object"
+       ]
+      },
+      "since": {
+       "types": [
+        "number"
+       ]
+      },
+      "swaps": {
+       "types": [
+        "number"
+       ]
+      },
+      "waiting": {
+       "keys": {},
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "unserved": {
+     "items": {
+      "types": [
+       "string"
       ]
      },
      "types": [
@@ -6753,6 +6822,11 @@
          "model": {
           "types": [
            "string"
+          ]
+         },
+         "per_model": {
+          "types": [
+           "list"
           ]
          },
          "provider": {
