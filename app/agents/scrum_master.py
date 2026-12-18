@@ -86,6 +86,12 @@ def _followup(gaps: dict) -> str:
     return "\n".join(out) + "\n\n"
 
 
+FINDING = ("REVIEW FINDING ON {parent} ({title}): its sub-tasks are built, but its review found:\n{finding}\n\n"
+           "Create exactly ONE new leaf under {parent} (parent={parent}) that fixes this: its files, interface and "
+           "done_when tests as for any leaf (criteria only if it delivers one). Then finish. Do not create anything "
+           "else.\n\n")
+
+
 class ScrumMaster(ToolAgent):
     """Writes the backlog of `feature`."""
     name = "scrum"
@@ -196,6 +202,15 @@ class ScrumMaster(ToolAgent):
         for c, ts in gaps["twice"].items():
             store.emit(self.pid, "warn", f"{c} is delivered by {', '.join(ts)} in {self.sid}: {ts[0]} keeps it",
                        feature=self.sid)
+
+    def specify(self, finding: str, parent: dict) -> str | None:
+        """A new leaf under `parent` for a finding of its review that none of its leaves owns (loop/parent_review.py):
+        its id, None when the Scrum Master created none."""
+        self.created = [parent["id"]]  # the one parent it may create under
+        self.followup = FINDING.format(parent=parent["id"], title=parent["title"], finding=finding.strip()[:3000])
+        self.run()
+        new = [x for x in self.created if x != parent["id"]]
+        return new[0] if new else None
 
     def plan(self) -> list[str]:
         """The ids of the tickets it wrote. Falls back to one ticket per planned task, each depending on the one

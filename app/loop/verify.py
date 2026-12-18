@@ -20,9 +20,11 @@ from .report import GATES
 
 
 def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = True,
-           label: str = "", later: set[str] | None = None) -> tuple[list[dict], dict]:
+           label: str = "", later: set[str] | None = None, review: bool = True) -> tuple[list[dict], dict]:
     """`scope` limits the round to those requirements (a feature); the gates always cover the whole project.
     `later`: criteria a later feature delivers, not held in this round (feature_plan.later_criteria).
+    review=False: the checks and gates decide, no reviewer is asked and no requirement's verdict is changed (the QA
+    of a specified leaf: its parent and its feature are reviewed).
     Returns (per-requirement results, project-level gates)."""
     p = store.load(pid)
     reqs = [r for r in p["requirements"] if scope is None or r["id"] in scope]
@@ -51,6 +53,12 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
         runner.check(stop_ev)
         runner.step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
         held = {**req, "later_criteria": sorted(set(criteria.ids(req)) & (later or set()))}
+        if not review:
+            c = checks.get(req["id"])
+            ok = c is None or c["passed"]
+            results.append({"id": req["id"], "passed": ok, "check": c, "verdict": None,
+                            "outcome": "PASS" if ok else "FAIL", "code": ""})
+            continue
         result = _judge(pid, stop_ev, p, held, checks.get(req["id"]), round_info, req_code(ws, p, req["id"], whole),
                         broken=broken)
         results.append({"id": req["id"], **result})

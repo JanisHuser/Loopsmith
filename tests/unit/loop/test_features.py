@@ -46,7 +46,7 @@ def scripted_verify(monkeypatch, rounds):
     """Each feature-wide verify call pops the next list of failing requirement ids."""
     calls = []
 
-    def fake_verify(pid, stop_ev, scope=None, smoke_blocks=True, label="", later=None):
+    def fake_verify(pid, stop_ev, scope=None, smoke_blocks=True, label="", later=None, review=True):
         assert smoke_blocks is False  # features never let the smoke test block
         assert re.fullmatch(r"F\d+ r\d+", label)  # the matrix column of a feature QA round
         failing = rounds.pop(0)
@@ -192,7 +192,7 @@ def test_after_a_tickets_qa_the_lane_is_back_at_its_tickets(project, monkeypatch
         return qa(pid, stop_ev, tid, changed)
     monkeypatch.setattr(ticket_qa, "check", check)
 
-    def fake_verify(pid, stop_ev, scope=None, smoke_blocks=True, label="", later=None):
+    def fake_verify(pid, stop_ev, scope=None, smoke_blocks=True, label="", later=None, review=True):
         steps.append(store.load(pid)["lanes"]["F1"]["step"])  # where the lane stands when its QA round starts
         return [{"id": r, "passed": True, "check": None, "verdict": None} for r in sorted(scope)], {}
     monkeypatch.setattr(verify, "verify", fake_verify)

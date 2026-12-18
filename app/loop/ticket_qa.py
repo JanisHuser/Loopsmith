@@ -94,14 +94,17 @@ def round_info(results: list[dict], gates: dict, not_owed: list[str] | None = No
 
 def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[str]]:
     """QA of ticket `tid` on the checked-out branch. Returns (passed, findings): one finding per failing
-    requirement or gate, or the QA agent's evidence and fix instructions. Raises NoVerdict."""
+    requirement or gate, or the QA agent's evidence and fix instructions. Raises NoVerdict. A specified leaf (it has
+    `files`) is held to its checks and gates only: no reviewer, no QA agent; its parent is reviewed once all its
+    sub-tasks are done (parent_review.py), the feature's requirements when the feature is accepted."""
     p = store.load(pid)
     t = tickets.get(p, tid)
     if t is None:
         raise KeyError(tid)
     runner.step(pid, "review", f"QA: checking {tid}: {t['title'][:100]}")
+    leaf = bool(t.get("files"))  # a specified leaf: its checks decide; its parent is reviewed (parent_review)
     results, gates = verify.verify(pid, stop_ev, scope=scope_for(p, t), smoke_blocks=False, label=f"{tid} QA",
-                                   later=later_for(p, t))
+                                   later=later_for(p, t), review=not leaf)
     p = store.load(pid)
     reqs = {r["id"]: r for r in p["requirements"]}
     disputed = [{"req_id": r["id"], "reason": "Reviewer: " + (r.get("verdict") or {}).get("evidence", "")}
@@ -122,6 +125,8 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
         runner.check(stop_ev)
         if still:
             return False, [still]
+    if leaf:
+        return True, []
     runner.step(pid, "review", f"QA: reviewing {tid} against its ticket")
     verdict = TicketQA(pid, tid, changed, round_info(results, gates, [k for k in failing if k not in owed]),
                        should_stop=stop_ev.is_set, meter=runner.meter(p)).verdict()

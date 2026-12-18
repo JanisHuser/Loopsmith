@@ -62,7 +62,7 @@ def check(pid: str, tid: str) -> dict:
                      + ("" if c["passed"] else f"\n{c['output'][-OUTPUT_TAIL:]}"))
         failed = failed or not c["passed"]
     for test in owed_tests(t):
-        ok, line = done_when(ws, test)
+        ok, line = done_when(ws, test, _plan_test(p))
         lines.append(line)
         failed = failed or not ok
     owed = ticket_qa.owed_gates(t)
@@ -95,29 +95,45 @@ _JS_SPECIAL = re.compile(r"[.*+?^${}()|[\]\\/]")  # special in a JavaScript rege
 _NO_TESTS = re.compile(r"^\S*\s*tests 0\s*$", re.MULTILINE)  # node --test whose name pattern matched nothing
 
 
+def _plan_test(p: dict) -> str:
+    return str(((p.get("plan") or {}).get("test") or {}).get("command") or "")
+
+
 def owed_tests(t: dict) -> list[str]:
     """The done_when tests a spec'd leaf owes; none for any other ticket."""
     return [x for x in t.get("done_when") or [] if x.strip()] if leaf.is_leaf(t) else []
 
 
-def done_when_command(test: str) -> str:
-    """The command that runs one done_when test "path::name" on its own: pytest for a .py file, node --test for the
-    rest (.js, .mjs, .ts)."""
+_PYTEST = re.compile(r"^(?:[\w./=-]+\s+)*?(?:\S*python\S*\s+-m\s+)?\S*pytest\b")
+
+
+def pytest_of(plan_test: str) -> str:
+    """How the project runs pytest, taken from the plan's test command ("cd x && .venv/bin/python -m pytest -q" ->
+    ".venv/bin/python -m pytest"); `python3 -m pytest` when it names none."""
+    last = (plan_test or "").split("&&")[-1].strip()
+    m = _PYTEST.match(last)
+    return m.group(0) if m and "pytest" in plan_test else "python3 -m pytest"
+
+
+def done_when_command(test: str, plan_test: str = "") -> str:
+    """The command that runs one done_when test "path::name" on its own: pytest for a .py file (the plan's own way to
+    run it, `plan_test`), node --test for the rest (.js, .mjs, .ts)."""
     path, _, name = (x.strip() for x in test.partition("::"))
     if path.endswith(".py"):
-        return f"python3 -m pytest -q -rA {shlex.quote(f'{path}::{name}' if name else path)}"
+        prefix = (plan_test.split("&&")[0].strip() + " && ") if "&&" in plan_test and "cd " in plan_test else ""
+        return f"{prefix}{pytest_of(plan_test)} -q -rA {shlex.quote(f'{path}::{name}' if name else path)}"
     escaped = _JS_SPECIAL.sub(lambda m: "\\" + m.group(0), name)
     pattern = f" --test-name-pattern={shlex.quote(escaped)}" if name else ""
     return f"node --test{pattern} {shlex.quote(path)}"
 
 
-def done_when(ws: Path, test: str) -> tuple[bool, str]:
+def done_when(ws: Path, test: str, plan_test: str = "") -> tuple[bool, str]:
     """One done_when test of a leaf, run in workspace `ws`: (passed, the line the gate shows)."""
     path = test.partition("::")[0].strip()
     label = f"done_when {test.strip()}"
     if not (ws / path).is_file():
         return False, f"{label}: FAIL (missing) {LEAF_OWN}\n{path} does not exist: write this test first, then the code"
-    cmd = done_when_command(test)
+    cmd = done_when_command(test, plan_test)
     code, out = run_shell(cmd, ws, DONE_WHEN_TIMEOUT)
     if code == 0 and _NO_TESTS.search(out):
         return False, (f"{label}: FAIL (not found) (`{cmd}`) {LEAF_OWN}\nNo test of that name ran: write it in {path} "
@@ -146,7 +162,7 @@ def listing(pid: str, tid: str) -> str:
            + ("(this ticket completes it)" if own else "(passed before this ticket: must keep passing)")
            for rid, (own, cmd) in checks(p, t).items()]
     if owed_tests(t):
-        out += [f"- done_when {x.strip()}: `{done_when_command(x)}` (this leaf's own test: write it first)"
+        out += [f"- done_when {x.strip()}: `{done_when_command(x, _plan_test(p))}` (this leaf's own test: write it first)"
                 for x in owed_tests(t)]
     owed = ticket_qa.owed_gates(t)
     if "tests" in owed:

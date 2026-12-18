@@ -8,12 +8,12 @@ tokens: what does not fit is named, to be read with read_file.
 """
 from pathlib import Path
 
-from ..domain import criteria
+from ..domain import criteria, leaves
 from ..workspace.shell import IGNORE_DIRS
 from .briefs import LATER
 from .tools import numbered
 
-LEAF_STEPS = 40  # a worker's steps on a leaf; a leaf that needs more is too big (split_ticket)
+LEAF_STEPS = leaves.STEP_BUDGET  # a worker's steps on a leaf; a leaf that needs more is too big (split_ticket)
 BUDGET = 8000  # tokens the bundle aims at
 NOT_SHOWN = "(not shown: read it with read_file)"
 NEW_FILE = "(new file)"
@@ -25,8 +25,8 @@ def tokens(text: str) -> int:
 
 
 def is_leaf(t: dict | None) -> bool:
-    """A spec'd leaf: a ticket that names its files."""
-    return bool(t and t.get("files"))
+    """A spec'd leaf: a ticket that names its files (domain/leaves.py)."""
+    return t is not None and leaves.is_spec(t)
 
 
 def leaf_tests(t: dict) -> list[str]:

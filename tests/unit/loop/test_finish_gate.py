@@ -199,3 +199,13 @@ def test_a_ticket_that_is_no_leaf_owes_no_done_when_tests(project):
     assert "done_when" not in finish_gate.check(project, "TKT-1")["text"]
     assert "done_when" not in finish_gate.listing(project, "TKT-1")
 
+
+
+@pytest.mark.parametrize("plan_test, cmd", [
+    ("", "python3 -m pytest -q -rA tests/test_a.py::test_x"),
+    ("npm test", "python3 -m pytest -q -rA tests/test_a.py::test_x"),
+    (".venv/bin/python -m pytest -q tests", ".venv/bin/python -m pytest -q -rA tests/test_a.py::test_x"),
+    ("cd backend && uv run pytest -q", "cd backend && uv run pytest -q -rA tests/test_a.py::test_x"),
+])
+def test_a_done_when_test_runs_the_way_the_plan_runs_pytest(plan_test, cmd):
+    assert finish_gate.done_when_command("tests/test_a.py::test_x", plan_test) == cmd

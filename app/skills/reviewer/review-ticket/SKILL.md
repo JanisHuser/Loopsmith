@@ -15,3 +15,6 @@ feature's branch (its last commit). Decide whether the ticket is done. You are r
 - FAIL: give concrete evidence (file, line, output) and precise fix instructions for the worker: they are posted
   to the ticket as your comment and the ticket goes back to the backlog with priority A.
 - You never modify the implementation. Finish by calling submit_verdict.
+- A PARENT ticket is reviewed once all its sub-tasks are done (each passed its own checks): judge the parent's
+  description and "Done when" against the sub-tasks' work together (the files listed are what they changed). Name
+  the file and line of every finding: it goes back to the sub-task that owns that file.

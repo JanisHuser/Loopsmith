@@ -44,7 +44,7 @@ def test_scope_is_what_the_ticket_completes_plus_what_passed_before(project):
 def fake_verify(monkeypatch, failing=(), gates=None, verdict=None):
     seen = {}
 
-    def run(pid, stop_ev, scope=None, smoke_blocks=True, label="", later=None):
+    def run(pid, stop_ev, scope=None, smoke_blocks=True, label="", later=None, review=True):
         seen.update(scope=scope, label=label, smoke_blocks=smoke_blocks)
         return [{"id": r, "passed": r not in failing, "outcome": "FAIL" if r in failing else "PASS",
                  "check": {"command": f"bash {r}.sh", "exit": 1, "output": "boom"} if r in failing else None,

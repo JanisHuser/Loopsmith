@@ -241,6 +241,12 @@ def builder_reply(system, task, msgs, steps, prompt):
                   known_limitations=["integers only"], open_issues=[] if buggy else ["no floats yet"])]
     if "interactive session" in system:
         return reply("Done — nothing to change in mock mode.", prompt=prompt)
+    if wanted := sorted(set(re.findall(r"tests/test_calc\.py::(test_\w+)", task))):  # a leaf's done_when: first
+        body = "import subprocess\n\n\ndef run(*a):\n    return subprocess.run(['python3', 'calc.py', *a], " \
+               "capture_output=True, text=True)\n"
+        body += "".join(f"\n\ndef {name}():\n    assert run('add', '2', '3').stdout.strip() == '5'\n"
+                        for name in wanted)
+        seq = [tc("write_file", path="tests/test_calc.py", content=body), *seq]
     if str(msgs[-1].get("content") or "").startswith("error: refused"):  # calc.py exists: look, don't rewrite
         return reply("", [tc("read_file", path="calc.py")], prompt)
     if react := dispute(msgs) or on_refused_finish(msgs):
@@ -363,6 +369,10 @@ def _scrum_leaves(task):
         out[-1]["criteria"].append(left.pop(0))
     story = planned[-1][2] if planned else ""
     out += [leaf(f"Deliver {c}", "story", [c.rsplit(".", 1)[0]], story, [c]) for c in left]
+    if any("add/sub" in x["title"] for x in out):  # F1: its leaf under a parent, so its review per parent runs
+        out = [{"title": "Calculator arithmetic", "type": "story", "description": "The arithmetic of the CLI",
+                "acceptance": ["add and sub work"], "requirements": out[0]["requirements"], "story": out[0]["story"]},
+               *({**x, "under": True} for x in out)]
     return out
 
 
@@ -376,7 +386,11 @@ def _team_reply(system, task, msgs, steps, prompt):
         if steps < len(leaves):
             made = re.findall(r"^created (TKT-\d+)", "\n".join(m.get("content") or "" for m in msgs
                                                                 if m["role"] == "tool"), re.M)
-            return reply("", [tc("create_ticket", **leaves[steps], depends_on=made[-1:])], prompt)
+            args = dict(leaves[steps])
+            if args.pop("under", False):
+                args["parent"] = made[0]
+            deps = made[-1:] if made and made[-1] != args.get("parent") else []
+            return reply("", [tc("create_ticket", **args, depends_on=deps)], prompt)
         return reply("", [tc("finish", summary="feature backlog ready")], prompt)
     if "ticket QA engineer" in system:
         seq = [tc("read_task"), tc("read_comments"),

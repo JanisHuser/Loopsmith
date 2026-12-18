@@ -28,7 +28,10 @@ app/                   FastAPI backend, one package per layer, one module per co
                          grant), runs (one record per agent run in runs.jsonl: role, ticket, calls, tokens, outcome,
                          refused finishes), metrics (rolled up per role group and ticket; GET .../metrics),
                          checks (a check's result per criterion from its TAP/pytest output; held to the criteria in
-                         scope: a later feature may claim criteria, `"criteria": ["REQ-1.9"]`, feature_plan.later_criteria)
+                         scope: a later feature may claim criteria, `"criteria": ["REQ-1.9"]`, feature_plan.later_criteria),
+                         leaves (a specified leaf: at most 3 criteria and 3 files, its interface, done_when tests named
+                         before the code; each criterion of a feature in exactly one leaf), ladder (a leaf's escalation:
+                         leaf model, again, builder model, supervisor's diagnosis, the user)
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          headlines (the lines on a project's card), lifecycle, notes (docs/notes/*.md), mockups
@@ -68,7 +71,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          first; a feature's job runs in its own lane), runner (jobs as queue tasks, stop, status,
                          per-lane step), pipeline (the loop), planning,
                          acceptance, build, verify (gates), fixing, report, features (schedules them side by
-                         side), ticket_qa, finish_gate (QA's checks when a worker calls finish), supervision (a
+                         side), ticket_qa, finish_gate (QA's checks when a worker calls finish; a leaf's done_when
+                         tests), parent_review (a leaf is held to its checks; its parent is reviewed once all its
+                         sub-tasks are done, a finding reopens the leaf that owns the file or becomes a new leaf), supervision (a
                          diagnosis for a ticket stuck on the same failure), attack (the exploiter before a delivery:
                          replay, hunt, confirm, judge), audit (a project that is only attacked: p["exploiter"] =
                          "only"), plan_repair (corrects a plan whose

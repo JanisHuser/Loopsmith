@@ -44,7 +44,8 @@ from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, later_criteria, number, pending, ready,
                                    scope, summary, task_instruction)
 from ..workspace import branches, clones
-from . import acceptance, attack, build, delivery, fixing, pipeline, runner, supervision, ticket_qa, verify
+from . import (acceptance, attack, build, delivery, fixing, parent_review, pipeline, runner, supervision, ticket_qa,
+               verify)
 
 _schedule_locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
@@ -276,6 +277,8 @@ def _qa(pid: str, stop_ev, t: dict, changed: list[str]) -> bool:
         store.mutate(pid, lambda p: tickets.qa_pass(p, tid, qa_label))
         store.git_commit(pid, f"{tid}: passed QA")
         store.emit(pid, "info", f"{tid} passed QA")
+        if climbs and (parent := parent_review.due(store.load(pid), tid)) is not None:
+            _review_parent(pid, stop_ev, parent)
         return True
     if climbs:  # its ladder decides when it ends, not QA's limits
         store.mutate(pid, lambda p: tickets.qa_fail(p, tid, findings, qa_label))
@@ -290,6 +293,17 @@ def _qa(pid: str, stop_ev, t: dict, changed: list[str]) -> bool:
                + ("FAILED: out of attempts, waits for you" if t["status"] == "failed"
                   else "back to the backlog with priority A"))
     return False
+
+
+def _review_parent(pid: str, stop_ev, parent: dict) -> None:
+    """All sub-tasks of `parent` are done: its review (loop/parent_review.py). A finding no leaf owns becomes a new
+    leaf, specified by the Scrum Master."""
+    def specify(finding: str, parent: dict) -> str | None:
+        feature = next((s for s in store.load(pid)["plan"]["features"] if s["id"] == parent["feature"]), None)
+        return ScrumMaster(pid, feature, should_stop=stop_ev.is_set, meter=runner.meter(store.load(pid))).specify(
+            finding, parent) if feature else None
+    parent_review.review(pid, stop_ev, parent["id"], specify)
+    store.git_commit(pid, f"{parent['id']}: reviewed")
 
 
 def _instruction(p: dict, sid: str, t: dict) -> str:
@@ -315,6 +329,8 @@ def _start(p: dict, tid: str, role: str) -> dict:
     """IN PROGRESS. The first start records how the gates stood (QA holds the ticket only to the gates it owes)."""
     t = tickets.set_status(p, tid, "in_progress", role)
     t.setdefault("gate_baseline", ticket_qa.gate_baseline(p))
+    for up in tickets.ancestors(p, tid):  # its parents are reviewed again once it is done
+        up.pop(parent_review.REVIEWED, None)
     return t
 
 

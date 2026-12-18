@@ -1,11 +1,17 @@
-# Loopsmith redesign: web and engine, criteria, leaves, model tiers (concept, not built yet)
+# Loopsmith redesign: web and engine, criteria, leaves, model tiers
 
 Status: steps 1 (contract tests, tests/unit/api/test_contract.py), 2 (web and engine apart, app/web/), 3 (the
 domain, app/domain/) and 4 (checks per criterion, domain/checks.py) are built, on today's code: the web process still
 imports the api routers and through them the rest. Criteria are held per feature: the planner moves the criteria a
 later feature delivers to it (`"criteria"` on the feature), and the verify round, ticket QA, the finish gate and the
 worker's brief leave them out until then. Not built from §6 yet: verdicts cached by the code of a criterion's files.
-The budget ledger and run records are kept but decide nothing yet (step 6).
+Steps 5 and 6 are built: the Scrum Master plans specified leaves (domain/leaves.py; create_ticket refuses one over
+the limits, the coverage check asks once more for a criterion no leaf delivers), a leaf's worker starts with its
+context bundle (agents/context.py) and at most 40 steps, the finish gate runs its done_when tests, QA holds a leaf to
+its checks and reviews its parent once all its sub-tasks are done (loop/parent_review.py). A leaf runs on MODEL_LEAF
+(falls back to MODEL_BUILDER) and climbs domain/ladder.py when it fails; a run that makes no progress ends
+(agents/runtime.py, outcome "no_progress"). Old-style tickets (no files) keep the old path. Not built yet: steps 7
+(resume after restarts) and 8 (remove the old loop), batching of leaves on one model call.
 
 Everything behind the UI may be redesigned. The UI stays as it is, and with it the HTTP API it calls. This concept
 replaces the incremental plan in the former `leaf-tickets-and-model-tiers.md`, and takes over the unbuilt parts of
