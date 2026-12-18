@@ -414,3 +414,20 @@ def test_a_judge_that_never_decides_has_no_verdict(monkeypatch, tmp_path):
     silent = {"role": "assistant", "content": "hm"}
     res, offered, _ = judge(monkeypatch, tmp_path, [dict(silent) for _ in range(4 + runtime.VERDICT_CALLS)])
     assert res["tool"] is None and not res["ok"] and len(offered) == 4 + runtime.VERDICT_CALLS
+
+
+def test_every_run_is_recorded(monkeypatch, tmp_path):
+    from app.core import store
+    from app.domain import runs
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path)
+    monkeypatch.setattr(runs, "_counters", {})
+    (tmp_path / "p" / "ws").mkdir(parents=True)
+    call = {"id": "c1", "type": "function", "function": {"name": "list_files", "arguments": "{}"}}
+    scripted(monkeypatch, [{"role": "assistant", "content": "", "tool_calls": [call]},
+                           {"role": "assistant", "content": "Done."}])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}]
+    runtime.loop("p", "chat-requirements", messages, ToolBox(tmp_path / "p" / "ws", "reviewer", ["list_files"]),
+                 mode="chat", tag={"session": "s1"})
+    [row] = runs.read("p")
+    assert row["role"] == "chat-requirements" and row["session"] == "s1" and row["outcome"] == "finished"
+    assert row["tools"] == {"list_files": 1} and row["steps"] == 1

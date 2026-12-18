@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from ..chat import implementation, sessions
 from ..core import store, usage
+from ..domain import metrics
 from ..loop import actions, analysis, audit, changes, pipeline, runner
 from ..project import board, concept, exploits, headlines, requirements
 from ..workspace import sandbox, screenshots
@@ -371,6 +372,12 @@ def events(pid: str, offset: int = 0):
 @router.get("/api/projects/{pid}/usage")
 def get_usage(pid: str):
     return usage.summary(pid)
+
+
+@router.get("/api/projects/{pid}/metrics")
+def get_metrics(pid: str):
+    """Runs per role group and per ticket: calls, tokens, time, outcomes, refused finishes (app/domain/metrics.py)."""
+    return metrics.summary(guard(store.load, pid))
 
 
 @router.post("/api/projects/{pid}/usage/reset")

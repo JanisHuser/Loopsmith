@@ -22,6 +22,11 @@ app/                   FastAPI backend, one package per layer, one module per co
                          can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider), providers (one adapter per
                          AI system: openai-compatible, anthropic; context windows), livecalls + resources + usage
                          (Debug page), models
+  domain/                what the work is made of, no LLM, imports only core: criteria (stable ids REQ-1.3: a changed
+                         text is a new criterion), tickets (the state machine: which status may follow which; set_status
+                         checks it for leaves), budgets (a ticket's ledger, counted only up; a new budget is a recorded
+                         grant), runs (one record per agent run in runs.jsonl: role, ticket, calls, tokens, outcome,
+                         refused finishes), metrics (rolled up per role group and ticket; GET .../metrics)
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          headlines (the lines on a project's card), lifecycle, notes (docs/notes/*.md), mockups

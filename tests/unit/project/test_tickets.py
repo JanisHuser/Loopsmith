@@ -160,6 +160,7 @@ def test_lifecycle_backlog_to_done_through_qa(p):
 def test_a_ticket_is_never_started_before_its_dependencies_are_done(p):
     a = tickets.add(p, "S1", "a")
     b = tickets.add(p, "S1", "b", depends_on=[a["id"]])
+    tickets.set_status(p, a["id"], "assigned", "w")
     tickets.set_status(p, a["id"], "review", "w")
     tickets.qa_start(p, a["id"])
     tickets.qa_fail(p, a["id"], ["broken"], "QA of TKT-1")
@@ -174,6 +175,7 @@ def test_a_sub_task_waits_for_what_its_parent_depends_on(p):
     kid = tickets.add(p, "S1", "kid", parent=top["id"])
     assert tickets.inherited_deps(p, kid) == [first["id"]]
     assert tickets.take(p, "S1", "w")["id"] == first["id"]
+    tickets.submit(p, first["id"], "w")
     tickets.set_status(p, first["id"], "done", "qa")
     assert tickets.take(p, "S1", "w")["id"] == kid["id"]
 
@@ -307,9 +309,12 @@ def test_orphaned_tickets_go_back_to_the_backlog(p):
     a, b, c = tickets.add(p, "S1", "a"), tickets.add(p, "S1", "b"), tickets.add(p, "S1", "c")
     d = tickets.add(p, "S1", "d")
     tickets.take(p, "S1", "w")                       # a: assigned
+    tickets.set_status(p, b["id"], "assigned", "w")
     tickets.set_status(p, b["id"], "in_progress", "w")
     tickets.set_status(p, c["id"], "done", "qa")
-    tickets.set_status(p, d["id"], "qa", "qa")        # stopped during its QA
+    tickets.set_status(p, d["id"], "assigned", "w")
+    tickets.submit(p, d["id"], "w")
+    tickets.qa_start(p, d["id"])                     # stopped during its QA
     assert tickets.requeue_orphans(p, "S1") == [a["id"], b["id"], d["id"]]
     assert (a["status"], b["status"], c["status"], d["status"]) == ("ready", "ready", "done", "ready")
     assert b["history"][-2]["note"] == "run stopped; taken again"
@@ -449,7 +454,9 @@ def test_failure_keys_say_what_a_failure_is_about():
 
 def test_qa_failures_and_unfinished_runs_are_recorded_and_a_stuck_ticket_is_found(p):
     a = tickets.add(p, "S1", "a")
-    tickets.set_status(p, a["id"], "qa", "qa")
+    tickets.set_status(p, a["id"], "assigned", "w")
+    tickets.submit(p, a["id"], "w")
+    tickets.qa_start(p, a["id"])
     tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA")
     tickets.retry(p, a["id"], "builder:TKT-1", "error: finish refused\n" + GATE_TESTS, 9)
     assert tickets.stuck(a, 3) == []  # two so far
@@ -533,6 +540,7 @@ def test_splitting_a_ticket_loses_nothing(p):
     p["requirements"] = [{"id": "REQ-1"}]
     a = tickets.add(p, "S1", "vendors", "story", "all of it", ["everything"], ["REQ-1"], priority="A")
     after = tickets.add(p, "S1", "uses vendors", depends_on=[a["id"]])
+    tickets.set_status(p, a["id"], "assigned", "w")
     tickets.set_status(p, a["id"], "in_progress", "w")
     one, two = tickets.split(p, a["id"], ["models exist"], ["API: add the routes", "UI"], "w")
     assert (one["title"], two["title"]) == ("API", "UI") and one["description"].startswith("add the routes")
@@ -710,8 +718,32 @@ def test_an_open_bug_for_a_requirement_is_done_once_the_requirement_passes(p):
     other = tickets.add(p, "F2", "REQ-2 fails QA", "bug", requirements=["REQ-2"], key="REQ-2")
     task = tickets.add(p, "F2", "more of REQ-1", requirements=["REQ-1"])
     busy = tickets.add(p, "F2", "the run gate fails QA", "bug", key="gate:run")
+    tickets.set_status(p, busy["id"], "assigned", "builder")
     tickets.set_status(p, busy["id"], "in_progress", "builder")
     assert tickets.settle_verified(p, "F2", {"REQ-1", "gate:run"}, "F2 QA round 8") == [bug["id"]]
     assert states(p) == {bug["id"]: "done", other["id"]: "ready", task["id"]: "ready", busy["id"]: "in_progress"}
     assert "REQ-1 passes the feature's verification" in bug["comments"][-1]["text"]
     assert "although it was still open" in bug["comments"][-1]["text"]
+
+
+def test_a_leaf_cannot_skip_ahead_but_a_container_follows_its_children(p):
+    from app.domain.tickets import IllegalTransition
+    a = tickets.add(p, "S1", "a")
+    with pytest.raises(IllegalTransition, match="from backlog to review"):
+        tickets.set_status(p, a["id"], "review", "worker")
+    kid = tickets.add(p, "S1", "kid", parent=a["id"])
+    tickets.set_status(p, a["id"], "done", "qa", "all sub-tasks passed QA")  # a container: derived, not checked
+    tickets.set_status(p, a["id"], "in_progress", "scrum-master")
+    assert tickets.get(p, kid["id"])["status"] == "backlog"
+
+
+def test_failures_count_for_life_and_a_new_budget_is_a_recorded_grant(p):
+    t = tickets.add(p, "S1", "a")
+    tickets.refresh(p, "S1")
+    tickets.take(p, "S1", "worker")
+    tickets.retry(p, t["id"], "worker", "FAILED tests/test_a.py::test_x", max_retries=0)
+    assert t["status"] == "failed" and t["budget"]["runs"] == 1 and t["budget"]["failures"] == 1
+    tickets.hand_over(p, t["id"], "worker")
+    grant = t["budget"]["grants"][-1]
+    assert grant["by"] == "user" and grant["failures"] == 1 and t["attempts"] == 0
+    assert t["budget"]["failures"] == 1  # nothing was reset

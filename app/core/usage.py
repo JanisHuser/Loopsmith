@@ -20,6 +20,12 @@ def record(meter: dict, *, model: str, prompt: int, completion: int, ms: int, es
     pid = meter.get("pid")
     if not pid:
         return
+    if (t := meter.get("tally")) is not None:  # the agent run it belongs to (app/domain/runs.py)
+        t["calls"] += 1
+        t["prompt"] += prompt
+        t["completion"] += completion
+        t["llm_ms"] += ms
+        t["models"][model] = t["models"].get(model, 0) + 1
     row = {"t": time.time(), "model": model, "prompt": prompt, "completion": completion, "ms": ms,
            "estimated": estimated, "role": meter.get("role", ""), "session": meter.get("session", ""),
            "iteration": meter.get("iteration")}
@@ -38,6 +44,9 @@ def record_tool(meter: dict, *, tool: str, ms: int, output: int, error: bool) ->
     pid = meter.get("pid")
     if not pid:
         return
+    if (t := meter.get("tally")) is not None:
+        t["tools"][tool] = t["tools"].get(tool, 0) + 1
+        t["tool_errors"] += int(error)
     _append(pid, "tools.jsonl", {"t": time.time(), "role": meter.get("role", ""), "tool": tool, "ms": ms,
                                  "output": output, "error": error, "iteration": meter.get("iteration")})
 

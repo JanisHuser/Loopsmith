@@ -52,6 +52,8 @@ import re
 import time
 from typing import Any
 
+from ..domain import budgets
+from ..domain import tickets as machine
 from . import ticket_deps
 
 TYPES = ("story", "task", "chore", "bug")
@@ -438,6 +440,8 @@ def set_status(p: dict, tid: str, status: str, by: str, note: str = "") -> dict:
         raise ValueError(f"unknown status {status!r}")
     if t["status"] == status and not note:
         return t
+    if is_leaf(p, t):  # a container's status follows its children (rollup)
+        machine.check(t, status)
     t["status"] = status
     if status in ("assigned", "in_progress"):
         t["assignee"] = by
@@ -548,8 +552,10 @@ def take(p: dict, sid: str, worker: str) -> dict | None:
     return set_status(p, r[0]["id"], "assigned", worker) if r else None
 
 
-def _new_budget(t: dict) -> None:
-    """Its retries, QA failures and diagnoses start again; the failures so far stay recorded."""
+def _new_budget(t: dict, by: str, why: str) -> None:
+    """Its retries, QA failures and diagnoses start again; the failures so far stay recorded, and so does the grant
+    (domain/budgets.py)."""
+    budgets.grant(t, by, why)
     t["attempts"], t["qa_fails"] = 0, 0
     t["granted"] = t["diagnosed"] = len(t.get("failures") or [])
     t["diagnoses"] = []
@@ -571,7 +577,7 @@ def hand_over(p: dict, tid: str, worker: str) -> dict:
         raise ValueError(f"{', '.join(busy)} of the same feature waits for QA: try again once QA decided")
     t["waiting_on"] = ""
     if t["status"] == "failed":
-        _new_budget(t)
+        _new_budget(t, "user", "given to the worker by the user")
         return set_status(p, tid, "assigned", worker, "given to the worker by the user: a new failure budget")
     return set_status(p, tid, "assigned", worker, "given to the worker by the user")
 
@@ -582,7 +588,7 @@ def reopen_failed(p: dict, sid: str, why: str) -> list[str]:
     out = needing_rework(p, sid)
     for tid in out:
         t = _need(p, tid)
-        _new_budget(t)
+        _new_budget(t, "user", why)
         t["priority"] = "A"
         set_status(p, tid, "backlog", "user", f"{why}: a new failure budget")
     refresh(p, sid)
@@ -596,7 +602,7 @@ def revive(p: dict, key: str, why: str) -> list[str]:
     for t in all_(p):
         last = (t.get("failures") or [{}])[-1]
         if t["status"] == "failed" and key in {t.get("key"), *last.get("keys", [])}:
-            _new_budget(t)
+            _new_budget(t, "scrum-master", why)
             set_status(p, t["id"], "ready", "scrum-master", f"{why}: a new failure budget")
             out.append(t["id"])
     return out
@@ -616,6 +622,7 @@ def retry(p: dict, tid: str, worker: str, reason: str, max_retries: int, max_fai
     stuck gets a diagnosis before its retries end (_needs_diagnosis); the budget is final. Neither ends a ticket whose
     workers still follow a diagnosis (following_diagnosis)."""
     t = _need(p, tid)
+    budgets.spend(t, "runs")
     record_failure(t, "run", reason)
     reason = reason.strip().splitlines()[0][:200] if reason.strip() else "no result"
     if out_of_budget(t, max_failures):
@@ -682,6 +689,7 @@ def give_up(p: dict, tid: str, by: str, why: str) -> dict:
 
 def record_failure(t: dict, kind: str, text: str) -> dict:
     """Note a failure of the ticket: QA's ("qa") or a worker run that did not finish ("run")."""
+    budgets.spend(t, "failures")
     f = {"t": _now(), "kind": kind, "keys": failure_keys(text), "summary": (text or "").strip()[:300]}
     t.setdefault("failures", []).append(f)
     return f

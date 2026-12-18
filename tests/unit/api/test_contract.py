@@ -66,6 +66,7 @@ ROUTES: dict[str, str] = {
     "/api/projects/{pid}/sessions": f"/api/projects/{PID}/sessions",
     "/api/projects/{pid}/sessions/{sid}": f"/api/projects/{PID}/sessions/{SESSION}",
     "/api/projects/{pid}/tree": f"/api/projects/{PID}/tree",
+    "/api/projects/{pid}/metrics": f"/api/projects/{PID}/metrics",
     "/api/projects/{pid}/usage": f"/api/projects/{PID}/usage",
     "/api/projects/{pid}/workspaces": f"/api/projects/{PID}/workspaces",
     "/api/queue": "/api/queue",

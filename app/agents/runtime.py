@@ -11,6 +11,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from ..core import config, llm, store, usage
+from ..domain import runs
 from ..workspace import leases
 from .tools import ToolBox
 
@@ -343,11 +344,18 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
     verdict: the run is a judge's: it ends with its terminal tool whatever happens. Out of steps, out of context for the
     second time or no longer calling tools, it is offered only that tool (VERDICT_CALLS times).
     The run is a sandbox holder: its first command requests the sandbox of its workspace, which it keeps until the
-    run ends (app/workspace/leases.py)."""
-    with leases.acting_as(pid, role, should_stop):
-        return _loop(pid, role, messages, tools, mode=mode, model=model, max_steps=max_steps, should_stop=should_stop,
-                     terminal=terminal, meter=meter, on_step=on_step, tag=tag, lean=lean, remind=remind,
-                     last_call=last_call, verdict=verdict)
+    run ends (app/workspace/leases.py). It is recorded (app/domain/runs.py): role, ticket, calls, tokens, outcome."""
+    run = runs.begin(pid, role, {**(meter or {}), **(tag or {})})
+    meter = {**(meter or {}), "tally": run["tally"]}  # its calls are counted into the run's record
+    res = None
+    try:
+        with leases.acting_as(pid, role, should_stop):
+            res = _loop(pid, role, messages, tools, mode=mode, model=model, max_steps=max_steps,
+                        should_stop=should_stop, terminal=terminal, meter=meter, on_step=on_step, tag=tag, lean=lean,
+                        remind=remind, last_call=last_call, verdict=verdict)
+        return res
+    finally:
+        runs.end(run, res, terminal if mode == "task" else "")
 
 
 def wrap_up_at(limit: int) -> int:

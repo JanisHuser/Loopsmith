@@ -665,6 +665,7 @@ def test_a_ticket_given_to_the_worker_while_its_feature_is_open_stays_on_the_fea
     runs, checks = scripted_workers(monkeypatch)
     p = store.load(project)
     t = tickets.add(p, "F1", "x", requirements=["REQ-1"])
+    tickets.set_status(p, t["id"], "assigned", "builder")  # handed over (actions.give_to_worker)
     p["plan"]["features"][1]["status"] = "active"
     store.save(p)
     pipeline.to_development(project)
@@ -692,7 +693,11 @@ def test_a_ticket_without_a_qa_verdict_waits_for_the_user_and_costs_no_attempt(p
     def check(*a):
         raise ticket_qa.NoVerdict("is it done?")
     monkeypatch.setattr(ticket_qa, "check", check)
-    t = store.mutate(project, lambda p: tickets.add(p, "F1", "api"))
+    def built(p):
+        t = tickets.add(p, "F1", "api")
+        tickets.set_status(p, t["id"], "assigned", "builder")
+        return tickets.submit(p, t["id"], "builder")
+    t = store.mutate(project, built)
     assert features._qa(project, threading.Event(), t, []) is False
     t = tickets.get(store.load(project), t["id"])
     assert t["status"] == "blocked" and t["waiting_on"] and tickets.failures_counted(t) == 0 and not t["reopens"]

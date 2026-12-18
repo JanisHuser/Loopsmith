@@ -3986,6 +3986,344 @@
   "status": 200,
   "type": "application/json"
  },
+ "/api/projects/{pid}/metrics": {
+  "shape": {
+   "keys": {
+    "by_group": {
+     "keys": {
+      "builder": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "finishes": {
+         "types": [
+          "number"
+         ]
+        },
+        "outcomes": {
+         "keys": {
+          "failed": {
+           "types": [
+            "number"
+           ]
+          },
+          "finished": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt_per_call": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused_share": {
+         "types": [
+          "number"
+         ]
+        },
+        "runs": {
+         "types": [
+          "number"
+         ]
+        },
+        "seconds": {
+         "types": [
+          "number"
+         ]
+        },
+        "steps": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "reviewer": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "finishes": {
+         "types": [
+          "number"
+         ]
+        },
+        "outcomes": {
+         "keys": {
+          "finished": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt_per_call": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused_share": {
+         "types": [
+          "number"
+         ]
+        },
+        "runs": {
+         "types": [
+          "number"
+         ]
+        },
+        "seconds": {
+         "types": [
+          "number"
+         ]
+        },
+        "steps": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "by_ticket": {
+     "keys": {
+      "TKT-1": {
+       "keys": {
+        "budget": {
+         "keys": {
+          "failures": {
+           "types": [
+            "number"
+           ]
+          },
+          "grants": {
+           "types": [
+            "number"
+           ]
+          },
+          "runs": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "finishes": {
+         "types": [
+          "number"
+         ]
+        },
+        "outcomes": {
+         "keys": {
+          "failed": {
+           "types": [
+            "number"
+           ]
+          },
+          "finished": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt_per_call": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused_share": {
+         "types": [
+          "number"
+         ]
+        },
+        "runs": {
+         "types": [
+          "number"
+         ]
+        },
+        "seconds": {
+         "types": [
+          "number"
+         ]
+        },
+        "steps": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "total": {
+     "keys": {
+      "calls": {
+       "types": [
+        "number"
+       ]
+      },
+      "completion": {
+       "types": [
+        "number"
+       ]
+      },
+      "finishes": {
+       "types": [
+        "number"
+       ]
+      },
+      "outcomes": {
+       "keys": {
+        "failed": {
+         "types": [
+          "number"
+         ]
+        },
+        "finished": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "prompt": {
+       "types": [
+        "number"
+       ]
+      },
+      "prompt_per_call": {
+       "types": [
+        "number"
+       ]
+      },
+      "refused": {
+       "types": [
+        "number"
+       ]
+      },
+      "refused_share": {
+       "types": [
+        "number"
+       ]
+      },
+      "runs": {
+       "types": [
+        "number"
+       ]
+      },
+      "seconds": {
+       "types": [
+        "number"
+       ]
+      },
+      "steps": {
+       "types": [
+        "number"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
  "/api/projects/{pid}/mockups": {
   "shape": {
    "items": {
