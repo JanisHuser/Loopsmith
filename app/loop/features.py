@@ -37,8 +37,8 @@ from ..agents.scrum_master import ScrumMaster
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
 from ..project import clarify, exploits, tickets
-from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, ready, scope, summary,
-                                   task_instruction)
+from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, later_criteria, number, pending, ready,
+                                   scope, summary, task_instruction)
 from ..workspace import branches, clones
 from . import acceptance, attack, build, delivery, fixing, pipeline, runner, supervision, ticket_qa, verify
 
@@ -404,6 +404,7 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
         p = store.load(pid)
         rounds = done_before + round_no
         results, gates = verify.verify(pid, stop_ev, scope=scope(p["plan"], _feature(p, sid)), smoke_blocks=False,
+                                       later=later_criteria(p["plan"], _feature(p, sid)),
                                        label=f"{sid} r{rounds}")
         failing = [r for r in results if not r["passed"]]
         blocked = [k for k in verify.failing_gates(gates, guidance.effective(p)) if k in FUNCTIONAL_GATES]

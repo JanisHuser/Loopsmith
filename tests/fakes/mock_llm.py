@@ -60,11 +60,12 @@ PLAN = {"stack": "Python 3 standard library", "setup_command": "python3 -m a_pac
                   {"title": "Write README", "details": "usage", "requirements": ["REQ-4"]}]}
 
 # Feature mode ("BUILD FEATURE BY FEATURE" in the planning prompt): skeleton first, then F1 and F3 side by side (each
-# in its own clone and sandbox), F2 after F1.
+# in its own clone and sandbox), F2 after F1. F2 claims REQ-1.2: F1 is held to REQ-1.1 only.
 FEATURE_PLAN = {**PLAN,
                 "features": [{"id": "F0", "goal": "Architecture: calc.py CLI entry point", "stories": []},
                              {"id": "F1", "goal": "Add and subtract", "stories": ["US-1"]},
-                             {"id": "F2", "goal": "Input validation", "stories": ["US-2"], "after": ["F1"]},
+                             {"id": "F2", "goal": "Input validation", "stories": ["US-2"], "after": ["F1"],
+                              "criteria": ["REQ-1.2"]},  # negatives: held from F2 on (feature_plan.later_criteria)
                              {"id": "F3", "goal": "Documentation", "stories": ["US-3"]}],
                 "tasks": [{"title": "Create calc.py skeleton", "details": "argument parsing", "requirements": [],
                            "feature": "F0"},
@@ -121,10 +122,22 @@ if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 '''
 
+def _tap(n: int, cid: str, name: str, test: str) -> str:
+    """One test of a criterion, reported in TAP with the criterion's id (app/domain/checks.py reads it)."""
+    return f'{test} && echo "ok {n} - {cid} {name}" || {{ echo "not ok {n} - {cid} {name}"; fail=1; }}'
+
+
+# One test per criterion, named with its id. REQ-3's first statement runs on its own: under the first version's
+# `set -e` it ends the script before any test is reported (the deliberately broken check: no criterion named, so the
+# exit code decides).
 TESTS = {
-    "REQ-1": 'test "$(python3 calc.py add 2 3)" = 5 && test "$(python3 calc.py add -2 5)" = 3',
-    "REQ-2": 'test "$(python3 calc.py sub 7 2)" = 5',
-    "REQ-3": 'python3 calc.py add x 1 2>/tmp/err; test $? -eq 2 && test -s /tmp/err',
+    "REQ-1": "\n".join([_tap(1, "REQ-1.1", "adds", 'test "$(python3 calc.py add 2 3)" = 5'),
+                        _tap(2, "REQ-1.2", "adds negatives", 'test "$(python3 calc.py add -2 5)" = 3'),
+                        'exit "${fail:-0}"']),
+    "REQ-2": "\n".join([_tap(1, "REQ-2.1", "subtracts", 'test "$(python3 calc.py sub 7 2)" = 5'), 'exit "${fail:-0}"']),
+    "REQ-3": "\n".join(["python3 calc.py add x 1 2>/tmp/err; code=$?",
+                        _tap(1, "REQ-3.1", "rejects text", 'test $code -eq 2 && test -s /tmp/err'),
+                        'exit "${fail:-0}"']),
 }
 
 

@@ -2,12 +2,17 @@
 piece of functionality, ordered so that a feature comes after every feature it needs (`after`); every user story in
 exactly one feature, every requirement in exactly one feature. app/loop/features.py builds the features.
 
+A requirement's criteria are built and verified in its feature, unless a later feature claims some of them
+(`"criteria": ["REQ-1.9"]`): those need that feature's work (REQ-1's import from a web page needs the importer of F6),
+so they are held only from that feature on (later_criteria, domain/checks.py).
+
 The plan keeps them under `plan["features"]`; tickets and planned tasks name theirs in `feature`. Older projects called
 them sprints (`plan["sprints"]`, ticket `sprint`, ids S0..Sn): `migrate` turns those into features when they load.
 """
 import re
 from typing import Any
 
+from ..domain import criteria
 from . import stories, tickets
 
 ARCH_ID = "F0"
@@ -17,6 +22,7 @@ KEEP_ARCHITECTURE = ("The existing architecture is fixed (docs/notes/codebase-an
                      "modules in their style, add no new framework or layout, and never restructure, move or rewrite "
                      "existing code.")
 FUNCTIONAL_GATES = ("tests", "run")
+CRITERION = re.compile(r"REQ-\d+\.\d+")
 
 
 def _fid(i: int) -> str:
@@ -82,24 +88,31 @@ def normalize(plan: dict, req_ids: list[str], story_list: list[dict] | None = No
     arch = next((x for x in raw if str(x.get("id")) in (ARCH_ID, "S0")), None)
     seen_s: set[str] = set()
     seen_r: set[str] = set()
+    seen_c: set[str] = set()
     default_goal = EXISTING_GOAL if existing else "Architecture: skeleton of the whole system"
     arch_goal = str((arch or {}).get("goal") or default_goal)
     features: list[dict[str, Any]] = [{"id": ARCH_ID, "goal": arch_goal, "stories": [], "requirements": [],
                                       "_old": "", "_after": []}]
 
-    def add(goal: str, sts: list[str], extra: list[str], old: str, after: list[str] | None = None) -> None:
+    def add(goal: str, sts: list[str], extra: list[str], old: str, after: list[str] | None = None,
+            claims: list[str] | None = None) -> None:
         sts = [x for x in dict.fromkeys(sts) if x in story_reqs and x not in seen_s]
         reqs = [r for r in dict.fromkeys([*(r for x in sts for r in story_reqs[x]), *extra])
                 if r in req_ids and r not in seen_r]
+        crit = [c for c in dict.fromkeys(claims or []) if criteria.requirement(c) in req_ids and c not in seen_c
+                and CRITERION.fullmatch(c) and criteria.requirement(c) not in reqs]  # its own: no claim needed
         seen_s.update(sts)
         seen_r.update(reqs)
-        if sts or reqs:
-            features.append({"id": "", "goal": goal or ", ".join(sts or reqs), "stories": sts, "requirements": reqs,
-                            "_old": old, "_after": after or []})
+        seen_c.update(crit)
+        if sts or reqs or crit:
+            features.append({"id": "", "goal": goal or ", ".join(sts or reqs or crit), "stories": sts,
+                             "requirements": reqs, **({"criteria": crit} if crit else {}), "_old": old,
+                             "_after": after or []})
 
     for x in _order([x for x in raw if x is not arch]):
         add(str(x.get("goal") or ""), stories.ids(x.get("stories")), stories.ids(x.get("requirements")),
-            str(x.get("id")), [str(a) for a in stories.ids(x.get("after"))])
+            str(x.get("id")), [str(a) for a in stories.ids(x.get("after"))],
+            [str(c) for c in x.get("criteria") or [] if isinstance(c, str)])
     add("Remaining stories", [x for x in story_reqs if x not in seen_s], [], "")
     rest = [r for r in req_ids if r not in seen_r]
     if rest and len(features) > 1 and story_reqs:
@@ -197,13 +210,23 @@ FINISHED = ("done", "carried")
 
 
 def scope(plan: dict, feature: dict) -> set[str]:
-    """Requirements verified in this feature: its own and those of every finished feature (regressions). Features
-    still running beside it are not merged into it yet, so they are not its regression scope."""
-    out: set[str] = set(feature["requirements"])
+    """Requirements verified in this feature: its own, those whose criteria it claims, and those of every finished
+    feature (regressions). Features still running beside it are not merged into it yet, so they are not its
+    regression scope."""
+    out: set[str] = {*feature["requirements"], *(criteria.requirement(c) for c in feature.get("criteria") or [])}
     for s in plan["features"]:
         if s["status"] in FINISHED:
-            out.update(s["requirements"])
+            out.update([*s["requirements"], *(criteria.requirement(c) for c in s.get("criteria") or [])])
     return out
+
+
+def later_criteria(plan: dict, feature: dict | None) -> set[str]:
+    """Criteria not held in this feature: claimed by another feature that has not finished (it delivers them).
+    With no feature (the whole project at once): none."""
+    if feature is None:
+        return set()
+    return {c for s in plan.get("features") or [] if s["id"] != feature["id"] and s["status"] not in FINISHED
+            for c in s.get("criteria") or []}
 
 
 def others_work(plan: dict, requirements: list[str]) -> str:

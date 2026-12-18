@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from ..core import config, guidance, store
-from ..project import clarify, mockups, notes, plan_commands, tickets
+from ..project import clarify, feature_plan, mockups, notes, plan_commands, tickets
 from ..project.stories import lines
 from ..workspace import phases, plancheck, quality, sandbox, structure, testfiles, ticketwork
 from . import devops, task_tools
@@ -168,11 +168,13 @@ def skill_tools(pid: str, role: str) -> dict[str, Callable[..., str]]:
     return out
 
 
-def context(p: dict, focus: list[str] | None = None) -> str:
-    """Full text for the requirements this task serves; one-line titles for the rest (they are still verified)."""
+def context(p: dict, focus: list[str] | None = None, later: set[str] | None = None) -> str:
+    """Full text for the requirements this task serves; one-line titles for the rest (they are still verified).
+    later: criteria a later feature delivers, marked as such (feature_plan.later_criteria)."""
     wanted = set(focus or [])
     if wanted:
-        full = "\n\n".join(req_brief(r) for r in p["requirements"] if r["id"] in wanted)
+        full = "\n\n".join(req_brief({**r, "later_criteria": sorted(later or ())}) for r in p["requirements"]
+                           if r["id"] in wanted)
         others = "\n".join(f"- {r['id']}: {r['title']}" for r in p["requirements"] if r["id"] not in wanted)
         reqs = f"REQUIREMENTS FOR THIS TASK:\n{full}\n\nOTHER REQUIREMENTS (do not break them):\n{others or '-'}"
     else:
@@ -219,7 +221,11 @@ class Builder(ToolAgent):
     def task(self) -> str:
         gate = (f"\n\n=== WHAT YOUR FINISH CHECKS (run_checks runs it now) ===\n{self.gate_listing}"
                 if self.gate_listing else "")
-        return f"{context(self.project, self.focus)}{gate}\n\n=== YOUR TASK ===\n{self.instruction}"
+        p = self.project
+        t = tickets.get(p, self.tid) if self.tid else None
+        feature = next((x for x in (p.get("plan") or {}).get("features") or [] if t and x["id"] == t["feature"]), None)
+        later = feature_plan.later_criteria(p["plan"], feature) if feature else set()
+        return f"{context(p, self.focus, later)}{gate}\n\n=== YOUR TASK ===\n{self.instruction}"
 
     def tool_names(self) -> list[str]:
         return [*self.tools[:-1], *(["undo_changes", *task_tools.NAMES] if self.tid else []),

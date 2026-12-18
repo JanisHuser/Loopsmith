@@ -23,10 +23,9 @@ and they were committed with the product.
 import re
 
 from ..agents import builder
-from ..core import config, guidance, store
+from ..core import guidance, store
 from ..project import tickets
 from ..workspace import clones, phases, sandbox, ticketwork
-from ..workspace.shell import run_shell
 from . import acceptance, ticket_qa, verify
 
 OUTPUT_TAIL = 1500
@@ -45,12 +44,16 @@ def check(pid: str, tid: str) -> dict:
     acceptance.run_setup(pid)
     lines: list[str] = []
     failed = False
+    reqs = {r["id"]: r for r in p["requirements"]}
+    later = ticket_qa.later_for(p, t)
     for rid, (own, cmd) in checks(p, t).items():
-        code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
-        whose = "" if code == 0 else f" {OWN if own else builder.REGRESSION}"
-        lines.append(f"{rid} check: {'PASS' if code == 0 else f'FAIL (exit {code})'} (`{cmd}`){whose}"
-                     + ("" if code == 0 else f"\n{out[-OUTPUT_TAIL:]}"))
-        failed = failed or code != 0
+        c = verify.run_check(ws, reqs[rid], later)
+        whose = "" if c["passed"] else f" {OWN if own else builder.REGRESSION}"
+        note = f" [{c['summary']}]" if c["summary"] else ""
+        verdict = "PASS" if c["passed"] else f"FAIL (exit {c['exit']})"
+        lines.append(f"{rid} check: {verdict} (`{cmd}`){note}{whose}"
+                     + ("" if c["passed"] else f"\n{c['output'][-OUTPUT_TAIL:]}"))
+        failed = failed or not c["passed"]
     owed = ticket_qa.owed_gates(t)
     plan = p.get("plan") or {}
     if "tests" in owed:

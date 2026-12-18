@@ -1,11 +1,19 @@
 """Prompt text about the project that several agents share: requirements, stories, the user's notes, commands."""
 from ..core import store
+from ..domain import criteria
 from ..project import clarify, stories
 from .tools import ToolBox
 
 
+LATER = "(delivered by a later feature: not judged now, and not built for now)"
+
+
 def req_brief(r: dict) -> str:
-    crit = "\n".join(f"    - {c}" for c in r.get("acceptance_criteria", []))
+    """The requirement with its criteria by id (domain/criteria.py); those of a later feature marked as such
+    (`later_criteria`, set for a verification round)."""
+    later = set(r.get("later_criteria") or [])
+    crit = "\n".join(f"    - {cid}: {c}" + (f" {LATER}" if cid in later else "")
+                     for cid, c in zip(criteria.ids(r), r.get("acceptance_criteria", []), strict=True))
     extra = "\n".join(x for x in (stories.requirement_lines(r), clarify.story_lines(r)) if x)
     tag = r.get("priority", "must") + (", non-functional" if r.get("kind") == "non_functional" else "")
     return (f"{r['id']} [{tag}] {r['title']}\n  {r.get('description', '')}\n"

@@ -166,3 +166,29 @@ def test_a_failing_check_withdraws_qas_open_question(project, unsure):
     r = verify._judge(project, threading.Event(), p, p["requirements"][0], failing, "", "c1")
     assert r["outcome"] == "FAIL" and asked == ["REQ-1"]  # no review spent on a deterministic failure
     assert store.load(project)["clarifications"][0]["status"] == "withdrawn"
+
+
+TAP = "ok 1 - REQ-1.1 adds\nnot ok 2 - REQ-1.2 imports from the web\n"
+
+
+def test_a_check_is_held_to_the_criteria_of_its_feature(monkeypatch, tmp_path):
+    ran = []
+    monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, t: ran.append(cmd) or (1, TAP))
+    req = {**REQ, "acceptance_criteria": ["adds", "imports from the web"], "check": {"command": "pytest t.py"}}
+    early = verify.run_check(tmp_path, req, {"REQ-1.2", "REQ-7.1"})
+    assert early["passed"] and "not held now: REQ-1.2" in early["summary"] and ran == ["pytest t.py -rA"]
+    whole = verify.run_check(tmp_path, req)
+    assert not whole["passed"] and whole["summary"].startswith("criteria failing: REQ-1.2")
+
+
+def test_a_criterion_taken_on_since_the_review_is_reviewed(project, reviews):
+    def check(*held):
+        v = {"passed": True, "by": "criteria", "criteria": dict.fromkeys(held, True), "later": []}
+        return {"exit": 0, "passed": True, "output": "", "criteria": v, "summary": ""}
+    p = store.load(project)
+    p["requirements"][0].update(acceptance_criteria=["a", "b"], check={"command": "t"})
+    store.save(p)
+    assert judge(project, "c1", check("REQ-1.1"))["passed"] and len(reviews) == 1
+    assert judge(project, "c1", check("REQ-1.1"))["passed"] and len(reviews) == 1  # kept: nothing new is held
+    judge(project, "c1", check("REQ-1.1", "REQ-1.2"))
+    assert len(reviews) == 2  # REQ-1.2 is held now: reviewed, not taken as passed

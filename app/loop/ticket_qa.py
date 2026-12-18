@@ -53,6 +53,11 @@ def scope_for(p: dict, t: dict) -> set[str]:
     return completes(p, t) | passed
 
 
+def later_for(p: dict, t: dict) -> set[str]:
+    """Criteria QA does not hold the ticket to: a later feature delivers them (feature_plan.later_criteria)."""
+    return feature_plan.later_criteria(p["plan"], _feature(p, t))
+
+
 def gate_baseline(p: dict) -> dict[str, bool | None]:
     """How the functional gates stood at the last verification (None: not run yet, or skipped). Saved on a ticket
     when its worker first starts it (app/loop/features.py), so QA knows what the ticket found."""
@@ -95,7 +100,8 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
     if t is None:
         raise KeyError(tid)
     runner.step(pid, "review", f"QA: checking {tid}: {t['title'][:100]}")
-    results, gates = verify.verify(pid, stop_ev, scope=scope_for(p, t), smoke_blocks=False, label=f"{tid} QA")
+    results, gates = verify.verify(pid, stop_ev, scope=scope_for(p, t), smoke_blocks=False, label=f"{tid} QA",
+                                   later=later_for(p, t))
     p = store.load(pid)
     reqs = {r["id"]: r for r in p["requirements"]}
     disputed = [{"req_id": r["id"], "reason": "Reviewer: " + (r.get("verdict") or {}).get("evidence", "")}

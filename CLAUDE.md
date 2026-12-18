@@ -26,7 +26,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          text is a new criterion), tickets (the state machine: which status may follow which; set_status
                          checks it for leaves), budgets (a ticket's ledger, counted only up; a new budget is a recorded
                          grant), runs (one record per agent run in runs.jsonl: role, ticket, calls, tokens, outcome,
-                         refused finishes), metrics (rolled up per role group and ticket; GET .../metrics)
+                         refused finishes), metrics (rolled up per role group and ticket; GET .../metrics),
+                         checks (a check's result per criterion from its TAP/pytest output; held to the criteria in
+                         scope: a later feature may claim criteria, `"criteria": ["REQ-1.9"]`, feature_plan.later_criteria)
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
                          headlines (the lines on a project's card), lifecycle, notes (docs/notes/*.md), mockups

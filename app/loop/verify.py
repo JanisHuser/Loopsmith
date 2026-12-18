@@ -9,6 +9,8 @@ from pathlib import Path
 from ..agents.reviewer import Reviewer
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
+from ..domain import checks as criteria_checks
+from ..domain import criteria
 from ..project import clarify, tickets
 from ..workspace import clones, phases, quality, sandbox, screenshots, ticketwork, treeguard
 from ..workspace.shell import run_shell
@@ -18,8 +20,9 @@ from .report import GATES
 
 
 def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = True,
-           label: str = "") -> tuple[list[dict], dict]:
+           label: str = "", later: set[str] | None = None) -> tuple[list[dict], dict]:
     """`scope` limits the round to those requirements (a feature); the gates always cover the whole project.
+    `later`: criteria a later feature delivers, not held in this round (feature_plan.later_criteria).
     Returns (per-requirement results, project-level gates)."""
     p = store.load(pid)
     reqs = [r for r in p["requirements"] if scope is None or r["id"] in scope]
@@ -30,7 +33,7 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     clones.sync_checks(pid)  # in a feature's clone: the locked checks, whatever a command did to them
     acceptance.run_setup(pid)
     quality.write_configs(store.lsdir(pid), g)
-    checks = _run_checks(pid, stop_ev, p, reqs)
+    checks = _run_checks(pid, stop_ev, p, reqs, later or set())
     runner.step(pid, "unit_tests", f"Iteration {p['iteration']}: unit tests and coverage")
     tests = phases.run_tests(ws, p["plan"], timeout=900, coverage=True)
     store.emit(pid, "gate", phases.summary("tests", tests).split("\n")[0], gate="tests", passed=tests["passed"])
@@ -47,7 +50,8 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     for req in reqs:
         runner.check(stop_ev)
         runner.step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
-        result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info, req_code(ws, p, req["id"], whole),
+        held = {**req, "later_criteria": sorted(set(criteria.ids(req)) & (later or set()))}
+        result = _judge(pid, stop_ev, p, held, checks.get(req["id"]), round_info, req_code(ws, p, req["id"], whole),
                         broken=broken)
         results.append({"id": req["id"], **result})
     def record(p: dict) -> None:
@@ -61,19 +65,28 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     return results, gates
 
 
-def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict]) -> dict[str, dict]:
+def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict], later: set[str]) -> dict[str, dict]:
     """TEST: the locked acceptance checks."""
     checks: dict[str, dict] = {}
     for req in reqs:
         runner.check(stop_ev)
-        cmd = (req.get("check") or {}).get("command")
-        if cmd:
+        if (req.get("check") or {}).get("command"):
             runner.step(pid, "acceptance_tests", f"Iteration {p['iteration']}: acceptance test of {req['id']}")
-            code, out = run_shell(cmd, store.workspace(pid), config.COMMAND_TIMEOUT)
-            checks[req["id"]] = {"exit": code, "passed": code == 0, "output": out[-4000:]}
-            store.emit(pid, "check", f"{req['id']} check {'PASS' if code == 0 else 'FAIL'} (exit {code})",
-                       req=req["id"], passed=code == 0)
+            c = checks[req["id"]] = run_check(store.workspace(pid), req, later)
+            store.emit(pid, "check", f"{req['id']} check {'PASS' if c['passed'] else 'FAIL'} (exit {c['exit']})"
+                                     + (f": {c['summary']}" if c["summary"] else ""),
+                       req=req["id"], passed=c["passed"])
     return checks
+
+
+def run_check(ws: Path, req: dict, later: set[str] | None = None) -> dict:
+    """The requirement's check, judged by its criteria (domain/checks.py): those in `later` are not held.
+    {exit, passed, output, criteria, summary}"""
+    code, out = run_shell(criteria_checks.command(req["check"]["command"]), ws, config.COMMAND_TIMEOUT)
+    ids = criteria.ids(req)
+    v = criteria_checks.verdict(out, code, ids, set(ids) - later if later and set(ids) & later else None)
+    return {"exit": code, "passed": v["passed"], "output": out[-4000:], "criteria": v,
+            "summary": criteria_checks.summary(v)}
 
 
 def _static(pid: str, p: dict, tests: dict) -> dict:
@@ -128,7 +141,7 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
     if check and not check["passed"] and streak < 2:
         # Deterministic failure: the test output is the feedback. No need to spend a review.
         passed = False
-    elif req.get("passed_review") and check and check["passed"]:
+    elif req.get("passed_review") and check and check["passed"] and _reviewed(req, check):
         # Reviewed before and the check still passes: no regression, keep the verdict.
         passed = True
         verdict = (req.get("result") or {}).get("verdict")
@@ -147,7 +160,9 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
                    "repro_steps": []}
     else:
         # Also reached when a check keeps failing: the reviewer then judges whether the CHECK is wrong.
-        check_txt = f"command: {cmd}\nexit {check['exit']}\n{check['output'][-2500:]}" if check else ""
+        check_txt = (f"command: {cmd}\nexit {check['exit']}"
+                     + (f"\n{check['summary']}" if check.get("summary") else "")
+                     + f"\n{check['output'][-2500:]}") if check else ""
         if streak >= 2:
             check_txt += (f"\n\nNOTE: this check has failed {streak} verification rounds in a row despite fixes. "
                           f"Read the check script itself critically: if it cannot pass for a correct "
@@ -168,6 +183,16 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
     acceptance.set_req(pid, req["id"], result=result, fail_streak=streak,
                        passed_review=bool(passed and verdict and verdict.get("passed")))
     return result
+
+
+def _reviewed(req: dict, check: dict) -> bool:
+    """The review that passed held every criterion this check holds now: a criterion a feature took on since (it
+    was a later one's before) is reviewed, not taken as passed."""
+    now = set((check.get("criteria") or {}).get("criteria") or {})
+    before = ((req.get("result") or {}).get("check") or {}).get("criteria") or {}
+    if not now or before.get("by") != "criteria":
+        return True
+    return now <= set(before.get("criteria") or {})
 
 
 def smoke_not_blocking(run: dict) -> dict:

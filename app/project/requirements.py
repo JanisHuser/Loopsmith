@@ -20,6 +20,7 @@ def normalize_criteria(v) -> list[str]:
     for item in items:
         for line in str(item).splitlines():
             line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line).strip()
+            line = re.sub(r"^REQ-\d+\.\d+:\s*", "", line)  # the id a brief shows it with (agents/briefs.py)
             if line:
                 out.append(line)
     return out

@@ -1,9 +1,11 @@
 # Loopsmith redesign: web and engine, criteria, leaves, model tiers (concept, not built yet)
 
-Status: steps 1 (contract tests, tests/unit/api/test_contract.py), 2 (web and engine apart, app/web/) and 3 (the
-domain, app/domain/) are built, on today's code: the web process still imports the api routers and through them the
-rest, and the old loop uses the domain (criterion ids, the transition table, the budget ledger, run records) without
-deciding by it yet; steps 4-6 do.
+Status: steps 1 (contract tests, tests/unit/api/test_contract.py), 2 (web and engine apart, app/web/), 3 (the
+domain, app/domain/) and 4 (checks per criterion, domain/checks.py) are built, on today's code: the web process still
+imports the api routers and through them the rest. Criteria are held per feature: the planner moves the criteria a
+later feature delivers to it (`"criteria"` on the feature), and the verify round, ticket QA, the finish gate and the
+worker's brief leave them out until then. Not built from §6 yet: verdicts cached by the code of a criterion's files.
+The budget ledger and run records are kept but decide nothing yet (step 6).
 
 Everything behind the UI may be redesigned. The UI stays as it is, and with it the HTTP API it calls. This concept
 replaces the incremental plan in the former `leaf-tickets-and-model-tiers.md`, and takes over the unbuilt parts of
