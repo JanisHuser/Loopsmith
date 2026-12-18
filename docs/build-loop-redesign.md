@@ -1,5 +1,8 @@
 # Loopsmith redesign: web and engine, criteria, leaves, model tiers (concept, not built yet)
 
+Status: steps 1 (contract tests, tests/unit/api/test_contract.py) and 2 (web and engine apart, app/web/) are built;
+step 2 on today's code, so the web process still imports the api routers and through them the rest.
+
 Everything behind the UI may be redesigned. The UI stays as it is, and with it the HTTP API it calls. This concept
 replaces the incremental plan in the former `leaf-tickets-and-model-tiers.md`, and takes over the unbuilt parts of
 `harness-architecture.md` (§5: the ticket state machine, budgets that never reset, metrics).

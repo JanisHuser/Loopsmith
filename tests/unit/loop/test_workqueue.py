@@ -171,3 +171,24 @@ def test_a_cancelled_queued_item_still_runs_on_done(project):
     workqueue.cancel(blocked)
     gate.set()
     assert workqueue.wait_idle(pid=project) and seen == ["done"] and first.state == "finishing"
+
+
+def test_the_web_process_mirrors_the_engines_queue(monkeypatch):
+    rows = [{"id": "Q-7", "pid": "calc", "kind": TASK, "label": "the loop", "session": None, "state": "running",
+             "lane": "F1", "writes": True, "queued": 1.0, "started": 2.0},
+            {"id": "Q-8", "pid": "calc", "kind": CHAT, "label": "chat", "session": "s1", "state": "queued",
+             "lane": "", "writes": True, "queued": 3.0, "started": None}]
+    monkeypatch.setattr(workqueue, "_items", [])
+    workqueue.mirror(rows)
+    assert runner.is_running("calc") and runner.is_running("calc", "F1") and not runner.is_running("other")
+    assert workqueue.note(workqueue.find(session="s1")) == "waits for the loop"  # a writing chat waits for the task
+    assert [r["id"] for r in workqueue.snapshot()] == ["Q-7", "Q-8"] and workqueue.snapshot()[0]["writes"] is True
+    workqueue.mirror([])
+    assert not runner.is_running("calc")
+
+
+def test_nothing_is_queued_while_only_reading(monkeypatch):
+    monkeypatch.setattr(workqueue, "_items", [])
+    with store.reads_only(), pytest.raises(RuntimeError, match="only reads"):
+        workqueue.submit("calc", TASK, "x", lambda ev: None)
+    assert workqueue.find_all() == []

@@ -9,7 +9,11 @@ running the app never counts as a test.
 
 ```
 app/                   FastAPI backend, one package per layer, one module per concern
-  main.py                assembles the app: routers, startup, middleware, static UI
+  main.py                the engine: assembles the app (routers, startup, middleware, static UI); alone it is all of
+                         Loopsmith in one process
+  web/                   the web process in front of the engine: main (the engine's routes; READS run here on the
+                         files inside store.reads_only, the rest is forwarded), engine (forward, WebSocket relay, the
+                         mirrored work queue)
   api/                   HTTP routes, one router per area (projects, sandbox, git, settings, models, …); deps.py;
                          webui (an app of its own on SANDBOX_WEB_PORT: relays the web UI of the app in a sandbox)
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
@@ -94,6 +98,9 @@ docs/                  design specs
   or the plan itself (plan_repair).
 - An exploit counts only when Loopsmith's own run of its script works, in the arena and nowhere else: never run one
   without a sandbox, never give the arena a network after setup. "Not attacked" is reported, never shown as a pass.
+- The engine is the only writer of data/. A read the web process serves runs inside `store.reads_only` (a write
+  raises): a new GET route that only reads files goes into `web/main.READS`, one that needs the engine's memory or
+  sandboxes, or changes anything, is forwarded (the default). The web process never starts work.
 - Background work goes through the work queue (`loop/workqueue.py`): loop jobs via `runner.launch`, chat turns via
   `chat/sessions.py`. Never start a thread for LLM work yourself. Chats are picked before tasks; a chat that writes
   to the project waits while the project's task runs, read-only chats run beside it. Feature jobs run in lanes
@@ -146,6 +153,14 @@ Without a GPU, with the scripted mock model (sandbox off, data in a throwaway fo
 ```bash
 .venv/bin/uvicorn tests.fakes.mock_llm:app --port 8081 &
 LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081/v1 LLM_MODEL=mock .venv/bin/uvicorn app.main:app --port 8090
+```
+
+Or as two processes, the engine and the web process in front of it (restart the web process any time; a build goes
+on):
+
+```bash
+LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081/v1 LLM_MODEL=mock .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8091 &
+LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LOOPSMITH_ENGINE=http://127.0.0.1:8091 .venv/bin/uvicorn app.web.main:app --port 8090
 ```
 
 - Open http://localhost:8090, create a local project, draft requirements, run the loop. The mock plans

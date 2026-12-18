@@ -79,6 +79,7 @@ NOT_IN_CONTRACT = {
     "/download/model-host/{name}": "a file download for the GPU PC, not read by the UI",
     "/docs": "FastAPI's own", "/docs/oauth2-redirect": "FastAPI's own", "/redoc": "FastAPI's own",
     "/openapi.json": "FastAPI's own",
+    "/engine/live": "the engine's own, for the web process (app/web/)",
 }
 
 
@@ -124,8 +125,10 @@ def missing(old: dict, new: dict, where: str = "$") -> list[str]:
 
 
 # --------------------------------------------------------------------------- the served project
-@pytest.fixture
-def client(tmp_path, monkeypatch):
+@pytest.fixture(params=["engine", "web"])
+def client(request, tmp_path, monkeypatch):
+    """The engine alone (app/main.py, all of Loopsmith in one process), and the web process in front of it
+    (app/web/main.py): both must answer the UI the same."""
     projects = tmp_path / "projects"
     shutil.copytree(HERE / PID, projects / PID)
     for module in (store, usage):
@@ -144,6 +147,11 @@ def client(tmp_path, monkeypatch):
     livecalls.end(cid, content="done", prompt=12, completion=3)
     refs["call"] = str(cid)
     from app.main import app  # its startup (recover, web UI relay, idle sandboxes) does not run without `with`
+    if request.param == "web":
+        import httpx
+        from app.web import engine, main
+        monkeypatch.setattr(main, "engine", engine.Engine("http://engine", httpx.ASGITransport(app=app)))
+        app = main.app
     return TestClient(app), refs
 
 
@@ -166,9 +174,11 @@ def test_every_get_route_is_in_the_contract_or_says_why_not():
 def test_every_route_answers_what_the_ui_reads(client):
     c, refs = client
     now = {path: answer(c, url.format(**refs)) for path, url in ROUTES.items()}
-    if os.environ.get("CONTRACT_RECORD"):
+    if os.environ.get("CONTRACT_RECORD") and c.app.title == "Loopsmith":
         SHAPES.write_text(json.dumps(now, indent=1, sort_keys=True) + "\n")
         pytest.skip("recorded the contract")
+    if os.environ.get("CONTRACT_RECORD"):
+        pytest.skip("recording: the web process is checked against it in a normal run")
     recorded = json.loads(SHAPES.read_text())
     problems = []
     for path, was in recorded.items():

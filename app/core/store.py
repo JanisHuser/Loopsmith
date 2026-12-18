@@ -39,6 +39,26 @@ GITIGNORE = ("node_modules/\n.venv/\nvenv/\n__pycache__/\n*.pyc\n.pytest_cache/\
              "*.db\n*.sqlite\n*.sqlite3\n")
 
 
+_reads_only: ContextVar[bool] = ContextVar("reads_only", default=False)
+
+
+@contextmanager
+def reads_only() -> Iterator[None]:
+    """Within it nothing is written: the web process serving a read (app/web/). The engine is the only writer of
+    data/, so a write here raises instead of racing it."""
+    token = _reads_only.set(True)
+    try:
+        yield
+    finally:
+        _reads_only.reset(token)
+
+
+def writable() -> None:
+    """Raises inside reads_only."""
+    if _reads_only.get():
+        raise RuntimeError("the web process only reads: writing is the engine's")
+
+
 def _slug(name: str) -> str:
     s = re.sub(r"[^a-zA-Z0-9]+", "-", name).strip("-").lower()[:40]
     return s or "project"
@@ -201,6 +221,7 @@ def load(pid: str) -> dict:
 
 
 def save(p: dict) -> None:
+    writable()
     with _lock:
         p["updated"] = time.time()
         f = project_dir(p["id"]) / "project.json"
@@ -347,10 +368,10 @@ def subscribe(fn) -> None:
 
 
 def emit(pid: str, kind: str, text: str = "", **data) -> None:
+    writable()
     ev = {"t": time.time(), "kind": kind, "text": text, **data}
-    with _lock:
-        with open(project_dir(pid) / "events.jsonl", "a") as f:
-            f.write(json.dumps(ev) + "\n")
+    with _lock, open(project_dir(pid) / "events.jsonl", "a") as f:
+        f.write(json.dumps(ev) + "\n")
     for fn in list(_listeners):
         try:
             fn(pid, ev)
@@ -401,6 +422,7 @@ def git_commit(pid: str, message: str) -> None:
     """Commit everything in the workspace on the checked-out branch (local only: the remote gets finished features,
     app/loop/delivery.py). The first line of `message` is the subject, the rest the body
     (app/workspace/commits.py). Nothing is committed while a merge is in progress."""
+    writable()
     ws = workspace(pid)
     first, _, rest = message.strip().partition("\n")
     args = ["-m", first[:200]] + (["-m", rest.strip()[:4000]] if rest.strip() else [])
@@ -433,6 +455,7 @@ def create_session(pid: str, mode: str, title: str = "") -> dict:
 
 
 def save_session(pid: str, s: dict) -> None:
+    writable()
     s["updated"] = time.time()
     f = _sfile(pid, s["id"])
     f.parent.mkdir(parents=True, exist_ok=True)

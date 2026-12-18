@@ -12,6 +12,10 @@ work already running on the same project:
     (ask, implementation) run beside it.
 config.WORKERS workers run items. A task never takes the last free worker, so a chat always finds one; the model
 calls themselves are ordered the same way (chats first) in core/llm.py.
+
+Only the engine runs the queue. The web process (app/web/) keeps a mirror of it, from the engine's snapshot
+(`mirror`), so what it reads (a project's job running or queued, a chat busy, why an item waits) is the engine's
+queue; it never queues work itself.
 """
 import itertools
 import threading
@@ -60,6 +64,7 @@ def submit(pid: str, kind: str, label: str, run: Callable[[threading.Event], Non
     """Queue an item; a worker runs it when its turn comes."""
     if kind not in _PRIORITY:
         raise ValueError(f"unknown kind {kind!r}")
+    store.writable()  # the web process (reads only) never queues work
     item = Item(pid, kind, label, run, writes, session, on_cancel, on_done, id=f"Q-{next(_ids)}", lane=lane)
     with _cv:
         _items.append(item)
@@ -152,8 +157,23 @@ def _waits_for(i: Item, running: list[Item], limit: int) -> str:
 
 def _row(i: Item, n: int, running: list[Item], limit: int) -> dict:
     return {"id": i.id, "pid": i.pid, "kind": i.kind, "label": i.label, "session": i.session, "state": i.state,
-            "lane": i.lane, "queued": round(i.queued, 1), "started": i.started and round(i.started, 1), "position": n,
+            "lane": i.lane, "writes": i.writes, "queued": round(i.queued, 1),
+            "started": i.started and round(i.started, 1), "position": n,
             "waits_for": _waits_for(i, running, limit) if i.state == "queued" else ""}
+
+
+def _idle(_stop: threading.Event) -> None:
+    """What a mirrored item would run: nothing, the engine runs it."""
+
+
+def mirror(rows: list[dict]) -> None:
+    """Become a mirror of the engine's queue: its snapshot rows replace this process's items. Only for the web
+    process, which runs no work: in the engine they would replace the real items."""
+    items = [Item(r["pid"], r["kind"], r["label"], _idle, bool(r.get("writes", True)), r.get("session"), id=r["id"],
+                  lane=r.get("lane") or "", state=r["state"], queued=r["queued"], started=r.get("started"))
+             for r in rows if r.get("kind") in _PRIORITY]
+    with _cv:
+        _items[:] = items
 
 
 def _clash(a: Item, b: Item) -> bool:

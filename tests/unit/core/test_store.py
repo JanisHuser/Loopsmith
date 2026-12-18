@@ -142,3 +142,15 @@ def test_a_new_project_ignores_run_output(projects):
     store.git_commit(p["id"], "TKT-1: work")
     tracked = subprocess.run(["git", "ls-files"], cwd=ws, capture_output=True, text=True).stdout.split()
     assert "app.py" in tracked and not {".coverage", "htmlcov/index.html", "recipes.db", ".ruff_cache/x"} & set(tracked)
+
+
+def test_nothing_is_written_while_only_reading(projects):
+    # the web process serves reads inside reads_only: the engine is the only writer of data/
+    p = store.create_project("calc", "")
+    with store.reads_only():
+        for write in (lambda: store.save(p), lambda: store.emit(p["id"], "info", "x"),
+                      lambda: store.save_session(p["id"], {"id": "s1"}), lambda: store.git_commit(p["id"], "m")):
+            with pytest.raises(RuntimeError, match="only reads"):
+                write()
+        assert store.load(p["id"])["name"] == "calc"  # reading is what it is for
+    store.emit(p["id"], "info", "after it, writing works again")
