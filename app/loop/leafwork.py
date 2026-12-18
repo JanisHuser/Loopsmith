@@ -45,7 +45,9 @@ def run(pid: str, stop_ev: threading.Event, sid: str, label: str, branch: str) -
         for t in taken:
             with cv:
                 running[t["id"]] = t
-            store.emit(pid, "info", f"{t['id']}: built beside {len(running) - 1} other leaf job(s), in its own clone")
+            others = sorted(x for x in running if x != t["id"])
+            store.emit(pid, "info", f"{t['id']}: built in its own clone" + (f", beside {', '.join(others)}" if others
+                                                                             else ""))
             runner.launch(pid, job, sid, t["id"], label, branch, lane=lane(sid, t["id"]),
                           on_done=lambda tid=t["id"]: ended(tid))
             n += 1
