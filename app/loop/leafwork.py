@@ -1,0 +1,91 @@
+"""Leaves of one feature side by side (docs/parallel-leaves.md): the feature's job takes up to LEAF_PARALLEL ready
+leaves whose files do not meet (tickets.take_many) and launches a queue job for each, in a lane of its own
+("F1/TKT-7"). Each leaf is built and checked in a clone of its own (workspace/leafclones.py) with its own sandbox,
+then merged onto the feature branch, where its finish gate runs once more beside the leaves merged meanwhile: green,
+it is DONE; a conflict or red, it is built again on the new head (tickets.merge_back), at no cost to its ladder.
+
+The feature's job waits while its leaves run (it does no LLM work itself) and takes more as they end. When none runs
+and none can start, it returns: the parents' reviews and the feature's round follow (loop/features.py)."""
+import threading
+
+from ..core import config, store
+from ..project import tickets
+from ..workspace import leafclones
+from . import features, finish_gate, runner
+
+POLL = 2.0  # seconds between looks at the stop event while leaves run
+
+
+def lane(sid: str, tid: str) -> str:
+    """The queue lane of a leaf's job."""
+    return f"{sid}/{tid}"
+
+
+def run(pid: str, stop_ev: threading.Event, sid: str, label: str, branch: str) -> int:
+    """Build the feature's ready leaves, up to LEAF_PARALLEL at once, until none runs and none can start. Returns how
+    many leaf jobs ran."""
+    cv = threading.Condition()
+    running: dict[str, dict] = {}  # by id: the leaves whose job has not left the queue yet, whatever their status
+    n = 0
+
+    def ended(tid: str) -> None:
+        with cv:
+            running.pop(tid, None)
+            cv.notify_all()
+
+    while True:
+        if stop_ev.is_set():
+            _stop(pid, sid, running, cv)
+            raise runner.Stopped()
+        with cv:
+            free, busy = config.LEAF_PARALLEL - len(running), list(running.values())
+        taken = _take(pid, sid, busy, free) if free > 0 else []
+        for t in taken:
+            with cv:
+                running[t["id"]] = t
+            store.emit(pid, "info", f"{t['id']}: built beside {len(running) - 1} other leaf job(s), in its own clone")
+            runner.launch(pid, job, sid, t["id"], label, branch, lane=lane(sid, t["id"]),
+                          on_done=lambda tid=t["id"]: ended(tid))
+            n += 1
+        with cv:
+            if not running:
+                return n
+            if not taken:
+                cv.wait(POLL)
+
+
+def _take(pid: str, sid: str, busy: list[dict], n: int) -> list[dict]:
+    def take(p: dict) -> list[dict]:
+        return tickets.take_many(p, sid, busy, n, features.worker(sid), first=features._on_loaded)
+    return store.mutate(pid, take)
+
+
+def _stop(pid: str, sid: str, running: dict[str, dict], cv: threading.Condition) -> None:
+    """The feature's job stops: so do its leaves' jobs; it waits a little for them to leave the queue."""
+    for tid in list(running):
+        runner.stop_lane(pid, lane(sid, tid))
+    with cv:
+        cv.wait_for(lambda: not running, timeout=30)
+
+
+def job(pid: str, stop_ev: threading.Event, sid: str, tid: str, label: str, branch: str) -> None:
+    """One leaf in its own clone: the worker, its QA, its merge. The clone stays while the leaf is not DONE."""
+    again = leafclones.exists(pid, sid, tid)
+    leafclones.ensure(pid, sid, tid)
+    if again:
+        leafclones.refresh(pid, sid, tid)  # a retry: what the other leaves merged meanwhile comes in
+    with store.in_leaf(pid, sid, tid):
+        t = tickets.get(store.load(pid), tid)
+        if t is None:
+            return
+        features._work(pid, stop_ev, sid, t, label, branch, merge=lambda: leafclones.merge(
+            pid, sid, tid, lambda _hub: _verify_merged(pid, sid, tid)))
+    if (tickets.get(store.load(pid), tid) or {}).get("status") == "done":
+        leafclones.close(pid, sid, tid)
+
+
+def _verify_merged(pid: str, sid: str, tid: str) -> tuple[bool, str]:
+    """The leaf's finish gate once more, on the feature branch with it merged."""
+    with store.in_feature(pid, sid):
+        r = finish_gate.check(pid, tid)
+    return bool(r["passed"]), str(r["text"])

@@ -29,8 +29,8 @@ def is_running(pid: str, lane: str | None = None) -> bool:
 
 
 def lanes_running(pid: str) -> set[str]:
-    """The lanes (features) with a job queued or running."""
-    return {i.lane for i in workqueue.find_all(pid, kind=workqueue.TASK) if i.lane}
+    """The lanes (features) with a job queued or running; a leaf's job ("F1/TKT-7") counts for its feature."""
+    return {i.lane.split("/")[0] for i in workqueue.find_all(pid, kind=workqueue.TASK) if i.lane}
 
 
 def is_queued(pid: str) -> bool:
@@ -58,12 +58,12 @@ def stop(pid: str) -> None:
 
 
 def stop_lane(pid: str, lane: str) -> bool:
-    """Stop the job of one feature's lane (the others go on). False when none runs."""
-    job = _job(pid, lane)
-    if job is None or not lane:
-        return False
-    workqueue.cancel(job)
-    return True
+    """Stop the job of one feature's lane and its leaves' jobs (the other lanes go on). False when none runs."""
+    jobs = [j for j in workqueue.find_all(pid, kind=workqueue.TASK)
+            if lane and (j.lane == lane or j.lane.startswith(f"{lane}/"))]
+    for job in jobs:
+        workqueue.cancel(job)
+    return bool(jobs)
 
 
 def wait(pid: str, timeout: float = 5.0) -> bool:

@@ -33,6 +33,7 @@ The rules of the feature plan (normalize, assign_new, scope, ready, ...) are in 
 ticket rules in app/project/tickets.py. This module drives the features (kept as plan["features"] in the data).
 """
 import threading
+from collections.abc import Callable
 from functools import partial
 
 from ..agents.scrum_master import ScrumMaster
@@ -46,6 +47,8 @@ from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, la
 from ..workspace import branches, clones
 from . import (acceptance, attack, build, delivery, fixing, parent_review, pipeline, runner, supervision, ticket_qa,
                verify)
+
+Merge = Callable[[], tuple[bool, str]]  # a leaf's merge onto its feature branch: (merged, why not)
 
 _schedule_locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
@@ -207,7 +210,12 @@ def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str) -> int:
     checked by QA before the next one starts. Returns how many ran."""
     store.mutate(pid, lambda p: tickets.requeue_orphans(p, sid))  # a resumed run: nobody works on those any more
     n = 0
-    while True:
+    from . import leafwork  # it imports this module
+    while config.LEAF_PARALLEL > 1:  # leaves side by side, each in a clone of its own (loop/leafwork.py)
+        n += leafwork.run(pid, stop_ev, sid, label, branch)
+        if not _reviews_due(pid, stop_ev, sid):
+            break
+    while config.LEAF_PARALLEL <= 1:
         while (t := store.mutate(pid, lambda p: tickets.take(p, sid, worker(sid), first=_on_loaded))) is not None:
             _work(pid, stop_ev, sid, t, label, branch)
             n += 1
@@ -248,17 +256,18 @@ def _reviews_due(pid: str, stop_ev, sid: str) -> bool:
     return failed
 
 
-def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str) -> None:
+def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str, merge: Merge | None = None) -> None:
     """One ticket, holding its model's turn (core/swap.py) from its run through its QA, so the next ticket of the lane
-    follows on the same model."""
+    follows on the same model. merge: a leaf built in a clone of its own, merged onto the feature branch before QA's
+    PASS counts (loop/leafwork.py)."""
     try:
         with swap.claim(f"builder:{t['id']}", _model_of(t), cancel=stop_ev.is_set):
-            _work_ticket(pid, stop_ev, sid, t, label, branch)
+            _work_ticket(pid, stop_ev, sid, t, label, branch, merge)
     except swap.Cancelled as e:
         raise runner.Stopped() from e
 
 
-def _work_ticket(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str) -> None:
+def _work_ticket(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str, merge: Merge | None = None) -> None:
     """One ticket: the worker builds it on its feature's branch `branch` (one commit), QA checks it there. PASS:
     DONE. FAIL: back to the backlog with priority A; the work stays on the branch for the next worker."""
     _adopt_ticket_branch(pid, t["id"], branch)
@@ -271,7 +280,7 @@ def _work_ticket(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str) 
     res = _worker(pid, stop_ev, sid, t, label, at)
     cur = tickets.get(store.load(pid), t["id"]) or t
     if cur["status"] == "review":  # unfinished: nothing to check
-        _qa(pid, stop_ev, cur, (res.get("report") or {}).get("files_changed") or [])
+        _qa(pid, stop_ev, cur, (res.get("report") or {}).get("files_changed") or [], merge)
         # The ticket's QA left its last step (a gate, "review", "dispute"): the lane is back at its tickets until the
         # next one is taken or the feature's own QA round starts, so the lane map shows no station it never reached.
         runner.step(pid, "tickets", f"{label} · {t['id']} checked, on to the next ticket")
@@ -321,8 +330,10 @@ def _adopt_ticket_branch(pid: str, tid: str, branch: str) -> None:
     store.mutate(pid, lambda p: tickets.set_branch(p, tid, branch))
 
 
-def _qa(pid: str, stop_ev, t: dict, changed: list[str]) -> bool:
-    """QA of a finished ticket: DONE (PASS) or back to the backlog (FAIL). Returns whether it passed."""
+def _qa(pid: str, stop_ev, t: dict, changed: list[str], merge: Merge | None = None) -> bool:
+    """QA of a finished ticket: DONE (PASS) or back to the backlog (FAIL). Returns whether it passed. merge: a leaf
+    from a clone of its own passes only once it merged onto the feature branch; when it does not, it is built again
+    (tickets.merge_back), and its parent's review waits for the leaves' round (loop/leafwork.py)."""
     tid = t["id"]
     store.mutate(pid, lambda p: tickets.qa_start(p, tid))
     runner.phase(pid, "verifying", f"QA of {tid}: {t['title']}")
@@ -336,11 +347,18 @@ def _qa(pid: str, stop_ev, t: dict, changed: list[str]) -> bool:
         return False
     qa_label = f"QA of {tid}"
     climbs = ladder.on_ladder(tickets.get(store.load(pid), tid) or t)
+    if passed and merge is not None:
+        merged, why = merge()
+        if not merged:
+            store.mutate(pid, lambda p: tickets.merge_back(p, tid, why))
+            store.git_commit(pid, f"{tid}: built again on the feature branch's new head")
+            store.emit(pid, "warn", f"{tid} passed QA but did not merge onto the feature branch: built again")
+            return False
     if passed:
         store.mutate(pid, lambda p: tickets.qa_pass(p, tid, qa_label))
         store.git_commit(pid, f"{tid}: passed QA")
         store.emit(pid, "info", f"{tid} passed QA")
-        parent = parent_review.due(store.load(pid), tid) if climbs else None
+        parent = parent_review.due(store.load(pid), tid) if climbs and merge is None else None
         if parent is not None and swap.loaded() in (None, config.model_for(f"qa:{parent['id']}")):
             _review_parent(pid, stop_ev, parent)  # else it waits for the review model's turn (_reviews_due)
         return True

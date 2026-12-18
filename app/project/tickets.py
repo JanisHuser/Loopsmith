@@ -811,6 +811,18 @@ def qa_pass(p: dict, tid: str, label: str) -> dict:
     return t
 
 
+def merge_back(p: dict, tid: str, why: str) -> dict:
+    """A leaf passed in its own clone but did not merge onto its feature branch (a conflict, or red there beside
+    the leaves merged meanwhile): back to the BACKLOG with priority A, the output in its thread. It costs no attempt
+    and no failure: the next run continues in its clone with the feature branch merged in."""
+    comment(p, tid, "scrum-master", f"Merging onto the feature branch failed, built again on its new head:\n"
+                                    f"{why.strip()[-1500:]}", kind="finding")
+    t = set_status(p, tid, "backlog", "scrum-master", "did not merge onto the feature branch: built again")
+    t["priority"] = "A"
+    refresh(p, t["feature"])
+    return t
+
+
 def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int = 0, by: str = "qa",
             max_failures: int = 0, supervise: bool = False) -> dict:
     """QA failed: one comment per finding on the ticket, then back to the BACKLOG with priority A, so a worker takes
