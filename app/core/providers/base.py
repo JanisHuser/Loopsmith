@@ -43,3 +43,7 @@ class Provider(Protocol):
 
     def window(self, w: Endpoint, key: str, model: str, timeout: float) -> int | None:
         """The context window (tokens) the server gives `model`, None when it cannot tell."""
+
+    def slots(self, w: Endpoint, key: str, model: str, timeout: float) -> int | None:
+        """How many calls of `model` the server runs at once, None when it cannot tell (the worker's own slots
+        count)."""

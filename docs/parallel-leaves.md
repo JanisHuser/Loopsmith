@@ -1,4 +1,4 @@
-# Leaves side by side (design, not built yet)
+# Leaves side by side (design; step 1 of the build order is built)
 
 Today a feature builds its tickets one at a time: a worker builds a leaf, QA checks it, then the next leaf starts.
 Features run side by side only when they do not build on each other, and in RecipeManager every feature builds on F0.
@@ -142,8 +142,10 @@ with `roles=leaf,ask,review`.
 
 ## Build order
 
-1. Slots per model on one server, and runs placed on one server (core/workers.py, llm.py, swap.py). On its own it
-   lets the Mac take leaves.
+1. **Built.** Slots per model on one server, and runs placed on one server (core/workers.py, llm.py, swap.py). On its
+   own it lets the Mac take leaves. `workers.placed()` places a run (runtime.loop does it for every run), the loop
+   keeps a run off the Mac with `with workers.only_default(): agent.run()`. The per-model slots are read with
+   CONTEXT_FROM_SERVER on, as the windows are.
 2. `take_many` with the file rules and the per-leaf lock (project/tickets.py, domain/leaves.py).
 3. Leaf clones and `store.in_leaf` (workspace/leafclones.py), merge with the test after it.
 4. The leaf scheduler and the round job (loop/leaves.py, loop/features.py).

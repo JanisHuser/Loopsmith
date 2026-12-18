@@ -19,9 +19,12 @@ app/                   FastAPI backend, one package per layer, one module per co
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
                          events, sessions), jsonl (reads the append-only logs, skipping damaged lines), llm, workers (the model servers a call
-                         can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider), providers (one adapter per
-                         AI system: openai-compatible, anthropic; context windows), swap (one model at a time on the GPU:
-                         models take turns, a run holds its model's turn, LLM_SWAP), livecalls + resources + usage
+                         can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider; slots per model where the
+                         server says (router --parallel); placed(): an agent run stays on one server, the default first,
+                         only_default() keeps it off the slow ones), providers (one adapter per AI system:
+                         openai-compatible, anthropic; context windows, slots), swap (one model at a time on the GPU:
+                         models take turns, a run holds its model's turn, LLM_SWAP; a run placed elsewhere takes none),
+                         livecalls + resources + usage
                          (Debug page), models
   domain/                what the work is made of, no LLM, imports only core: criteria (stable ids REQ-1.3: a changed
                          text is a new criterion), tickets (the state machine: which status may follow which; set_status

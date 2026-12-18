@@ -12,8 +12,11 @@ router mode with --models-max 1, or Ollama). Switching costs a load, so models t
   while it waits and takes it back afterwards: no thread waits on a turn while blocking it.
 - A chat claim of the ask group is flexible: it takes the loaded model instead of waiting for its own.
 
-Every call takes part, also one an extra worker (LLM_WORKERS) may serve: when that worker is down it lands here. With
-LLM_SWAP off every claim is free.
+A run placed on one server (workers.placed) takes part only when that is the default server (take_turn): a run on an
+extra worker (LLM_WORKERS) never reaches the GPU, so it waits for no turn and holds none. When its worker goes away and
+the run moves to the default server, it claims its model's turn there at that moment and keeps it to its end. Every
+other call takes part, also one an extra worker may serve: when that worker is down it lands here. With LLM_SWAP off
+every claim is free.
 """
 import threading
 import time
@@ -171,6 +174,11 @@ def applies(role: str | None) -> bool:
     return enabled()
 
 
+def on_turns(w: workers.Worker) -> bool:
+    """Calls to `w` take part in the model turns: it is the one-model server (the default) and LLM_SWAP is on."""
+    return enabled() and workers.is_default(w)
+
+
 def flexible(role: str | None, meter: dict | None) -> bool:
     """A chat of the ask group answers with whatever model is loaded."""
     return bool((meter or {}).get("session")) and workers.group_of(role) == "ask"
@@ -188,6 +196,17 @@ def claim(role: str | None, model: str | None = None, meter: dict | None = None,
     with arbiter.claim(wanted, urgent=bool((meter or {}).get("session")), flexible=flexible(role, meter),
                        cancel=cancel) as m:
         yield m
+
+
+def take_turn(p: workers.Placement, meter: dict | None = None) -> str:
+    """The model a placed run calls. Placed on the one-model server, the run holds that model's turn from now to its
+    end (claimed once, given back with the placement; may raise Cancelled while it waits); elsewhere it takes no part
+    in the turns."""
+    if p.turn or not on_turns(p.worker):
+        return p.model
+    p.model = p.hold(claim(p.role, p.model, meter, cancel=p.cancel))
+    p.turn = True
+    return p.model
 
 
 def loaded() -> str | None:
