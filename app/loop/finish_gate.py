@@ -162,7 +162,8 @@ def listing(pid: str, tid: str) -> str:
            + ("(this ticket completes it)" if own else "(passed before this ticket: must keep passing)")
            for rid, (own, cmd) in checks(p, t).items()]
     if owed_tests(t):
-        out += [f"- done_when {x.strip()}: `{done_when_command(x, _plan_test(p))}` (this leaf's own test: write it first)"
+        out += [f"- done_when {x.strip()}: `{done_when_command(x, _plan_test(p))}` "
+                "(this leaf's own test: write it first)"
                 for x in owed_tests(t)]
     owed = ticket_qa.owed_gates(t)
     if "tests" in owed:
