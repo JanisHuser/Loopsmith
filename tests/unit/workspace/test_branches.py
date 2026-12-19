@@ -263,3 +263,16 @@ def test_a_merge_left_half_done_is_aborted_before_the_next_commit(ws):
     assert branches.ready_to_commit(ws)
     assert not (ws / ".git" / "MERGE_HEAD").exists() and git(ws, "rev-parse", "HEAD") == before
     assert (ws / "app.py").read_text() == "x = 3\n"
+
+
+def test_an_empty_directory_gets_a_gitkeep_so_other_clones_have_it(ws):
+    (ws / "docs").mkdir()
+    (ws / "src" / "api" / "v1").mkdir(parents=True)
+    (ws / "src" / "app.py").write_text("x = 1\n")
+    (ws / "build").mkdir()
+    (ws / ".gitignore").write_text("build/\n")
+    (ws / "app.py").write_text("x = 2\n")
+    assert sorted(branches.keep_empty_dirs(ws)) == ["docs", "src/api/v1"]  # an ignored one gets none
+    assert (ws / "docs" / ".gitkeep").exists() and not (ws / "build" / ".gitkeep").exists()
+    assert not (ws / "src" / ".gitkeep").exists()  # it holds a file
+    assert branches.keep_empty_dirs(ws) == []  # once

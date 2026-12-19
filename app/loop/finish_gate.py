@@ -59,7 +59,7 @@ def check(pid: str, tid: str) -> dict:
         note = f" [{c['summary']}]" if c["summary"] else ""
         verdict = "PASS" if c["passed"] else f"FAIL (exit {c['exit']})"
         lines.append(f"{rid} check: {verdict} (`{cmd}`){note}{whose}"
-                     + ("" if c["passed"] else f"\n{c['output'][-OUTPUT_TAIL:]}"))
+                     + ("" if c["passed"] else f"\n{phases.without_warnings(c['output'])[-OUTPUT_TAIL:]}"))
         failed = failed or not c["passed"]
     for test in owed_tests(t):
         ok, line = done_when(ws, test, _plan_test(p))
@@ -140,7 +140,7 @@ def done_when(ws: Path, test: str, plan_test: str = "") -> tuple[bool, str]:
                        "with exactly that name.")
     if code == 0:
         return True, f"{label}: PASS (`{cmd}`)"
-    return False, f"{label}: FAIL (exit {code}) (`{cmd}`) {LEAF_OWN}\n{out[-OUTPUT_TAIL:]}"
+    return False, f"{label}: FAIL (exit {code}) (`{cmd}`) {LEAF_OWN}\n{phases.without_warnings(out)[-OUTPUT_TAIL:]}"
 
 
 def checks(p: dict, t: dict) -> dict[str, tuple[bool, str]]:

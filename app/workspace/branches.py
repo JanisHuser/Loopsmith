@@ -229,6 +229,23 @@ def merge(ws: Path, source: str, message: str) -> None:
     _merge(ws, source, message)
 
 
+def keep_empty_dirs(ws: Path) -> list[str]:
+    """A .gitkeep in every empty directory git would commit if it held a file: git keeps no empty directory, so one an
+    agent made (the recipe manager's tests/test_structure.py checks that docs/ exists) is gone in every other clone.
+    Returns the directories given one."""
+    r = _git(ws, "ls-files", "--others", "--directory", "--exclude-standard")
+    kept = []
+    for entry in r.stdout.splitlines() if r.returncode == 0 else []:
+        top = ws / entry
+        if not entry.endswith("/") or not top.is_dir():
+            continue
+        for d in [top, *(x for x in top.rglob("*") if x.is_dir())]:
+            if not any(d.iterdir()):
+                (d / ".gitkeep").write_text("")
+                kept.append(str(d.relative_to(ws)))
+    return kept
+
+
 def ready_to_commit(ws: Path) -> bool:
     """False while a resolver works on a merge's conflicts here (commit nothing meanwhile: the merge commit takes
     the changes along). A merge left half-done by a crash is aborted, so its conflict markers are never committed."""

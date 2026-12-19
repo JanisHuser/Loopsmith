@@ -218,3 +218,35 @@ def test_packages_that_are_missing_but_not_the_projects_own_modules(tmp_path):
 def test_the_test_command_as_its_own_target_is_the_whole_suite(tmp_path):
     for target in ("", "echo -v", " echo -v ", "pytest"):
         assert phases.run_tests(tmp_path, {"test": {"command": "echo -v"}}, target=target)["command"] == "echo -v"
+
+
+PYTEST_WITH_WARNINGS = """============================= FAILURES =============================
+_____________________ test_directories_exist _____________________
+
+    def test_directories_exist():
+>       assert os.path.exists('docs')
+E       AssertionError: assert False
+
+tests/test_structure.py:8: AssertionError
+=============================== warnings summary ===============================
+""" + "".join(f"""src/models/m{i}.py:6
+  /workspace/src/models/m{i}.py:6: MovedIn20Warning: The ``declarative_base()`` function is now available as
+    Base = declarative_base()
+
+""" for i in range(40)) + """-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_structure.py::test_directories_exist - AssertionError: assert False
+================== 1 failed, 23 passed, 40 warnings in 2.10s ===================
+"""
+
+
+def test_a_failing_assertion_is_not_pushed_out_by_pytests_warnings():
+    shown = phases.summary("tests", {"passed": False, "command": "pytest", "exit": 1, "output": PYTEST_WITH_WARNINGS})
+    assert "assert os.path.exists('docs')" in shown and "MovedIn20Warning" not in shown
+    assert "FAILED tests/test_structure.py::test_directories_exist" in shown
+    assert "assert os.path.exists('docs')" not in PYTEST_WITH_WARNINGS[-2500:]  # as it was: cut off
+
+
+def test_output_without_a_warnings_summary_stays_as_it_is():
+    out = "E   assert 1 == 2\n=== short test summary info ===\nFAILED t.py::x\n"
+    assert phases.without_warnings(out) == out

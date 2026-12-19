@@ -281,6 +281,15 @@ def missing_modules(output: str, ws: Path) -> list[str]:
     return [m for m in dict.fromkeys(found) if m.split(".")[0] not in own]
 
 
+_WARNINGS = re.compile(r"^=+ warnings summary =+\n.*?(?=^=+ |\Z)", re.M | re.S)
+
+
+def without_warnings(output: str) -> str:
+    """Test output without pytest's warnings summary: dozens of deprecation warnings at the end push the failing
+    assertion out of the tail a worker is shown (the recipe manager's `assert os.path.exists('docs')`)."""
+    return _WARNINGS.sub("(pytest's warnings summary left out)\n", output)
+
+
 def summary(kind: str, r: dict | None) -> str:
     """One readable block for prompts and the UI."""
     if not r:
@@ -290,7 +299,7 @@ def summary(kind: str, r: dict | None) -> str:
     if kind == "tests":
         cov = f", coverage {r['coverage']}%" if r.get("coverage") is not None else ""
         return (f"tests: {'PASS' if r['passed'] else 'FAIL'} (`{r['command']}` exit {r['exit']}{cov})\n"
-                + ("" if r["passed"] else r["output"][-2500:]))
+                + ("" if r["passed"] else without_warnings(r["output"])[-2500:]))
     if kind == "run":
         txt = f"run: {'PASS' if r['passed'] else 'FAIL'}: {r['detail']}"
         if not r["passed"]:

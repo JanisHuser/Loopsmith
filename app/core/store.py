@@ -482,6 +482,7 @@ def git_commit(pid: str, message: str) -> None:
     with _lock:
         if not branches.ready_to_commit(ws):  # the merge agent is resolving conflicts: the merge commit takes this
             return
+        branches.keep_empty_dirs(ws)
         subprocess.run(["git", "add", "-A"], cwd=ws, capture_output=True)
         subprocess.run(["git", "commit", "-q", *args], cwd=ws, capture_output=True, text=True)
 
