@@ -69,7 +69,9 @@ def check(pid: str, tid: str) -> dict:
     plan = p.get("plan") or {}
     if "tests" in owed:
         tests = phases.run_tests(ws, plan, timeout=900)
-        lines.append(phases.summary("tests", tests) + builder.missing_hint(tests.get("output", ""), ws))
+        lines.append(phases.summary("tests", tests))
+        if missing := builder.missing_hint(tests.get("output", ""), ws):  # first: below the output it went unread
+            lines.insert(0, f"FIRST: {missing.strip()}\n")  # (TKT-18: two refusals, never added httpx)
         if tests["passed"] is False:
             failed = True
             lines.append(broken_by(pid, t))
@@ -82,8 +84,10 @@ def check(pid: str, tid: str) -> dict:
         shown = phases.summary("run", run)
         lines.append(shown + builder.setup_hint(run))
         failed = failed or run.get("passed") is False
-        if run.get("passed") is False and builder.playbooks_failed(shown):
-            lines.append(builder.playbooks_hint(pid, t["id"]).strip())
+        broke = run.get("passed") is False and builder.playbooks_failed(shown)
+        why = builder.playbooks_hint(pid, t["id"]) if broke else ""
+        if why:  # first: at the end of the playbooks' output it went unread (TKT-11's builder model)
+            lines.insert(0, f"FIRST: {why.strip()}\n")
     if spare := leftovers(ws, t["id"]):
         failed = True
         lines.append(spare)

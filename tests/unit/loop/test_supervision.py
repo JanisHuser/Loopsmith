@@ -121,3 +121,25 @@ def test_when_the_plan_is_at_fault_it_is_repaired_before_the_next_worker(project
     fail(pid, tid, 3)
     assert supervision.before_work(pid, threading.Event(), tid) is True and "wrong port" in why[0]
     assert said in tickets.get(store.load(pid), tid)["comments"][-1]["text"]
+
+
+def test_a_leaf_stuck_on_its_own_playbooks_gets_the_features_back_without_a_supervisor(project, monkeypatch):
+    """TKT-11's leaf broke base.yml; the leaf model twice and the builder model once failed to put it back."""
+    from app.workspace import leafclones
+    pid, tid = project
+    calls = diagnosis(monkeypatch, {"category": "code"})
+    back = []
+    monkeypatch.setattr(leafclones, "feature_playbooks", lambda p, s, t: back.append((s, t)) or ["ansible/base.yml"])
+    store.mutate(pid, lambda p: tickets.add(p, "F1", "a ticket on the feature's clone"))
+    other = store.load(pid)["tickets"][-1]["id"]
+    broken = "[sandbox: the playbooks (base+prod) failed (exit 2)"
+    for t in (tid, other):
+        fail(pid, t, 3, broken)
+    with store.in_leaf(pid, "F1", tid):
+        assert supervision.before_work(pid, threading.Event(), tid) is True
+    assert back == [("F1", tid)] and calls == []  # put back, no supervisor run
+    note = tickets.latest_diagnosis(tickets.get(store.load(pid), tid))
+    assert "ansible/base.yml" in note and "put them back" in note
+    with store.in_feature(pid, "F1"):
+        assert supervision.before_work(pid, threading.Event(), other) is True
+    assert back == [("F1", tid)] and calls == [["env:playbooks"]]  # no leaf of its own: the supervisor looks

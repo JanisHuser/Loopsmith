@@ -189,6 +189,30 @@ def _undo(hub: Path, before: str) -> None:
         _ok(hub, "reset", "-q", "--hard", before)
 
 
+def feature_playbooks(pid: str, sid: str, tid: str) -> list[str]:
+    """Put the leaf's playbooks back as the feature branch has them now; returns the files put back ([] when they
+    were the same). TKT-11's leaf broke base.yml, and neither the leaf model nor the builder model put it back, though
+    the refusal said how: the feature's playbooks are DevOps', and they worked."""
+    clone = path(pid, sid, tid)
+    folder = f"{playbooks.PLAYBOOK_DIR}/"
+    feature = _feature_branch(clone)
+    _save_leaf(pid, sid, tid, f"save before putting {folder} back")
+    with merge_lock(pid, sid):
+        _ok(clone, "fetch", "-q", REMOTE, feature)
+    upstream = f"{REMOTE}/{feature}"
+    differ = _ok(clone, "diff", "--name-only", upstream, "--", folder).split()
+    if not differ:
+        return []
+    there = set(_ok(clone, "ls-tree", "-r", "--name-only", upstream, "--", folder).split())
+    for f in differ:
+        if f in there:
+            _ok(clone, "checkout", upstream, "--", f)
+        else:
+            _ok(clone, "rm", "-q", "-f", "--", f)
+    _save_leaf(pid, sid, tid, f"{tid}: {', '.join(differ)} back as {feature} has them")
+    return differ
+
+
 def fresh_sandbox(pid: str, sid: str, tid: str) -> None:
     """The leaf's next run starts in a new sandbox: what an earlier run installed by hand no longer hides a package the
     dependency files lack (TKT-17 passed its checks beside a hand-installed httpx and failed on the feature branch).

@@ -376,4 +376,5 @@ def test_run_app_tells_a_ticket_that_its_own_playbook_change_broke_the_sandbox(t
         "detail": "the app exited during start-up (exit 3); this sandbox's playbooks failed when it was created"})
     out = builder.phase_tool_hooks(pid, tid)["run_app"]()
     assert "this ticket changed them: ansible/base.yml" in out and "undo_changes" in out
+    assert out.startswith("FIRST: The sandbox's playbooks failed")  # above the playbooks' output, where it is read
     assert "changed them" not in builder.phase_tool_hooks(pid)["run_app"]()  # no ticket: nothing to name

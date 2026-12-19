@@ -110,6 +110,22 @@ def test_a_refresh_takes_the_features_playbooks_in_a_conflict(project):
     assert git(leaf, "status", "--porcelain") == ""
 
 
+def test_a_leaf_gets_the_features_playbooks_back(project):
+    """TKT-11's leaf broke base.yml and neither model put it back: the supervisor's step does it for them."""
+    (leafclones.ensure(project, "F1", "TKT-7") / "ansible").mkdir()
+    build(project, "TKT-7", "ansible/base.yml", "# works\n")
+    assert leafclones.merge(project, "F1", "TKT-7", green)[0] is True
+    leaf = leafclones.ensure(project, "F1", "TKT-8")
+    assert (leaf / "ansible" / "base.yml").read_text() == "# works\n"
+    build(project, "TKT-8", "ansible/base.yml", "# broken\n")
+    build(project, "TKT-8", "ansible/extra.yml", "# new\n")
+    build(project, "TKT-8", "calc.py", "mine\n")
+    assert leafclones.feature_playbooks(project, "F1", "TKT-8") == ["ansible/base.yml", "ansible/extra.yml"]
+    assert (leaf / "ansible" / "base.yml").read_text() == "# works\n" and not (leaf / "ansible" / "extra.yml").exists()
+    assert (leaf / "calc.py").read_text() == "mine\n" and git(leaf, "status", "--porcelain") == ""
+    assert leafclones.feature_playbooks(project, "F1", "TKT-8") == []  # the same now: nothing to put back
+
+
 def test_a_refresh_still_refuses_a_conflict_in_code(project):
     build(project, "TKT-7", "calc.py", "a\n")
     build(project, "TKT-8", "calc.py", "b\n")

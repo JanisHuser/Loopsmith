@@ -93,6 +93,7 @@ def test_a_missing_package_is_the_workers_to_add(project, monkeypatch):
         monkeypatch.setattr(devops, "on", lambda on=on: on)
         res = finish_gate.check(project, "TKT-1")
         assert not res["passed"] and "NOT INSTALLED: sqlalchemy" in res["text"] and what in res["text"]
+        assert res["text"].startswith("FIRST: NOT INSTALLED: sqlalchemy")  # above the test output, where it is read
 
 
 def test_tests_the_ticket_broke_are_not_an_old_problem(project):
@@ -232,5 +233,6 @@ def test_a_ticket_whose_playbook_change_breaks_the_run_is_told_to_put_it_back(pr
     monkeypatch.setattr(phases, "run_app", lambda *a, **k: dict(failed_run))
     text = finish_gate.check(project, "TKT-1")["text"]
     assert "this ticket changed them: ansible/base.yml" in text and "undo_changes (paths: ansible/base.yml)" in text
+    assert text.startswith("FIRST: The sandbox's playbooks failed")
     monkeypatch.setattr(phases, "run_app", lambda *a, **k: {**failed_run, "detail": "the app exited (exit 3)"})
     assert "this ticket changed them" not in finish_gate.check(project, "TKT-1")["text"]  # not the playbooks

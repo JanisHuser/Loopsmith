@@ -99,7 +99,8 @@ def phase_tool_hooks(pid: str, tid: str = "") -> dict:
                                setup=plan.get("setup_command") or "")
         if r["skipped"] or not r["passed"]:
             shown = phases.summary("run", r)
-            return shown + setup_hint(r) + (playbooks_hint(pid, tid) if playbooks_failed(shown) else "")
+            first = playbooks_hint(pid, tid).strip() if playbooks_failed(shown) else ""
+            return (f"FIRST: {first}\n\n" if first else "") + shown + setup_hint(r)
         return f"run: PASS: {r['detail']}\nsmoke output:\n{r['output'][-2000:]}"
 
     def run_quality():
