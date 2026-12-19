@@ -23,6 +23,8 @@ Rules:
 - The check command runs from the workspace root and must exit 0 only when ALL criteria pass. Use one
   test file per requirement, e.g. `node --test .loopsmith/acceptance/req_3.test.mjs` or
   `python3 -m pytest -q -rA .loopsmith/acceptance/test_req_3.py` (-rA names the passing tests too).
+- NO APP IS RUNNING when the check runs. A test of an HTTP API calls the app in-process (FastAPI: `TestClient(app)`,
+  Express: supertest, ...). Never fetch http://localhost assuming a server is up: nobody starts one for your test.
 - Make sure the test file itself is valid: run it once. A failure because the implementation is missing
   (module not found, ImportError, missing file) is CORRECT at this stage. A syntax error in your test is not.
 - Steps: write the test file under .loopsmith/acceptance/ -> run it once -> register_check -> finish.

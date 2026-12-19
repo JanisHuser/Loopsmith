@@ -23,6 +23,7 @@ whose file is missing fails with the instruction to write it first.
 Backup copies the ticket added (recipe.py.backup, plan.json.bak, ...) refuse it too: workers kept them "to be safe"
 and they were committed with the product.
 """
+import ast
 import re
 import shlex
 from pathlib import Path
@@ -55,7 +56,7 @@ def check(pid: str, tid: str) -> dict:
     reqs = {r["id"]: r for r in p["requirements"]}
     later = ticket_qa.later_for(p, t)
     for rid, (own, cmd) in checks(p, t).items():
-        c = verify.run_check(ws, reqs[rid], later)
+        c = verify.run_check(ws, reqs[rid], later, p.get("plan"))
         whose = "" if c["passed"] else f" {OWN if own else builder.REGRESSION}"
         note = f" [{c['summary']}]" if c["summary"] else ""
         verdict = "PASS" if c["passed"] else f"FAIL (exit {c['exit']})"
@@ -135,6 +136,22 @@ def done_when_command(test: str, plan_test: str = "") -> str:
     return f"node --test{pattern} {shlex.quote(path)}"
 
 
+PYTEST_NOT_FOUND = 4  # pytest's exit code for a node id that matches nothing
+
+
+def _in_class(file: Path, name: str) -> str:
+    """"Class::name" when the Python file defines the test `name` as a method of exactly one class, else ""."""
+    if file.suffix != ".py" or not name or "::" in name:
+        return ""
+    try:
+        tree = ast.parse(file.read_text(errors="replace"))
+    except (OSError, SyntaxError):
+        return ""
+    owners = [c.name for c in tree.body if isinstance(c, ast.ClassDef)
+              and any(isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef) and f.name == name for f in c.body)]
+    return f"{owners[0]}::{name}" if len(owners) == 1 else ""
+
+
 def _test_named(ws: Path, name: str) -> str:
     """The one test file in `ws` that defines a test called `name`, "" when none or several do. For a done_when that
     names the code file instead of the test's (the plan's mistake, not the worker's to pay for)."""
@@ -169,6 +186,10 @@ def done_when(ws: Path, test: str, plan_test: str = "") -> tuple[bool, str]:
         return False, f"{label}: FAIL (missing) {LEAF_OWN}\n{path} does not exist: write this test first, then the code"
     cmd = done_when_command(test, plan_test)
     code, out = run_shell(cmd, ws, DONE_WHEN_TIMEOUT)
+    if code == PYTEST_NOT_FOUND and (inside := _in_class(ws / path, test.partition("::")[2].strip())):
+        # written as a method of a test class: the same test (TKT-60 failed for good on exactly this)
+        cmd = done_when_command(f"{path}::{inside}", plan_test)
+        code, out = run_shell(cmd, ws, DONE_WHEN_TIMEOUT)
     if code == 0 and _NO_TESTS.search(out):
         return False, (f"{label}: FAIL (not found) (`{cmd}`) {LEAF_OWN}\nNo test of that name ran: write it in {path} "
                        "with exactly that name.")

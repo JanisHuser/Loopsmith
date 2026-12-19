@@ -255,3 +255,18 @@ def test_a_done_when_that_names_the_code_file_is_found_by_the_tests_name(project
     assert ran == ["python3 -m pytest -q -rA tests/test_repo_logging.py::test_log_storage"]
     (ws / "tests/test_other.py").write_text("def test_log_storage():\n    assert True\n")
     assert not finish_gate.done_when(ws, "src/repo.py::test_log_storage")[0]  # two of that name: nobody guesses
+
+
+def test_a_done_when_test_written_as_a_method_of_a_test_class_is_the_same_test(project, monkeypatch):
+    """The recipe manager's TKT-60: tests/test_mobile_ui.py::test_import_ui_responsive was in class
+    TestMobileImportUI, pytest answered exit 4, and the ticket failed its whole ladder on it."""
+    ran = []
+    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: ran.append(cmd) or
+                        ((0, "PASSED") if "TestUI::test_fits" in cmd else (4, "ERROR: not found")))
+    ws = store.workspace(project)
+    (ws / "tests").mkdir(exist_ok=True)
+    (ws / "tests/test_ui.py").write_text("class TestUI:\n    def test_fits(self):\n        assert True\n")
+    ok, line = finish_gate.done_when(ws, "tests/test_ui.py::test_fits")
+    assert ok and "PASS" in line and ran[-1].endswith("tests/test_ui.py::TestUI::test_fits")
+    ok, line = finish_gate.done_when(ws, "tests/test_ui.py::test_missing")
+    assert not ok and "FAIL (exit 4)" in line

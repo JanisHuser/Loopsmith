@@ -4,6 +4,7 @@ The prod check (app/loop/prod_check.py) is DevOps': the app must start in a fres
 The project-level gates (tests, run, structure, quality) are decided here; the Reviewer agent
 (app/agents/reviewer.py) judges each requirement."""
 import json
+import re
 from pathlib import Path
 
 from ..agents.reviewer import Reviewer
@@ -80,21 +81,47 @@ def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict], later: set[str]) -
         runner.check(stop_ev)
         if (req.get("check") or {}).get("command"):
             runner.step(pid, "acceptance_tests", f"Iteration {p['iteration']}: acceptance test of {req['id']}")
-            c = checks[req["id"]] = run_check(store.workspace(pid), req, later)
+            c = checks[req["id"]] = run_check(store.workspace(pid), req, later, p.get("plan"))
             store.emit(pid, "check", f"{req['id']} check {'PASS' if c['passed'] else 'FAIL'} (exit {c['exit']})"
                                      + (f": {c['summary']}" if c["summary"] else ""),
                        req=req["id"], passed=c["passed"])
     return checks
 
 
-def run_check(ws: Path, req: dict, later: set[str] | None = None) -> dict:
-    """The requirement's check, judged by its criteria (domain/checks.py): those in `later` are not held.
+# A check that talks to the app over HTTP finds nobody there: checks run without the app (the recipe manager's
+# REQ-5 check fetched http://localhost:8000 nine times, "fetch failed", and no ticket could ever pass it).
+_NO_APP = re.compile(r"ECONNREFUSED|fetch failed|Connection refused|Failed to establish a new connection"
+                     r"|Connect call failed|connection attempts failed", re.IGNORECASE)
+_CHECK_EXIT = "__LOOPSMITH_CHECK_EXIT__"
+WITH_APP = "(the check found no app to talk to: it was run again with the app started by the plan's run commands)"
+
+
+def _with_app(ws: Path, cmd: str, plan: dict) -> tuple[int, str] | None:
+    """The check `cmd` run while the plan's app is up (started and ready): (exit, output), None when the app did
+    not get ready (the run gate says why)."""
+    r = phases.run_app(ws, plan.get("run"), after_ready=f"( {cmd} ) 2>&1; echo {_CHECK_EXIT}$?",
+                       setup=plan.get("setup_command") or "")
+    out = str(r.get("after_ready") or "")
+    if _CHECK_EXIT not in out:
+        return None
+    body, _, code = out.rpartition(_CHECK_EXIT)
+    return int(code.strip() or 1) if code.strip().lstrip("-").isdigit() else 1, body
+
+
+def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | None = None) -> dict:
+    """The requirement's check, judged by its criteria (domain/checks.py): those in `later` are not held. plan: the
+    project's plan; a check that fails because no app answers is run once more with the plan's app started.
     {exit, passed, output, criteria, summary}"""
-    code, out = run_shell(criteria_checks.command(req["check"]["command"]), ws, config.COMMAND_TIMEOUT)
+    cmd = criteria_checks.command(req["check"]["command"])
+    code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
+    note = ""
+    if (code != 0 and plan and ((plan.get("run") or {}).get("start") or "").strip() and _NO_APP.search(out)
+            and (again := _with_app(ws, cmd, plan)) is not None):
+        (code, out), note = again, WITH_APP
     ids = criteria.ids(req)
     v = criteria_checks.verdict(out, code, ids, set(ids) - later if later and set(ids) & later else None)
-    return {"exit": code, "passed": v["passed"], "output": phases.digest(out, 4000), "criteria": v,
-            "summary": criteria_checks.summary(v)}
+    return {"exit": code, "passed": v["passed"], "output": "\n".join(x for x in (note, phases.digest(out, 4000)) if x),
+            "criteria": v, "summary": criteria_checks.summary(v)}
 
 
 def _static(pid: str, p: dict, tests: dict) -> dict:

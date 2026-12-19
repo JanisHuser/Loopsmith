@@ -192,3 +192,29 @@ def test_a_criterion_taken_on_since_the_review_is_reviewed(project, reviews):
     assert judge(project, "c1", check("REQ-1.1"))["passed"] and len(reviews) == 1  # kept: nothing new is held
     judge(project, "c1", check("REQ-1.1", "REQ-1.2"))
     assert len(reviews) == 2  # REQ-1.2 is held now: reviewed, not taken as passed
+
+
+def test_a_check_that_finds_no_app_is_run_again_with_the_app_started(monkeypatch, tmp_path):
+    """The recipe manager's REQ-5 check fetched http://localhost:8000: "fetch failed" for every criterion."""
+    refused = "not ok 1 - REQ-1.1 adds\n  error: 'fetch failed'\nnot ok 2 - REQ-1.2 imports from the web\n"
+    monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, t: (1, refused))
+    started = []
+
+    def run_app(ws, run, after_ready="", setup="", **kw):
+        started.append((run, after_ready, setup))
+        return {"passed": True, "after_ready": f"ok 1 - REQ-1.1 adds\nok 2 - REQ-1.2 imports from the web\n"
+                                               f"{verify._CHECK_EXIT}0\n"}
+    monkeypatch.setattr(verify.phases, "run_app", run_app)
+    req = {**REQ, "acceptance_criteria": ["adds", "imports from the web"], "check": {"command": "node --test t.mjs"}}
+    plan = {"run": {"start": "uvicorn app:app"}, "setup_command": "pip install -r requirements.txt"}
+    assert not verify.run_check(tmp_path, req)["passed"] and not started  # no plan: as it failed
+    assert not verify.run_check(tmp_path, req, plan={"run": {"smoke": "curl x"}})["passed"] and not started
+    r = verify.run_check(tmp_path, req, plan=plan)
+    assert r["passed"] and r["exit"] == 0 and r["output"].startswith(verify.WITH_APP)
+    assert started == [(plan["run"], f"( node --test t.mjs ) 2>&1; echo {verify._CHECK_EXIT}$?", plan["setup_command"])]
+    monkeypatch.setattr(verify.phases, "run_app", lambda *a, **k: {"passed": False, "after_ready": ""})
+    r = verify.run_check(tmp_path, req, plan=plan)  # the app did not get ready: the check's own failure stands
+    assert not r["passed"] and "fetch failed" in r["output"] and verify.WITH_APP not in r["output"]
+    monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, t: (1, "not ok 1 - REQ-1.1 adds\nAssertionError"))
+    monkeypatch.setattr(verify.phases, "run_app", lambda *a, **k: 1 / 0)
+    assert not verify.run_check(tmp_path, req, plan=plan)["passed"]  # another failure: the app is not started
