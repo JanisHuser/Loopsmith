@@ -419,10 +419,11 @@ def comment(p: dict, tid: str, by: str, text: str, kind: str = "") -> dict:
 
 
 def latest_checkpoint(t: dict) -> str:
-    """The text of the ticket's latest checkpoint comment, '' when it has none or a diagnosis came after it: its next
-    steps are what the supervisor found to be wrong."""
-    c = next((c for c in reversed(t.get("comments") or []) if c.get("kind") in ("checkpoint", "diagnosis")), None)
-    return c["text"].removeprefix("Checkpoint:").strip() if c and c["kind"] == "checkpoint" else ""
+    """The text of the ticket's latest checkpoint comment, '' when it has none or a diagnosis or a remark of the user
+    came after it: its next steps are what the supervisor found to be wrong, or what the user corrected."""
+    c = next((c for c in reversed(t.get("comments") or [])
+              if c.get("kind") in ("checkpoint", "diagnosis") or _is_remark(c)), None)
+    return c["text"].removeprefix("Checkpoint:").strip() if c and c.get("kind") == "checkpoint" else ""
 
 
 def report_text(rep: dict | None) -> str:
@@ -1002,8 +1003,21 @@ def diagnosed_before(t: dict, keys: list[str]) -> list[str]:
 
 
 def latest_diagnosis(t: dict) -> str:
-    c = next((c for c in reversed(t.get("comments") or []) if c.get("kind") == "diagnosis"), None)
-    return c["text"] if c else ""
+    """The supervisor's latest diagnosis, '' when the user remarked on the ticket after it (latest_remark)."""
+    c = next((c for c in reversed(t.get("comments") or []) if c.get("kind") == "diagnosis" or _is_remark(c)), None)
+    return c["text"] if c and c.get("kind") == "diagnosis" else ""
+
+
+def _is_remark(c: dict) -> bool:
+    return c.get("by") == "user" and not c.get("kind")
+
+
+def latest_remark(t: dict) -> str:
+    """The user's newest remark on the ticket when no finding, diagnosis or checkpoint came after it: what the next
+    worker is held to before anything older in the thread. '' otherwise (it was read and worked on since)."""
+    c = next((c for c in reversed(t.get("comments") or [])
+              if _is_remark(c) or c.get("kind") in ("finding", "diagnosis", "checkpoint")), None)
+    return c["text"] if c and _is_remark(c) else ""
 
 
 # --------------------------------------------------------------------------- QA

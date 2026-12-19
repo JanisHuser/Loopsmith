@@ -1031,3 +1031,20 @@ def test_the_thread_shows_only_the_newest_finding_diagnosis_and_report_in_full(p
     assert rows[1:] == ["[2] builder (report): Report: built", "[3] user: search only, please",
                         "[4] supervisor (diagnosis): Diagnosis: build the imports",
                         "[5] qa (finding): FAIL. the filter ignores tags"]
+
+
+def test_a_remark_of_the_user_outranks_the_diagnosis_and_checkpoint_before_it(p):
+    """The search ticket's workers kept building another feature's imports: the diagnosis and their own checkpoints
+    said so, and a correction in the thread was one comment among twelve."""
+    t = tickets.add(p, "F1", "Search", requirements=["REQ-1"])
+    assert tickets.latest_remark(t) == ""
+    tickets.diagnosed(p, t["id"], "supervisor", "Diagnosis (code): build the imports")
+    tickets.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. imports", kind="checkpoint")
+    assert tickets.latest_diagnosis(t).startswith("Diagnosis") and tickets.latest_checkpoint(t)
+    tickets.comment(p, t["id"], "user", "search only: the imports are TKT-52's")
+    assert tickets.latest_remark(t) == "search only: the imports are TKT-52's"
+    assert tickets.latest_diagnosis(t) == "" and tickets.latest_checkpoint(t) == ""
+    tickets.comment(p, t["id"], "builder:TKT-1", "a worker's remark")  # not the user's
+    assert tickets.latest_remark(t) == "search only: the imports are TKT-52's"
+    tickets.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. filter by tag", kind="checkpoint")
+    assert tickets.latest_remark(t) == "" and tickets.latest_checkpoint(t) == "Next steps:\n1. filter by tag"

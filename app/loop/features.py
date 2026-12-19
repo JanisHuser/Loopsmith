@@ -409,6 +409,9 @@ def _instruction(p: dict, sid: str, t: dict) -> str:
         work += (f"\n\nTHIS TICKET FAILED QA {t['reopens']} TIME(S). QA's findings are its latest comments (kind "
                  f"\"finding\") in the thread: fix every one of them first, then finish. Your work so far is on "
                  f"this branch: change it with small edits, do not start over.")
+    if remark := tickets.latest_remark(t):
+        work += (f"\n\nTHE USER REMARKED ON THIS TICKET. It outranks every finding, diagnosis and checkpoint before it "
+                 f"in the thread; where they disagree, do what the user says:\n{remark}")
     if diagnosis := tickets.latest_diagnosis(t):
         work += (f"\n\nTHIS TICKET KEPT FAILING FOR THE SAME REASON. A SUPERVISOR FOUND OUT WHY; follow its plan:\n"
                  f"{diagnosis}")

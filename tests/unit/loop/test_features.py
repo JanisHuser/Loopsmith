@@ -651,7 +651,8 @@ def test_a_ticket_given_to_the_worker_is_built_on_its_feature_branch_and_qa_chec
     features.work_on(project, threading.Event(), t["id"])
     p = store.load(project)
     branch = F1_BRANCH  # the feature has not started (or has ended): merged into development on PASS
-    assert [(r[0], r[1], "keep it small" in r[2]) for r in runs] == [("builder:TKT-1", branch, False)]
+    # the user's remark is in the worker's instruction, not only in the thread it may read
+    assert [(r[0], r[1], "keep it small" in r[2]) for r in runs] == [("builder:TKT-1", branch, True)]
     assert checks == [("TKT-1", branch)]
     t = p["tickets"][0]
     assert t["branch"] == branch and t["status"] == "done"
@@ -898,3 +899,30 @@ def test_a_feature_does_not_verify_a_requirement_another_unfinished_feature_stil
     p["tickets"][0]["status"] = "backlog"
     f1["status"] = "done"
     assert features.accepted_scope(p, f2) == {"REQ-1", "REQ-2"}  # the last feature that serves it verifies it
+
+
+def test_a_remark_of_the_user_reaches_the_next_worker_before_the_old_checkpoint(project, monkeypatch):
+    """The recipe manager's search ticket: the checkpoints said "implement the imports", so every next run did."""
+    instructions = []
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        instructions.append(instruction)
+        return {"ok": False, "result": "step limit (180) reached", "step_limit": True,
+                "checkpoint": "Next steps:\n1. implement the imports"}
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(ticket_qa, "check", lambda *a: pytest.fail("an unfinished ticket is not QA'd"))
+    monkeypatch.setenv("TASK_MAX_RETRIES", "1")
+    monkeypatch.setenv("TICKET_SUPERVISE_AFTER", "0")
+    p = store.load(project)
+    t = tickets.add(p, "F1", "search", "story", requirements=["REQ-1"])
+    tickets.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. implement the imports",
+                    kind="checkpoint")
+    tickets.comment(p, t["id"], "user", "search only, the imports are TKT-52's")
+    store.save(p)
+    pipeline.to_development(project)
+    features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")
+    first = instructions[0]
+    assert "THE USER REMARKED ON THIS TICKET" in first and "search only, the imports are TKT-52's" in first
+    assert "CHECKPOINT OF THE LAST RUN" not in first
+    assert "CHECKPOINT OF THE LAST RUN" in instructions[1] and "THE USER REMARKED" not in instructions[1]
