@@ -102,6 +102,28 @@ def test_a_leaf_red_after_the_merge_is_built_again_at_no_cost(project, monkeypat
     assert "TKT-1-1.py" in on_branch or "TKT-1-2.py" in on_branch
 
 
+def test_a_leaf_whose_refresh_cannot_merge_starts_over_instead_of_failing_the_project(project, monkeypatch):
+    """TKT-13's refresh conflicted in tests/test_repositories.py, the merge agent left markers, and the exception put
+    the whole project into "error"."""
+    calls = []
+    monkeypatch.setattr(leafclones, "exists", lambda pid, sid, tid: True)
+    monkeypatch.setattr(leafclones, "ensure", lambda pid, sid, tid: calls.append(("ensure", tid)))
+
+    def conflict(pid, sid, tid):
+        raise RuntimeError("the merge agent left conflicts in tests/test_repositories.py: both added tests\nmore")
+    monkeypatch.setattr(leafclones, "refresh", conflict)
+    monkeypatch.setattr(leafclones, "close", lambda pid, sid, tid: calls.append(("close", tid)))
+    monkeypatch.setattr(leafclones, "fresh_sandbox", lambda pid, sid, tid: calls.append(("fresh", tid)))
+    monkeypatch.setattr(features, "_work", lambda pid, ev, sid, t, label, branch, merge=None: calls.append(
+        ("work", t["id"])))
+    leafwork.job(project, threading.Event(), "F1", "TKT-1", "Feature F1", BRANCH)
+    assert calls == [("ensure", "TKT-1"), ("close", "TKT-1"), ("ensure", "TKT-1"), ("fresh", "TKT-1"),
+                     ("work", "TKT-1")]
+    note = tickets.get(store.load(project), "TKT-1")["comments"][-1]["text"]
+    assert "starts again from the feature branch" in note and "tests/test_repositories.py" in note
+    assert "more" not in note  # the first line of the error only
+
+
 def test_a_leaf_lane_counts_for_its_feature():
     assert leafwork.lane("F1", "TKT-7") == "F1/TKT-7"
 

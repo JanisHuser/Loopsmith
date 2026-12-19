@@ -172,6 +172,34 @@ def test_a_conflict_in_the_code_aborts_the_merge(ws):
     assert not git(ws, "status", "--porcelain") and (ws / "app.py").read_text() == "x = 3\n"
 
 
+def test_a_conflict_in_a_python_test_file_keeps_the_tests_of_both_sides(ws):
+    """Each leaf adds its repository's tests to tests/test_repositories.py; the merge agent spent 18 minutes on one
+    such conflict and left markers."""
+    head = "import pytest\n\n\ndef test_base():\n    assert True\n"
+    commit(ws, {"tests/test_repos.py": head}, "base")
+    branches.ensure_dev(ws)
+    feature = branches.start(ws, branches.feature_branch(1))
+    commit(ws, {"tests/test_repos.py": head + "\n\ndef test_shopping():\n    assert 1\n"}, "shopping")
+    git(ws, "checkout", "-q", "development")
+    commit(ws, {"tests/test_repos.py": head + "\n\ndef test_meal_plan():\n    assert 2\n"}, "meal plan")
+    branches.finish(ws, feature, "development")
+    merged = (ws / "tests" / "test_repos.py").read_text()
+    assert "def test_shopping" in merged and "def test_meal_plan" in merged and "def test_base" in merged
+    assert not branches.MARKER.search(merged) and not git(ws, "status", "--porcelain")
+
+
+def test_a_test_file_whose_union_does_not_parse_still_aborts_the_merge(ws):
+    commit(ws, {"tests/test_x.py": "def test_a():\n    x = (\n        1,\n    )\n"}, "base")
+    branches.ensure_dev(ws)
+    feature = branches.start(ws, branches.feature_branch(1))
+    commit(ws, {"tests/test_x.py": "def test_a():\n    x = (\n        2,\n    )\n"}, "one")
+    git(ws, "checkout", "-q", "development")
+    commit(ws, {"tests/test_x.py": "def test_a():\n    x = [\n        3,\n    )\n"}, "other")
+    with pytest.raises(RuntimeError, match="failed"):
+        branches.finish(ws, feature, "development")
+    assert not git(ws, "status", "--porcelain")
+
+
 def _session(updated: float, text: str) -> str:
     return json.dumps({"id": "s1", "updated": updated, "messages": [{"role": "user", "content": text}]})
 

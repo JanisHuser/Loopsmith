@@ -18,13 +18,16 @@ part-way folds an iteration back into development. An unfinished feature is neve
 the next run picks it up again.
 
 A merge that conflicts is settled in this order: the bookkeeping mirror (REGENERATED) takes either side, a chat
-(.loopsmith/sessions/) keeps the side that was saved last, and what is left goes to the resolver the caller set with
+(.loopsmith/sessions/) keeps the side that was saved last, a Python test file keeps both sides when that parses, and
+what is left goes to the resolver the caller set with
 resolving() (the loop's merge agent, app/loop/merging.py). With no resolver, or when it leaves conflicts behind, the
 merge is aborted.
 """
+import ast
 import json
 import re
 import subprocess
+import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -160,10 +163,35 @@ def _take(ws: Path, path: str, data: bytes | None) -> None:
     _ok(ws, "add", "--", path)
 
 
+# A Python test file: leaves add their tests to the same one (tests/test_repositories.py held every repository's), so
+# a conflict in it is mostly two sides adding tests; the merge agent spent 18 minutes on one and left markers
+_PY_TEST = re.compile(r"(?:^|/)(?:tests?/.*|test_[^/]*|[^/]*_test)\.py$")
+
+
+def _union(ws: Path, path: str) -> bytes | None:
+    """Both sides of a conflicted Python test file, each conflict keeping both (git merge-file --union); None when a
+    side deleted it or the result does not parse."""
+    ours, theirs = _side(ws, path, 2), _side(ws, path, 3)
+    if ours is None or theirs is None:
+        return None
+    base = _side(ws, path, 1) or b""
+    with tempfile.TemporaryDirectory() as d:
+        files = [Path(d) / n for n in ("ours", "base", "theirs")]
+        for f, data in zip(files, (ours, base, theirs), strict=True):
+            f.write_bytes(data)
+        r = subprocess.run(["git", "merge-file", "-p", "--union", *map(str, files)], capture_output=True)
+    try:
+        ast.parse(r.stdout, filename=path)
+    except (SyntaxError, ValueError):
+        return None
+    return r.stdout
+
+
 def _settle(ws: Path, conflicted: list[str], incoming_wins: tuple[str, ...] = ()) -> list[str]:
     """Settle the conflicts Loopsmith knows how to: the bookkeeping mirror takes the incoming side (the caller writes
     it again), a chat keeps the side saved last, a file under one of `incoming_wins` (path prefixes the caller says
-    the incoming side owns) takes the incoming side. Returns the files still in conflict."""
+    the incoming side owns) takes the incoming side, a Python test file keeps both sides when that still parses (the
+    tests run after the merge). Returns the files still in conflict."""
     rest = []
     for f in conflicted:
         if f in REGENERATED or f.startswith(incoming_wins):
@@ -172,6 +200,8 @@ def _settle(ws: Path, conflicted: list[str], incoming_wins: tuple[str, ...] = ()
         elif f.startswith(SESSIONS):
             ours, theirs = _side(ws, f, 2), _side(ws, f, 3)
             _take(ws, f, latest(ours, theirs) if f.endswith(".json") else (theirs if theirs is not None else ours))
+        elif _PY_TEST.search(f) and (both := _union(ws, f)) is not None:
+            _take(ws, f, both)
         else:
             rest.append(f)
     return rest
