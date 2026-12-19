@@ -192,3 +192,40 @@ def test_nothing_is_queued_while_only_reading(monkeypatch):
     with store.reads_only(), pytest.raises(RuntimeError, match="only reads"):
         workqueue.submit("calc", TASK, "x", lambda ev: None)
     assert workqueue.find_all() == []
+
+
+def test_a_parked_item_takes_no_worker():
+    """Three features side by side: their jobs held three of five workers while they only waited for their leaves, so
+    one leaf was built at a time."""
+    lanes = [item("a", TASK, n, "running", lane=f"F{n}") for n in (1, 2, 3)]
+    leaves = [item("a", TASK, n, lane=f"F{n - 3}/TKT-{n}") for n in (4, 5, 6)]
+    one = item("a", TASK, 7, "running", lane="F1/TKT-7")
+    assert workqueue.pick([*lanes, one, *leaves], 5) is None  # 4 of 5 busy, the last one is for chats
+    for lane in lanes:
+        lane.parked = True
+    assert workqueue.pick([*lanes, one, *leaves], 5).label == "task-4"
+    busy = [*lanes, one, *[item("a", TASK, n, "running", lane=f"L{n}") for n in (8, 9, 10)]]
+    assert workqueue.pick([*busy, *leaves], 5) is None  # four working tasks: full again
+    assert "4 of 5 busy" in workqueue._waits_for(leaves[0], busy, 5)
+
+
+def test_a_job_that_parks_lets_the_jobs_it_queued_run(project, monkeypatch):
+    monkeypatch.setattr(config, "WORKERS", 2, raising=False)  # one for chats, one for tasks: the parent would starve its own child
+    done = threading.Event()
+    seen = []
+
+    def child(ev):
+        seen.append("child")
+        done.set()
+
+    def parent(ev):
+        workqueue.submit(project, TASK, "child", child, lane="F1/TKT-1")
+        seen.append("waited in vain" if not done.wait(0.3) else "ran beside its parent")
+        workqueue.park(True)
+        seen.append("child ran" if done.wait(5) else "child starved")
+        workqueue.park(False)
+
+    workqueue.submit(project, TASK, "parent", parent, lane="F1")
+    assert workqueue.wait_idle(10, project)
+    assert seen == ["waited in vain", "child", "child ran"]
+    workqueue.park(True)  # outside a queue item: nothing happens

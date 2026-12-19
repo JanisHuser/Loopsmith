@@ -16,7 +16,7 @@ import threading
 from ..core import config, store, workers
 from ..project import tickets
 from ..workspace import leafclones
-from . import features, finish_gate, lanehalt, runner
+from . import features, finish_gate, lanehalt, runner, workqueue
 
 POLL = 2.0  # seconds between looks at the stop event while leaves run
 
@@ -31,19 +31,28 @@ def run(pid: str, stop_ev: threading.Event, sid: str, label: str, branch: str) -
     many leaf jobs ran."""
     cv = threading.Condition()
     running: dict[str, dict] = {}  # by id: the leaves whose job has not left the queue yet, whatever their status
-    n = 0
 
     def ended(tid: str) -> None:
         with cv:
             running.pop(tid, None)
             cv.notify_all()
 
+    try:
+        return _run(pid, stop_ev, sid, label, branch, cv, running, ended)
+    finally:
+        workqueue.park(False)
+
+
+def _run(pid: str, stop_ev: threading.Event, sid: str, label: str, branch: str, cv: threading.Condition,
+         running: dict[str, dict], ended) -> int:
+    n = 0
     while True:
         if stop_ev.is_set():
             _stop(pid, sid, running, cv)
             raise runner.Stopped()
         if (halt := lanehalt.found(pid, sid))[0]:  # several leaves fail for the same reason: fix that first
             _halt(pid, sid, running, cv)
+            workqueue.park(False)  # the diagnosis and the repair are this job's own work
             lanehalt.settle(pid, stop_ev, sid, label, *halt)
             continue
         with cv:
@@ -61,7 +70,9 @@ def run(pid: str, stop_ev: threading.Event, sid: str, label: str, branch: str) -
         with cv:
             if not running:
                 return n
-            if not taken:
+        workqueue.park(True)  # from here on the feature's job only waits for its leaves' jobs: it takes no worker
+        with cv:
+            if running and not taken:
                 cv.wait(POLL)
 
 
