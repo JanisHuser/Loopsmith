@@ -97,6 +97,27 @@ def test_a_conflict_leaves_the_feature_branch_as_it_was(project):
     assert not (hub / ".git" / "MERGE_HEAD").exists() and git(hub, "status", "--porcelain") == ""
 
 
+def test_a_refresh_takes_the_features_playbooks_in_a_conflict(project):
+    """TKT-11's refresh conflicted in ansible/dev.yml, and the merge agent went round in circles over it."""
+    for tid, text in (("TKT-7", "# the feature's\n"), ("TKT-8", "# the leaf's own\n")):
+        (leafclones.ensure(project, "F1", tid) / "ansible").mkdir()
+        build(project, tid, "ansible/dev.yml", text)
+    build(project, "TKT-8", "calc.py", "mine\n")
+    assert leafclones.merge(project, "F1", "TKT-7", green)[0] is True
+    assert leafclones.refresh(project, "F1", "TKT-8") is True
+    leaf = leafclones.path(project, "F1", "TKT-8")
+    assert (leaf / "ansible" / "dev.yml").read_text() == "# the feature's\n" and (leaf / "calc.py").exists()
+    assert git(leaf, "status", "--porcelain") == ""
+
+
+def test_a_refresh_still_refuses_a_conflict_in_code(project):
+    build(project, "TKT-7", "calc.py", "a\n")
+    build(project, "TKT-8", "calc.py", "b\n")
+    assert leafclones.merge(project, "F1", "TKT-7", green)[0] is True
+    with pytest.raises(RuntimeError, match=r"calc\.py"):
+        leafclones.refresh(project, "F1", "TKT-8")
+
+
 def test_a_red_test_after_the_merge_undoes_it(project):
     hub = clones.path(project, "F1")
     build(project, "TKT-7", "calc.py")

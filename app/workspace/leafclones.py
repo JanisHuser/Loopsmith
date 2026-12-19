@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import store
-from . import branches, clones, leases, sandbox
+from . import branches, clones, leases, playbooks, sandbox
 
 REMOTE = "feature"
 PREFIX = "leaf/"
@@ -137,7 +137,10 @@ def refresh(pid: str, sid: str, tid: str) -> bool:
     upstream = f"{REMOTE}/{feature}"
     if branches.merged(clone, upstream, "HEAD"):
         return False
-    branches.merge(clone, upstream, f"Merge {feature} into {branch(tid)}")
+    # the feature's playbooks win a conflict: they are DevOps', and the merge agent cannot settle YAML it did not
+    # write (the recipe manager's TKT-11 refresh went round in circles over ansible/dev.yml)
+    branches.merge(clone, upstream, f"Merge {feature} into {branch(tid)}",
+                   incoming_wins=(f"{playbooks.PLAYBOOK_DIR}/",))
     return True
 
 
