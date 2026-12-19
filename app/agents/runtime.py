@@ -99,9 +99,11 @@ SAME = "[same output as your earlier {name} call above: nothing changed]"
 # TKT-21's listed one directory twenty times): the answer that did not help is not sent a third time unchanged.
 STUCK_AT = 3
 LAST_CALL_KEY = "\x00last"  # in a run's `seen`: the latest call and how often it came in a row
-STUCK = ("\n\nYOU ARE REPEATING YOURSELF: this is the same {name} call {n} times in a row, word for word, with the "
+STUCK = ("\n\nYOU ARE REPEATING YOURSELF: this is the same {name} call for the {n}. time, word for word, with the "
          "same answer each time. Sending it again changes nothing. Take a different step now: do what the answer "
-         "says, or start the work itself (write_file or edit_file on the task's files, then run_tests).")
+         "says, or start the work itself (write_file or edit_file on the task's files, then run_tests). An edit "
+         "whose `old` is not found: copy one whole line from your latest read_file of that file as `old`, without "
+         "its line number, and put that line plus what you add into `new`.")
 # No progress ends a worker's run as a failure (docs/build-loop-redesign.md §7): two refused finishes in a row with the
 # same failure keys, or IDLE_STEPS tool steps without a file change, a new test result or a new read.
 NO_PROGRESS_ROLES = ("builder", "leaf", "fixer")
@@ -468,11 +470,16 @@ def _repeat(seen: dict, name: str, args: dict, out: str, message: dict) -> str:
 
 def _stuck(seen: dict, name: str, args: dict, out: str) -> str:
     """What to add to a call's answer when the model sent the same call with the same answer STUCK_AT times in a
-    row, "" before that."""
+    row, or got the same error for the same call STUCK_AT times in this run (TKT-60's leaf took turns between one
+    refused edit and a re-read of the file, ten times); "" before that."""
     key = f"{name}:{json.dumps(args, sort_keys=True, default=str)}"
     last = seen.get(LAST_CALL_KEY) or {}
     n = last["n"] + 1 if last.get("key") == key and last.get("out") == out else 1
-    seen[LAST_CALL_KEY] = {"key": key, "out": out, "n": n}
+    errors = dict(last.get("errors") or {})
+    if out.startswith("error"):
+        errors[key] = (out, errors[key][1] + 1) if errors.get(key, ("", 0))[0] == out else (out, 1)
+        n = max(n, errors[key][1])
+    seen[LAST_CALL_KEY] = {"key": key, "out": out, "n": n, "errors": errors}
     return STUCK.format(name=name, n=n) if n >= STUCK_AT else ""
 
 

@@ -573,5 +573,20 @@ def test_a_call_repeated_word_for_word_is_told_so_the_third_time(monkeypatch, tm
     runtime.loop("p", "b", messages, tb)
     out = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
     assert "REPEATING YOURSELF" not in out["l1"] + out["l2"]
-    assert "same list_files call 3 times in a row" in out["l3"] and "write_file" in out["l3"]
+    assert "same list_files call for the 3. time" in out["l3"] and "write_file" in out["l3"]
     assert "REPEATING YOURSELF" not in out["l4"] + out["l5"]  # another call in between: counted from one again
+
+
+def test_the_same_refused_edit_between_other_calls_is_told_so_the_third_time(monkeypatch, tmp_path):
+    edit = '{"path": "a.txt", "old": "nothing like it", "new": "x"}'
+    read = '{"path": "a.txt"}'
+    recorded(monkeypatch, [tool_call("edit_file", edit, "e1"), tool_call("read_file", read, "r1"),
+                           tool_call("edit_file", edit, "e2"), tool_call("read_file", read, "r2"),
+                           tool_call("edit_file", edit, "e3"), call("finish", '{"summary": "ok"}')])
+    (tmp_path / "a.txt").write_text("fastapi==0.115.0\n")
+    tb = ToolBox(tmp_path, "builder", ["read_file", "edit_file", "finish"])
+    messages = [{"role": "user", "content": "t"}]
+    runtime.loop("p", "b", messages, tb)
+    out = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
+    assert out["e1"].startswith("error") and "REPEATING YOURSELF" not in out["e1"] + out["e2"] + out["r2"]
+    assert "same edit_file call for the 3. time" in out["e3"] and "copy one whole line" in out["e3"]
