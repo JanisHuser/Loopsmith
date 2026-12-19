@@ -95,10 +95,14 @@ REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "
               "read_comments", "use_skill"}
 SAME = "[same output as your earlier {name} call above: nothing changed]"
 # No progress ends a worker's run as a failure (docs/build-loop-redesign.md §7): two refused finishes in a row with the
-# same failure keys, or IDLE_STEPS tool steps without a file change or a new test result.
+# same failure keys, or IDLE_STEPS tool steps without a file change, a new test result or a new read.
 NO_PROGRESS_ROLES = ("builder", "leaf", "fixer")
 IDLE_STEPS = 15
 RESULT_TOOLS = ("run_tests", "run_checks", "run_command")
+# Reading what the run has not seen yet is progress too, up to this many outputs: TKT-15's last rung oriented itself
+# by reading twelve files it had not opened and was ended as idle after 26 seconds. Re-reads never count.
+READ_TOOLS = ("read_file", "list_files", "search")
+NEW_READS = 20
 
 
 @dataclass
@@ -110,6 +114,7 @@ class Progress:
     idle: int = 0  # tool steps since the last file change or new test result
     results: dict[str, str] = field(default_factory=dict)  # the last output of each RESULT_TOOLS tool
     last: str = ""  # the latest test result, said when the run ends
+    read: set[int] = field(default_factory=set)  # the READ_TOOLS outputs seen (hashes), at most NEW_READS
 
     def after(self, name: str, out: str, tools: ToolBox) -> str:
         """Why the run makes no progress after this call, "" while it does."""
@@ -128,11 +133,21 @@ class Progress:
         if name in RESULT_TOOLS:
             self.results[name] = out
             self.last = f"{name}: {out[-1500:]}"
-        self.idle = 0 if moved or fresh else self.idle + 1
+        learned = name in READ_TOOLS and self._new_read(out)
+        self.idle = 0 if moved or fresh or learned else self.idle + 1
         if self.idle < IDLE_STEPS:
             return ""
-        return (f"{IDLE_STEPS} tool steps without a file change or a new test result."
+        return (f"{IDLE_STEPS} tool steps without a file change, a new test result or anything new read."
                 + (f" Latest test result:\n{self.last}" if self.last else " No tests were run."))
+
+    def _new_read(self, out: str) -> bool:
+        """Whether this read showed something the run had not seen (not an error, not a re-read), while fewer than
+        NEW_READS did."""
+        if len(self.read) >= NEW_READS or out.startswith(("error", "already in your context", "[same output")):
+            return False
+        before = len(self.read)
+        self.read.add(hash(out))
+        return len(self.read) > before
 
 
 def watches_progress(role: str, mode: str, terminal: str) -> bool:

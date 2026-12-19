@@ -476,7 +476,7 @@ def test_fifteen_steps_without_a_change_or_a_new_test_result_end_the_run(monkeyp
     tb = ToolBox(tmp_path, "builder", ["read_file", "write_file", "finish"])
     res = runtime.loop("p", "builder:TKT-3", [{"role": "user", "content": "t"}], tb, max_steps=40)
     assert res["no_progress"] and res["result"].startswith(
-        f"no progress: {runtime.IDLE_STEPS} tool steps without a file change or a new test result")
+        f"no progress: {runtime.IDLE_STEPS} tool steps without a file change, a new test result or anything new read")
     assert "No tests were run" in res["result"]
     assert tb.changes == 1  # the write in between counted: 10 + 1 + 15 steps
 
@@ -530,3 +530,16 @@ def test_a_run_is_placed_for_all_its_calls_and_on_the_mac_takes_no_gpu_turn(monk
     with workers.only_default():  # the loop keeps this one off the slow worker
         assert runtime.loop("p", "leaf:T2", [{"role": "user", "content": "t"}], tb)["ok"]
     assert seen == [(config.LLM_BASE_URL, {config.model_for("leaf:T2"): 1})] * 3
+
+
+def test_reading_what_the_run_has_not_seen_is_progress_up_to_a_limit(tmp_path):
+    """TKT-15's last rung read twelve files it had not opened and was ended as idle after 26 seconds."""
+    tb = ToolBox(tmp_path, "builder", ["read_file", "finish"])
+    watch = runtime.Progress()
+    for i in range(runtime.IDLE_STEPS + 3):
+        assert not watch.after("read_file", f"1| module {i}", tb) and watch.idle == 0
+    assert not watch.after("read_file", "1| module 0", tb) and watch.idle == 1  # a re-read is not
+    assert not watch.after("read_file", "already in your context (TKT-15 bundle): a.py", tb) and watch.idle == 2
+    for i in range(100, 100 + runtime.NEW_READS):
+        watch.after("read_file", f"1| module {i}", tb)
+    assert watch.idle > 0 and len(watch.read) == runtime.NEW_READS  # reading for ever still ends the run
