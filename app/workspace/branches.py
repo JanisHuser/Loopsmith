@@ -37,7 +37,7 @@ BASE_KEY = "loopsmithBase"
 # (app/core/store.py), so a merge conflict in these is settled by writing them again.
 REGENERATED = frozenset(f".loopsmith/{n}" for n in (
     "requirements.json", "REQUIREMENTS.md", "tickets.json", "DECISIONS.md", "CONCEPT.md", "plan.json", "CONTRACT.md",
-    "guidance.json"))
+    "guidance.json", "REPORT.md"))  # REPORT.md: written again at every QA (a merge agent spent minutes on it)
 SESSIONS = ".loopsmith/sessions/"  # chats: a conflict keeps the side saved last (its "updated" time)
 MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.M)
 

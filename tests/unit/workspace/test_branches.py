@@ -150,12 +150,12 @@ def test_published_is_development_once_it_exists(ws):
 
 
 def test_a_conflict_only_in_the_bookkeeping_mirror_does_not_stop_a_merge(ws):
-    commit(ws, {".loopsmith/tickets.json": "[]\n"}, "mirror")
+    commit(ws, {".loopsmith/tickets.json": "[]\n", ".loopsmith/REPORT.md": "# r\n"}, "mirror")
     branches.ensure_dev(ws)
     feature = branches.start(ws, branches.feature_branch(1))
-    commit(ws, {".loopsmith/tickets.json": "[1]\n", "s.py": "s\n"}, "feature work")
+    commit(ws, {".loopsmith/tickets.json": "[1]\n", ".loopsmith/REPORT.md": "# r1\n", "s.py": "s\n"}, "feature work")
     git(ws, "checkout", "-q", "development")
-    commit(ws, {".loopsmith/tickets.json": "[2]\n"}, "bookkeeping on development")
+    commit(ws, {".loopsmith/tickets.json": "[2]\n", ".loopsmith/REPORT.md": "# r2\n"}, "bookkeeping on development")
     branches.finish(ws, feature, "development")  # the caller writes the mirror again afterwards
     assert branches.current_branch(ws) == "development" and (ws / "s.py").exists()
     assert not git(ws, "status", "--porcelain")
