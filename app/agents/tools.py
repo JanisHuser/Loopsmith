@@ -739,8 +739,10 @@ class ToolBox:
     def t_search(self, pattern: str, path: str = "."):
         rx = re.compile(pattern)
         base = self._path(path)
+        if not base.exists():
+            return f"error: {path} does not exist. list_files shows what does; search without path looks everywhere."
         hits = []
-        for f in base.rglob("*"):
+        for f in [base] if base.is_file() else base.rglob("*"):  # a file as path: QA got "no matches" six times
             if any(part in IGNORE_DIRS for part in f.relative_to(self.root).parts) or not f.is_file():
                 continue
             try:

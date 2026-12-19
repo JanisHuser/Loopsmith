@@ -208,3 +208,21 @@ def test_a_command_in_a_sandbox_gets_the_declared_dependencies_first(tmp_path, m
     monkeypatch.setattr(tools.deps, "command", lambda ws: "")  # no sandbox, or nothing declared
     tb.execute("run_command", {"command": "ls"})
     assert ran[-1] == "ls"
+
+
+def test_search_in_one_file_finds_its_lines(tmp_path):
+    """QA searched "class RecipeRepository" with the file as path six times and got "no matches" each time, while
+    grep found it: a file has nothing below it to walk."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "repo.py").write_text("import logging\n\nclass RecipeRepository:\n    pass\n")
+    (tmp_path / "src" / "other.py").write_text("class RecipeRepository2:\n    pass\n")
+    tb = ToolBox(tmp_path, "reviewer", ["search"])
+    assert tb.t_search("class RecipeRepository", "src/repo.py") == "src/repo.py:3: class RecipeRepository:"
+    assert tb.t_search("nothing like it", "src/repo.py") == "no matches"
+    assert len(tb.t_search("class RecipeRepository", "src").splitlines()) == 2
+
+
+def test_search_in_a_path_that_does_not_exist_says_so(tmp_path):
+    tb = ToolBox(tmp_path, "reviewer", ["search"])
+    out = tb.t_search("x", "src/missing.py")
+    assert out.startswith("error: src/missing.py does not exist") and "list_files" in out
