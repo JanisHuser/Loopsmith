@@ -12,9 +12,12 @@ brings the project back to a working state before the lane goes on:
   - anything else, or when those found no fix: a repair ticket (priority A) for a worker on the builder model, which
     the tickets that share the failure wait for; a question for the user goes on that ticket, so the lane waits for
     the answer instead of failing on.
+A module or package missing from a fresh sandbox (missing:/env: keys) is the environment's, whatever the diagnosis
+says: DevOps fixes the playbooks first (the supervisor's own sandbox may have had it installed by hand, as the
+recipe manager's had sqlalchemy).
 Failures a halt dealt with do not count for the next one (the feature's halted_at: its newest failure then).
 Halting again on a reason it halted on before means the fix did not hold: those tickets are FAILED and wait for the
-user, no second round."""
+user, no second round; only a missing module whose halt had no environment repair yet gets one first."""
 import time
 
 from ..agents import supervisor
@@ -37,9 +40,11 @@ def settle(pid: str, stop_ev, sid: str, label: str, keys: list[str], tids: list[
     """The lane is halted (nothing of it runs): the supervisor's diagnosis of the shared failure, posted to every
     ticket that shares it, and acted on. Returns the diagnosis with what was done ("fixed_by")."""
     p = store.load(pid)
-    before = {k for h in _feature(p, sid).get("halts") or [] for k in h.get("keys") or []}
+    halts = _feature(p, sid).get("halts") or []
+    before = {k for h in halts for k in h.get("keys") or []}
+    repaired = {k for h in halts if h.get("environment") for k in h.get("keys") or []}
     _mark(pid, sid, _latest_failure(p, sid), keys, tids)
-    if again := sorted(set(keys) & before):
+    if again := sorted(k for k in set(keys) & before if not (_env_key(k) and k not in repaired)):
         return _give_up(pid, label, again, tids)
     store.emit(pid, "warn", f"{label}: {', '.join(tids)} fail for the same reason ({', '.join(keys)}): the lane "
                             f"halts and the supervisor looks for the shared cause")
@@ -60,7 +65,7 @@ def settle(pid: str, stop_ev, sid: str, label: str, keys: list[str], tids: list[
         return p
     store.mutate(pid, post)
     store.emit(pid, "info", f"{label}: {note[:600]}", role=role)
-    return {**d, "fixed_by": _fix(pid, stop_ev, sid, label, d, note, tids)}
+    return {**d, "fixed_by": _fix(pid, stop_ev, sid, label, d, note, tids, keys)}
 
 
 def _give_up(pid: str, label: str, again: list[str], tids: list[str]) -> dict:
@@ -95,18 +100,40 @@ def _mark(pid: str, sid: str, upto: float, keys: list[str], tids: list[str]) -> 
     store.mutate(pid, change)
 
 
-def _fix(pid: str, stop_ev, sid: str, label: str, d: dict, note: str, tids: list[str]) -> str:
+def _env_key(key: str) -> bool:
+    """A failure key that says the sandbox lacks something (a module, a command, a working playbook)."""
+    return key.startswith(("missing:", "env:"))
+
+
+def _mark_environment(pid: str, sid: str) -> None:
+    """The feature's latest halt had an environment repair (a repeat of its missing module gives up then)."""
+    def change(p: dict) -> dict:
+        for s in p["plan"]["features"]:
+            if s["id"] == sid and s.get("halts"):
+                s["halts"][-1]["environment"] = True
+        return p
+    store.mutate(pid, change)
+
+
+def _fix(pid: str, stop_ev, sid: str, label: str, d: dict, note: str, tids: list[str],
+         keys: list[str] | None = None) -> str:
     """Bring the project back to a working state the way the diagnosis says. Returns who does it: "devops",
-    "plan", or the repair ticket's id."""
+    "plan", or the repair ticket's id. A missing module goes to DevOps whatever the category; the diagnosis's own fix
+    follows only when DevOps could not fix it."""
     category = d.get("category")
-    if category == "environment":
-        env = environment.configure(pid, stop_ev, runner.meter(store.load(pid)), force=True, problem=note)
+    lacking = [k for k in keys or [] if _env_key(k)]
+    if category == "environment" or lacking:
+        problem = note if not lacking else (
+            f"A fresh sandbox lacks what the tickets need ({', '.join(lacking)}): the playbooks must install it, e.g. "
+            f"the project's requirements file. A sandbox where it was installed by hand hides this.\n\n{note}")
+        env = environment.configure(pid, stop_ev, runner.meter(store.load(pid)), force=True, problem=problem)
         runner.check(stop_ev)
-        if env.get("status") == "ready":
+        _mark_environment(pid, sid)
+        if env.get("status") == "ready":  # the tickets try again; what else they fail on is their own
             store.emit(pid, "info", f"{label}: DevOps fixed the environment; the lane goes on", role="devops")
             return "devops"
         note += f"\n\nDevOps could not fix the environment: {str(env.get('summary') or '')[:400]}"
-    elif category == "plan":
+    if category == "plan":
         if done := plan_repair.repair(pid, stop_ev, f"{d.get('cause', '')}\n{d.get('plan', '')}"):
             store.emit(pid, "info", f"{label}: the plan's commands were corrected ({done}); the lane goes on")
             return "plan"

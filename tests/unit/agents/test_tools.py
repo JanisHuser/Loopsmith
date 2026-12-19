@@ -184,3 +184,13 @@ def test_a_builder_saves_sandbox_playbooks_only_through_write_playbook(tmp_path,
     monkeypatch.setenv("SANDBOX_ENV_AGENT", "off")  # no agent changes the environment: playbooks are plain files
     assert not tb.execute("write_file", {"path": "ansible/dev.yml", "content": "x: 1\n"})[0].startswith("error:")
 
+
+def test_a_package_installed_by_hand_is_said_to_last_only_as_long_as_the_sandbox(tmp_path, monkeypatch):
+    monkeypatch.setenv("SANDBOX_ENV_AGENT", "always")
+    tb = ToolBox(tmp_path, "builder", ["run_command"])
+    for command in ("echo pip install sqlalchemy", "echo python3 -m pip install -r requirements.txt",
+                    "echo apt-get install -y jq", "echo npm install --save-dev -g eslint"):
+        assert "write_playbook" in tb.execute("run_command", {"command": command})[0], command
+    for command in ("echo npm install", "echo pip list", "false pip install x"):  # the workspace's own; failed
+        assert "write_playbook" not in tb.execute("run_command", {"command": command})[0], command
+

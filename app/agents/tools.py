@@ -27,6 +27,14 @@ def _ids(description: str) -> dict:
 PLAYBOOK_FILES = {f"{playbooks.PLAYBOOK_DIR}/{k}.yml" for k in playbooks.KINDS}  # written with write_playbook only
 
 
+# A package installed into the sandbox's system (not into the workspace): gone with the sandbox.
+HAND_INSTALL = re.compile(r"\b(?:pip3?|python3?\s+-m\s+pip|uv\s+pip)\s+install\b|\bapt(?:-get)?\s+install\b"
+                          r"|\bnpm\s+(?:i|install)\b[^;&|]*\s(?:-g|--global)\b")
+INSTALLED_HERE = ("\n[installed in this sandbox only: a new sandbox (the other leaves, QA, the next run) will not "
+                  "have it. Make it last: add it to the playbooks with write_playbook (load the skill `environment`), "
+                  "e.g. a pip task with `requirements: requirements.txt`.]")
+
+
 def _env_agent_on() -> bool:
     """Agents change the sandbox's environment through its playbooks (as devops.on())."""
     mode = config.SANDBOX_ENV_AGENT
@@ -747,6 +755,8 @@ class ToolBox:
         if own and (undone := treeguard.tidy_own_folder(self.root, own, command)):
             note += (f"\n[undone in {PROTECTED}/: {', '.join(undone)}. These files only show Loopsmith's state; "
                      f"changing or copying them changes nothing.{PLAN_HINT if self.mode == 'builder' else ''}]")
+        if code == 0 and HAND_INSTALL.search(command) and _env_agent_on():
+            note += INSTALLED_HERE
         return f"exit code: {code}\n{_truncate(out)}{note}{self._undo_forbidden(before)}"
 
     def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,

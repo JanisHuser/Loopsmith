@@ -16,6 +16,7 @@ def project(monkeypatch, tmp_path):
     events = []
     monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: events.append((kind, text)))
     monkeypatch.setenv("LANE_HALT_AFTER", "2")
+    monkeypatch.setattr(environment, "configure", lambda *a, **k: {"status": "failed", "summary": "no DevOps here"})
     p = store.create_project("recipes", "a recipe manager")
     p["plan"] = {"contract": "", "features": [{"id": "F0"}]}
     ids = [tickets.add(p, "F0", f"repository {i}")["id"] for i in range(3)]
@@ -139,4 +140,39 @@ def test_a_ticket_failed_on_the_shared_cause_is_built_again_once_it_is_repaired(
     d = lanehalt.settle(pid, threading.Event(), "F0", "F0", *lanehalt.found(pid, "F0"))
     t = tickets.get(store.load(pid), ids[0])
     assert t["status"] in ("backlog", "blocked") and d["fixed_by"] in t["depends_on"]  # waits for the repair
+
+
+def test_a_missing_module_goes_to_devops_whatever_the_diagnosis_says(project, monkeypatch):
+    """The recipe manager: the supervisor's sandbox had sqlalchemy installed by hand, so it blamed the tests."""
+    pid, ids, _ = project
+    diagnosis(monkeypatch, {"category": "plan"})
+    asked = []
+    monkeypatch.setattr(environment, "configure",
+                        lambda pid, ev, meter, force, problem: asked.append(problem) or {"status": "ready"})
+    monkeypatch.setattr(plan_repair, "repair", lambda *a: pytest.fail("DevOps fixed it: no plan repair"))
+    fail(pid, ids[:2])
+    d = lanehalt.settle(pid, threading.Event(), "F0", "F0", *lanehalt.found(pid, "F0"))
+    assert d["fixed_by"] == "devops" and len(store.load(pid)["tickets"]) == 3  # no repair ticket
+    assert "A fresh sandbox lacks what the tickets need (missing:sqlalchemy)" in asked[0]
+    assert store.load(pid)["plan"]["features"][0]["halts"][0]["environment"] is True
+
+
+def test_a_missing_module_halting_again_gets_its_environment_repair_before_the_user(project, monkeypatch):
+    pid, ids, _ = project
+    diagnosis(monkeypatch, {"category": "plan"})
+    monkeypatch.setattr(plan_repair, "repair", lambda *a: "")
+    fail(pid, ids[:2])
+    lanehalt.settle(pid, threading.Event(), "F0", "F0", *lanehalt.found(pid, "F0"))
+
+    def older(p):  # a halt from before missing modules went to DevOps
+        p["plan"]["features"][0]["halts"][0].pop("environment")
+        return p
+    store.mutate(pid, older)
+    asked = []
+    monkeypatch.setattr(environment, "configure", lambda *a, **k: asked.append(1) or {"status": "ready"})
+    fail(pid, ids[:2])
+    assert lanehalt.settle(pid, threading.Event(), "F0", "F0", *lanehalt.found(pid, "F0"))["fixed_by"] == "devops"
+    fail(pid, ids[:2])  # repaired, and still missing: now the user
+    assert lanehalt.settle(pid, threading.Event(), "F0", "F0", *lanehalt.found(pid, "F0"))["fixed_by"] == "user"
+    assert asked == [1]
 
