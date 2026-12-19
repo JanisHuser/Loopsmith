@@ -79,7 +79,8 @@ def test_comments(p):
     for i in range(22):
         tickets.comment(p, a["id"], "user", f"n{i}")
     text = tickets.thread_text(a)
-    assert text.startswith("COMMENTS ON TKT-1 (oldest first):\n(4 earlier comment(s) not shown)\n[5] user: n2")
+    assert text.startswith("COMMENTS ON TKT-1 (oldest first; ") and text.splitlines()[1:3] == [
+        "(4 earlier comment(s) not shown)", "[5] user: n2"]
     assert "Comments: 24 — read them with read_comments." in tickets.brief(a)
 
 
@@ -1013,3 +1014,20 @@ def test_brief_names_at_most_a_dozen_other_tickets(p):
         tickets.add(p, "F6", f"Import {i}", requirements=["REQ-1"])
     lines = tickets.brief(mine, p).splitlines()
     assert len([line for line in lines if line.startswith("- TKT-")]) == 12 and "- and 3 more" in lines
+
+
+def test_the_thread_shows_only_the_newest_finding_diagnosis_and_report_in_full(p):
+    """A ticket that failed QA five times read five findings and a stale diagnosis again in every run."""
+    t = tickets.add(p, "F1", "Search", requirements=["REQ-1"])
+    tickets.comment(p, t["id"], "qa", "FAIL. " + "imports are missing " * 30, kind="finding")
+    tickets.comment(p, t["id"], "builder", "Report: built", kind="report")
+    tickets.comment(p, t["id"], "user", "search only, please")
+    tickets.comment(p, t["id"], "supervisor", "Diagnosis: build the imports", kind="diagnosis")
+    tickets.comment(p, t["id"], "qa", "FAIL. the filter ignores tags", kind="finding")
+    head, *rows = tickets.thread_text(t).splitlines()
+    assert "a later comment outranks an earlier one" in head and "the user outranks them all" in head
+    assert rows[0].startswith("[1] qa (finding): FAIL. imports are missing") and rows[0].endswith("… (replaced by [5])")
+    assert len(rows[0]) < 260
+    assert rows[1:] == ["[2] builder (report): Report: built", "[3] user: search only, please",
+                        "[4] supervisor (diagnosis): Diagnosis: build the imports",
+                        "[5] qa (finding): FAIL. the filter ignores tags"]

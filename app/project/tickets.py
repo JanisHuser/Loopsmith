@@ -454,11 +454,29 @@ def thread_text(t: dict, last: int = 20) -> str:
     thread = t.get("comments") or []
     if not thread:
         return f"{t['id']} has no comments yet."
-    rows = [f"[{c['id']}] {c['by']}" + (f" ({c['kind']})" if c.get("kind") else "") + f": {c['text']}"
+    newest = {c["kind"]: c["id"] for c in thread if c.get("kind") in SUPERSEDED}
+    rows = [f"[{c['id']}] {c['by']}" + (f" ({c['kind']})" if c.get("kind") else "") + f": {_thread_body(c, newest)}"
             for c in thread[-last:]]
     if len(thread) > last:
         rows.insert(0, f"({len(thread) - last} earlier comment(s) not shown)")
-    return f"COMMENTS ON {t['id']} (oldest first):\n" + "\n".join(rows)
+    return (f"COMMENTS ON {t['id']} (oldest first; a later comment outranks an earlier one, a remark of the user "
+            "outranks them all):\n" + "\n".join(rows))
+
+
+SUPERSEDED = ("finding", "diagnosis", "report", "checkpoint")  # kinds of which only the newest comment is current
+SUPERSEDED_SHOWN = 200  # characters of an older one that are still shown
+
+
+def _thread_body(c: dict, newest: dict[str, int]) -> str:
+    """The comment's text as the thread shows it: in full, but only the start of a finding, diagnosis, report or
+    checkpoint that a newer one of its kind replaced. A ticket that failed QA five times had five findings and a
+    diagnosis in its thread, 4000 characters each, and its workers followed the oldest plan as readily as the
+    newest."""
+    by = newest.get(c.get("kind") or "")
+    if by is None or by == c["id"]:
+        return c["text"]
+    start = " ".join(c["text"][:SUPERSEDED_SHOWN].split())
+    return f"{start}{'…' if len(c['text']) > SUPERSEDED_SHOWN else ''} (replaced by [{by}])"
 
 
 # --------------------------------------------------------------------------- lifecycle

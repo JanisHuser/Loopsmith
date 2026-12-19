@@ -28,7 +28,8 @@ def test_read_task_reads_the_own_ticket_or_another_one(project):
 
 def test_read_comments_shows_the_thread(project):
     h = task_tools.hooks(project, "builder:TKT-1", "TKT-1")
-    assert h["read_comments"]() == "COMMENTS ON TKT-1 (oldest first):\n[1] user: use Decimal"
+    head, *rows = h["read_comments"]().splitlines()
+    assert head.startswith("COMMENTS ON TKT-1 (oldest first; ") and rows == ["[1] user: use Decimal"]
     assert h["read_comments"]("TKT-2") == "TKT-2 has no comments yet."
     assert h["read_comments"]("nope").startswith("error:")
 
