@@ -139,8 +139,20 @@ def test_a_playbook_that_cannot_work_is_refused_with_what_to_write_instead(tmp_p
     for hint in ("args: chdir:", "/workspace is the project already", "placeholder", "command: npm install"):
         assert hint in out
     fine = BOOK + ("    - command: npm install\n      args:\n        chdir: /workspace\n"
-                   "    - shell: cd /workspace && make\n")
+                   "    - shell: cd /workspace && make\n"
+                   "    - file:\n        path: /workspace/data\n        state: directory\n"
+                   "    - copy:\n        dest: /etc/app.conf\n        content: x\n")
     assert hook("base", fine).startswith("saved ansible/base.yml")
+
+
+def test_a_file_task_with_content_is_refused():
+    """TKT-11's leaf wrote package.json with the file module, which has no content parameter."""
+    for task in ("    - name: Create package.json\n      file:\n        path: /workspace/package.json\n"
+                 "        content: |\n          {}\n",
+                 "    - ansible.builtin.file:\n        content: x\n        path: /a\n"):
+        assert any("copy:" in why for why in devops.mistakes(BOOK + task)), task
+    assert not devops.mistakes(BOOK + "    - file:\n        path: /a\n        state: touch\n"
+                                      "      register: made\n    - copy:\n        content: x\n        dest: /b\n")
 
 
 def test_devops_writes_the_dependency_files_and_no_project_code(tmp_path, monkeypatch):

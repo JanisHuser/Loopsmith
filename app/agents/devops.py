@@ -56,6 +56,9 @@ _BUILTIN = re.compile(r"^\s*-?\s*(?:ansible\.builtin\.)?(?:command|shell):\s*['\
 _CLONE = re.compile(r"\bgit clone\b|^\s*-?\s*(?:ansible\.builtin\.)?git:\s*$", re.M)
 _PLACEHOLDER = re.compile(r"your[-_]?(?:user ?name|org|repo|project)|example\.com/", re.I)
 _NPM_MODULE = re.compile(r"^\s*-?\s*(?:community\.general\.)?npm:\s*$", re.M)
+# file: with content: (TKT-11's leaf wrote package.json so): the parameters of a file task, then content among them
+_FILE_CONTENT = re.compile(r"^(?P<i>[ \t]*)(?:-[ \t]+)?(?:ansible\.builtin\.)?file:[ \t]*\n"
+                           r"(?:(?P=i)[ \t]+\S.*\n)*?(?P=i)[ \t]+content:", re.M)
 MISTAKES = (
     (_BUILTIN, "a task that only runs cd, source, export or `.`: every task starts a new shell, so it changes nothing "
                "for the next one (and `command:` cannot run them at all). Give the task that needs it `args: chdir: "
@@ -65,6 +68,8 @@ MISTAKES = (
     (_PLACEHOLDER, "a placeholder (yourusername, example.com/...): write the real value or leave the task out"),
     (_NPM_MODULE, "the npm module, which is not installed here: use `command: npm install` with `args: chdir: "
                   "/workspace`"),
+    (_FILE_CONTENT, "the file module with `content:`: file only makes paths, directories and links. Write a file's "
+                    "text with `copy:` (`dest:` and `content:`), or leave project files to the project"),
 )
 
 
