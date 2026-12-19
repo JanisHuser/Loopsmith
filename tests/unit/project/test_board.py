@@ -89,8 +89,21 @@ def test_give_to_worker_hands_the_ticket_over_and_starts_a_job(project, monkeypa
     assert (t["status"], t["assignee"], t["comments"][-1]["text"]) == ("assigned", "worker-F1", "use Decimal")
     assert started == [(project, features.work_on, ("TKT-2",), "F1")]  # in its feature's lane
     monkeypatch.setattr(runner, "is_running", lambda pid, lane=None: lane == "F1")
-    with pytest.raises(RuntimeError, match="F1 is being built right now"):
+    with pytest.raises(RuntimeError, match="F1 is being built right now and TKT-2 is assigned"):
         actions.give_to_worker(project, "TKT-2")
+
+
+def test_a_failed_ticket_given_to_the_worker_joins_its_features_running_lane(project, monkeypatch):
+    """TKT-15 failed on a false "no progress" while F0 was being built: giving it to a worker meant stopping F0."""
+    monkeypatch.setattr(runner, "launch", lambda *a, **k: pytest.fail("the running lane takes it"))
+    monkeypatch.setattr(runner, "is_running", lambda pid, lane=None: lane == "F1")
+    activate(project, "F1")
+    board.add_ticket(project, "main entry point")
+    store.mutate(project, lambda p: tickets.give_up(p, "TKT-1", "scrum-master", "failed 4 times on the ladder"))
+    p = actions.give_to_worker(project, "TKT-1", "serve /health too")
+    t = tickets.get(p, "TKT-1")
+    assert t["status"] in ("ready", "backlog") and t["priority"] == "A"
+    assert t["comments"][-1]["text"] == "serve /health too" and t["budget"]["grants"][-1]["by"] == "user"
 
 
 def test_give_to_worker_needs_a_ticket_in_a_planned_feature(project, monkeypatch):
