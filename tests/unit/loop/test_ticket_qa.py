@@ -41,6 +41,20 @@ def test_scope_is_what_the_ticket_completes_plus_what_passed_before(project):
     assert ticket_qa.scope_for(p, errors) == {"REQ-1", "REQ-3"}
 
 
+def test_a_requirement_another_unfinished_feature_serves_too_is_not_completed_here(project):
+    """The recipe manager's F1 search ticket was held to REQ-1's web, PDF and Word imports, which F6's tickets build."""
+    p = store.load(project)
+    p["plan"]["features"].append({**p["plan"]["features"][-1], "id": "F3", "goal": "imports", "requirements": []})
+    imports = tickets.add(p, "F3", "imports", requirements=["REQ-3"])
+    errors = tickets.get(p, "TKT-3")
+    assert ticket_qa.completes(p, errors) == set() and ticket_qa.scope_for(p, errors) == {"REQ-1"}
+    imports["status"] = "cancelled"  # a cancelled ticket builds nothing
+    assert ticket_qa.completes(p, errors) == {"REQ-3"}
+    imports["status"] = "backlog"
+    p["plan"]["features"][-1]["status"] = "done"  # merged already: nothing of REQ-3 is still to come
+    assert ticket_qa.completes(p, errors) == {"REQ-3"}
+
+
 def fake_verify(monkeypatch, failing=(), gates=None, verdict=None):
     seen = {}
 

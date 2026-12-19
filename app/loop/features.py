@@ -42,8 +42,8 @@ from ..agents.builder import is_contradiction
 from ..core import config, guidance, store, swap
 from ..domain import ladder
 from ..project import clarify, exploits, tickets
-from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, later_criteria, number, pending, ready,
-                                   scope, summary, task_instruction)
+from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, held_elsewhere, later_criteria, number,
+                                    pending, ready, scope, summary, task_instruction)
 from ..workspace import branches, clones, leafclones
 from . import (acceptance, attack, build, delivery, fixing, lanehalt, parent_review, pipeline, runner, supervision,
                ticket_qa, verify)
@@ -496,6 +496,14 @@ def _work_in_feature(pid: str, stop_ev, sid: str, t: dict, branch: str, open_: b
             delivery.end_feature(pid, branch, f"{tid} (given by you)")
 
 
+def accepted_scope(p: dict, feature: dict) -> set[str]:
+    """The requirements a feature's QA round verifies: feature_plan.scope without those another unfinished feature's
+    tickets serve too (held_elsewhere: verified where the last of them finishes), unless they passed before (they must
+    not regress)."""
+    passed = {r["id"] for r in p["requirements"] if (r.get("result") or {}).get("passed")}
+    return scope(p["plan"], feature) - (held_elsewhere(p, feature) - passed)
+
+
 def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[str], gates: dict,
               label: str, broken: list[dict] | None = None) -> list[str]:
     """QA of a whole feature (or the hardening round) failed: invalid checks go to the Verifier; every other failure
@@ -580,7 +588,12 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
             build.remirror(pid, f"bookkeeping after merging {branches.DEV_BRANCH}")
         p = store.load(pid)
         rounds = done_before + round_no
-        results, gates = verify.verify(pid, stop_ev, scope=scope(p["plan"], _feature(p, sid)), smoke_blocks=False,
+        held = accepted_scope(p, _feature(p, sid))
+        if round_no == 1 and (later := scope(p["plan"], _feature(p, sid)) - held):
+            store.emit(pid, "info", f"{label}: {', '.join(sorted(later))} not verified in this feature: tickets of "
+                                    f"another unfinished feature serve it too, it is verified where the last of them "
+                                    f"finishes", feature=sid)
+        results, gates = verify.verify(pid, stop_ev, scope=held, smoke_blocks=False,
                                        later=later_criteria(p["plan"], _feature(p, sid)),
                                        label=f"{sid} r{rounds}")
         failing = [r for r in results if not r["passed"]]

@@ -879,3 +879,22 @@ def test_the_scrum_master_plans_the_features_that_may_start_and_at_most_two_afte
     assert [f["id"] for f in features.ahead(plan, {"F1"})] == ["F1", "F2", "F3"]
     config.update({"PLAN_AHEAD": 0})
     assert [f["id"] for f in features.ahead(plan, {"F1"})] == ["F1"]
+
+
+def test_a_feature_does_not_verify_a_requirement_another_unfinished_feature_still_builds():
+    """F1 owned REQ-1 with a CRUD and a search ticket; F6's tickets import recipes for REQ-1. F1 verifies REQ-1 only
+    once it passed before (no regression), and F6 verifies it once F1 is finished."""
+    p = {"requirements": [{"id": "REQ-1"}, {"id": "REQ-2"}],
+         "plan": {"features": [{"id": "F1", "requirements": ["REQ-1"], "status": "active"},
+                               {"id": "F2", "requirements": ["REQ-2"], "status": "todo"}]},
+         "tickets": [{"id": "TKT-1", "feature": "F2", "status": "backlog", "requirements": ["REQ-2", "REQ-1"]}]}
+    f1, f2 = p["plan"]["features"]
+    assert features.accepted_scope(p, f1) == set() and features.accepted_scope(p, f2) == {"REQ-2"}
+    p["requirements"][0]["result"] = {"passed": True}
+    assert features.accepted_scope(p, f1) == {"REQ-1"}  # it passed before: it must not regress
+    p["requirements"][0]["result"] = None
+    p["tickets"][0]["status"] = "cancelled"
+    assert features.accepted_scope(p, f1) == {"REQ-1"}
+    p["tickets"][0]["status"] = "backlog"
+    f1["status"] = "done"
+    assert features.accepted_scope(p, f2) == {"REQ-1", "REQ-2"}  # the last feature that serves it verifies it

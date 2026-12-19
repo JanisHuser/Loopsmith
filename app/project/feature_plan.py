@@ -229,6 +229,18 @@ def later_criteria(plan: dict, feature: dict | None) -> set[str]:
             for c in s.get("criteria") or []}
 
 
+def held_elsewhere(p: dict, feature: dict | None) -> set[str]:
+    """Requirements not completed in this feature: tickets of another unfinished feature serve them too. The recipe
+    manager's F1 owned REQ-1 with a CRUD and a search ticket while F6's tickets import recipes for REQ-1, and F1's
+    search ticket was held to the imports. They are verified where the last feature that serves them finishes (its own
+    requirement, or a finished feature's, its regression scope). With no feature: none."""
+    if feature is None:
+        return set()
+    others = {s["id"] for s in pending(p.get("plan") or {}) if s["id"] != feature["id"]}
+    return {r for t in tickets.all_(p) if t.get("feature") in others and t["status"] not in ("cancelled", "failed")
+            for r in t.get("requirements") or []}
+
+
 def own_criteria(p: dict, feature: dict) -> list[str]:
     """The criteria this feature delivers, in order: those of its requirements that no unfinished feature claims
     (later_criteria), then those it claims of other requirements (feature["criteria"], those that still exist)."""
