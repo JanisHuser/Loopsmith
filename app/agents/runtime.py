@@ -6,6 +6,7 @@ Two modes:
           then hands back to the user.
 """
 import json
+import re
 import time
 import uuid
 from contextlib import ExitStack
@@ -103,6 +104,9 @@ RESULT_TOOLS = ("run_tests", "run_checks", "run_command")
 # by reading twelve files it had not opened and was ended as idle after 26 seconds. Re-reads never count.
 READ_TOOLS = ("read_file", "list_files", "search")
 NEW_READS = 20
+# What differs between two runs of the same tests without saying anything new: durations and clock times (TKT-11's
+# leaf ran the same failing test 35 times; "in 0.11s" / "in 0.12s" made each look like a new result)
+_TIMING = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds)\b|\(\d+:\d\d:\d\d\)|\b\d\d:\d\d:\d\d(?:\.\d+)?\b")
 
 
 @dataclass
@@ -112,7 +116,7 @@ class Progress:
     refusals: int = 0  # ... and of refused finishes
     refused_keys: list[str] = field(default_factory=list)  # what the last refused finish was about
     idle: int = 0  # tool steps since the last file change or new test result
-    results: dict[str, str] = field(default_factory=dict)  # the last output of each RESULT_TOOLS tool
+    results: set[int] = field(default_factory=set)  # the RESULT_TOOLS outputs seen (hashes, without timings)
     last: str = ""  # the latest test result, said when the run ends
     read: set[int] = field(default_factory=set)  # the READ_TOOLS outputs seen (hashes), at most NEW_READS
 
@@ -129,9 +133,11 @@ class Progress:
         self.refusals = refusals
         changes = int(getattr(tools, "changes", 0) or 0)
         moved, self.changes = changes > self.changes, changes
-        fresh = name in RESULT_TOOLS and self.results.get(name) != out
-        if name in RESULT_TOOLS:
-            self.results[name] = out
+        fresh = False
+        if name in RESULT_TOOLS:  # new: not seen in this run before (a result it flips back to is not)
+            before = len(self.results)
+            self.results.add(hash((name, _TIMING.sub("", out))))
+            fresh = len(self.results) > before
             self.last = f"{name}: {out[-1500:]}"
         learned = name in READ_TOOLS and self._new_read(out)
         self.idle = 0 if moved or fresh or learned else self.idle + 1

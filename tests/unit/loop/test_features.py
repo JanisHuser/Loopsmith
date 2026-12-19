@@ -677,6 +677,27 @@ def test_a_ticket_given_to_the_worker_while_its_feature_is_open_stays_on_the_fea
     assert branches.current_branch(ws) == "development" and not (ws / "TKT-1.txt").exists()  # not merged early
 
 
+def test_a_leaf_given_to_the_worker_runs_in_its_own_clone(project, monkeypatch):
+    """TKT-11 was given while the lane was not running yet: it ran in the feature's clone, without its own work."""
+    from app.loop import leafwork
+    from app.workspace import leafclones
+    runs, _ = scripted_workers(monkeypatch)
+    jobs = []
+    monkeypatch.setattr(leafwork, "job", lambda pid, ev, sid, tid, label, branch: jobs.append((sid, tid, branch)))
+    p = store.load(project)
+    t = tickets.add(p, "F1", "x", requirements=["REQ-1"])
+    tickets.set_status(p, t["id"], "assigned", "builder")
+    p["plan"]["features"][1]["status"] = "active"
+    store.save(p)
+    pipeline.to_development(project)
+    monkeypatch.setattr(leafclones, "exists", lambda pid, sid, tid: tid == t["id"])
+    features.work_on(project, threading.Event(), t["id"])
+    assert jobs == [("F1", t["id"], F1_BRANCH)] and runs == []  # not in the feature's clone
+    monkeypatch.setattr(leafclones, "exists", lambda pid, sid, tid: False)
+    features.work_on(project, threading.Event(), t["id"])
+    assert len(jobs) == 1 and runs  # no clone of its own: in the feature's clone, as before
+
+
 def test_hardening_failures_become_priority_a_bugs_for_the_workers(project, monkeypatch):
     runs, _ = scripted_workers(monkeypatch)
     pipeline.to_development(project)

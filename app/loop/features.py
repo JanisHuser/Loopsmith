@@ -44,7 +44,7 @@ from ..domain import ladder
 from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, later_criteria, number, pending, ready,
                                    scope, summary, task_instruction)
-from ..workspace import branches, clones
+from ..workspace import branches, clones, leafclones
 from . import (acceptance, attack, build, delivery, fixing, lanehalt, parent_review, pipeline, runner, supervision,
                ticket_qa, verify)
 
@@ -452,10 +452,11 @@ def _worker(pid: str, stop_ev, sid: str, t: dict, label: str, at: str = "") -> d
 
 
 def work_on(pid: str, stop_ev, tid: str) -> None:
-    """A worker builds one ticket the user handed over, outside the feature loop, in its feature's clone (its lane);
-    QA checks it as usual. While the feature is still open its work stays on the feature's branch; once the feature
-    has ended, the clone is collected into development (delivered with the next feature) and thrown away. The project
-    keeps the status it had."""
+    """A worker builds one ticket the user handed over, outside the feature loop, in its feature's clone (its lane), or
+    in its own clone when it is a leaf built beside others (leafwork.job: its work is there, TKT-11 ran in the
+    feature's clone without it); QA checks it as usual. While the feature is still open its work stays on the
+    feature's branch; once the feature has ended, the clone is collected into development (delivered with the next
+    feature) and thrown away. The project keeps the status it had."""
     p = store.load(pid)
     before = p["status"]
     t = tickets.get(p, tid)
@@ -465,6 +466,18 @@ def work_on(pid: str, stop_ev, tid: str) -> None:
     sid, open_ = feature["id"], feature["status"] == "active"
     branch = feature_branch(feature)
     clones.ensure(pid, sid, branch)
+    if open_ and leafclones.exists(pid, sid, tid):
+        from . import leafwork  # it imports this module
+        leafwork.job(pid, stop_ev, sid, tid, f"{tid} (given by you)", branch)
+    else:
+        _work_in_feature(pid, stop_ev, sid, t, branch, open_)
+    t = tickets.get(store.load(pid), tid) or t
+    store.update(pid, status=before, phase_detail=f"{tid}: {t['status']} after the worker run and QA")
+    store.emit(pid, "info", f"{tid}: worker and QA finished, ticket is {t['status']} (on {branch})")
+
+
+def _work_in_feature(pid: str, stop_ev, sid: str, t: dict, branch: str, open_: bool) -> None:
+    tid = t["id"]
     with store.in_feature(pid, sid):
         if not open_:
             store.git_commit(pid, f"save before {tid}")
@@ -472,9 +485,6 @@ def work_on(pid: str, stop_ev, tid: str) -> None:
         _work(pid, stop_ev, sid, t, f"{tid} (given by you)", branch)
         if not open_:
             delivery.end_feature(pid, branch, f"{tid} (given by you)")
-    t = tickets.get(store.load(pid), tid) or t
-    store.update(pid, status=before, phase_detail=f"{tid}: {t['status']} after the worker run and QA")
-    store.emit(pid, "info", f"{tid}: worker and QA finished, ticket is {t['status']} (on {branch})")
 
 
 def send_back(pid: str, stop_ev, sid: str, results: list[dict], blocked: list[str], gates: dict,

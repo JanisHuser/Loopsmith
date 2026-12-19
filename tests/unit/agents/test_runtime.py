@@ -493,6 +493,22 @@ def test_a_new_test_result_is_progress_the_same_one_is_not(tmp_path):
     assert not watch.after("run_tests", "tests: FAIL 2", tb) and watch.idle == 0
 
 
+def test_the_same_test_result_with_another_duration_or_one_seen_before_is_no_progress(tmp_path):
+    """TKT-11's leaf ran the same failing test 35 times in 35 seconds: each "in 0.1Xs" looked like a new result."""
+    tb = ToolBox(tmp_path, "builder", ["run_tests", "finish"])
+    watch = runtime.Progress()
+    out = "ERROR: not found: tests/t.py::test_x\n=== 1 warning in {}s === (0:00:0{}) at 11:19:{}"
+    assert not watch.after("run_tests", out.format("0.11", 1, 10), tb) and watch.idle == 0
+    for i in range(runtime.IDLE_STEPS - 1):
+        assert not watch.after("run_tests", out.format(f"0.{12 + i}", i % 10, 20 + i), tb)
+    assert "steps without" in watch.after("run_tests", out.format("0.9", 9, 59), tb)
+    watch = runtime.Progress()
+    for text in ("tests: FAIL 3", "tests: FAIL 2"):
+        assert not watch.after("run_tests", text, tb) and watch.idle == 0
+    assert not watch.after("run_tests", "tests: FAIL 3", tb) and watch.idle == 1  # flipped back: nothing new
+    assert not watch.after("run_checks", "tests: FAIL 3", tb) and watch.idle == 0  # another tool's result is
+
+
 def test_only_workers_runs_are_held_to_the_no_progress_rule():
     assert runtime.watches_progress("leaf:TKT-1", "task", "finish")
     assert runtime.watches_progress("builder:TKT-1", "task", "finish")
