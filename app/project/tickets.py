@@ -55,6 +55,7 @@ from typing import Any
 
 from ..domain import budgets, leaves
 from ..domain import tickets as machine
+from ..workspace import relocated
 from . import ticket_deps
 
 TYPES = ("story", "task", "chore", "bug")
@@ -1239,6 +1240,45 @@ def _others_lines(t: dict, p: dict | None) -> list[str]:
     return ["", f"Other tickets build the rest of {', '.join(sorted(mine))}. Their work is NOT this ticket's: do not "
                 "build it here, and its absence is no reason to fail this ticket (a finding or plan in the comments "
                 "that asks for it no longer applies):", *shown, *more]
+
+
+RELOCATED = "relocated"  # {"app": "src/app"}: directories this ticket's text named and where they really are
+
+
+def relocate(p: dict, sid: str, where: dict[str, str]) -> list[str]:
+    """Point the open tickets of feature `sid` to where the plan's directories are in the repository (`where`, from
+    workspace/relocated.moved): their files, and the paths in their title, description, interface and done_when
+    tests. The ids of the tickets it changed."""
+    changed = []
+    for t in for_feature(p, sid) if where else []:
+        if t["status"] not in machine.OPEN:
+            continue
+        before = [t.get(k) for k in ("files", "title", "description", "interface", "done_when")]
+        if t.get("files"):
+            t["files"] = [relocated.path(str(x), where) for x in t["files"]]
+        for k in ("title", "description", "interface"):
+            if isinstance(t.get(k), str):
+                t[k] = relocated.text(t[k], where)
+        if t.get("done_when"):
+            t["done_when"] = [relocated.text(str(x), where) for x in t["done_when"]]
+        if before != [t.get(k) for k in ("files", "title", "description", "interface", "done_when")]:
+            t[RELOCATED] = {**(t.get(RELOCATED) or {}), **where}
+            changed.append(t["id"])
+    return changed
+
+
+def relocated_note(t: dict) -> str:
+    """What a worker is told about directories the plan placed elsewhere, "" when there are none."""
+    where = t.get(RELOCATED) or {}
+    if not where:
+        return ""
+    rows = "; ".join(f"the plan's `{top}/` is `{home}/`" for top, home in where.items())
+    tops = ", ".join(f"`{top}/`" for top in where)
+    homes = ", ".join(f"`{home}/`" for home in where.values())
+    return (f"WHERE THE CODE IS: in this repository {rows}. The ticket's paths say so already; where a comment or "
+            f"the plan still names {tops}, read and write the same path below {homes}. "
+            f"Never create a top-level {tops}: the app that runs would not see it. Look at what is there first "
+            f"(list_files) and extend it.")
 
 
 def _spec_lines(t: dict) -> list[str]:

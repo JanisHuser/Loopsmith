@@ -95,6 +95,13 @@ MIN_FREED = 0.25  # ... only when that frees at least this share of it (else it 
 REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "run_checks", "read_task",
               "read_comments", "use_skill"}
 SAME = "[same output as your earlier {name} call above: nothing changed]"
+# A small model without thinking repeats a call word for word (TKT-38's leaf sent one refused split_ticket nine times,
+# TKT-21's listed one directory twenty times): the answer that did not help is not sent a third time unchanged.
+STUCK_AT = 3
+LAST_CALL_KEY = "\x00last"  # in a run's `seen`: the latest call and how often it came in a row
+STUCK = ("\n\nYOU ARE REPEATING YOURSELF: this is the same {name} call {n} times in a row, word for word, with the "
+         "same answer each time. Sending it again changes nothing. Take a different step now: do what the answer "
+         "says, or start the work itself (write_file or edit_file on the task's files, then run_tests).")
 # No progress ends a worker's run as a failure (docs/build-loop-redesign.md §7): two refused finishes in a row with the
 # same failure keys, or IDLE_STEPS tool steps without a file change, a new test result or a new read.
 NO_PROGRESS_ROLES = ("builder", "leaf", "fixer")
@@ -459,6 +466,16 @@ def _repeat(seen: dict, name: str, args: dict, out: str, message: dict) -> str:
     return out
 
 
+def _stuck(seen: dict, name: str, args: dict, out: str) -> str:
+    """What to add to a call's answer when the model sent the same call with the same answer STUCK_AT times in a
+    row, "" before that."""
+    key = f"{name}:{json.dumps(args, sort_keys=True, default=str)}"
+    last = seen.get(LAST_CALL_KEY) or {}
+    n = last["n"] + 1 if last.get("key") == key and last.get("out") == out else 1
+    seen[LAST_CALL_KEY] = {"key": key, "out": out, "n": n}
+    return STUCK.format(name=name, n=n) if n >= STUCK_AT else ""
+
+
 @dataclass
 class _Run:
     """What one run carries across its rounds."""
@@ -606,7 +623,7 @@ def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], t
         ms = int((time.time() - t0) * 1000)
         store.emit(pid, "tool_result", out[:2000], role=role, tool=name, **tag)
         message = {"role": "tool", "tool_call_id": call["id"], "content": out}
-        message["content"] = _repeat(seen, name, args, out, message)
+        message["content"] = _repeat(seen, name, args, out, message) + _stuck(seen, name, args, out)
         messages.append(message)
         usage.record_tool(meter, tool=name, ms=ms, output=len(message["content"]) // 3, error=out.startswith("error"))
         if on_step:

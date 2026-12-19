@@ -44,7 +44,7 @@ from ..domain import ladder
 from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, held_elsewhere, later_criteria, number,
                                     pending, ready, scope, summary, task_instruction)
-from ..workspace import branches, clones, leafclones
+from ..workspace import branches, clones, leafclones, relocated
 from . import (acceptance, attack, build, delivery, fixing, lanehalt, parent_review, pipeline, runner, supervision,
                ticket_qa, verify)
 
@@ -218,6 +218,7 @@ def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str) -> int:
     retries, waiting for the user), each on the feature's branch `branch` (checked out in the current workspace) and
     checked by QA before the next one starts. Returns how many ran."""
     store.mutate(pid, lambda p: tickets.requeue_orphans(p, sid))  # a resumed run: nobody works on those any more
+    _relocate(pid, sid, label)
     n = 0
     from . import leafwork  # it imports this module
     while config.LEAF_PARALLEL > 1:  # leaves side by side, each in a clone of its own (loop/leafwork.py)
@@ -244,6 +245,17 @@ def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str) -> int:
                    + ", ".join(f"{t['id']} (after {', '.join(tickets.inherited_deps(p, t))})" for t in waiting))
     store.git_commit(pid, f"feature {sid}: tickets worked")
     return n
+
+
+def _relocate(pid: str, sid: str, label: str) -> None:
+    """Tickets written from the plan may name a directory the code is not in (the plan's `app/` was built as
+    `src/app/`): point the feature's open tickets to where it is, before a worker starts a second app beside it."""
+    named = [f for t in tickets.for_feature(store.load(pid), sid) for f in t.get("files") or []]
+    where = relocated.moved(store.main_workspace(pid), named)
+    if where and (changed := store.mutate(pid, lambda p: tickets.relocate(p, sid, where))):
+        store.emit(pid, "info", f"{label}: " + "; ".join(f"the plan's {a}/ is {b}/ in the repository"
+                                                          for a, b in where.items())
+                   + f". {len(changed)} ticket(s) now name their files there: {', '.join(changed)}")
 
 
 def _model_of(t: dict) -> str:
@@ -409,6 +421,8 @@ def _instruction(p: dict, sid: str, t: dict) -> str:
         work += (f"\n\nTHIS TICKET FAILED QA {t['reopens']} TIME(S). QA's findings are its latest comments (kind "
                  f"\"finding\") in the thread: fix every one of them first, then finish. Your work so far is on "
                  f"this branch: change it with small edits, do not start over.")
+    if note := tickets.relocated_note(t):
+        work += f"\n\n{note}"
     if remark := tickets.latest_remark(t):
         work += (f"\n\nTHE USER REMARKED ON THIS TICKET. It outranks every finding, diagnosis and checkpoint before it "
                  f"in the thread; where they disagree, do what the user says:\n{remark}")

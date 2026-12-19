@@ -926,3 +926,22 @@ def test_a_remark_of_the_user_reaches_the_next_worker_before_the_old_checkpoint(
     assert "THE USER REMARKED ON THIS TICKET" in first and "search only, the imports are TKT-52's" in first
     assert "CHECKPOINT OF THE LAST RUN" not in first
     assert "CHECKPOINT OF THE LAST RUN" in instructions[1] and "THE USER REMARKED" not in instructions[1]
+
+
+def test_tickets_that_name_a_directory_the_code_is_not_in_are_pointed_to_it_before_a_worker_starts(project,
+                                                                                                   monkeypatch):
+    ws = store.main_workspace(project)
+    (ws / "src" / "app").mkdir(parents=True)
+    (ws / "src" / "app" / "main.py").write_text("app = None\n")
+    p = store.load(project)
+    tickets.add(p, "F1", "vendors, in app/api/vendors.py", "story", requirements=["REQ-1"],
+                files=["app/api/vendors.py"])
+    store.save(p)
+    pipeline.to_development(project)
+    feature = build.enter(project, F1_BRANCH)
+    runs, _ = scripted_workers(monkeypatch, [(True, [])])
+    assert features.work_tickets(project, threading.Event(), "F1", "Feature F1", feature) == 1
+    t = store.load(project)["tickets"][0]
+    assert t["files"] == ["src/app/api/vendors.py"] and t["title"] == "vendors, in src/app/api/vendors.py"
+    assert "WHERE THE CODE IS: in this repository the plan's `app/` is `src/app/`" in runs[0][2]
+    assert any("the plan's app/ is src/app/ in the repository" in e["text"] for e in store.read_events(project, 0)[0])

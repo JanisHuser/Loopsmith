@@ -559,3 +559,19 @@ def test_reading_what_the_run_has_not_seen_is_progress_up_to_a_limit(tmp_path):
     for i in range(100, 100 + runtime.NEW_READS):
         watch.after("read_file", f"1| module {i}", tb)
     assert watch.idle > 0 and len(watch.read) == runtime.NEW_READS  # reading for ever still ends the run
+
+
+def test_a_call_repeated_word_for_word_is_told_so_the_third_time(monkeypatch, tmp_path):
+    ls = '{"path": "."}'
+    recorded(monkeypatch, [tool_call("list_files", ls, "l1"), tool_call("list_files", ls, "l2"),
+                           tool_call("list_files", ls, "l3"), tool_call("list_files", '{"path": "db"}', "l4"),
+                           tool_call("list_files", ls, "l5"), call("finish", '{"summary": "ok"}')])
+    (tmp_path / "db").mkdir()
+    (tmp_path / "db" / "a.py").write_text("x = 1\n")
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    messages = [{"role": "user", "content": "t"}]
+    runtime.loop("p", "b", messages, tb)
+    out = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
+    assert "REPEATING YOURSELF" not in out["l1"] + out["l2"]
+    assert "same list_files call 3 times in a row" in out["l3"] and "write_file" in out["l3"]
+    assert "REPEATING YOURSELF" not in out["l4"] + out["l5"]  # another call in between: counted from one again

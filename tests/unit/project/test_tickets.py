@@ -1048,3 +1048,24 @@ def test_a_remark_of_the_user_outranks_the_diagnosis_and_checkpoint_before_it(p)
     assert tickets.latest_remark(t) == "search only: the imports are TKT-52's"
     tickets.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. filter by tag", kind="checkpoint")
     assert tickets.latest_remark(t) == "" and tickets.latest_checkpoint(t) == "Next steps:\n1. filter by tag"
+
+
+def test_open_tickets_of_a_feature_are_pointed_to_where_the_code_is(p):
+    a = tickets.add(p, "F2", "Vendor notes, in app/models/vendor.py", description="Edit app/api/vendors.py.",
+                    files=["app/models/vendor.py", "tests/unit/test_vendor.py"], interface="app/api/vendors.py: notes",
+                    done_when=["tests/unit/test_vendor.py::test_notes covers app/models/vendor.py"])
+    done = tickets.add(p, "F2", "done one", files=["app/x.py"])
+    done["status"] = "done"
+    other = tickets.add(p, "F3", "another feature", files=["app/y.py"])
+    plain = tickets.add(p, "F2", "no paths")
+    assert tickets.relocate(p, "F2", {"app": "src/app"}) == [a["id"]]
+    assert a["files"] == ["src/app/models/vendor.py", "tests/unit/test_vendor.py"]
+    assert a["title"] == "Vendor notes, in src/app/models/vendor.py"
+    assert a["description"] == "Edit src/app/api/vendors.py." and a["interface"] == "src/app/api/vendors.py: notes"
+    assert a["done_when"] == ["tests/unit/test_vendor.py::test_notes covers src/app/models/vendor.py"]
+    assert done["files"] == ["app/x.py"] and other["files"] == ["app/y.py"]
+    note = tickets.relocated_note(a)
+    assert "the plan's `app/` is `src/app/`" in note and "Never create a top-level `app/`" in note
+    assert tickets.relocated_note(plain) == "" and tickets.relocated_note(other) == ""
+    assert tickets.relocate(p, "F2", {"app": "src/app"}) == []  # nothing left to change
+    assert tickets.relocate(p, "F3", {}) == []
