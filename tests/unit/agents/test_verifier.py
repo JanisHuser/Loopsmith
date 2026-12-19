@@ -34,3 +34,6 @@ def test_hollow_names_what_a_check_lacks(tmp_path):
     assert not verifier.hollow("python -m pytest -q .loopsmith/acceptance/test_req_2.py::test_list")  # no ws: by name
     assert not verifier.hollow("cd /workspace && bash req_1.sh") and not verifier.hollow("npm test")
     assert "does not exist" in verifier.hollow("bash .loopsmith/acceptance/req_2.sh", tmp_path)
+    dotted = verifier.hollow("cd /workspace && python3 -m pytest -q .loopsmith/acceptance/req_4.test.py")
+    assert "cannot import req_4.test.py" in dotted and ".loopsmith/acceptance/test_req_4.py" in dotted
+    assert not verifier.hollow("node --test .loopsmith/acceptance/req_4.test.mjs")

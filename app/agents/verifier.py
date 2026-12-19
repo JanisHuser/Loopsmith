@@ -28,6 +28,13 @@ def hollow(command: str, ws: Path | None = None) -> str:
     named = _ACCEPTANCE_PATH.findall(command)
     if ws is not None and named and not any((ws / n.split("::", 1)[0]).exists() for n in named):
         return f"{', '.join(dict.fromkeys(named))} does not exist: write the test first (write_file)"
+    if "pytest" in firsts or re.search(r"\bpytest\b", command or ""):
+        for n in named:
+            file = n.split("::", 1)[0].rsplit("/", 1)[-1]
+            if file.endswith(".py") and "." in file[:-3]:  # the recipe manager's req_4.test.py: "No module named req_4"
+                good = "test_" + re.sub(r"\W", "_", re.sub(r"\.?test$|^test_", "", file[:-3]))
+                return (f"pytest cannot import {file}: a Python test file's name may have no dot but the one of .py. "
+                        f"Write the test as {ACCEPTANCE}{good}.py (write_file) and register that")
     return ""
 
 
