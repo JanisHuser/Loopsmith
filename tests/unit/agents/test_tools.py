@@ -226,3 +226,12 @@ def test_search_in_a_path_that_does_not_exist_says_so(tmp_path):
     tb = ToolBox(tmp_path, "reviewer", ["search"])
     out = tb.t_search("x", "src/missing.py")
     assert out.startswith("error: src/missing.py does not exist") and "list_files" in out
+
+
+def test_asking_for_a_skill_the_run_started_with_says_it_is_loaded(tmp_path):
+    """An 8B leaf called use_skill("implement") four times in one run: "no skill 'implement'" each time."""
+    tb = ToolBox(tmp_path, "builder", ["use_skill", "write_file", "finish"])
+    tb.start_with(["implement"])
+    out = tb.t_use_skill("implement")
+    assert "loaded already" in out and "write_file" in out and not out.startswith("error")
+    assert tb.t_use_skill("nonsense").startswith("error: no skill 'nonsense'")

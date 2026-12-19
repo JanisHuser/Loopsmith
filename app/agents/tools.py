@@ -621,7 +621,11 @@ class ToolBox:
 
     # --- tools -------------------------------------------------------------
     def t_use_skill(self, name: str):
-        skill = self.offered.get(str(name).strip().strip("`").lower())
+        key = str(name).strip().strip("`").lower()
+        skill = self.offered.get(key)
+        if skill is None and key in self.started:  # a small model asked for `implement` four times in one run
+            return (f"The skill {key!r} is loaded already: it is the instructions at the top of this conversation. "
+                    "Go on with YOUR TASK: read the files it names, then write code with write_file or edit_file.")
         if skill is None:
             return f"error: no skill {name!r}. Available: {', '.join(sorted(self.offered)) or '(none)'}"
         new = self._load(skill)

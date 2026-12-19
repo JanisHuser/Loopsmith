@@ -140,8 +140,20 @@ def test_a_package_installed_by_hand_and_declared_nowhere_refuses_the_finish(tic
     assert tb.execute("finish", {"summary": "done"})[0] == "done"
 
 
+def test_a_ticket_nobody_worked_on_yet_cannot_be_split(ticket):
+    """The recipe manager's TKT-21: an 8B leaf split it 20 s after reading it, before it had written a line."""
+    pid, tid = ticket
+    tb = box(ticket)
+    out = tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes"})[0]
+    assert out.startswith("error: too early to split") and "write_file" in out and "run_tests" in out
+    assert not tickets.get(store.load(pid), tid).get("split")
+    store.mutate(pid, lambda p: tickets.get(p, tid).update(attempts=1))  # an earlier run worked on it
+    assert "follow-up tickets" in tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes"})[0]
+
+
 def test_a_worker_splits_its_ticket(ticket):
     tb = box(ticket)
+    tb.changes = 1  # it wrote a file in this run
     out = tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes\nUI: add the page"})[0]
     assert "TKT-3, TKT-4" in out
     again = tb.execute("split_ticket", {"keep": "a", "rest": "b"})[0]

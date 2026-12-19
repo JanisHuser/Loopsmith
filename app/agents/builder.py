@@ -263,6 +263,13 @@ def leaf_context(p: dict, t: dict, ws: Path, later: set[str]) -> tuple[str, set[
     return f"{head}{text}{rest}", shown
 
 
+# A small model split a ticket twenty seconds after reading it, before writing a line: three junk follow-up tickets.
+SPLIT_TOO_EARLY = ("error: too early to split: nobody has written a file for {tid} yet, so nothing shows that it is "
+                   "too big. Build it now: write its first \"Done when\" test with write_file, then the code that test "
+                   "needs (write_file, edit_file), and call run_tests. split_ticket is for work that turned out to be "
+                   "more than one run can do")
+
+
 class Builder(ToolAgent):
     """A worker. role: "builder:TKT-3", "fixer:REQ-1"; ref: what it works on, ("ticket", id) or ("story", id).
     finish_gate() -> (passed, refusal or what passed) runs when it calls finish; run_checks() -> (passed, what ran)
@@ -359,6 +366,9 @@ class Builder(ToolAgent):
                 f"{c['id']} sent to the user; this {kind} waits for the answer. Call finish now.")
 
     def split_ticket(self, keep, rest) -> str:
+        t = tickets.get(store.load(self.pid), self.tid) or {}
+        if not self.toolbox.changes and not (t.get("failures") or t.get("attempts") or t.get("reopens")):
+            return SPLIT_TOO_EARLY.format(tid=self.tid)
         try:
             made = store.mutate(self.pid, lambda p: tickets.split(p, self.tid, lines(keep), lines(rest), self.role))
         except ValueError as e:
