@@ -14,7 +14,7 @@ from typing import ClassVar
 from ..core import config, guidance, store
 from ..project import clarify, feature_plan, mockups, notes, plan_commands, tickets
 from ..project.stories import lines
-from ..workspace import phases, plancheck, quality, sandbox, structure, testfiles, ticketwork
+from ..workspace import deps, phases, plancheck, quality, sandbox, structure, testfiles, ticketwork
 from ..domain import criteria
 from . import context as leaf
 from . import devops, task_tools
@@ -28,6 +28,11 @@ TOOLS = ("list_files", "read_file", "write_file", "edit_file", "search", "run_co
 DISPUTES = 2  # per requirement and run
 # How the finish gate (app/loop/finish_gate.py) marks a failing check of a requirement that passed before the ticket.
 REGRESSION = "(passed before this ticket: a regression)"
+FAILING_CHECK = re.compile(r"\b(REQ-\d+(?:\.\d+)?) check: FAIL")
+NOT_DISPUTABLE = ("error: {rid}'s locked check is not failing (the last checks: {failing}). Only a locked acceptance "
+                  "check (.loopsmith/acceptance/) that fails can be disputed. The project's own tests are not locked: "
+                  "make the failing one pass, or update it with edit_file if it pins something your ticket "
+                  "deliberately changes, and say so in your report.")
 REGRESSED = re.compile(r"\b(REQ-\d+) check: FAIL[^\n]*" + re.escape(REGRESSION))
 # Said when the same regression fails again: TKT-60 made REQ-6 require a login, REQ-1's locked check calls the API
 # without one, and its worker edited back and forth for three runs instead of saying the two contradict.
@@ -45,9 +50,10 @@ def missing_hint(output: str, ws: Path) -> str:
     missing = phases.missing_modules(output, ws)
     if not missing:
         return ""
-    return (f"\nNOT INSTALLED: {', '.join(missing)}. " + (
-        "Load the skill `environment` and add it to the playbooks; installing it by hand is lost with the sandbox."
-        if devops.on() else "Add it to the project's dependency file and install it with the setup command."))
+    return (f"\nNOT INSTALLED: {', '.join(missing)}. Add it to the project's dependency file (requirements.txt, "
+            "pyproject.toml, package.json): Loopsmith installs that file in every sandbox before the tests. "
+            + ("Installing it by hand is lost with the sandbox; an OS package or tool goes into the playbooks (skill "
+               "`environment`)." if devops.on() else "Then run the tests again."))
 
 
 def phase_tool_hooks(pid: str) -> dict:
@@ -237,6 +243,7 @@ class Builder(ToolAgent):
         self.disputes: Counter[str] = Counter()
         self.last_failure: set[str] = set()  # what the finish gate refused last
         self.last_regressed: set[str] = set()  # the regressions the checks showed last (finish or run_checks)
+        self.failing_checks: set[str] | None = None  # the locked checks failing last (None: none run yet)
         if self.tid and leaf.is_leaf(tickets.get(self.project, self.tid)):
             self.max_steps = leaf.LEAF_STEPS  # a leaf that needs more is too big: split_ticket
 
@@ -322,6 +329,11 @@ class Builder(ToolAgent):
         if self.dispute is None or self.disputes[rid] >= DISPUTES:
             return (f"error: the check of {rid} was reviewed {DISPUTES} times. Change the code so it passes; if the "
                     f"requirement itself is unclear, call ask_clarification with the assumption you go on with")
+        if self.failing_checks is None and self.checks is not None:
+            return f"error: call run_checks first: a check can be disputed once it fails, and {rid}'s has not run yet"
+        if self.failing_checks is not None and rid not in self.failing_checks:
+            failing = ", ".join(f"{r} check: FAIL" for r in sorted(self.failing_checks)) or "no locked check fails"
+            return NOT_DISPUTABLE.format(rid=rid, failing=failing)
         self.disputes[rid] += 1
         return self.dispute(rid, str(reason))
 
@@ -337,6 +349,7 @@ class Builder(ToolAgent):
         """The finish gate's checks without finishing: what fails here is not a refused finish."""
         assert self.checks is not None
         passed, text = self.checks()
+        self.failing_checks = set(FAILING_CHECK.findall(text))
         if passed:
             return f"{text}\n\nAll of it passes: call finish."
         return (f"{text}\n\nThis would refuse your finish (it did not count as a refused finish). Fix the code, "
@@ -364,6 +377,9 @@ class Builder(ToolAgent):
         themselves that they are going in circles."""
         assert self.finish_gate is not None
         passed, text = self.finish_gate()
+        if missing := deps.undeclared(self.toolbox.root, self.toolbox.hand_installed):
+            passed, text = False, f"{text}\n{deps.undeclared_note(missing)}"
+        self.failing_checks = set(FAILING_CHECK.findall(text))
         keys = set() if passed else set(tickets.failure_keys(text))
         again, self.last_failure = keys & self.last_failure, keys
         if way_out := self.contradiction("" if passed else text):

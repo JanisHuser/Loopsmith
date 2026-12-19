@@ -12,6 +12,7 @@ import shlex
 import uuid
 from pathlib import Path
 
+from . import deps
 from .playbooks import PROVISION_NOTE
 from .shell import run_shell
 
@@ -44,6 +45,7 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
         return {"skipped": True, "passed": None, "command": "", "output": "no test command in the plan"}
     if target.strip() not in ("", cmd, "pytest"):  # agents also pass the command itself: that is the whole suite
         cmd = targeted(cmd, target, ws)
+    installed = deps.failure(deps.install(ws))  # the project's declared dependencies, in this sandbox
     tmp, kind = _tmp(), None
     full = cmd
     if coverage and not target:
@@ -55,12 +57,13 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
               f"rm -rf {tmp}\nexit $code")
     code, out = run_shell(script, ws, timeout)
     body, _, cov_raw = out.partition(f"{MARK}COV")
-    res = {"skipped": False, "passed": code == 0, "exit": code, "command": cmd, "output": digest(body, 6000),
+    res = {"skipped": False, "passed": code == 0, "exit": code, "command": cmd,
+           "output": installed + digest(body, 6000),
            "coverage": None, "coverage_tool": None}
     if kind:
         if f"{MARK}NOCOV" in body:
             res["coverage_tool"] = "missing"
-            res["output"] = digest(body.replace(f"{MARK}NOCOV\n", ""), 6000)
+            res["output"] = installed + digest(body.replace(f"{MARK}NOCOV\n", ""), 6000)
         else:
             res["coverage_tool"] = "ok"
             res["coverage"] = _parse_coverage(cov_raw)
@@ -215,6 +218,7 @@ def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: 
     one the tests ran in, so what setup installs must be there too. When the app does not run and the sandbox's
     playbooks failed when it was created (sandbox.PROVISION_NOTE), the result says so."""
     run = run or {}
+    setup = "; ".join(x for x in (deps.command(ws), setup.strip()) if x)  # a fresh sandbox: the declared ones too
     start, ready, smoke = (run.get(k, "").strip() for k in ("start", "ready", "smoke"))
     if not start and not smoke:
         return {"skipped": True, "passed": None, "stage": "skipped", "output": "", "log": "",

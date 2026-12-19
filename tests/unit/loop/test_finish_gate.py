@@ -89,7 +89,7 @@ def test_a_missing_package_is_the_workers_to_add(project, monkeypatch):
     monkeypatch.setattr(phases, "run_tests", lambda *a, **k: {
         "skipped": False, "passed": False, "exit": 2, "command": "pytest", "output": "No module named 'x'\n"
         "ModuleNotFoundError: No module named 'sqlalchemy'"})
-    for on, what in ((True, "Load the skill `environment`"), (False, "dependency file")):
+    for on, what in ((True, "skill `environment`"), (False, "dependency file")):
         monkeypatch.setattr(devops, "on", lambda on=on: on)
         res = finish_gate.check(project, "TKT-1")
         assert not res["passed"] and "NOT INSTALLED: sqlalchemy" in res["text"] and what in res["text"]
@@ -209,3 +209,28 @@ def test_a_ticket_that_is_no_leaf_owes_no_done_when_tests(project):
 ])
 def test_a_done_when_test_runs_the_way_the_plan_runs_pytest(plan_test, cmd):
     assert finish_gate.done_when_command("tests/test_a.py::test_x", plan_test) == cmd
+
+
+def test_a_ticket_whose_playbook_change_breaks_the_run_is_told_to_put_it_back(project, monkeypatch):
+    """TKT-11: its code was done, its own base.yml (python3.12 from apt) failed, and nobody said so."""
+    from app.workspace import phases
+    ws = store.workspace(project)
+    (ws / "ansible").mkdir()
+    (ws / "ansible" / "base.yml").write_text("- hosts: localhost\n")
+    store.git_commit(project, "TKT-9: before")
+    (ws / "ansible" / "base.yml").write_text("- hosts: localhost\n  tasks: [{apt: {name: python3.12}}]\n")
+    store.git_commit(project, "TKT-1: an earlier run")
+
+    def owes_run(p):
+        p["plan"]["run"] = {"start": "uvicorn app.main:app", "smoke": "true"}
+        tickets.get(p, "TKT-1")["gate_baseline"] = {"tests": False, "run": True}
+        return p
+    store.mutate(project, owes_run)
+    failed_run = {"skipped": False, "passed": False, "stage": "start", "output": "", "log": "Could not import",
+                  "detail": "the app exited during start-up (exit 3); this sandbox's playbooks failed when it was "
+                            "created, so what they install may be missing"}
+    monkeypatch.setattr(phases, "run_app", lambda *a, **k: dict(failed_run))
+    text = finish_gate.check(project, "TKT-1")["text"]
+    assert "this ticket changed them: ansible/base.yml" in text and "undo_changes (paths: ansible/base.yml)" in text
+    monkeypatch.setattr(phases, "run_app", lambda *a, **k: {**failed_run, "detail": "the app exited (exit 3)"})
+    assert "this ticket changed them" not in finish_gate.check(project, "TKT-1")["text"]  # not the playbooks

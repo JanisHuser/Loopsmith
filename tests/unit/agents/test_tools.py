@@ -190,7 +190,8 @@ def test_a_package_installed_by_hand_is_said_to_last_only_as_long_as_the_sandbox
     tb = ToolBox(tmp_path, "builder", ["run_command"])
     for command in ("echo pip install sqlalchemy", "echo python3 -m pip install -r requirements.txt",
                     "echo apt-get install -y jq", "echo npm install --save-dev -g eslint"):
-        assert "write_playbook" in tb.execute("run_command", {"command": command})[0], command
+        assert "dependency file (requirements.txt" in tb.execute("run_command", {"command": command})[0], command
     for command in ("echo npm install", "echo pip list", "false pip install x"):  # the workspace's own; failed
-        assert "write_playbook" not in tb.execute("run_command", {"command": command})[0], command
+        assert "installed in this sandbox only" not in tb.execute("run_command", {"command": command})[0], command
+    assert tb.hand_installed == ["sqlalchemy"]  # by name, and only what succeeded (finish checks them: deps.undeclared)
 

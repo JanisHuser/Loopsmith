@@ -439,12 +439,27 @@ def _provision(pid: str, sid: str, prof: str, sandbox_name: str, env_tag: str) -
     store.emit(pid, "info", f"sandbox {sandbox_name}: provisioned with {'+'.join(kinds)}, cached as {env_tag}")
 
 
+_WORKSPACES = ("workspace", "demo/workspace", "features/*/workspace", "features/*/leaves/*/workspace",
+               f"{ARENA}/*/workspace")
+
+
+def _in_use(pid: str, prof: str) -> set[str]:
+    """The images of this profile some workspace of the project still starts from: its playbooks' tag, and that tag's
+    failed one. Leaves built side by side can have playbooks of their own (one broke base.yml, the feature's is fine):
+    pruning their images by "not the newest" made each evict the other's, and every sandbox ran the playbooks again."""
+    root = workspace_dir(pid).parent
+    tags = {playbooks.env_tag(pid, prof, ws, config.SANDBOX_IMAGE)
+            for pattern in _WORKSPACES for ws in root.glob(pattern) if ws.is_dir()}
+    return {t for tag in tags if tag for t in (tag, playbooks.failed_tag(tag))}
+
+
 def _keep(pid: str, prof: str, sandbox_name: str, tag: str) -> None:
-    """Save the sandbox as image `tag`; the profile's other images (older playbooks) go."""
+    """Save the sandbox as image `tag`; the profile's images no workspace starts from any more (older playbooks) go."""
     p = provision.get()
     p.snapshot(sandbox_name, tag)
+    keep = _in_use(pid, prof) | {tag}
     for old in p.list_images(playbooks.image_prefix(pid, prof)):
-        if old != tag:
+        if old not in keep:
             p.remove_image(old)
 
 

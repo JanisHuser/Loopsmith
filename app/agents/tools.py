@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
-from ..workspace import longrun, playbooks, sandbox, structure, ticketwork, treeguard
+from ..workspace import deps, longrun, playbooks, sandbox, structure, ticketwork, treeguard
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
 from ..project.stories import lines
@@ -30,9 +30,10 @@ PLAYBOOK_FILES = {f"{playbooks.PLAYBOOK_DIR}/{k}.yml" for k in playbooks.KINDS} 
 # A package installed into the sandbox's system (not into the workspace): gone with the sandbox.
 HAND_INSTALL = re.compile(r"\b(?:pip3?|python3?\s+-m\s+pip|uv\s+pip)\s+install\b|\bapt(?:-get)?\s+install\b"
                           r"|\bnpm\s+(?:i|install)\b[^;&|]*\s(?:-g|--global)\b")
-INSTALLED_HERE = ("\n[installed in this sandbox only: a new sandbox (the other leaves, QA, the next run) will not "
-                  "have it. Make it last: add it to the playbooks with write_playbook (load the skill `environment`), "
-                  "e.g. a pip task with `requirements: requirements.txt`.]")
+INSTALLED_HERE = ("\n[installed in this sandbox only: a new sandbox (the other leaves, QA, the feature branch after "
+                  "the merge) will not have it. Make it last: a package the code imports goes into the project's "
+                  "dependency file (requirements.txt, package.json), which Loopsmith installs in every sandbox before "
+                  "the tests; an OS package or tool goes into the playbooks (skill `environment`).]")
 
 
 def _env_agent_on() -> bool:
@@ -439,6 +440,7 @@ class ToolBox:
         self._originals: dict[str, str | None] = {}  # rel path -> its text at the start of the run, None: not there
         # builder on a ticket: QA's deterministic checks, run when it calls finish -> (passed, refusal or what passed)
         self.finish_gate: Callable[[], tuple[bool, str]] | None = None
+        self.hand_installed: list[str] = []  # pip packages installed by name in this run (deps.pip_packages)
         self.refused = ""  # the gate's last refusal of finish (what still failed)
         self.refusals = 0  # how often the gate refused finish in this run
         self.max_refusals = 0  # after this many the run ends as failed (0 = no limit)
@@ -755,8 +757,10 @@ class ToolBox:
         if own and (undone := treeguard.tidy_own_folder(self.root, own, command)):
             note += (f"\n[undone in {PROTECTED}/: {', '.join(undone)}. These files only show Loopsmith's state; "
                      f"changing or copying them changes nothing.{PLAN_HINT if self.mode == 'builder' else ''}]")
-        if code == 0 and HAND_INSTALL.search(command) and _env_agent_on():
-            note += INSTALLED_HERE
+        if code == 0 and HAND_INSTALL.search(command):
+            self.hand_installed += deps.pip_packages(command)
+            if _env_agent_on():
+                note += INSTALLED_HERE
         return f"exit code: {code}\n{_truncate(out)}{note}{self._undo_forbidden(before)}"
 
     def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,

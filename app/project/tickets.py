@@ -789,6 +789,7 @@ _FAIL_KEYS = (
     (re.compile(r"(?<![\w:])missing:([\w.]+)"), "missing:{}"),  # a summary that names its keys (no progress)
     (re.compile(r"the playbooks \([\w+]+\) failed|(?<![\w:])env:playbooks"), "env:playbooks"),  # the sandbox's setup
     (re.compile(r"own unit tests FAIL|\btests: FAIL\b"), "gate:tests"),
+    (re.compile(r"\bdependencies: FAIL\b"), "gate:dependencies"),  # not installed, or installed by hand only
     (re.compile(r"FAILS verification in the run phase|\brun: FAIL\b"), "gate:run"),
     (re.compile(r"\bExploit (X-\d+) still works"), "attack:{}"),
     (re.compile(r"step limit \(\d+\) reached"), "step limit"),

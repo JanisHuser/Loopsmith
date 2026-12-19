@@ -110,6 +110,36 @@ def test_a_dispute_is_answered_in_the_run_and_at_most_twice(ticket):
     assert out.startswith("error:") and "ask_clarification" in out and asked == [("REQ-1", "set -e")] * 2
 
 
+def test_only_a_failing_locked_check_can_be_disputed(ticket):
+    """TKT-111 disputed REQ-1 over tests/test_structure.py, an unlocked unit test: a verifier run rewrote nothing."""
+    asked = []
+    gate = (False, "REQ-2 check: FAIL (exit 1) (`bash .loopsmith/acceptance/req_2.sh`)\n"
+                   "REQ-1 check: PASS (`bash .loopsmith/acceptance/req_1.sh`)\ntests: FAIL (`pytest` exit 1)")
+    tb = box(ticket, dispute=lambda rid, why: asked.append(rid) or "UPHELD: no", run_checks=lambda: gate)
+    first = tb.execute("dispute_check", {"req_id": "REQ-1", "reason": "docs/ is in no requirement"})[0]
+    assert first.startswith("error: call run_checks first") and asked == []
+    tb.execute("run_checks", {})
+    out = tb.execute("dispute_check", {"req_id": "REQ-1", "reason": "docs/ is in no requirement"})[0]
+    assert out.startswith("error: REQ-1's locked check is not failing") and "REQ-2 check: FAIL" in out
+    assert "edit_file" in out and asked == []
+    assert tb.execute("dispute_check", {"req_id": "REQ-2", "reason": "set -e"})[0] == "UPHELD: no"
+    assert asked == ["REQ-2"]
+
+
+def test_a_package_installed_by_hand_and_declared_nowhere_refuses_the_finish(ticket):
+    """TKT-15: httpx installed by hand passed its finish gate and QA, then failed on the feature branch."""
+    pid, _tid = ticket
+    ws = store.workspace(pid)
+    (ws / "requirements.txt").write_text("fastapi==0.115.0\npsycopg2-binary==2.9.9\n")
+    tb = box(ticket, finish_gate=lambda: (True, "tests: PASS"))
+    tb.hand_installed = ["httpx", "psycopg2_binary"]
+    out = tb.execute("finish", {"summary": "done"})[0]
+    assert "dependencies: FAIL" in out and "httpx" in out and "psycopg2" not in out.split("FAIL", 1)[1]
+    assert tickets.failure_keys(out) == ["gate:dependencies"]
+    (ws / "requirements.txt").write_text("fastapi==0.115.0\npsycopg2-binary==2.9.9\nhttpx>=0.27\n")
+    assert tb.execute("finish", {"summary": "done"})[0] == "done"
+
+
 def test_a_worker_splits_its_ticket(ticket):
     tb = box(ticket)
     out = tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes\nUI: add the page"})[0]

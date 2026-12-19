@@ -5,6 +5,7 @@ does not start in a fresh prod sandbox (app/loop/prod_check.py). A package that 
 worker adds itself with write_playbook (skill `environment`)."""
 import re
 from collections.abc import Callable
+from functools import cached_property
 from pathlib import Path
 
 from ..core import config, store
@@ -50,6 +51,29 @@ def unescape_lines(text: str) -> str:
     return text
 
 
+_BUILTIN = re.compile(r"^\s*-?\s*(?:ansible\.builtin\.)?(?:command|shell):\s*['\"]?"
+                      r"(?:cd|source|\.|export)\s+[^;&|\n]*$", re.M)
+_CLONE = re.compile(r"\bgit clone\b|^\s*-?\s*(?:ansible\.builtin\.)?git:\s*$", re.M)
+_PLACEHOLDER = re.compile(r"your[-_]?(?:user ?name|org|repo|project)|example\.com/", re.I)
+_NPM_MODULE = re.compile(r"^\s*-?\s*(?:community\.general\.)?npm:\s*$", re.M)
+MISTAKES = (
+    (_BUILTIN, "a task that only runs cd, source, export or `.`: every task starts a new shell, so it changes nothing "
+               "for the next one (and `command:` cannot run them at all). Give the task that needs it `args: chdir: "
+               "<dir>`; install into a virtualenv with pip's `virtualenv:`"),
+    (_CLONE, "a git clone: the sandbox's /workspace is the project already. Install from it (pip `name: /workspace`, "
+             "or `requirements: /workspace/requirements.txt`)"),
+    (_PLACEHOLDER, "a placeholder (yourusername, example.com/...): write the real value or leave the task out"),
+    (_NPM_MODULE, "the npm module, which is not installed here: use `command: npm install` with `args: chdir: "
+                  "/workspace`"),
+)
+
+
+def mistakes(text: str) -> list[str]:
+    """What in a playbook passes `--syntax-check` and still cannot work (the recipe manager's base.yml had all of
+    these, and every sandbox made from it failed)."""
+    return [why for rx, why in MISTAKES if rx.search(text)]
+
+
 def write_playbook_hook(ws: Path, written: dict | None = None,
                         shell: Callable[[str, Path, int], tuple[int, str]] = run_shell) -> Callable[..., str]:
     """The write_playbook tool: saves ansible/<kind>.yml after a syntax check; a failing playbook is refused and the
@@ -63,6 +87,8 @@ def write_playbook_hook(ws: Path, written: dict | None = None,
         text = unescape_lines(str(content)).strip() + "\n"
         if not _LOCAL.search(text) or not _CONN.search(text):
             return "error: the playbook must target `hosts: localhost` with `connection: local`"
+        if found := mistakes(text):
+            return "error: not saved; this playbook cannot work:\n" + "\n".join(f"- {why}" for why in found)
         path = paths[kind]
         old = path.read_text() if path.exists() else None
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,11 +118,18 @@ DEFS.setdefault("check_prod", _fn(
     {}, []))
 
 
+DEP_FILES = frozenset({"requirements.txt", "requirements-dev.txt", "pyproject.toml", "package.json", "go.mod"})
+
+
 class DevOps(ToolAgent):
-    """Works on the project's playbooks and nothing else: it may run any command (apt-get, ansible-playbook) but has
-    no file tools, so the playbooks are its only output."""
+    """Works on the project's playbooks and its dependency files (workspace/deps.py installs those in every sandbox),
+    nothing else: it may run any command (apt-get, ansible-playbook), but its file tools write only DEP_FILES."""
     name = "devops"
     access = "builder"
+
+    @cached_property
+    def toolbox(self):
+        return self.make_toolbox(writable=set(DEP_FILES))
 
     def __init__(self, pid: str, **kw):
         super().__init__(pid, **kw)
@@ -118,7 +151,7 @@ class DevOps(ToolAgent):
 class EnvironmentSetup(DevOps):
     """Makes the sandbox ready for the current plan."""
     skills = ("environment-setup",)
-    tools = ("list_files", "read_file", "run_command", "write_playbook", "finish")
+    tools = ("list_files", "read_file", "edit_file", "write_file", "run_command", "write_playbook", "finish")
     max_steps = 40
 
     def __init__(self, pid: str, problem: str = "", **kw):
@@ -145,7 +178,8 @@ class ProdRepair(DevOps):
     """Makes the app start in a fresh prod sandbox (app/loop/prod_check.py decides when). failure: how it failed;
     check_prod: the loop's check, as a tool."""
     skills = ("environment-prod",)
-    tools = ("list_files", "read_file", "search", "run_command", "write_playbook", "check_prod", "finish")
+    tools = ("list_files", "read_file", "search", "edit_file", "write_file", "run_command", "write_playbook",
+             "check_prod", "finish")
     max_steps = 30
 
     def __init__(self, pid: str, failure: str, check_prod: Callable[[], str], **kw):

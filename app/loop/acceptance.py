@@ -3,7 +3,7 @@ checks the builder (or a reviewer) disputes. Inside a feature's lane the Verifie
 the locked copy from main, and what it writes goes back to main at once (app/workspace/clones.py)."""
 from ..agents.verifier import Verifier, dispute_note
 from ..core import store
-from ..workspace import clones
+from ..workspace import clones, deps
 from ..workspace.shell import run_shell
 from . import runner
 
@@ -17,7 +17,10 @@ def set_req(pid: str, rid: str, **fields) -> None:
 
 
 def run_setup(pid: str) -> None:
-    """The plan's setup command (idempotent), before checks are written or run."""
+    """The project's declared dependencies (workspace/deps.py) and the plan's setup command (idempotent), before
+    checks are written or run."""
+    if (done := deps.install(store.workspace(pid))) is not None:
+        store.emit(pid, "setup", f"dependencies exit {done[1]}\n{done[2][-1500:]}")
     setup = (store.load(pid).get("plan") or {}).get("setup_command")
     if setup:
         runner.step(pid, "setup", f"Setup: `{setup[:80]}`")
