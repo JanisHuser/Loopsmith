@@ -188,6 +188,25 @@ def test_a_conflict_in_a_python_test_file_keeps_the_tests_of_both_sides(ws):
     assert not branches.MARKER.search(merged) and not git(ws, "status", "--porcelain")
 
 
+def test_a_python_union_takes_whole_tests_from_two_rewrites_of_the_same_lines():
+    """TKT-13 turned the recipe tests into shopping list tests, the feature into meal plan tests: a line union
+    interleaved the two dicts and did not parse."""
+    base = "import pytest\n\n\ndef test_recipe():\n    data = {\n        'id': 1,\n    }\n    assert data\n"
+    ours = ('"""Shopping."""\nimport pytest\nfrom app import Shop\n\n\n@pytest.mark.slow\ndef test_shop():\n'
+            "    data = {\n        'items': [],\n    }\n    assert Shop(data)\n\n\nLIMIT = 3\n\n\n"
+            "def test_recipe():\n    assert False  # ours: theirs keeps its own\n")
+    theirs = ("import pytest\nfrom app import Meal\n\n\ndef test_meal():\n    data = {\n        'days': 7,\n    }\n"
+              "    assert Meal(data)\n\n\ndef test_recipe():\n    assert True\n")
+    out = branches.py_union(ours, theirs)
+    assert out is not None and out.startswith(theirs.split("\n\n\n")[0])  # theirs first, its imports kept
+    assert "from app import Shop\n" in out and out.index("from app import Shop") < out.index("def test_meal")
+    assert "@pytest.mark.slow\ndef test_shop():" in out and "LIMIT = 3" in out and '"""Shopping."""' not in out
+    assert "assert True" in out and "assert False" not in out  # a name both have: theirs
+    assert out.count("import pytest") == 1
+    assert branches.py_union(ours, theirs.replace("days': 7,", "days': 7,,")) is None  # a side that does not parse
+    assert branches.py_union(base, base) == base
+
+
 def test_a_test_file_whose_union_does_not_parse_still_aborts_the_merge(ws):
     commit(ws, {"tests/test_x.py": "def test_a():\n    x = (\n        1,\n    )\n"}, "base")
     branches.ensure_dev(ws)

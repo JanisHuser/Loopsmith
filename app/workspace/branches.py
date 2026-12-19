@@ -27,7 +27,6 @@ import ast
 import json
 import re
 import subprocess
-import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -168,23 +167,63 @@ def _take(ws: Path, path: str, data: bytes | None) -> None:
 _PY_TEST = re.compile(r"(?:^|/)(?:tests?/.*|test_[^/]*|[^/]*_test)\.py$")
 
 
+_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_IMPORTS = (ast.Import, ast.ImportFrom)
+
+
+def py_union(ours: str, theirs: str) -> str | None:
+    """Both sides' tests in one Python file: `theirs` as it is, with the imports, functions, classes and other
+    statements only `ours` has added (a name both have keeps theirs). Whole definitions, never interleaved lines: two
+    leaves that each rewrote the same tests into their own (shopping list, meal plan) make a line union that does not
+    parse. None when a side or the result does not parse."""
+    try:
+        mine, other = ast.parse(ours), ast.parse(theirs)
+    except (SyntaxError, ValueError):
+        return None
+    lines = ours.splitlines(keepends=True)
+
+    def text(node: ast.stmt) -> str:
+        first = min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])])
+        return "".join(lines[first - 1:node.end_lineno]).rstrip() + "\n"
+    names = {n.name for n in other.body if isinstance(n, _DEFS)}
+    docstring = mine.body[:1] if mine.body and isinstance(mine.body[0], ast.Expr) and isinstance(
+        getattr(mine.body[0], "value", None), ast.Constant) else []
+    imports, added = [], []
+    for node in mine.body:
+        if node in docstring:
+            continue
+        if isinstance(node, _IMPORTS):
+            if text(node).strip() not in theirs:
+                imports.append(text(node))
+        elif isinstance(node, _DEFS):
+            if node.name not in names:
+                added.append(text(node))
+        elif text(node).strip() not in theirs:
+            added.append(text(node))
+    if not imports and not added:
+        return theirs
+    body = theirs.splitlines(keepends=True)
+    after = max((n.end_lineno or n.lineno for n in other.body if isinstance(n, _IMPORTS)), default=0)
+    out = "".join(body[:after]) + "".join(imports) + "".join(body[after:]).rstrip("\n") + "\n"
+    out += "".join(f"\n\n{x}" for x in added)
+    try:
+        ast.parse(out)
+    except SyntaxError:
+        return None
+    return out
+
+
 def _union(ws: Path, path: str) -> bytes | None:
-    """Both sides of a conflicted Python test file, each conflict keeping both (git merge-file --union); None when a
-    side deleted it or the result does not parse."""
+    """Both sides of a conflicted Python test file (py_union: the incoming side plus what only ours added); None
+    when a side deleted it or it cannot be put together."""
     ours, theirs = _side(ws, path, 2), _side(ws, path, 3)
     if ours is None or theirs is None:
         return None
-    base = _side(ws, path, 1) or b""
-    with tempfile.TemporaryDirectory() as d:
-        files = [Path(d) / n for n in ("ours", "base", "theirs")]
-        for f, data in zip(files, (ours, base, theirs), strict=True):
-            f.write_bytes(data)
-        r = subprocess.run(["git", "merge-file", "-p", "--union", *map(str, files)], capture_output=True)
     try:
-        ast.parse(r.stdout, filename=path)
-    except (SyntaxError, ValueError):
+        both = py_union(ours.decode("utf-8"), theirs.decode("utf-8"))
+    except UnicodeDecodeError:
         return None
-    return r.stdout
+    return None if both is None else both.encode("utf-8")
 
 
 def _settle(ws: Path, conflicted: list[str], incoming_wins: tuple[str, ...] = ()) -> list[str]:
