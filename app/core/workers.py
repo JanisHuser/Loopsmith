@@ -188,21 +188,33 @@ def try_acquire(role: str | None, skip: set[str] | None = None, model: str | Non
     to (its run is placed there).
 
     Workers marked down are only used when every able worker is down. Ties go by pool order, the default first."""
-    now = time.time()
     with _lock:
-        candidates = [w for w in able(role, skip) if only is None or w.url == only]
-        up = [w for w in candidates if _down.get(w.url, 0) <= now]
-
-        def free(w: Worker) -> bool:
-            busy, limit = _busy_of(w, _served_model(w, role, model))
-            return not limit or busy < limit
-        ready = [w for w in (up or candidates) if free(w)]
-        if not ready:
-            return None
-        w = min(ready, key=lambda x: _load(x, _served_model(x, role, model)))
-        k = (w.url, _served_model(w, role, model))
-        _busy[k] = _busy.get(k, 0) + 1
+        w = _pick(role, skip, model, only)
+        if w is not None:
+            k = (w.url, _served_model(w, role, model))
+            _busy[k] = _busy.get(k, 0) + 1
         return w
+
+
+def peek(role: str | None, skip: set[str] | None = None, model: str | None = None,
+         only: str | None = None) -> Worker | None:
+    """The worker try_acquire would give the call now, without taking its slot (llm.Gate: who goes first)."""
+    with _lock:
+        return _pick(role, skip, model, only)
+
+
+def _pick(role: str | None, skip: set[str] | None, model: str | None, only: str | None) -> Worker | None:
+    now = time.time()
+    candidates = [w for w in able(role, skip) if only is None or w.url == only]
+    up = [w for w in candidates if _down.get(w.url, 0) <= now]
+
+    def free(w: Worker) -> bool:
+        busy, limit = _busy_of(w, _served_model(w, role, model))
+        return not limit or busy < limit
+    ready = [w for w in (up or candidates) if free(w)]
+    if not ready:
+        return None
+    return min(ready, key=lambda x: _load(x, _served_model(x, role, model)))
 
 
 def release(w: Worker, model: str | None = None, role: str | None = None) -> None:

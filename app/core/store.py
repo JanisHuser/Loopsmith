@@ -446,6 +446,21 @@ def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
     return evs, offset + len(chunk)
 
 
+def read_events_page(pid: str, offset: int, limit: int) -> tuple[list[dict], int]:
+    """Up to `limit` events from byte `offset` on, oldest first, and the offset right after the last one read: the
+    whole log page by page (read_events gives the UI everything since its offset)."""
+    f = project_dir(pid) / "events.jsonl"
+    if not f.exists() or limit <= 0:
+        return [], offset
+    out: list[dict] = []
+    with open(f, "rb") as fh:
+        fh.seek(offset)
+        while len(out) < limit and (line := fh.readline()).endswith(b"\n"):
+            offset += len(line)
+            out.extend(e for e in jsonl.parse(line) if e.get("kind") != "removed")
+    return out, offset
+
+
 # --------------------------------------------------------------------------- git
 @contextmanager
 def writes_held() -> Iterator[None]:

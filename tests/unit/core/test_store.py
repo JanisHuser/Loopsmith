@@ -154,3 +154,20 @@ def test_nothing_is_written_while_only_reading(projects):
                 write()
         assert store.load(p["id"])["name"] == "calc"  # reading is what it is for
     store.emit(p["id"], "info", "after it, writing works again")
+
+
+def test_the_event_log_can_be_read_page_by_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    p = store.create_project("log", "x")
+    for i in range(7):
+        store.emit(p["id"], "info", f"e{i}")
+    with open(store.project_dir(p["id"]) / "events.jsonl", "ab") as fh:
+        fh.write(b"{damaged\n")
+    store.emit(p["id"], "info", "e7")
+    seen, off = [], 0
+    while page := store.read_events_page(p["id"], off, 3)[0]:
+        seen += [e["text"] for e in page if e["text"].startswith("e")]
+        off = store.read_events_page(p["id"], off, 3)[1]
+    assert seen == [f"e{i}" for i in range(8)]  # all of it, in order, the damaged line skipped
+    assert store.read_events_page(p["id"], off, 3) == ([], off)
+

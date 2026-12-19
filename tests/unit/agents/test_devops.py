@@ -111,3 +111,18 @@ def test_setup_is_told_what_is_broken_when_a_lane_waits_for_it(tmp_path, monkeyp
     assert "WHAT IS BROKEN" in broken and "npm module" in broken and "run_command" in broken
     assert "WHAT IS BROKEN" not in devops.EnvironmentSetup(p["id"]).task()
 
+
+def test_a_playbook_sent_with_escaped_line_breaks_is_saved_as_meant(tmp_path):
+    calls = []
+    hook = devops.write_playbook_hook(tmp_path, {}, ok_shell(calls))
+    sent = ("---\\n- hosts: localhost\\n  connection: local\\n  tasks:\\n    - pip:\n"
+            "        requirements: requirements.txt")
+    assert hook("dev", sent).startswith("saved ansible/dev.yml")
+    text = (tmp_path / "ansible" / "dev.yml").read_text()
+    assert "\\n" not in text and "  connection: local\n" in text
+
+
+def test_a_shell_string_with_a_line_break_in_it_stays():
+    book = BOOK + "    - shell: printf 'a\\nb' > /tmp/x\n"
+    assert devops.unescape_lines(book) == book
+

@@ -364,7 +364,12 @@ def replan(pid: str):
 
 
 @router.get("/api/projects/{pid}/events")
-def events(pid: str, offset: int = 0):
+def events(pid: str, offset: int = 0, limit: int = 0):
+    """Everything since `offset` (its last 500, for the UI); with `limit`, the next `limit` events from `offset` on and
+    the offset after them, to read the whole log page by page."""
+    if limit > 0:
+        evs, off = guard(store.read_events_page, pid, offset, min(limit, 5000))
+        return {"events": evs, "offset": off}
     evs, off = guard(store.read_events, pid, offset)
     return {"events": evs[-500:], "offset": off}
 

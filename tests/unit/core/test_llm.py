@@ -164,6 +164,61 @@ def test_the_gate_lets_waiting_chat_calls_go_first(monkeypatch):
     assert order == ["chat", "task"] and gate.state()["busy"] == 0
 
 
+def _waiters(monkeypatch, roles, age=None):
+    """One slot, held; calls of `roles` arrive in that order and wait. Returns the order they got the slot in."""
+    monkeypatch.setattr(config, "LLM_PARALLEL", 1, raising=False)
+    if age is not None:
+        monkeypatch.setattr(llm, "AGE", age)
+    gate, order = llm.Gate(), []
+
+    def call(role):
+        with gate.slot(False, role=role):
+            order.append(role)
+
+    with gate.slot(False, role="builder:T0"):
+        threads = []
+        for role in roles:
+            threads.append(threading.Thread(target=call, args=(role,)))
+            threads[-1].start()
+            time.sleep(0.05)
+        time.sleep(0.05 if age is None else age + 0.05)
+    for th in threads:
+        th.join(5)
+    return order
+
+
+def test_work_on_tickets_gets_the_slot_before_planning_ahead(monkeypatch):
+    order = _waiters(monkeypatch, ["scrum:F3", "verifier", "leaf:TKT-11", "scrum:F4", "qa:TKT-9"])
+    assert order == ["leaf:TKT-11", "qa:TKT-9", "scrum:F3", "verifier", "scrum:F4"]  # then first come, first served
+
+
+def test_a_call_waiting_too_long_goes_first_whatever_its_rank(monkeypatch):
+    order = _waiters(monkeypatch, ["scrum:F3", "leaf:TKT-11"], age=0.2)
+    assert order == ["scrum:F3", "leaf:TKT-11"]  # both aged: arrival decides, nothing starves
+
+
+def test_the_order_holds_only_where_two_calls_want_the_same_server(monkeypatch):
+    monkeypatch.setattr(config, "LLM_PARALLEL", 1, raising=False)
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} roles=leaf slots=1")
+    gate, got, done = llm.Gate(), [], threading.Event()
+
+    def on_gpu_only():  # earlier in line, but its run is placed on the GPU
+        with gate.slot(False, role="leaf:TKT-1", only=config.LLM_BASE_URL.rstrip("/")) as w:
+            got.append(("TKT-1", w.url))
+            done.wait(5)
+
+    with gate.slot(False, role="builder:T0"):  # the GPU is full
+        first = threading.Thread(target=on_gpu_only)
+        first.start()
+        time.sleep(0.05)
+        with gate.slot(False, role="leaf:TKT-2") as w:  # the Mac is free, and TKT-1 cannot use it
+            got.append(("TKT-2", w.url))
+    assert first.is_alive() or got[0][0] == "TKT-2"
+    done.set()
+    first.join(5)
+    assert got == [("TKT-2", MAC), ("TKT-1", config.LLM_BASE_URL.rstrip("/"))]
+
+
 def test_no_limit_means_no_waiting(monkeypatch):
     monkeypatch.setattr(config, "LLM_PARALLEL", 0, raising=False)
     gate = llm.Gate()

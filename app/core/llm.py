@@ -1,6 +1,7 @@
 """Model calls: picks a model server (app/core/workers.py), hands the call to that server's provider
 (app/core/providers: OpenAI-compatible, Anthropic, ...), retries a stalled one, meters it and turns the reply into an
 assistant message. Calls are in the OpenAI chat shape whatever the provider (app/core/providers/base.py)."""
+import itertools
 import json
 import re
 import threading
@@ -28,21 +29,49 @@ __all__ = [
 ]
 
 
+AGE = 120  # seconds a waiting call keeps its rank; then it goes before newer calls of any rank (nothing starves)
+
+
+def rank(role: str | None) -> int:
+    """Which waiting call gets a free slot first: 0 for work on a ticket in flight (leaf, builder, QA, review,
+    supervisor), 1 for planning and writing checks ahead (requirements, planning, tests). A leaf waited 40 minutes
+    behind the planning of six later features on one GPU slot otherwise."""
+    return 1 if workers.group_of(role) in ("requirements", "planning", "tests") else 0
+
+
 class Gate:
     """Hands each model call a free slot on a model server (app/core/workers.py: the default endpoint with
     config.LLM_PARALLEL slots, 0 = no limit, plus LLM_WORKERS). Waiting chat calls go before waiting task calls, so a
-    chat is answered between two steps of a running loop instead of after it (app/loop/workqueue.py)."""
+    chat is answered between two steps of a running loop instead of after it (app/loop/workqueue.py). Among the
+    others, work on tickets goes before planning ahead (rank), then first come, first served; a call waiting longer
+    than AGE goes before newer ones whatever its rank. A call takes a free slot only if no call before it in that
+    order would get the same server."""
 
     def __init__(self) -> None:
         self._cv = threading.Condition()
         self._busy = 0
         self._urgent = 0  # chat calls waiting for a slot
+        self._waiting: dict[int, dict] = {}  # by arrival: the calls waiting for a slot
+        self._seq = itertools.count()
 
-    def _take(self, urgent: bool, role: str | None, skip: set[str], model: str | None,
-              only: str | None) -> workers.Worker | None:
-        if not urgent and self._urgent:
+    @staticmethod
+    def _order(e: dict, now: float) -> tuple[int, int, int]:
+        return (0 if e["urgent"] else 1, e["rank"] if now - e["t"] < AGE else 0, e["seq"])
+
+    def _take(self, me: dict) -> workers.Worker | None:
+        if not me["urgent"] and self._urgent:
             return None
-        return workers.try_acquire(role, skip, model, only)
+        mine = workers.peek(me["role"], me["skip"], me["model"], me["only"])
+        if mine is None:
+            return None
+        now = time.time()
+        first = self._order(me, now)
+        for other in self._waiting.values():
+            if other is not me and self._order(other, now) < first:
+                theirs = workers.peek(other["role"], other["skip"], other["model"], other["only"])
+                if theirs is not None and theirs.url == mine.url:
+                    return None  # it goes first
+        return workers.try_acquire(me["role"], me["skip"], me["model"], me["only"])
 
     @contextmanager
     def slot(self, urgent: bool, role: str | None = None, skip: set[str] | None = None, model: str | None = None,
@@ -52,14 +81,20 @@ class Gate:
         if not [w for w in workers.able(role, skip) if only is None or w.url == only]:
             raise LLMError(f"no model server takes the role {role or 'default'!r}")
         with self._cv:
+            seq = next(self._seq)
+            me = {"seq": seq, "t": time.time(), "urgent": urgent, "rank": rank(role), "role": role, "skip": skip,
+                  "model": model, "only": only}
+            self._waiting[seq] = me
             if urgent:
                 self._urgent += 1
             try:
-                while (w := self._take(urgent, role, skip, model, only)) is None:
+                while (w := self._take(me)) is None:
                     self._cv.wait(5)  # also picks up a worker whose cooldown ended or a changed setting
             finally:
+                del self._waiting[seq]
                 if urgent:
                     self._urgent -= 1
+                self._cv.notify_all()  # the next in line may go now
             self._busy += 1
         try:
             yield w

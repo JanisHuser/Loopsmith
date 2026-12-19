@@ -40,6 +40,16 @@ def on() -> bool:
     return mode == "always" or (mode == "auto" and sandbox.enabled())
 
 
+def unescape_lines(text: str) -> str:
+    """A playbook a small model sent with its line breaks escaped ("---\\n- hosts: localhost\\n  ..."): more literal
+    \\n than real line breaks means the breaks were meant. A real playbook has a break on every line, so a \\n inside
+    one of its shell strings stays as it is."""
+    escaped = text.count("\\n")
+    if escaped >= 3 and escaped > text.count("\n"):
+        return text.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "  ")
+    return text
+
+
 def write_playbook_hook(ws: Path, written: dict | None = None,
                         shell: Callable[[str, Path, int], tuple[int, str]] = run_shell) -> Callable[..., str]:
     """The write_playbook tool: saves ansible/<kind>.yml after a syntax check; a failing playbook is refused and the
@@ -50,7 +60,7 @@ def write_playbook_hook(ws: Path, written: dict | None = None,
         kind = str(kind).strip().lower()
         if kind not in paths:
             return f"error: unknown playbook kind {kind!r}; use one of {', '.join(KINDS)}"
-        text = str(content).strip() + "\n"
+        text = unescape_lines(str(content)).strip() + "\n"
         if not _LOCAL.search(text) or not _CONN.search(text):
             return "error: the playbook must target `hosts: localhost` with `connection: local`"
         path = paths[kind]
