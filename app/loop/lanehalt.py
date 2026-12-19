@@ -1,0 +1,142 @@
+"""A feature's lane halts when several of its tickets fail for the same reason (project/shared_failures.py,
+LANE_HALT_AFTER): the project itself is broken (a package missing from the sandbox, a broken playbook, a module one
+leaf broke for the others), and every worker that starts runs into it again. Retrying each ticket on its own, as the
+recipe manager's leaves did, spends one run after another on the same wall.
+
+So the lane halts: no new leaf starts, the running ones stop (their tickets go back to the backlog; the work stays in
+their clones), and the supervisor diagnoses the shared cause once, reading every ticket that shares it. The diagnosis
+is posted to each of them (one that was FAILED on it gets a new budget: the cause was not its own), and the right one
+brings the project back to a working state before the lane goes on:
+  - environment: DevOps fixes the playbooks, told what is broken (loop/environment.py);
+  - plan: the plan's commands are corrected (plan_repair);
+  - anything else, or when those found no fix: a repair ticket (priority A) for a worker on the builder model, which
+    the tickets that share the failure wait for; a question for the user goes on that ticket, so the lane waits for
+    the answer instead of failing on.
+Failures a halt dealt with do not count for the next one (the feature's halted_at: its newest failure then).
+Halting again on a reason it halted on before means the fix did not hold: those tickets are FAILED and wait for the
+user, no second round."""
+import time
+
+from ..agents import supervisor
+from ..core import config, store
+from ..project import clarify, shared_failures, tickets
+from . import environment, plan_repair, runner
+
+
+def _feature(p: dict, sid: str) -> dict:
+    return next((s for s in (p.get("plan") or {}).get("features") or [] if s["id"] == sid), {})
+
+
+def found(pid: str, sid: str) -> tuple[list[str], list[str]]:
+    """The reasons several open tickets of feature `sid` fail on since its lane last halted, and those tickets."""
+    p = store.load(pid)
+    return shared_failures.shared(p, sid, float(_feature(p, sid).get("halted_at") or 0), int(config.LANE_HALT_AFTER))
+
+
+def settle(pid: str, stop_ev, sid: str, label: str, keys: list[str], tids: list[str]) -> dict:
+    """The lane is halted (nothing of it runs): the supervisor's diagnosis of the shared failure, posted to every
+    ticket that shares it, and acted on. Returns the diagnosis with what was done ("fixed_by")."""
+    p = store.load(pid)
+    before = {k for h in _feature(p, sid).get("halts") or [] for k in h.get("keys") or []}
+    _mark(pid, sid, _latest_failure(p, sid), keys, tids)
+    if again := sorted(set(keys) & before):
+        return _give_up(pid, label, again, tids)
+    store.emit(pid, "warn", f"{label}: {', '.join(tids)} fail for the same reason ({', '.join(keys)}): the lane "
+                            f"halts and the supervisor looks for the shared cause")
+    lead = tids[0]
+    role = f"supervisor:{lead}"
+    runner.step(pid, "supervisor", f"Supervisor: why {', '.join(tids)} fail ({', '.join(keys)[:80]})")
+    d = supervisor.Supervisor(pid, lead, keys, others=tids[1:], should_stop=stop_ev.is_set,
+                              meter=runner.meter(store.load(pid))).verdict()
+    runner.check(stop_ev)
+    note = (f"Lane halted: {', '.join(tids)} failed for the same reason.\n\n" + supervisor.text(d, keys))
+
+    def post(p: dict) -> dict:
+        for tid in tids:
+            if tickets.get(p, tid):
+                tickets.revive_one(p, tid, role, "its failure was the lane's shared one, which is repaired now")
+                tickets.diagnosed(p, tid, role, note, keys)
+        return p
+    store.mutate(pid, post)
+    store.emit(pid, "info", f"{label}: {note[:600]}", role=role)
+    return {**d, "fixed_by": _fix(pid, stop_ev, sid, label, d, note, tids)}
+
+
+def _give_up(pid: str, label: str, again: list[str], tids: list[str]) -> dict:
+    """The lane halted on these reasons before and the fix did not hold: another round of the same would not either.
+    The tickets are FAILED and wait for the user."""
+    why = f"failing on {', '.join(again)} again after the lane halted on it and it was repaired"
+
+    def change(p: dict) -> dict:
+        for tid in tids:
+            if tickets.get(p, tid):
+                tickets.give_up(p, tid, "supervisor", why)
+        return p
+    store.mutate(pid, change)
+    store.emit(pid, "warn", f"{label}: {', '.join(tids)} {why}: FAILED, they wait for you")
+    return {"category": "needs_user", "cause": why, "fixed_by": "user"}
+
+
+def _latest_failure(p: dict, sid: str) -> float:
+    """When the newest failure of the feature's tickets was recorded: the halt deals with it and every older one."""
+    return max((float(f.get("t") or 0) for t in tickets.for_feature(p, sid) for f in t.get("failures") or []),
+               default=0.0)
+
+
+def _mark(pid: str, sid: str, upto: float, keys: list[str], tids: list[str]) -> None:
+    def change(p: dict) -> dict:
+        for s in p["plan"]["features"]:
+            if s["id"] == sid:
+                s["halted_at"] = upto
+                s.setdefault("halts", []).append({"at": round(time.time(), 1), "upto": upto, "keys": keys,
+                                                  "tickets": tids})
+        return p
+    store.mutate(pid, change)
+
+
+def _fix(pid: str, stop_ev, sid: str, label: str, d: dict, note: str, tids: list[str]) -> str:
+    """Bring the project back to a working state the way the diagnosis says. Returns who does it: "devops",
+    "plan", or the repair ticket's id."""
+    category = d.get("category")
+    if category == "environment":
+        env = environment.configure(pid, stop_ev, runner.meter(store.load(pid)), force=True, problem=note)
+        runner.check(stop_ev)
+        if env.get("status") == "ready":
+            store.emit(pid, "info", f"{label}: DevOps fixed the environment; the lane goes on", role="devops")
+            return "devops"
+        note += f"\n\nDevOps could not fix the environment: {str(env.get('summary') or '')[:400]}"
+    elif category == "plan":
+        if done := plan_repair.repair(pid, stop_ev, f"{d.get('cause', '')}\n{d.get('plan', '')}"):
+            store.emit(pid, "info", f"{label}: the plan's commands were corrected ({done}); the lane goes on")
+            return "plan"
+        note += "\n\nLoopsmith found no correction of the plan's commands that gets further."
+    return _repair_ticket(pid, sid, label, d, note, tids)
+
+
+def _repair_ticket(pid: str, sid: str, label: str, d: dict, note: str, tids: list[str]) -> str:
+    """A priority-A ticket for a worker on the builder model (it names no files, so it is on no leaf ladder) that
+    brings the project back to a working state; the tickets that share the failure wait for it."""
+    question = d.get("question") if d.get("category") == "needs_user" else ""
+
+    def change(p: dict) -> dict:
+        t = tickets.add(p, sid, f"Repair: {(d.get('cause') or 'the shared failure')[:90]}", kind="bug",
+                        description=(f"{note}\n\nBring the project back to a working state for "
+                                     f"{', '.join(tids)}: fix the shared cause, or put back the change that broke "
+                                     f"it (undo_changes). Those tickets wait for this one."),
+                        by="supervisor", priority="A")
+        for tid in tids:
+            other = tickets.get(p, tid)
+            if other is None:
+                continue
+            if t["id"] not in other.setdefault("depends_on", []):
+                other["depends_on"].append(t["id"])
+            tickets.link(p, t["id"], "relates_to", tid)
+        if question:
+            clarify.ask(p, "ticket", t["id"], question, f"supervisor:{tids[0]}")
+        tickets.refresh(p, sid)
+        return t
+    t = store.mutate(pid, change)
+    store.emit(pid, "warn" if question else "info",
+               f"{label}: {t['id']} repairs the shared failure on the builder model; {', '.join(tids)} wait for it"
+               + (f". It waits for your answer: {question[:200]}" if question else ""))
+    return str(t["id"])

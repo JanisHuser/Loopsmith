@@ -611,6 +611,18 @@ def _new_budget(t: dict, by: str, why: str) -> None:
     t["diagnoses"] = []
 
 
+def revive_one(p: dict, tid: str, by: str, why: str) -> dict:
+    """A FAILED ticket whose failure had a cause outside it (a halted lane's shared failure, loop/lanehalt.py) gets a
+    new failure budget and goes back to the BACKLOG: once the cause is repaired it is worth building again. Other
+    tickets are left as they are."""
+    t = _need(p, tid)
+    if t["status"] == "failed":
+        _new_budget(t, by, why)
+        set_status(p, tid, "backlog", by, why)
+        refresh(p, t["feature"])
+    return t
+
+
 def hand_over(p: dict, tid: str, worker: str) -> dict:
     """The user gives a ticket to a worker now. Only leaves (a ticket with open sub-tasks is built through them),
     only once its dependencies are DONE, and not while another ticket of its feature waits for QA. A question the
@@ -696,6 +708,7 @@ _FAIL_KEYS = (
     (re.compile(r"\b(REQ-\d+)\b[^\n]*\bFAIL"), "{}"),  # an acceptance check / requirement
     (re.compile(r"No module named '([\w.]+)'"), "missing:{}"),
     (re.compile(r"Cannot find (?:module|package) '([^']+)'"), "missing:{}"),
+    (re.compile(r"(?<![\w:])missing:([\w.]+)"), "missing:{}"),  # a summary that names its keys (no progress)
     (re.compile(r"own unit tests FAIL|\btests: FAIL\b"), "gate:tests"),
     (re.compile(r"FAILS verification in the run phase|\brun: FAIL\b"), "gate:run"),
     (re.compile(r"\bExploit (X-\d+) still works"), "attack:{}"),

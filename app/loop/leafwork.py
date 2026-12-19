@@ -4,16 +4,19 @@ leaves whose files do not meet (tickets.take_many) and launches a queue job for 
 then merged onto the feature branch, where its finish gate runs once more beside the leaves merged meanwhile: green,
 it is DONE; a conflict or red, it is built again on the new head (tickets.merge_back), at no cost to its ladder.
 Its runs are placed on a model server each (core/workers.placed): the GPU first, then the Mac, which only gets leaves
-no other open ticket waits for (awaited); only a run on the GPU takes the model's turn (core/swap.py).
+no other open ticket waits for (awaited), and a run there moves up to the GPU as soon as a slot frees (workers.promote);
+only a run on the GPU takes the model's turn (core/swap.py).
 
-The feature's job waits while its leaves run (it does no LLM work itself) and takes more as they end. When none runs
-and none can start, it returns: the parents' reviews and the feature's round follow (loop/features.py)."""
+The feature's job waits while its leaves run (it does no LLM work itself) and takes more as they end. When several of
+its leaves fail for the same reason, the lane halts: the running leaves stop and the shared cause is fixed first
+(loop/lanehalt.py). When none runs and none can start, it returns: the parents' reviews and the feature's round
+follow (loop/features.py)."""
 import threading
 
 from ..core import config, store, workers
 from ..project import tickets
 from ..workspace import leafclones
-from . import features, finish_gate, runner
+from . import features, finish_gate, lanehalt, runner
 
 POLL = 2.0  # seconds between looks at the stop event while leaves run
 
@@ -39,6 +42,10 @@ def run(pid: str, stop_ev: threading.Event, sid: str, label: str, branch: str) -
         if stop_ev.is_set():
             _stop(pid, sid, running, cv)
             raise runner.Stopped()
+        if (halt := lanehalt.found(pid, sid))[0]:  # several leaves fail for the same reason: fix that first
+            _halt(pid, sid, running, cv)
+            lanehalt.settle(pid, stop_ev, sid, label, *halt)
+            continue
         with cv:
             free, busy = config.LEAF_PARALLEL - len(running), list(running.values())
         taken = _take(pid, sid, busy, free) if free > 0 else []
@@ -70,6 +77,15 @@ def _stop(pid: str, sid: str, running: dict[str, dict], cv: threading.Condition)
         runner.stop_lane(pid, lane(sid, tid))
     with cv:
         cv.wait_for(lambda: not running, timeout=30)
+
+
+def _halt(pid: str, sid: str, running: dict[str, dict], cv: threading.Condition) -> None:
+    """The lane halts on a shared failure (loop/lanehalt.py): the running leaves stop and go back to the backlog (their
+    work stays in their clones); the feature's job goes on to the diagnosis."""
+    if running:
+        store.emit(pid, "info", f"{sid}: lane halted, stopping {', '.join(sorted(running))}")
+    _stop(pid, sid, running, cv)
+    store.mutate(pid, lambda p: tickets.requeue_orphans(p, sid))
 
 
 def job(pid: str, stop_ev: threading.Event, sid: str, tid: str, label: str, branch: str) -> None:

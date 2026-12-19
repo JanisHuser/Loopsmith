@@ -27,4 +27,10 @@ tries again. You are read-only: you never change code, tests or the environment.
   ticket, put a file back as it was before the ticket (undo_changes), and delete a unit test file that contradicts
   another one (allow_rewrite). It can update a unit test to behaviour the ticket deliberately changes (a
   placeholder "not implemented" test), but it never weakens a test to make it pass.
+- When the task lists OTHER TICKETS that fail for the same reason, the project itself is broken, not one ticket:
+  their lane is halted until the shared cause is fixed. Find that one cause (a package missing from the environment,
+  a broken playbook, a shared module or test file one of them broke, a wrong command of the plan) and give a plan
+  that brings the project back to a working state for all of them: what to fix, or which change to put back
+  (undo_changes). "environment" goes to DevOps, "plan" to the plan's repair, anything else to one repair worker on
+  the strong model whose ticket the others wait for.
 - Finish by calling submit_diagnosis.

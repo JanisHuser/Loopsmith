@@ -14,7 +14,9 @@ router mode with --models-max 1, or Ollama). Switching costs a load, so models t
 
 A run placed on one server (workers.placed) takes part only when that is the default server (take_turn): a run on an
 extra worker (LLM_WORKERS) never reaches the GPU, so it waits for no turn and holds none. When its worker goes away and
-the run moves to the default server, it claims its model's turn there at that moment and keeps it to its end. Every
+the run moves to the default server, it claims its model's turn there at that moment and keeps it to its end. A run
+moves up from an extra worker to a free slot on the default only while its model's turn is open (admits()): it never
+waits for a turn it did not need. Every
 other call takes part, also one an extra worker may serve: when that worker is down it lands here. With LLM_SWAP off
 every claim is free.
 """
@@ -162,6 +164,16 @@ class Arbiter:
 
 
 arbiter = Arbiter()
+
+
+def admits(model: str) -> bool:
+    """A claim for `model` would go through now, without waiting (LLM_SWAP off, no model loaded yet, or `model`'s turn
+    and still open). Changes nothing."""
+    if not enabled():
+        return True
+    with arbiter.cv:
+        cur = arbiter.current
+        return cur is None or (cur == model and not arbiter._closed(time.time()))
 
 
 def enabled() -> bool:

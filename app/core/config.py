@@ -133,6 +133,12 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                                "checks, missing modules or gate) gets a supervisor's diagnosis before its next worker "
                                "run; a stuck ticket about to be FAILED gets one first. Workers get 3 runs to follow a "
                                "diagnosis, even past the other limits (0 = never)"),
+    "LANE_HALT_AFTER": ("Features", "Halt a lane when tickets share a failure", "int", 2,
+                        "when this many tickets of one feature that are not done fail for the same reason (the same "
+                        "missing module, failing test or broken app), the feature's lane halts: its running leaves "
+                        "stop, the supervisor diagnoses the shared cause once, and DevOps (environment), the plan's "
+                        "repair or a repair ticket on the builder model brings the project back to a working state "
+                        "before the lane goes on (0 = never)"),
     "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
                               "a worker writes a short status update to its ticket at least this often (0 = off)"),
     "FEATURE_ON_FAIL": ("Features", "When a feature fails QA", "select", "stop",

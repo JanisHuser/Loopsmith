@@ -98,3 +98,16 @@ def test_fix_prod_works_in_the_prod_sandbox_with_check_prod_as_a_tool(tmp_path, 
     assert "No module named uvicorn" in seen["task"] and "not run in prod" in seen["task"]
     assert "does not start in a FRESH prod sandbox" in seen["system"]  # the mock LLM matches on this
     assert "check_prod" in seen["tools"] and "write_file" not in seen["tools"]  # never project code
+
+
+def test_setup_is_told_what_is_broken_when_a_lane_waits_for_it(tmp_path, monkeypatch):
+    from app.core import store
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    p = store.create_project("api", "an api")
+    p["plan"] = {"stack": "py", "setup_command": "pip install -e .", "contract": "c"}
+    store.save(p)
+    why = "Root cause: dev.yml uses the npm module, sqlalchemy never installs"
+    broken = devops.EnvironmentSetup(p["id"], why).task()
+    assert "WHAT IS BROKEN" in broken and "npm module" in broken and "run_command" in broken
+    assert "WHAT IS BROKEN" not in devops.EnvironmentSetup(p["id"]).task()
+

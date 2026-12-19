@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 
 from app.core import config, workers
@@ -263,6 +266,64 @@ def test_a_down_mac_gets_no_new_runs_and_a_run_moves_off_it(monkeypatch):
         assert workers.move(p, p.worker) and p.worker.url == MAC  # both down: the other one is tried anyway
     with workers.placed("leaf:T4", default_only=True) as only:
         assert not workers.move(only, only.worker)
+
+
+def _held_elsewhere(role: str) -> threading.Event:
+    """A run of `role` placed in another thread (another lane), until the returned event is set."""
+    placed, done = threading.Event(), threading.Event()
+
+    def run():
+        with workers.placed(role):
+            placed.set()
+            done.wait(5)
+    threading.Thread(target=run, daemon=True).start()
+    assert placed.wait(5)
+    return done
+
+
+def _wait_for(cond) -> bool:
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def _runs_on(url: str) -> int:
+    return sum(m["runs"] for r in workers.status()["workers"] if r["url"] == url for m in r["per_model"])
+
+
+def test_a_run_on_the_mac_moves_to_the_default_once_a_slot_frees_there(monkeypatch):
+    monkeypatch.setenv("LLM_PARALLEL", "1")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} model=small roles=leaf")
+    other = _held_elsewhere("leaf:T1")
+    with workers.placed("leaf:T2") as p:
+        assert p.worker.url == MAC
+        assert not workers.promote(p)  # the default's slot is T1's
+        other.set()
+        assert _wait_for(lambda: workers.promote(p))
+        assert p.worker.url == config.LLM_BASE_URL and p.moves == 1
+        assert (_runs_on(config.LLM_BASE_URL), _runs_on(MAC)) == (1, 0)
+        assert not workers.promote(p)  # on the default it stays
+        with workers.placed("leaf:T3") as q:
+            assert q.worker.url == MAC  # the Mac's slot is free again
+    assert _wait_for(lambda: _runs_on(config.LLM_BASE_URL) + _runs_on(MAC) == 0)
+
+
+def test_a_down_default_takes_no_run_up(monkeypatch):
+    monkeypatch.setenv("LLM_PARALLEL", "1")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} roles=leaf")
+    other = _held_elsewhere("leaf:T1")
+    with workers.placed("leaf:T2") as p:
+        assert p.worker.url == MAC
+        other.set()
+        assert _wait_for(lambda: _runs_on(config.LLM_BASE_URL) == 0)
+        default = next(w for w in workers.pool() if workers.is_default(w))
+        workers.mark_down(default)
+        assert not workers.promote(p) and p.worker.url == MAC
+        workers.mark_up(default)
+        assert workers.promote(p)
 
 
 def test_a_placement_covers_the_calls_of_its_role_only():

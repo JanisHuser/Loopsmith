@@ -822,3 +822,22 @@ def test_take_many_respects_the_running_leaves_passed_in(p):
     elsewhere = {"id": "TKT-99", "files": ["a.py"], "done_when": ["tests/test_x.py::t"]}
     assert [t["id"] for t in tickets.take_many(p, "S1", [elsewhere], 2, "w", first=lambda t: t is b)] == [b["id"]]
     assert a["status"] == "ready"
+
+
+def test_revive_one_gives_a_failed_ticket_a_new_budget_and_leaves_others_alone():
+    p = {"tickets": []}
+    a = tickets.add(p, "F1", "a")
+    b = tickets.add(p, "F1", "b")
+    tickets.record_failure(a, "run", "No module named 'x'")
+    tickets.give_up(p, a["id"], "builder", "out of retries")
+    tickets.revive_one(p, a["id"], "supervisor:TKT-1", "repaired")
+    assert a["status"] == "ready" and a["granted"] == 1 and a["attempts"] == 0
+    tickets.revive_one(p, b["id"], "supervisor:TKT-1", "repaired")
+    assert "granted" not in b and b["status"] != "failed"  # not failed: no new budget
+
+
+def test_a_summary_that_names_a_missing_module_keeps_it_as_a_key():
+    text = "no progress: finish was refused twice in a row (gate:tests, missing:sqlalchemy, tests/test_db.py)"
+    assert "missing:sqlalchemy" in tickets.failure_keys(text)
+    assert "missing:x" not in tickets.failure_keys("not:missing:x")
+

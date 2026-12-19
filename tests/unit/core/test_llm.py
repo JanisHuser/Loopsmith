@@ -1,5 +1,7 @@
 import contextlib
 import json
+import threading
+import time
 
 import httpx
 import pytest
@@ -307,6 +309,83 @@ def test_a_run_whose_mac_goes_away_moves_to_the_gpu_and_takes_its_models_turn(se
     assert swap.state()["running"] == {}  # the turn ends with the run
     assert [s["url"].split("/chat")[0] for s in sent] == [MAC, MAC, config.LLM_BASE_URL, config.LLM_BASE_URL]
     assert [s["body"]["model"] for s in sent] == ["small", "small", "leaf-8b", "leaf-8b"]
+
+
+def _gpu_run_elsewhere(role: str):
+    """A run of `role` placed on the GPU in another thread (another lane); set the event to end it, then join."""
+    from app.core import workers
+    placed, done = threading.Event(), threading.Event()
+
+    def run():
+        with workers.placed(role) as p:
+            assert p.worker.url == config.LLM_BASE_URL
+            placed.set()
+            done.wait(5)
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    assert placed.wait(5)
+    return done, th
+
+
+def test_a_run_on_the_mac_moves_to_the_gpu_when_a_slot_frees_there(server, monkeypatch):
+    from app.core import workers
+    queue, sent = server
+    _on_the_mac(monkeypatch)
+    monkeypatch.setenv("MODEL_LEAF", "leaf-8b")
+    queue.extend([_ok() for _ in range(3)])
+    done, th = _gpu_run_elsewhere("leaf:T1")
+    with workers.placed("leaf:T2") as p:
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
+        done.set()  # T1 ends: the GPU's slot is free
+        th.join(5)
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
+        assert p.worker.url == config.LLM_BASE_URL and p.moves == 1
+    assert [s["url"].split("/chat")[0] for s in sent] == [MAC, config.LLM_BASE_URL, config.LLM_BASE_URL]
+    assert [s["body"]["model"] for s in sent] == ["small", "leaf-8b", "leaf-8b"]
+
+
+def test_a_run_on_the_mac_stays_while_another_model_has_the_gpus_turn(server, monkeypatch):
+    from app.core import swap, workers
+    queue, sent = server
+    _on_the_mac(monkeypatch)
+    monkeypatch.setenv("LLM_SWAP", "true")
+    monkeypatch.setenv("MODEL_LEAF", "leaf-8b")
+    monkeypatch.setattr(swap, "arbiter", swap.Arbiter())
+    queue.extend([_ok(), _ok(), _ok()])
+    done, th = _gpu_run_elsewhere("leaf:T1")
+    planner_done = threading.Event()
+
+    def planner():
+        with swap.claim("architect"):  # the planner's model has the GPU's turn
+            planner_done.wait(5)
+    pt = threading.Thread(target=planner, daemon=True)
+    pt.start()
+    try:
+        assert _until(lambda: swap.loaded() is not None and swap.loaded() != "leaf-8b")
+        with workers.placed("leaf:T2") as p:
+            llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
+            done.set()  # the GPU's slot frees, but the turn is the planner's
+            th.join(5)
+            llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
+            assert p.worker.url == MAC and not p.turn and swap.state()["waiting"] == {}
+    finally:
+        done.set()
+        planner_done.set()
+        pt.join(5)
+    with workers.placed("builder:T9") as b:
+        assert b.worker.url == config.LLM_BASE_URL  # the builder model never goes to the leaf-only Mac
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "builder:T9"})
+    assert [s["url"].split("/chat")[0] for s in sent] == [MAC, MAC, config.LLM_BASE_URL]
+
+
+def _until(cond) -> bool:
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
 
 
 def test_a_placed_run_with_nowhere_else_to_go_raises(server, monkeypatch):

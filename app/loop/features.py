@@ -45,8 +45,8 @@ from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, later_criteria, number, pending, ready,
                                    scope, summary, task_instruction)
 from ..workspace import branches, clones
-from . import (acceptance, attack, build, delivery, fixing, parent_review, pipeline, runner, supervision, ticket_qa,
-               verify)
+from . import (acceptance, attack, build, delivery, fixing, lanehalt, parent_review, pipeline, runner, supervision,
+               ticket_qa, verify)
 
 Merge = Callable[[], tuple[bool, str]]  # a leaf's merge onto its feature branch: (merged, why not)
 
@@ -219,6 +219,8 @@ def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str) -> int:
         while (t := store.mutate(pid, lambda p: tickets.take(p, sid, worker(sid), first=_on_loaded))) is not None:
             _work(pid, stop_ev, sid, t, label, branch)
             n += 1
+            if (halt := lanehalt.found(pid, sid))[0]:  # tickets fail for the same reason: fix that first
+                lanehalt.settle(pid, stop_ev, sid, label, *halt)
         if not _reviews_due(pid, stop_ev, sid):  # reviews held back for the model turn: they may reopen tickets
             break
 

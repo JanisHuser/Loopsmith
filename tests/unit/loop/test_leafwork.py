@@ -3,7 +3,7 @@ import threading
 import pytest
 
 from app.core import config, store
-from app.loop import build, features, finish_gate, leafwork, pipeline, ticket_qa, workqueue
+from app.loop import build, features, finish_gate, lanehalt, leafwork, pipeline, supervision, ticket_qa, workqueue
 from app.project import feature_plan, tickets
 from app.workspace import clones, leafclones
 
@@ -110,3 +110,35 @@ def test_a_leaf_another_ticket_waits_for_stays_on_the_fast_server(project):
     assert leafwork.awaited(p, "F1", "TKT-1") and not leafwork.awaited(p, "F1", "TKT-2")
     tickets.get(p, "TKT-2")["status"] = "done"
     assert not leafwork.awaited(p, "F1", "TKT-1")
+
+
+@pytest.mark.parametrize("parallel", ["2", "1"])  # leaves side by side, or one after another
+def test_leaves_failing_for_the_same_reason_halt_the_lane_until_it_is_settled(project, monkeypatch, parallel):
+    monkeypatch.setenv("LEAF_PARALLEL", parallel)
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        return {"ok": False, "result": "tests: FAIL\nModuleNotFoundError: No module named 'sqlalchemy'"}
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(supervision, "diagnose", lambda *a, **k: True)  # the ladder's own step: not this test's
+    settled = []
+
+    def settle(pid, stop_ev, sid, label, keys, tids):
+        p = store.load(pid)
+        settled.append((keys, tids, sorted(t["status"] for t in p["tickets"])))
+
+        def fixed(p):  # stands in for the repair: the tickets are dealt with
+            for t in p["tickets"]:
+                tickets.set_status(p, t["id"], "cancelled", "test", "settled")
+            return p
+        store.mutate(pid, fixed)
+        return {"fixed_by": "test"}
+    monkeypatch.setattr(lanehalt, "settle", settle)
+    clones.ensure(project, "F1", BRANCH)
+    with store.in_feature(project, "F1"):
+        features.work_tickets(project, threading.Event(), "F1", "Feature F1", BRANCH)
+    assert workqueue.wait_idle(20, pid=project)
+    assert len(settled) == 1
+    keys, tids, statuses = settled[0]
+    assert keys == ["missing:sqlalchemy"] and tids == ["TKT-1", "TKT-2"]
+    assert not {"assigned", "in_progress", "review", "qa"} & set(statuses)  # nothing of the lane ran meanwhile
+

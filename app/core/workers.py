@@ -19,7 +19,8 @@ A run stays on one server (placed()): an agent run is placed when it starts, a f
 server first, then another worker that takes its role, and all its calls go there (the server's prompt cache stays
 warm, and core/swap.py knows whether the run takes part in the default server's model turns). The loop can keep a run
 on the default server (only_default(), or placed(default_only=True)): a slow worker never holds others back. When the
-run's server cannot be reached, the run moves (move()) and its next calls go to the new one.
+run's server cannot be reached, the run moves (move()) and its next calls go to the new one. A run on an extra worker
+moves to the default as soon as its model has a slot free there (promote()): the extra worker only takes the overflow.
 """
 import threading
 import time
@@ -383,13 +384,15 @@ def _choose(role: str | None, model: str, default_only: bool, skip: set[str] | N
         up = [w for w in candidates if _down.get(w.url, 0) <= now] or candidates
         if not up:
             return None
-
-        def room(w: Worker) -> bool:
-            m = _served_model(w, role, model)
-            limit, own = _limit(w, m)
-            return not limit or max(_taken(_runs, w, m, own), _taken(_busy, w, m, own)) < limit
-        roomy = [w for w in up if room(w)]
+        roomy = [w for w in up if _room(w, role, model)]
         return roomy[0] if roomy else next((w for w in up if is_default(w)), up[0])
+
+
+def _room(w: Worker, role: str | None, model: str) -> bool:
+    """`w` has a slot free for a run of `role` asking for `model` (runs placed and calls running count; _lock held)."""
+    m = _served_model(w, role, model)
+    limit, own = _limit(w, m)
+    return not limit or max(_taken(_runs, w, m, own), _taken(_busy, w, m, own)) < limit
 
 
 def _count(p: Placement, n: int) -> None:
@@ -439,4 +442,24 @@ def move(p: Placement, failed: Worker) -> bool:
     _count(p, -1)
     p.worker, p.moves = w, p.moves + 1
     _count(p, 1)
+    return True
+
+
+def promote(p: Placement) -> bool:
+    """A run on an extra worker moves to the default server once its model has a slot free there: it was placed on
+    the slower machine only because the default was full, and stays there no longer than that (llm.py asks before
+    each call, when the default's model turn would not make it wait). Never back: a run on the default stays."""
+    if is_default(p.worker):
+        return False
+    target = next((w for w in able(p.role) if is_default(w)), None)
+    if target is None or _down.get(target.url, 0) > time.time():
+        return False
+    with _lock:
+        if not _room(target, p.role, p.model):
+            return False
+        k = (p.worker.url, _served_model(p.worker, p.role, p.model))
+        _runs[k] = max(0, _runs.get(k, 0) - 1)
+        p.worker, p.moves = target, p.moves + 1
+        k = (target.url, _served_model(target, p.role, p.model))
+        _runs[k] = _runs.get(k, 0) + 1
     return True
