@@ -130,6 +130,7 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
     if (spot := workers.placement_for(role)) is not None:
         return _placed(spot, body, meter, len(tools or []), urgent)
     tried: set[str] = set()
+    outage = Outage()
     with swap.claim(role, wanted, meter) as turn:  # one model at a time: the call waits for its model's turn
         while True:
             with gate.slot(urgent=urgent, role=role, skip=tried, model=turn) as w:
@@ -138,8 +139,33 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
                 except Unreachable:
                     workers.mark_down(w)
                     tried.add(w.url)
-                    if not workers.able(role, tried):
+                    if workers.able(role, tried):
+                        continue  # the next server
+                    if not outage.goes_on():
                         raise
+            outage.pause()  # outside the slot: every server was tried, they get all of them again
+            tried.clear()
+
+
+class Outage:
+    """No model server that takes a call can be reached (the model server restarts, the GPU PC reboots, the network
+    drops): the call waits and tries them all again for up to LLM_OUTAGE_WAIT seconds from the first failure, instead
+    of ending its run and with it the whole loop."""
+
+    PAUSE = 10  # seconds between two tries
+
+    def __init__(self) -> None:
+        self._until: float | None = None
+
+    def goes_on(self) -> bool:
+        """Whether the call may wait and try again; False once the outage outlasted LLM_OUTAGE_WAIT."""
+        now = time.time()
+        if self._until is None:
+            self._until = now + max(0, int(config.LLM_OUTAGE_WAIT))
+        return now < self._until
+
+    def pause(self) -> None:
+        time.sleep(self.PAUSE)
 
 
 def _placed(spot: workers.Placement, body: dict, meter: dict | None, ntools: int, urgent: bool) -> dict:
@@ -149,6 +175,7 @@ def _placed(spot: workers.Placement, body: dict, meter: dict | None, ntools: int
     the default server before a call once its model has a free slot there and its turn is open (workers.promote)."""
     if not workers.is_default(spot.worker) and swap.admits(spot.model):
         workers.promote(spot)
+    outage = Outage()
     while True:
         if not any(w.url == spot.worker.url for w in workers.able(spot.role)) and not workers.move(spot, spot.worker):
             raise LLMError(f"no model server takes the role {spot.role or 'default'!r}")
@@ -159,8 +186,11 @@ def _placed(spot: workers.Placement, body: dict, meter: dict | None, ntools: int
                 return _call({**body, "model": w.model or model}, w, meter, ntools)
             except Unreachable:
                 workers.mark_down(w)
-                if not workers.move(spot, w):
+                if workers.move(spot, w):
+                    continue
+                if not outage.goes_on():
                     raise
+        outage.pause()  # nowhere else to go: the run's server again, outside the slot
 
 
 def _call(body: dict, w: workers.Worker, meter: dict | None, ntools: int) -> dict:

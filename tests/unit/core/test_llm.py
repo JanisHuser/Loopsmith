@@ -275,11 +275,36 @@ def test_an_unreachable_server_is_skipped_and_the_call_goes_to_the_next(server, 
     assert sent[-1]["url"].startswith(MAC)
 
 
-def test_with_no_other_server_an_unreachable_one_raises(server):
+def test_with_no_other_server_an_unreachable_one_raises(server, monkeypatch):
     queue, _ = server
+    monkeypatch.setenv("LLM_OUTAGE_WAIT", "0")
     queue.append(httpx.ConnectError("refused"))
     with pytest.raises(llm.Unreachable, match="cannot reach"):
         llm.chat([{"role": "user", "content": "hi"}])
+
+
+def test_a_call_waits_out_an_outage_of_every_server(server, monkeypatch):
+    """The office PC's llama-server was restarted mid-run: the one call in flight failed and the whole loop ended
+    with "cannot reach LLM". The call tries every server again until one answers."""
+    queue, sent = server
+    monkeypatch.setenv("LLM_WORKERS", MAC)
+    pauses = []
+    monkeypatch.setattr(llm.Outage, "pause", lambda self: pauses.append(1))
+    queue.extend([httpx.ConnectError("refused")] * 4 + [FakeResponse(sse({"choices": [{"delta": {"content": "ok"}}]}))])
+    assert llm.chat([{"role": "user", "content": "hi"}])["content"] == "ok"
+    assert len(sent) == 5 and len(pauses) == 2  # both servers twice, a pause after each round, then the answer
+
+
+def test_an_outage_longer_than_the_wait_raises(server, monkeypatch):
+    queue, sent = server
+    monkeypatch.setenv("LLM_OUTAGE_WAIT", "30")
+    clock = [1000.0]
+    monkeypatch.setattr(llm.time, "time", lambda: clock[0])
+    monkeypatch.setattr(llm.Outage, "pause", lambda self: clock.__setitem__(0, clock[0] + 10))
+    queue.extend([httpx.ConnectError("refused")] * 10)
+    with pytest.raises(llm.Unreachable, match="cannot reach"):
+        llm.chat([{"role": "user", "content": "hi"}])
+    assert len(sent) == 4  # at 0, 10 and 20 s it tries again, at 30 s it gives up
 
 
 def test_calls_beyond_every_servers_slots_wait(monkeypatch):
@@ -473,6 +498,17 @@ def test_a_worker_with_think_off_asks_its_model_not_to_think(server, monkeypatch
 def test_a_placed_run_with_nowhere_else_to_go_raises(server, monkeypatch):
     from app.core import workers
     queue, _ = server
+    monkeypatch.setenv("LLM_OUTAGE_WAIT", "0")
     queue.append(httpx.ConnectError("refused"))
     with workers.placed("leaf:T1"), pytest.raises(llm.Unreachable, match="cannot reach"):
         llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T1"})
+
+
+def test_a_placed_run_with_nowhere_else_to_go_waits_out_the_outage(server, monkeypatch):
+    from app.core import workers
+    queue, sent = server
+    monkeypatch.setattr(llm.Outage, "pause", lambda self: None)
+    queue.extend([httpx.ConnectError("refused"), httpx.ConnectError("refused"), _ok()])
+    with workers.placed("leaf:T1"):
+        assert llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T1"})["content"]
+    assert len(sent) == 3
