@@ -19,6 +19,9 @@ from .tools import ToolBox
 
 NUDGE = ("You did not call a tool. Continue working by calling a tool. "
          "When the task is fully done and verified, call `{term}`.")
+CUT_OFF = ("Your last reply was cut off at the output limit before it called a tool: it was too long. Do not send it "
+           "again. Call one tool now, with a short reply. A long file does not fit in one reply: create it with "
+           "write_file holding its first part, then add the rest with edit_file, one part per step.")
 MALFORMED = ("Your last reply contained a tool call the server could not parse: it was malformed, or it was cut off "
              "at the output limit. Call the tool again: write every parameter exactly once and close each one; list "
              "values are plain text, one item per line. A long file does not fit in one reply: create it with "
@@ -530,6 +533,7 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
         if state.must_decide():
             return None
         reply = _chat(pid, role, tag, messages, tools, model, meter)
+        cut = bool(reply.pop("cut_off", False))
         calls = reply.get("tool_calls") or []
         if reply["content"]:
             store.emit(pid, "agent", reply["content"], role=role, **tag)
@@ -542,7 +546,7 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
             state.nudges += 1
             if state.nudges > 3:
                 return state.silent(reply["content"])
-            messages.append({"role": "user", "content": NUDGE.format(term=terminal)})
+            messages.append({"role": "user", "content": CUT_OFF if cut else NUDGE.format(term=terminal)})
             continue
         state.nudges = 0
         done = _run_calls(pid, role, tag, reply, calls, tools, messages, state.seen, on_step, meter, state.progress)

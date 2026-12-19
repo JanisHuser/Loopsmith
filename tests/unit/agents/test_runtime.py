@@ -35,6 +35,17 @@ def test_malformed_tool_call_is_retried_and_the_nudge_dropped(monkeypatch, tmp_p
     assert [m["role"] for m in messages] == ["system", "user", "assistant"]  # nudge not kept
 
 
+def test_a_reply_cut_off_before_its_tool_call_is_not_asked_for_again(monkeypatch, tmp_path):
+    cut = {"role": "assistant", "content": "Here is the whole file: ...", "cut_off": True}
+    sent = scripted(monkeypatch, [cut, {"role": "assistant", "content": "", "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "finish", "arguments": '{"summary": "done"}'}}]}])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "write it"}]
+    runtime.loop("p", "builder:T1", messages, ToolBox(tmp_path, "builder", ["finish"]), mode="task",
+                 terminal="finish")
+    assert sent[1][-1]["content"] == runtime.CUT_OFF  # not "you did not call a tool"
+    assert all("cut_off" not in m for m in sent[1])  # never sent back to the server
+
+
 LLAMA_CPP_500 = llm.LLMError(
     'LLM HTTP 500: {"error":{"code":500,"message":"Failed to parse tool call arguments as JSON: '
     '[json.exception.parse_error.101] parse error at line 1, column 24001: syntax error while parsing value - '

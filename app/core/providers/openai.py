@@ -55,6 +55,7 @@ def read_stream(lines, deadline: float, timeout: int, live: int | None = None) -
     With `live`, every chunk is also passed to the Debug page's live view (livecalls)."""
     content: list[str] = []
     calls: dict[int, dict] = {}
+    finish: str | None = None  # "length": cut off at the output limit
     usage_: dict = {}
     for line in lines:
         if time.time() > deadline:
@@ -67,6 +68,7 @@ def read_stream(lines, deadline: float, timeout: int, live: int | None = None) -
         chunk = json.loads(payload)
         usage_ = chunk.get("usage") or usage_
         for choice in chunk.get("choices") or []:
+            finish = choice.get("finish_reason") or finish
             delta = choice.get("delta") or {}
             content.append(delta.get("content") or "")
             if live is not None:
@@ -76,7 +78,7 @@ def read_stream(lines, deadline: float, timeout: int, live: int | None = None) -
     msg: dict = {"role": "assistant", "content": "".join(content)}
     if calls:
         msg["tool_calls"] = [calls[i] if calls[i]["id"] else {**calls[i], "id": f"call_{i}"} for i in sorted(calls)]
-    return {"choices": [{"message": msg}], "usage": usage_}
+    return {"choices": [{"message": msg, "finish_reason": finish}], "usage": usage_}
 
 
 def _add_delta(calls: dict[int, dict], tc: dict) -> None:

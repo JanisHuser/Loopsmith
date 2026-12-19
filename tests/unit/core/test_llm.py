@@ -71,6 +71,15 @@ def test_stream_assembles_content_tool_calls_and_usage(server, monkeypatch):
     assert recorded[0]["prompt"] == 120 and recorded[0]["completion"] == 9
 
 
+def test_a_reply_cut_off_at_the_output_limit_says_so(server):
+    queue, _ = server
+    queue.append(FakeResponse(sse({"choices": [{"delta": {"content": "def a():\n    ..."}}]},
+                                  {"choices": [{"delta": {}, "finish_reason": "length"}]})))
+    queue.append(FakeResponse(sse({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})))
+    assert llm.chat([{"role": "user", "content": "hi"}])["cut_off"] is True
+    assert "cut_off" not in llm.chat([{"role": "user", "content": "hi"}])
+
+
 def test_server_that_ignores_stream_still_works(server):
     queue, _ = server
     queue.append(FakeResponse(body={"choices": [{"message": {"role": "assistant", "content": "plain"}}]}))

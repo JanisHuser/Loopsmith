@@ -192,7 +192,12 @@ def _call(body: dict, w: workers.Worker, meter: dict | None, ntools: int) -> dic
     out: dict[str, Any] = {"role": "assistant", "content": content}
     if calls:
         out["tool_calls"] = calls
+    if data["choices"][0].get("finish_reason") in CUT_OFF:
+        out["cut_off"] = True  # runtime takes it out again: never sent back to a server
     return out
+
+
+CUT_OFF = ("length", "max_tokens")  # finish reasons of a reply that hit the output limit (OpenAI, Anthropic)
 
 
 STALL_RETRIES = 1  # a stalled call is aborted and sent again this many times
