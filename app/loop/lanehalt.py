@@ -17,7 +17,10 @@ says: DevOps fixes the playbooks first (the supervisor's own sandbox may have ha
 recipe manager's had sqlalchemy).
 Failures a halt dealt with do not count for the next one (the feature's halted_at: its newest failure then).
 Halting again on a reason it halted on before means the fix did not hold: those tickets are FAILED and wait for the
-user, no second round; only a missing module whose halt had no environment repair yet gets one first."""
+user, no second round; only a missing module whose halt had no environment repair yet gets one first.
+A halt is settled once it was acted on; one cut off (Loopsmith restarted, the user stopped the build) is taken up
+again when the lane resumes: its failures no longer count for a new halt, so nothing else would revive its FAILED
+tickets."""
 import time
 
 from ..agents import supervisor
@@ -31,9 +34,17 @@ def _feature(p: dict, sid: str) -> dict:
 
 
 def found(pid: str, sid: str) -> tuple[list[str], list[str]]:
-    """The reasons several open tickets of feature `sid` fail on since its lane last halted, and those tickets."""
+    """The reasons several open tickets of feature `sid` fail on since its lane last halted, and those tickets; or
+    those of its latest halt when that one was never settled (cut off)."""
     p = store.load(pid)
+    if (cut := _unsettled(p, sid)) is not None:
+        return list(cut.get("keys") or []), [t for t in cut.get("tickets") or [] if tickets.get(p, t)]
     return shared_failures.shared(p, sid, float(_feature(p, sid).get("halted_at") or 0), int(config.LANE_HALT_AFTER))
+
+
+def _unsettled(p: dict, sid: str) -> dict | None:
+    halts = _feature(p, sid).get("halts") or []
+    return halts[-1] if halts and "settled" in halts[-1] and not halts[-1]["settled"] else None
 
 
 def settle(pid: str, stop_ev, sid: str, label: str, keys: list[str], tids: list[str]) -> dict:
@@ -41,10 +52,15 @@ def settle(pid: str, stop_ev, sid: str, label: str, keys: list[str], tids: list[
     ticket that shares it, and acted on. Returns the diagnosis with what was done ("fixed_by")."""
     p = store.load(pid)
     halts = _feature(p, sid).get("halts") or []
+    resumed = _unsettled(p, sid) is not None
+    if resumed:
+        halts = halts[:-1]  # this halt itself, cut off before it was acted on: taken up again
     before = {k for h in halts for k in h.get("keys") or []}
     repaired = {k for h in halts if h.get("environment") for k in h.get("keys") or []}
-    _mark(pid, sid, _latest_failure(p, sid), keys, tids)
+    if not resumed:
+        _mark(pid, sid, _latest_failure(p, sid), keys, tids)
     if again := sorted(k for k in set(keys) & before if not (_env_key(k) and k not in repaired)):
+        _settled(pid, sid)
         return _give_up(pid, label, again, tids)
     store.emit(pid, "warn", f"{label}: {', '.join(tids)} fail for the same reason ({', '.join(keys)}): the lane "
                             f"halts and the supervisor looks for the shared cause")
@@ -65,7 +81,9 @@ def settle(pid: str, stop_ev, sid: str, label: str, keys: list[str], tids: list[
         return p
     store.mutate(pid, post)
     store.emit(pid, "info", f"{label}: {note[:600]}", role=role)
-    return {**d, "fixed_by": _fix(pid, stop_ev, sid, label, d, note, tids, keys)}
+    fixed_by = _fix(pid, stop_ev, sid, label, d, note, tids, keys)
+    _settled(pid, sid)
+    return {**d, "fixed_by": fixed_by}
 
 
 def _give_up(pid: str, label: str, again: list[str], tids: list[str]) -> dict:
@@ -95,7 +113,17 @@ def _mark(pid: str, sid: str, upto: float, keys: list[str], tids: list[str]) -> 
             if s["id"] == sid:
                 s["halted_at"] = upto
                 s.setdefault("halts", []).append({"at": round(time.time(), 1), "upto": upto, "keys": keys,
-                                                  "tickets": tids})
+                                                  "tickets": tids, "settled": False})
+        return p
+    store.mutate(pid, change)
+
+
+def _settled(pid: str, sid: str) -> None:
+    """The feature's latest halt was acted on: a restart does not take it up again."""
+    def change(p: dict) -> dict:
+        for s in p["plan"]["features"]:
+            if s["id"] == sid and s.get("halts"):
+                s["halts"][-1]["settled"] = True
         return p
     store.mutate(pid, change)
 
@@ -124,8 +152,10 @@ def _fix(pid: str, stop_ev, sid: str, label: str, d: dict, note: str, tids: list
     lacking = [k for k in keys or [] if _env_key(k)]
     if category == "environment" or lacking:
         problem = note if not lacking else (
-            f"A fresh sandbox lacks what the tickets need ({', '.join(lacking)}): the playbooks must install it, e.g. "
-            f"the project's requirements file. A sandbox where it was installed by hand hides this.\n\n{note}")
+            f"A fresh sandbox lacks what the tickets need ({', '.join(lacking)}). Loopsmith installs the project's "
+            f"dependency files (requirements.txt, package.json, ...) in every sandbox: a package the code imports goes "
+            f"there; an OS package or tool goes into the playbooks. A sandbox where it was installed by hand hides "
+            f"this.\n\n{note}")
         env = environment.configure(pid, stop_ev, runner.meter(store.load(pid)), force=True, problem=problem)
         runner.check(stop_ev)
         _mark_environment(pid, sid)

@@ -176,3 +176,38 @@ def test_a_missing_module_halting_again_gets_its_environment_repair_before_the_u
     assert lanehalt.settle(pid, threading.Event(), "F0", "F0", *lanehalt.found(pid, "F0"))["fixed_by"] == "user"
     assert asked == [1]
 
+
+
+def test_a_halt_cut_off_is_taken_up_again_when_the_lane_resumes(project, monkeypatch):
+    """The recipe manager: Loopsmith was redeployed while the supervisor diagnosed TKT-11 and TKT-12. Their failures
+    no longer counted for a halt, so TKT-11 would have stayed FAILED."""
+    pid, ids, _ = project
+    fail(pid, ids[:2])
+    store.mutate(pid, lambda p: tickets.give_up(p, ids[0], "builder", "out of retries"))
+
+    def cut(self):
+        raise RuntimeError("the engine restarted")
+    monkeypatch.setattr(supervisor.Supervisor, "verdict", cut)
+    with pytest.raises(RuntimeError):
+        lanehalt.settle(pid, threading.Event(), "F0", "F0", *lanehalt.found(pid, "F0"))
+    assert lanehalt.found(pid, "F0") == (["missing:sqlalchemy"], ids[:2])  # still to settle
+    seen = diagnosis(monkeypatch, {"category": "code"})
+    d = lanehalt.settle(pid, threading.Event(), "F0", "F0", *lanehalt.found(pid, "F0"))
+    assert seen and d["category"] == "code"  # not given up as "halting again on the same reason"
+    p = store.load(pid)
+    halts = p["plan"]["features"][0]["halts"]
+    assert len(halts) == 1 and halts[0]["settled"] is True
+    assert tickets.get(p, ids[0])["status"] != "failed"
+    assert lanehalt.found(pid, "F0") == ([], [])
+
+
+def test_a_halt_from_before_settling_was_recorded_is_not_taken_up_again(project):
+    pid, ids, _ = project
+    fail(pid, ids[:2])
+
+    def older(p):
+        p["plan"]["features"][0]["halted_at"] = 99999.0
+        p["plan"]["features"][0]["halts"] = [{"at": 1.0, "upto": 99999.0, "keys": ["missing:x"], "tickets": ids[:2]}]
+        return p
+    store.mutate(pid, older)
+    assert lanehalt.found(pid, "F0") == ([], [])
