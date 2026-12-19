@@ -3,7 +3,7 @@ import threading
 import pytest
 
 from app.agents import supervisor
-from app.core import store
+from app.core import store, workers
 from app.loop import environment, lanehalt, plan_repair
 from app.project import clarify, tickets
 
@@ -38,6 +38,7 @@ def diagnosis(monkeypatch, d):
     seen = []
 
     def verdict(self):
+        assert workers._only_default.get()  # on the default server, never the slow extra one
         seen.append((self.tid, self.common, self.others))
         return {"cause": "sqlalchemy is not installed", "plan": "1. install it", "evidence": "", "question": "", **d}
     monkeypatch.setattr(supervisor.Supervisor, "verdict", verdict)

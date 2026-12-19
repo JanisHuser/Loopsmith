@@ -18,7 +18,7 @@ new failures, and only for a new reason: stuck again on what the supervisor alre
 work, and the ticket is FAILED and waits for the user instead of another round of the same.
 """
 from ..agents import supervisor
-from ..core import config, store
+from ..core import config, store, workers
 from ..project import clarify, tickets
 from . import plan_repair, runner
 
@@ -53,8 +53,9 @@ def diagnose(pid: str, stop_ev, tid: str, common: list[str]) -> bool:
     runner.step(pid, "supervisor", f"Supervisor: why {tid} keeps failing ({', '.join(common)[:80]})")
     store.emit(pid, "warn", f"{tid} keeps failing on {', '.join(common)}: "
                             f"the supervisor looks for the root cause")
-    d = supervisor.Supervisor(pid, tid, common, should_stop=stop_ev.is_set,
-                              meter=runner.meter(store.load(pid))).verdict()
+    with workers.only_default():  # the strongest model judges why the others failed, never the slow extra one
+        d = supervisor.Supervisor(pid, tid, common, should_stop=stop_ev.is_set,
+                                  meter=runner.meter(store.load(pid))).verdict()
     runner.check(stop_ev)
     note = supervisor.text(d, common)
     store.mutate(pid, lambda p: tickets.diagnosed(p, tid, role, note, common))

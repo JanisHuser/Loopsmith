@@ -3,7 +3,7 @@ import threading
 import pytest
 
 from app.agents import builder, supervisor
-from app.core import config, store
+from app.core import config, store, workers
 from app.loop import supervision
 from app.project import tickets
 
@@ -30,6 +30,7 @@ def diagnosis(monkeypatch, d):
     calls = []
 
     def diagnose(self):
+        assert workers._only_default.get()  # on the default server, never the slow extra one
         calls.append(self.common)
         return {"cause": "c", "plan": "1. do it", "evidence": "", "question": "", **d}
     monkeypatch.setattr(supervisor.Supervisor, "verdict", diagnose)

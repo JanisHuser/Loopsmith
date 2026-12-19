@@ -18,7 +18,7 @@ user, no second round."""
 import time
 
 from ..agents import supervisor
-from ..core import config, store
+from ..core import config, store, workers
 from ..project import clarify, shared_failures, tickets
 from . import environment, plan_repair, runner
 
@@ -46,8 +46,9 @@ def settle(pid: str, stop_ev, sid: str, label: str, keys: list[str], tids: list[
     lead = tids[0]
     role = f"supervisor:{lead}"
     runner.step(pid, "supervisor", f"Supervisor: why {', '.join(tids)} fail ({', '.join(keys)[:80]})")
-    d = supervisor.Supervisor(pid, lead, keys, others=tids[1:], should_stop=stop_ev.is_set,
-                              meter=runner.meter(store.load(pid))).verdict()
+    with workers.only_default():  # the strongest model judges why the others failed, never the slow extra one
+        d = supervisor.Supervisor(pid, lead, keys, others=tids[1:], should_stop=stop_ev.is_set,
+                                  meter=runner.meter(store.load(pid))).verdict()
     runner.check(stop_ev)
     note = (f"Lane halted: {', '.join(tids)} failed for the same reason.\n\n" + supervisor.text(d, keys))
 
