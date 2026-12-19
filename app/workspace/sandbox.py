@@ -388,12 +388,12 @@ def ensure(pid: str, sid: str = "", prof: str | None = None):
             c = None
         if c is None:
             ensure_image()
-            cached = bool(env_tag) and provision.get().image_exists(env_tag)
-            _create(spec(pid, sid, prof, env_tag if cached else config.SANDBOX_IMAGE, env_tag), pid)
+            image = _start_image(env_tag)
+            _create(spec(pid, sid, prof, image, env_tag), pid)
             c = client.containers.get(sandbox_name)
             if c.status != "running":
                 c.start()
-            if env_tag and not cached:
+            if env_tag and image == config.SANDBOX_IMAGE:
                 _provision(pid, sid, prof, sandbox_name, env_tag)
             elif not env_tag:
                 _apply_env_script(pid, c)
@@ -402,6 +402,20 @@ def ensure(pid: str, sid: str = "", prof: str | None = None):
         if sandbox_name in _cut_off:  # whatever made or started it: an attack never reaches the network
             _disconnect(c)
         return c
+
+
+def _start_image(env_tag: str) -> str:
+    """The image a new sandbox starts from: the provisioned one of its playbooks; where those failed before, the
+    sandbox as far as they got (playbooks.failed_tag: they are not run again until they change, DevOps fixes them);
+    else the base image, and the playbooks run."""
+    if not env_tag:
+        return config.SANDBOX_IMAGE
+    p = provision.get()
+    if p.image_exists(env_tag):
+        return env_tag
+    if p.image_exists(failed := playbooks.failed_tag(env_tag)):
+        return failed
+    return config.SANDBOX_IMAGE
 
 
 def _provision(pid: str, sid: str, prof: str, sandbox_name: str, env_tag: str) -> None:
@@ -413,17 +427,25 @@ def _provision(pid: str, sid: str, prof: str, sandbox_name: str, env_tag: str) -
                        env={"CI": "1", "TERM": "dumb"}, timeout=PROVISION_TIMEOUT)
     if code != 0:
         store.emit(pid, "warn", f"sandbox {sandbox_name}: the playbooks ({'+'.join(kinds)}) failed (exit {code}); "
-                                f"not cached:\n{out[-1500:]}")
+                                f"later sandboxes start from where they stopped and do not run them again until "
+                                f"the playbooks change:\n{out[-1500:]}")
         note = f"the playbooks ({'+'.join(kinds)}) failed (exit {code}):\n{out[-1500:]}"
         p.exec(sandbox_name, ["bash", "-c", f"mkdir -p {shlex.quote(str(Path(PROVISION_NOTE).parent))} && "
                                             f"printf '%s\\n' {shlex.quote(note)} > {PROVISION_NOTE}"],
                workdir="/workspace", timeout=30)
+        _keep(pid, prof, sandbox_name, playbooks.failed_tag(env_tag))
         return
-    p.snapshot(sandbox_name, env_tag)
-    for old in p.list_images(playbooks.image_prefix(pid, prof)):
-        if old != env_tag:
-            p.remove_image(old)
+    _keep(pid, prof, sandbox_name, env_tag)
     store.emit(pid, "info", f"sandbox {sandbox_name}: provisioned with {'+'.join(kinds)}, cached as {env_tag}")
+
+
+def _keep(pid: str, prof: str, sandbox_name: str, tag: str) -> None:
+    """Save the sandbox as image `tag`; the profile's other images (older playbooks) go."""
+    p = provision.get()
+    p.snapshot(sandbox_name, tag)
+    for old in p.list_images(playbooks.image_prefix(pid, prof)):
+        if old != tag:
+            p.remove_image(old)
 
 
 ENV_SCRIPT = "/workspace/.loopsmith/sandbox/setup.sh"

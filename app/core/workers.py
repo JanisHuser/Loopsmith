@@ -8,7 +8,8 @@ the next one. Each LLM_WORKERS line is one worker:
 
 model = the model that worker serves (empty: the model the role asks for); roles = Models-per-role groups it takes
 (requirements, planning, builder, leaf, tests, review, ask; empty: all); slots = calls it runs at once; key = API key;
-provider = the kind of AI system it is (app/core/providers: openai, anthropic; default openai).
+provider = the kind of AI system it is (app/core/providers: openai, anthropic; default openai); think=off = the model
+answers without thinking first (a thinking model like qwen3 on a slow machine spends minutes per step on it).
 The default endpoint (LLM_PROVIDER) takes every role, with LLM_PARALLEL slots (0 = no limit).
 
 Slots per model: a server that says how many calls of a model it runs at once (llama-server in router mode: the
@@ -37,7 +38,7 @@ from . import config, providers
 
 COOLDOWN = 60  # seconds an unreachable worker is skipped
 GROUPS = ("requirements", "planning", "builder", "leaf", "tests", "review", "ask")
-_OPTIONS = ("model", "roles", "slots", "key", "provider")
+_OPTIONS = ("model", "roles", "slots", "key", "provider", "think")
 
 _lock = threading.Lock()
 _busy: dict[tuple[str, str], int] = {}  # (url, model) -> calls running
@@ -53,6 +54,7 @@ class Worker:
     roles: tuple[str, ...] = ()
     slots: int = 1  # 0 = no limit
     provider: str = providers.DEFAULT
+    think: bool = True  # False: the provider asks the model not to think first (qwen3 on a slow machine)
 
     def accepts(self, role: str | None) -> bool:
         return not self.roles or group_of(role) in self.roles
@@ -78,6 +80,10 @@ def _option(w: dict, line: str, token: str) -> None:
         if bad:
             raise ValueError(f"worker {line!r}: unknown role {', '.join(bad)} (use {', '.join(GROUPS)})")
         w["roles"] = roles
+    elif name == "think":
+        if val not in ("on", "off"):
+            raise ValueError(f"worker {line!r}: think must be on or off")
+        w["think"] = val == "on"
     elif name == "provider":
         if val not in providers.NAMES:
             raise ValueError(f"worker {line!r}: unknown provider {val!r} (use {', '.join(providers.NAMES)})")

@@ -101,7 +101,8 @@ DEFS = {
                         {"paths": _lines("files")}, ["paths"]),
     "split_ticket": _fn("split_ticket", "Keep a part of your ticket; the rest becomes follow-up tickets.",
                         {"keep": _lines("this ticket's new 'done when' notes"),
-                         "rest": _lines("follow-up tickets in build order, 'Title: what to do'")},
+                         "rest": _lines("follow-up tickets in build order, one line each: 'Title: what to do, in "
+                                        "which files'")},
                         ["keep", "rest"]),
     "submit_diagnosis": _fn(
         "submit_diagnosis", "Submit why the ticket keeps failing. The next worker follows it.",

@@ -841,3 +841,36 @@ def test_a_summary_that_names_a_missing_module_keeps_it_as_a_key():
     assert "missing:sqlalchemy" in tickets.failure_keys(text)
     assert "missing:x" not in tickets.failure_keys("not:missing:x")
 
+
+def test_a_sandbox_whose_playbooks_failed_is_a_failure_key():
+    assert tickets.failure_keys("run: FAIL\nthe playbooks (base+dev) failed (exit 4):\nERROR! couldn't resolve 'npm'") \
+        == ["env:playbooks", "gate:run"]
+    assert tickets.failure_keys("no progress (env:playbooks, tests/test_db.py)") == ["env:playbooks"]
+
+
+def test_follow_ups_are_one_line_each_or_put_together_from_field_lines():
+    assert tickets.follow_ups(["Vendor repository: CRUD for vendors", "- Vendor routes"]) == \
+        [("Vendor repository", "CRUD for vendors"), ("Vendor routes", "")]
+    # what the recipe manager's small model sent: field lines, each made into a ticket called "Title" or a path list
+    assert tickets.follow_ups(["Title: Shopping list repository", "Files: src/repositories/shopping.py",
+                               "Title: Shopping list tests", "src/app/db/models.py, tests/test_shopping.py",
+                               "Description: CRUD tests"]) == [
+        ("Shopping list repository", "Files: src/repositories/shopping.py"),
+        ("Shopping list tests", "Files: src/app/db/models.py, tests/test_shopping.py\nDescription: CRUD tests")]
+
+
+@pytest.mark.parametrize("rest", [["Files: src/a.py"], ["src/a.py, app/"], ["Title:"], ["Title: src/a.py"],
+                                  ["Files"]])
+def test_a_line_that_cannot_be_a_follow_up_is_refused_with_the_form_to_use(rest):
+    with pytest.raises(ValueError, match="Title: what to do"):
+        tickets.follow_ups(rest)
+
+
+def test_a_split_with_field_lines_makes_real_tickets():
+    p = {"tickets": []}
+    t = tickets.add(p, "F1", "repositories")
+    made = tickets.split(p, t["id"], ["recipe repository"],
+                         ["Title: Vendor repository", "Files: src/vendor.py", "Title: Meal plan repository"], "w")
+    assert [m["title"] for m in made] == ["Vendor repository", "Meal plan repository"]
+    assert made[0]["description"].startswith("Files: src/vendor.py")
+

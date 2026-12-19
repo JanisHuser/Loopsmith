@@ -24,8 +24,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "LLM_API_KEY": ("Model", "API key", "secret", "local", "llama-server --api-key, or the provider's key"),
     "LLM_WORKERS": ("Model", "More model servers (workers)", "text", "",
                     "one per line: base URL, then optional model=<name> roles=builder,review,… slots=<calls at once> "
-                    "key=<api key> provider=openai|anthropic, e.g. http://macbook.local:8080/v1 "
-                    "model=qwen2.5-coder-7b roles=ask slots=1. "
+                    "key=<api key> provider=openai|anthropic think=off (no thinking first: a thinking model like "
+                    "qwen3 on a slow machine), e.g. http://macbook.local:8080/v1 model=qwen2.5-coder-7b roles=ask "
+                    "slots=1. "
                     "Each model call goes to the least busy server that takes its role; an unreachable one is skipped "
                     "for a minute. Roles: requirements, planning, builder, leaf, tests, review, ask"),
     "REVIEW_MODEL": ("Models per role", "Legacy: reviewer + test-writer model", "str", "",

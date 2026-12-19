@@ -376,6 +376,49 @@ def _strs(xs: list[str] | None) -> list[str]:
 SPLIT_MAX = 4  # follow-up tickets of one split
 
 
+_TITLE_FIELDS = ("title", "name", "ticket", "summary")
+_DETAIL_FIELDS = ("files", "file", "description", "what", "details", "done when", "done_when", "acceptance", "tests",
+                  "test", "interface", "notes", "depends on", "criteria")
+_FOLLOW_UP_FORM = ('one line per follow-up ticket, "Title: what to do, in which files" (e.g. "Vendor repository: CRUD '
+                   'for vendors in src/repositories/vendor.py")')
+
+
+def _pathlike(text: str) -> bool:
+    """A list of paths ("src/a.py, app/"), not a title."""
+    tokens = [x.strip() for x in text.split(",") if x.strip()]
+    return bool(tokens) and all(" " not in x and ("/" in x or re.search(r"\.\w{1,5}$", x)) for x in tokens)
+
+
+def follow_ups(rest: list[str]) -> list[tuple[str, str]]:
+    """The follow-up tickets of a split as (title, what to do). Each is a line "Title: what to do"; a small model's
+    field lines are put together ("Title: X", then "Files: ..." or "Description: ..." for the same ticket), and a
+    bare list of paths belongs to the ticket before it. A line that cannot be a ticket's title is refused with the
+    form to use, never made into a ticket called "Title" or "src/a.py"."""
+    out: list[list] = []
+    for raw in rest:
+        line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", raw).strip()
+        if not line:
+            continue
+        label, sep, value = line.partition(":")
+        name, value = label.strip().lower(), value.strip()
+        if sep and name in _TITLE_FIELDS:
+            if not value or _pathlike(value):
+                raise ValueError(f"rest: {line!r} names no title. Write {_FOLLOW_UP_FORM}")
+            out.append([value, []])
+        elif (sep and name in _DETAIL_FIELDS) or _pathlike(line):
+            if not out:
+                raise ValueError(f"rest: {line!r} belongs to no follow-up ticket. Write {_FOLLOW_UP_FORM}")
+            out[-1][1].append(line if sep and name in _DETAIL_FIELDS else f"Files: {line}")
+        elif sep and label.strip() and len(label) <= 100:
+            out.append([label.strip(), [value] if value else []])
+        else:
+            out.append([line, []])
+    for title, _ in out:
+        if title.lower().rstrip(":") in (*_TITLE_FIELDS, *_DETAIL_FIELDS):
+            raise ValueError(f"rest: {title!r} is not a title. Write {_FOLLOW_UP_FORM}")
+    return [(title, "\n".join(details)) for title, details in out]
+
+
 def split(p: dict, tid: str, keep: list[str], rest: list[str], by: str) -> list[dict]:
     """The worker of `tid` keeps a part of it (`keep`, its new "done when" notes) and hands the rest to follow-up
     tickets ("Title: what to do"), built in order after it. They serve the same requirements, so those are verified
@@ -388,13 +431,13 @@ def split(p: dict, tid: str, keep: list[str], rest: list[str], by: str) -> list[
         raise ValueError(f"{tid} cannot be split: a failing gate or an exploit is fixed as a whole")
     if not keep or not rest:
         raise ValueError("say what this ticket keeps (keep) and name at least one follow-up ticket (rest)")
-    if len(rest) > SPLIT_MAX:
+    parts = follow_ups(rest)
+    if len(parts) > SPLIT_MAX:
         raise ValueError(f"at most {SPLIT_MAX} follow-up tickets: combine some")
     waiting = [x for x in all_(p) if tid in x["depends_on"]]
     made: list[dict] = []
-    for part in rest:
-        title, _, what = part.partition(":")
-        about = f"{what.strip() or title.strip()}\n\n(Split off {tid}: {t['title']})"
+    for title, what in parts:
+        about = f"{what or title}\n\n(Split off {tid}: {t['title']})"
         new = add(p, t["feature"], title, t["type"], about, requirements=t["requirements"],
                   depends_on=[(made or [t])[-1]["id"]], by=by, story=t["story"], parent=t["parent"],
                   links=[{"type": "relates_to", "ticket": tid}], priority=t["priority"])
@@ -709,6 +752,7 @@ _FAIL_KEYS = (
     (re.compile(r"No module named '([\w.]+)'"), "missing:{}"),
     (re.compile(r"Cannot find (?:module|package) '([^']+)'"), "missing:{}"),
     (re.compile(r"(?<![\w:])missing:([\w.]+)"), "missing:{}"),  # a summary that names its keys (no progress)
+    (re.compile(r"the playbooks \([\w+]+\) failed|(?<![\w:])env:playbooks"), "env:playbooks"),  # the sandbox's setup
     (re.compile(r"own unit tests FAIL|\btests: FAIL\b"), "gate:tests"),
     (re.compile(r"FAILS verification in the run phase|\brun: FAIL\b"), "gate:run"),
     (re.compile(r"\bExploit (X-\d+) still works"), "attack:{}"),

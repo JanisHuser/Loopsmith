@@ -28,6 +28,9 @@ class Endpoint(Protocol):
     @property
     def key(self) -> str: ...
 
+    @property
+    def think(self) -> bool: ...
+
 
 class Provider(Protocol):
     name: str

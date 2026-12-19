@@ -51,6 +51,12 @@ def image_prefix(pid: str, profile: str) -> str:
     return f"{IMAGE_REPO}/{pid.lower()}:{profile}-"
 
 
+def failed_tag(tag: str) -> str:
+    """The image of a sandbox whose playbooks (env tag `tag`) failed: kept as far as they got, with the failure note
+    (PROVISION_NOTE), so the next sandbox of the same playbooks starts there instead of running them again."""
+    return f"{tag}-failed"
+
+
 def env_tag(pid: str, profile: str, ws: Path, base_image: str) -> str:
     """The cached image of this profile for the playbooks as they are now; '' when the project has none."""
     kinds = kinds_for(ws, profile)

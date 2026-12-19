@@ -16,6 +16,7 @@ def test_parse_reads_one_worker_per_line_with_options():
     """)
     assert ws[0] == workers.Worker(url=MAC, model="qwen", key="s3cret", roles=("ask", "review"), slots=2)
     assert ws[1] == workers.Worker(url="https://gpu.example/v1")
+    assert ws[0].think and not workers.parse(f"{MAC} think=off")[0].think
 
 
 @pytest.mark.parametrize("line, msg", [
@@ -23,6 +24,7 @@ def test_parse_reads_one_worker_per_line_with_options():
     (f"{MAC} colour=red", "unknown option"),
     (f"{MAC} slots=0", "at least 1"),
     (f"{MAC} roles=cooking", "unknown role"),
+    (f"{MAC} think=maybe", "on or off"),
 ])
 def test_parse_refuses_bad_lines(line, msg):
     with pytest.raises(ValueError, match=msg):

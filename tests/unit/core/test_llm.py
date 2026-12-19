@@ -388,6 +388,24 @@ def _until(cond) -> bool:
     return False
 
 
+def test_a_worker_with_think_off_asks_its_model_not_to_think(server, monkeypatch):
+    from app.core import workers
+    queue, sent = server
+    monkeypatch.setenv("LLM_PARALLEL", "1")
+    monkeypatch.setenv("LLM_WORKERS", f"{MAC} model=qwen3:8b roles=leaf think=off")
+    queue.extend([_ok(), _ok()])
+    done, th = _gpu_run_elsewhere("leaf:T1")
+    with workers.placed("leaf:T2"):
+        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
+    done.set()
+    th.join(5)
+    llm.chat([{"role": "user", "content": "hi"}], meter={"role": "builder"})
+    mac, gpu = sent
+    assert mac["url"].startswith(MAC) and mac["body"]["reasoning_effort"] == "none"
+    assert mac["body"]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "reasoning_effort" not in gpu["body"] and "chat_template_kwargs" not in gpu["body"]
+
+
 def test_a_placed_run_with_nowhere_else_to_go_raises(server, monkeypatch):
     from app.core import workers
     queue, _ = server

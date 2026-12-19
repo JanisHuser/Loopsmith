@@ -12,8 +12,14 @@ name = "openai"
 label = "OpenAI-compatible (llama.cpp, Ollama, vLLM, OpenAI)"
 
 
+NO_THINKING = {"reasoning_effort": "none",  # Ollama's OpenAI API (think=false and /no_think are ignored there)
+               "chat_template_kwargs": {"enable_thinking": False}}  # llama-server's chat template
+
+
 def complete(body: dict, w: Endpoint, key: str, stall: int, timeout: int, live: int | None = None) -> dict:
     url = f"{w.url}/chat/completions"
+    if not getattr(w, "think", True):  # the worker's think=off
+        body = {**body, **NO_THINKING}
     headers = {"Authorization": f"Bearer {key}"}
     if stall <= 0:
         try:
