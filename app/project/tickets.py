@@ -170,10 +170,28 @@ _REQ_ID = re.compile(r"\bREQ-\d+(?:\.\d+)?\b")
 _FEATURE_ID = re.compile(r"\bF\d+\b")
 
 
+def _other_feature(features: list[dict], own: str, text: str) -> str:
+    """Which feature other than `own` the text names: by id (F2), or by its goal copied, its name with what follows
+    ("Purchase Tracking: Mark items as purchased ..." was split off F0's TKT-16) or the whole goal. A mention of the
+    name alone in a sentence is no copy. '' when none."""
+    for fid in _FEATURE_ID.findall(text):
+        if fid != own and any(f["id"] == fid for f in features):
+            return f"{fid} is a feature of its own"
+    low = text.lower()
+    for f in features:
+        goal = str(f.get("goal") or "").strip()
+        name = goal.split(":", 1)[0].strip()
+        copied = len(name) >= 12 and re.search(rf"(?:^|\n)\s*{re.escape(name.lower())}\s*(?::|\n|$)", low)
+        if f["id"] != own and (copied or (len(goal) >= 12 and goal.lower() in low)):
+            return f"\"{name}\" is {f['id']}, a feature of its own"
+    return ""
+
+
 def foreign_scope(p: dict, t: dict, text: str, skip: tuple[str, ...] = ()) -> str:
     """Why `text`, work split off ticket `t` (or a follow-up of it), belongs to another feature or ticket: it names a
-    requirement only other features have (by id, or by its title), another feature, or a file an open ticket of the
-    feature owns (not `t`'s own, nor those of `skip`): that one builds it. '' when it names none of these."""
+    requirement only other features have (by id, or by its title), another feature (_other_feature), or a file an
+    open ticket of the feature owns (not `t`'s own, nor those of `skip`): that one builds it. '' when it names none of
+    these."""
     own = t.get("feature", "")
     features = (p.get("plan") or {}).get("features") or []
     owners: dict[str, list[str]] = {}
@@ -187,9 +205,8 @@ def foreign_scope(p: dict, t: dict, text: str, skip: tuple[str, ...] = ()) -> st
     for req in _REQ_ID.findall(text):
         if by := other(req):
             return f"{req} is {by}'s"
-    for fid in _FEATURE_ID.findall(text):
-        if fid != own and any(f["id"] == fid for f in features):
-            return f"{fid} is a feature of its own"
+    if why := _other_feature(features, own, text):
+        return why
     low = text.lower()
     for r in p.get("requirements") or []:
         title = str(r.get("title") or "").strip().lower()

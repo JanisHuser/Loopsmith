@@ -943,6 +943,19 @@ def test_a_split_cannot_hand_off_another_features_or_tickets_work():
     assert not tickets.foreign_scope(p, meals, "Types: in src/repositories/recipe_repository.py")  # done: may change
 
 
+def test_a_split_cannot_copy_another_features_goal():
+    """F0's TKT-16 (unit conversion) split off "Purchase Tracking: Mark items as purchased in shopping lists", F5's
+    goal word for word, and "Web Recipe Import: ...", F6's."""
+    p, _, meals = _skeleton()
+    p["plan"]["features"].append({"id": "F5", "goal": "Purchase Tracking: Mark items as purchased in shopping lists"})
+    p["plan"]["features"].append({"id": "F6", "goal": "Import recipes from websites with robust error handling"})
+    for rest, why in (("Purchase Tracking: Mark items as purchased, in src/app/services/purchase_service.py", "F5"),
+                      ("Importer: import recipes from websites with robust error handling", "F6")):
+        with pytest.raises(ValueError, match=f"is {why}, a feature of its own"):
+            tickets.split(p, meals["id"], ["the repository class"], [rest], "w")
+    assert not tickets.foreign_scope(p, meals, "Columns: a purchased flag the purchase tracking will use")  # a mention
+
+
 def test_older_follow_ups_of_other_features_work_are_cancelled_on_load():
     p, recipes, meals = _skeleton()
     own, f1, f2, file_ = _old_split(p, meals["id"], [
