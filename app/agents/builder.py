@@ -94,8 +94,28 @@ SETUP_FAILED = ("\nThis is the plan's setup command, not your code. Files in .lo
 
 
 def setup_hint(run: dict) -> str:
-    """What to do when a run failed at the plan's setup command, '' when it did not."""
-    return SETUP_FAILED if run.get("stage") == "setup" and not run.get("passed") else ""
+    """What to do when a run failed at the plan's setup command, or the app answered 404 where the plan's ready check
+    probes; '' otherwise."""
+    if run.get("passed") is not False:
+        return ""
+    return SETUP_FAILED if run.get("stage") == "setup" else ready_hint(run)
+
+
+_PROBED = re.compile(r"https?://[^\s/`'\"]+(/[^\s`'\"]*)")
+
+
+def ready_hint(run: dict) -> str:
+    """TKT-15 moved /health to /api/v1/health, as one line of the contract had it, and the ready check (curl
+    /health, another line of the same contract) saw 404s until it gave up: say so, with both ways out."""
+    m = _PROBED.search(str(run.get("detail") or ""))
+    if not m:
+        return ""
+    path = m.group(1)
+    if not re.search(rf'"(?:GET|HEAD) {re.escape(path)}(?:\?\S*)? HTTP/[\d.]+" 404', str(run.get("log") or "")):
+        return ""
+    return (f"\nThe app runs, but answers 404 on {path}, the path the plan's ready check probes. Serve {path} (a path "
+            f"the contract names may exist beside it), or, when the plan's command is the wrong one, correct it with "
+            f"set_run_commands (skill `run-commands`).")
 
 
 def run_commands_hook(pid: str, role: str, run_app):

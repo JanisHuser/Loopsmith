@@ -346,3 +346,15 @@ def test_a_refusal_that_names_the_contradiction_is_told_apart():
     assert b.is_contradiction("error: finish refused\nREQ-1 check: FAIL"
                               + b.CONTRADICTION.format(reqs="REQ-1", how=b.ASK))
     assert not b.is_contradiction("error: finish refused\nREQ-1 check: FAIL") and not b.is_contradiction("")
+
+
+def test_a_404_where_the_ready_check_probes_is_named_with_both_ways_out():
+    log = ('INFO:     Uvicorn running on http://0.0.0.0:8000\n'
+           'INFO:     127.0.0.1:57598 - "GET /health HTTP/1.1" 404 Not Found\n')
+    run = {"passed": False, "stage": "ready", "log": log,
+           "detail": "not ready within 60s (`curl -sf http://localhost:8000/health`)"}
+    hint = builder.setup_hint(run)
+    assert "answers 404 on /health" in hint and "set_run_commands" in hint
+    assert builder.setup_hint({**run, "log": log.replace("404 Not Found", "500 Internal Server Error")}) == ""
+    assert builder.setup_hint({**run, "passed": True}) == ""
+    assert builder.setup_hint({**run, "stage": "setup"}) == builder.SETUP_FAILED
