@@ -220,5 +220,5 @@ def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
     out = board.commit_edit(pid, f"{tid} given to the worker", go)
     store.emit(pid, "info", f"{tid} given to the worker by you" + (f": {note.strip()[:300]}" if note.strip() else ""))
     feature = (tickets.get(store.load(pid), tid) or {}).get("feature", "")
-    runner.launch(pid, features.work_on, tid, lane=feature)
+    runner.launch(pid, features.work_on, tid, lane=feature, on_done=lambda: features.after_given(pid))
     return out

@@ -107,6 +107,15 @@ def schedule(pid: str) -> list[str]:
         return [f["id"] for f in todo]
 
 
+def after_given(pid: str) -> None:
+    """A ticket the user gave to a worker ran in its feature's lane. While the build is on, schedule() counted that job
+    as the feature running and did not start the lane; it may now (F0's lane never started when a ticket was given
+    while the build was still planning, and the project showed "building" with nothing running)."""
+    p = store.load(pid)
+    if p.get("status") == "building" and not p.get("halted"):
+        schedule(pid)
+
+
 def _launch(pid: str, sid: str) -> None:
     outcome: dict = {}
 

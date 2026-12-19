@@ -78,7 +78,12 @@ def test_edit_ticket(project):
 
 def test_give_to_worker_hands_the_ticket_over_and_starts_a_job(project, monkeypatch):
     started = []
-    monkeypatch.setattr(runner, "launch", lambda pid, fn, *a, lane="": started.append((pid, fn, a, lane)))
+    ends = []
+
+    def launch(pid, fn, *a, lane="", on_done=None):
+        started.append((pid, fn, a, lane))
+        ends.append(on_done)
+    monkeypatch.setattr(runner, "launch", launch)
     activate(project, "F1")
     board.add_ticket(project, "parent")
     board.add_ticket(project, "leaf", parent="TKT-1")
@@ -88,6 +93,12 @@ def test_give_to_worker_hands_the_ticket_over_and_starts_a_job(project, monkeypa
     t = tickets.get(p, "TKT-2")
     assert (t["status"], t["assignee"], t["comments"][-1]["text"]) == ("assigned", "worker-F1", "use Decimal")
     assert started == [(project, features.work_on, ("TKT-2",), "F1")]  # in its feature's lane
+    scheduled = []  # its end lets the build start the lane it kept out (F0 never started, the project said building)
+    monkeypatch.setattr(features, "schedule", scheduled.append)
+    for status, again in (("stopped", []), ("building", [project])):
+        store.update(project, status=status)
+        ends[0]()
+        assert scheduled == again, status
     monkeypatch.setattr(runner, "is_running", lambda pid, lane=None: lane == "F1")
     with pytest.raises(RuntimeError, match="F1 is being built right now and TKT-2 is assigned"):
         actions.give_to_worker(project, "TKT-2")
