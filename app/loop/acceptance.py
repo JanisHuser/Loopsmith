@@ -1,7 +1,7 @@
 """Acceptance checks: the Verifier writes a locked test per requirement before the code exists, and reviews the
 checks the builder (or a reviewer) disputes. Inside a feature's lane the Verifier works in the feature's clone, on
 the locked copy from main, and what it writes goes back to main at once (app/workspace/clones.py)."""
-from ..agents.verifier import Verifier, dispute_note
+from ..agents.verifier import Verifier, dispute_note, hollow
 from ..core import store
 from ..workspace import clones, deps
 from ..workspace.shell import run_shell
@@ -34,10 +34,17 @@ def write_check(pid: str, stop_ev, req: dict, extra: str = "") -> dict | None:
     return chk
 
 
+def _missing(req: dict) -> bool:
+    """No check yet, or one that runs no acceptance test (hollow: an echo was REQ-1's locked check); a check left
+    empty on purpose ("no automated check") is not written again."""
+    chk = req.get("check")
+    return not chk or bool(chk.get("command") and hollow(chk["command"]))
+
+
 def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
     """Write the missing acceptance checks (only for the requirements in `only`, when given)."""
     p = store.load(pid)
-    todo = [r for r in p["requirements"] if r["verification"] == "automated" and not r.get("check")
+    todo = [r for r in p["requirements"] if r["verification"] == "automated" and _missing(r)
             and (only is None or r["id"] in only)]
     if not todo:
         return

@@ -38,3 +38,27 @@ def test_a_revised_check_counts_at_once(pid, monkeypatch):
 
 def test_only_a_locked_check_can_be_disputed(pid):
     assert settle(pid, "REQ-2").startswith("error:") and settle(pid, "REQ-9").startswith("error:")
+
+
+def test_a_check_that_runs_no_acceptance_test_is_written_again(pid, monkeypatch):
+    """The live REQ-1 kept its echo as the locked check: at the next feature start it is written again."""
+    def change(p):
+        p["requirements"] = [
+            {"id": "REQ-1", "title": "a", "verification": "automated", "check": {"command": 'echo "would validate"'}},
+            {"id": "REQ-2", "title": "b", "verification": "automated",
+             "check": {"command": "cd /workspace && node --test .loopsmith/acceptance/req_2.test.mjs"}},
+            {"id": "REQ-3", "title": "c", "verification": "automated", "check": {"command": "", "description": "none"}},
+            {"id": "REQ-4", "title": "d", "verification": "automated"}]
+    store.mutate(pid, change)
+    written = []
+    monkeypatch.setattr(acceptance, "write_check", lambda pid, ev, req, extra="": written.append(req["id"]) or {
+        "command": f"bash .loopsmith/acceptance/{req['id']}.sh"})
+    for name in ("run_setup",):
+        monkeypatch.setattr(acceptance, name, lambda pid: None)
+    monkeypatch.setattr(acceptance.clones, "sync_checks", lambda pid: None)
+    monkeypatch.setattr(acceptance.clones, "publish_checks", lambda pid, msg: None)
+    monkeypatch.setattr(acceptance.runner, "phase", lambda *a, **k: None)
+    monkeypatch.setattr(acceptance.runner, "step", lambda *a, **k: None)
+    acceptance.ensure_checks(pid, threading.Event())
+    assert written == ["REQ-1", "REQ-4"]  # not a real one, not one left empty on purpose
+    assert store.load(pid)["requirements"][0]["check"]["command"] == "bash .loopsmith/acceptance/REQ-1.sh"

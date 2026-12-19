@@ -3,11 +3,32 @@
 It writes only under .loopsmith/acceptance/ (ToolBox mode "verifier") and registers the check command; the builder
 can read these tests but never change them. It also reviews checks the builder disputes.
 """
+import re
+from pathlib import Path
+
 from ..core import store
 from ..project import notes
 from ..workspace.shell import PROTECTED
 from .base import ToolAgent
 from .briefs import req_brief, user_notes
+
+ACCEPTANCE = f"{PROTECTED}/acceptance/"
+_ACCEPTANCE_PATH = re.compile(rf"{re.escape(PROTECTED)}/acceptance(?:/[\w./-]*)?")
+_NO_TEST = {"echo", "printf", "true", ":", "cd", "exit", "sleep", "pwd", "ls", "cat"}
+
+
+def hollow(command: str, ws: Path | None = None) -> str:
+    """Why `command` checks nothing ('' when it may): REQ-1's locked check was `echo "... acceptance tests are properly
+    structured ..."`, which passes whatever the code does. A command that runs only echo, cd, true and the like tests
+    nothing; with `ws`, a test it names under .loopsmith/acceptance must exist there too."""
+    firsts = [seg.split()[0] for seg in re.split(r"&&|\|\||[;|\n]", command or "") if seg.split()]
+    if all(f in _NO_TEST for f in firsts):
+        ran = ", ".join(dict.fromkeys(firsts)) or "nothing"
+        return f"it runs {ran} and no test, so it passes whatever the code does"
+    named = _ACCEPTANCE_PATH.findall(command)
+    if ws is not None and named and not any((ws / n.split("::", 1)[0]).exists() for n in named):
+        return f"{', '.join(dict.fromkeys(named))} does not exist: write the test first (write_file)"
+    return ""
 
 
 def dispute_note(req: dict, reason: str) -> str:
@@ -37,6 +58,9 @@ class Verifier(ToolAgent):
     def register_check(self, req_id, command, description="") -> str:
         if req_id != self.req["id"]:
             return f"error: you are working on {self.req['id']} only"
+        if why := hollow(command, self.toolbox.root):
+            return (f"error: not registered: {why}. Register the command that runs the test you wrote, e.g. "
+                    f"`node --test {ACCEPTANCE}req_1.test.mjs` or `python -m pytest -q {ACCEPTANCE}test_req_1.py`.")
         self.registered = {"command": command, "description": description}
         return f"check registered for {req_id}: {command}"
 
