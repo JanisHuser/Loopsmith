@@ -12,11 +12,13 @@ its leaves fail for the same reason, the lane halts: the running leaves stop and
 (loop/lanehalt.py). When none runs and none can start, it returns: the parents' reviews and the feature's round
 follow (loop/features.py)."""
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from ..core import config, store, workers
 from ..domain import budgets, ladder
 from ..project import tickets
-from ..workspace import leafclones
+from ..workspace import branches, leafclones
 from . import features, finish_gate, lanehalt, runner, workqueue
 
 POLL = 2.0  # seconds between looks at the stop event while leaves run
@@ -108,7 +110,8 @@ def job(pid: str, stop_ev: threading.Event, sid: str, tid: str, label: str, bran
         _start_clean(pid, sid, tid)
     elif again:
         try:
-            leafclones.refresh(pid, sid, tid)  # a retry: what the other leaves merged meanwhile comes in
+            with _resolving(pid, tid):
+                leafclones.refresh(pid, sid, tid)  # a retry: what the other leaves merged meanwhile comes in
         except RuntimeError as e:  # cannot be merged: never the whole project's error (TKT-13's refresh was)
             _start_over(pid, sid, tid, str(e))
         leafclones.fresh_sandbox(pid, sid, tid)  # and nothing an earlier run installed by hand
@@ -133,6 +136,19 @@ def _start_over(pid: str, sid: str, tid: str, why: str) -> None:
             f"current state: build on what is there now.")
     store.mutate(pid, lambda p: tickets.comment(p, tid, "loopsmith", note))
     store.emit(pid, "warn", f"{tid}: {note}")
+
+
+@contextmanager
+def _resolving(pid: str, tid: str) -> Iterator[None]:
+    """A refresh's conflicts go to the merge agent only when the builder model worked on the leaf: what the leaf
+    model alone left never passed and is not worth the builder model's time to merge (TKT-57's 8B draft cost the
+    merge agent five minutes twice, and still did not parse). Without it the conflict starts the leaf over."""
+    t = tickets.get(store.load(pid), tid) or {}
+    if any(str(h.get("by") or "").startswith("builder:") for h in t.get("history") or []):
+        yield
+        return
+    with branches.resolving(None):
+        yield
 
 
 def _leaf_model_gave_up(pid: str, tid: str) -> bool:

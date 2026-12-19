@@ -200,3 +200,23 @@ def test_the_builder_model_starts_from_the_feature_branch_after_the_leaf_models_
     monkeypatch.setattr(supervision, "diagnose", lambda pid, ev, tid, keys: True)
     leafwork.job(project, threading.Event(), "F1", "TKT-1", "Feature F1", BRANCH)
     assert calls == ["ensure", "refresh", "fresh"]
+
+
+def test_a_refresh_conflict_of_leaf_model_work_is_not_given_to_the_merge_agent(project, monkeypatch):
+    """TKT-57: the merge agent merged an 8B draft that never passed, twice, and it still did not parse."""
+    from app.workspace import branches
+    seen = []
+    monkeypatch.setattr(leafclones, "exists", lambda pid, sid, tid: True)
+    monkeypatch.setattr(leafclones, "ensure", lambda pid, sid, tid: None)
+    monkeypatch.setattr(leafclones, "fresh_sandbox", lambda pid, sid, tid: None)
+    monkeypatch.setattr(leafclones, "refresh", lambda pid, sid, tid: seen.append(branches._resolver.get()))
+    monkeypatch.setattr(features, "_work", lambda *a, **k: None)
+
+    def agent(ws, source, files):
+        return None
+    with branches.resolving(agent):
+        leafwork.job(project, threading.Event(), "F1", "TKT-1", "Feature F1", BRANCH)
+        store.mutate(project, lambda p: tickets.get(p, "TKT-1")["history"].append(
+            {"t": 1, "status": "in_progress", "by": "builder:TKT-1"}))
+        leafwork.job(project, threading.Event(), "F1", "TKT-1", "Feature F1", BRANCH)
+    assert seen == [None, agent]

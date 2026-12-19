@@ -51,8 +51,8 @@ _resolving: set[Path] = set()  # workspaces whose merge conflicts a resolver is 
 
 
 @contextmanager
-def resolving(fn: Resolver) -> Iterator[None]:
-    """Merges inside the block hand conflicts that are left after the automatic rules to fn."""
+def resolving(fn: Resolver | None) -> Iterator[None]:
+    """Merges inside the block hand conflicts that are left after the automatic rules to fn; with None they raise."""
     token = _resolver.set(fn)
     try:
         yield
