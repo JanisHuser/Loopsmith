@@ -167,6 +167,10 @@ def _scope_splits(p: dict) -> None:
 
 
 _REQ_ID = re.compile(r"\bREQ-\d+(?:\.\d+)?\b")
+# What the feature's gates check, never a ticket's own rest: TKT-13 (shopping list repository) split off "Fix structure,
+# quality, lint, and ensure directories exist", which rewrote the app's modules and broke working endpoints
+_GATE_WORK = re.compile(r"\blint(?:s|ing|er|ers)?\b|\b(?:ruff|flake8|pylint|mypy|eslint)\b|\bcode quality\b|"
+                        r"\b(?:quality|structure) gates?\b|\bfix(?:es|ing)? (?:the )?(?:structure|quality)\b", re.I)
 _FEATURE_ID = re.compile(r"\bF\d+\b")
 
 
@@ -189,9 +193,9 @@ def _other_feature(features: list[dict], own: str, text: str) -> str:
 
 def foreign_scope(p: dict, t: dict, text: str, skip: tuple[str, ...] = ()) -> str:
     """Why `text`, work split off ticket `t` (or a follow-up of it), belongs to another feature or ticket: it names a
-    requirement only other features have (by id, or by its title), another feature (_other_feature), or a file an
-    open ticket of the feature owns (not `t`'s own, nor those of `skip`): that one builds it. '' when it names none of
-    these."""
+    requirement only other features have (by id, or by its title), another feature (_other_feature), what the gates
+    check (_GATE_WORK), or a file an open ticket of the feature owns (not `t`'s own, nor those of `skip`): that one
+    builds it. '' when it names none of these."""
     own = t.get("feature", "")
     features = (p.get("plan") or {}).get("features") or []
     owners: dict[str, list[str]] = {}
@@ -207,6 +211,9 @@ def foreign_scope(p: dict, t: dict, text: str, skip: tuple[str, ...] = ()) -> st
             return f"{req} is {by}'s"
     if why := _other_feature(features, own, text):
         return why
+    if _GATE_WORK.search(text):
+        return ("lint, code quality and structure are the feature's gates' to check (a gate that blocks makes a "
+                "ticket of its own)")
     low = text.lower()
     for r in p.get("requirements") or []:
         title = str(r.get("title") or "").strip().lower()

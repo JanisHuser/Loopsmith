@@ -956,6 +956,18 @@ def test_a_split_cannot_copy_another_features_goal():
     assert not tickets.foreign_scope(p, meals, "Columns: a purchased flag the purchase tracking will use")  # a mention
 
 
+def test_a_split_cannot_hand_off_what_the_gates_check():
+    """TKT-13 split off "Fix structure, quality, lint, and ensure directories exist": it rewrote the app's modules."""
+    p, _, meals = _skeleton()
+    for rest in ("Fix structure, quality, lint, and ensure directories exist", "Types: fix the mypy errors",
+                 "Cleanup: code quality of the repositories", "Gates: make the quality gate pass"):
+        with pytest.raises(ValueError, match="gates' to check"):
+            tickets.split(p, meals["id"], ["the repository class"], [rest], "w")
+    for fine in ("Output: formatting of prices in the list", "Models: the data structure for meal plans",
+                 "Linking: link recipes to meal plans"):
+        assert not tickets.foreign_scope(p, meals, fine), fine
+
+
 def test_older_follow_ups_of_other_features_work_are_cancelled_on_load():
     p, recipes, meals = _skeleton()
     own, f1, f2, file_ = _old_split(p, meals["id"], [
