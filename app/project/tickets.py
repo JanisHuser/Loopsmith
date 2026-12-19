@@ -138,23 +138,30 @@ def _tidy_splits(p: dict) -> None:
 
 
 def _scope_splits(p: dict) -> None:
-    """Follow-up tickets an older split made that are not their feature's work (foreign_scope), not started yet: the
-    recipe manager's walking skeleton got F1 to F4 again as follow-ups of its repository tickets. They are cancelled;
-    whatever waited on one waits on what it waited on."""
+    """Follow-up tickets an older split made that are not their feature's work (foreign_scope), or that a run on the
+    leaf model split off (_leaf_split), not started yet: the recipe manager's walking skeleton got F1 to F4 again as
+    follow-ups of its repository tickets. They are cancelled; whatever waited on one waits on what it waited on."""
     by_id = {t["id"]: t for t in all_(p)}
     gone: dict[str, dict] = {}
     for t in sorted(all_(p), key=_num):
         if not t.get("split_from") or t["status"] not in ("backlog", "ready", "blocked"):
             continue
         what = f"{t.get('title', '')}\n{str(t.get('description') or '').split(chr(10) * 2 + '(Split off ')[0]}"
-        if not (why := foreign_scope(p, t, what, skip=(t["split_from"],))):
+        if why := foreign_scope(p, t, what, skip=(t["split_from"],)):
+            why = f"not this ticket's work: {why}"
+        elif _leaf_split(t):
+            why = (f"split off by a run on the leaf model that had failed on {t['split_from']}: its to-do list, not "
+                   f"a ticket. {t['split_from']} is built as a whole")
+        else:
             continue
         gone[t["id"]] = t
         t["status"] = "cancelled"
-        t["history"].append({"t": _now(), "status": "cancelled", "by": "scrum-master",
-                             "note": f"not this ticket's work: {why}"})
+        t["history"].append({"t": _now(), "status": "cancelled", "by": "scrum-master", "note": why})
         if (src := by_id.get(t["split_from"])) and t["id"] in (src.get("split") or []):
             src["split"] = [d for d in src["split"] if d != t["id"]]
+            if not src["split"]:  # nothing of the split is left: it may be split again, by a run that may
+                del src["split"]
+                src["description"] = str(src.get("description") or "").split("\n\nSPLIT: this ticket now covers")[0]
 
     def through(d: str, seen: set[str]) -> list[str]:
         if d not in gone:
@@ -165,6 +172,13 @@ def _scope_splits(p: dict) -> None:
         if x["status"] != "cancelled" and any(d in gone for d in x.get("depends_on") or []):
             deps = [r for d in x["depends_on"] for r in through(d, set()) if r != x["id"]]
             x["depends_on"] = list(dict.fromkeys(deps))
+
+
+def _leaf_split(t: dict) -> bool:
+    """A follow-up a run on the leaf model split off and nobody started yet (builder.split_ticket refuses those now:
+    the recipe manager's 8B leaves made eleven of them, "Re-run tests and verify", "Ensure PostgreSQL is running")."""
+    return (str(t.get("created_by") or "").startswith("leaf:") and not t.get("attempts")
+            and all(h.get("status") in ("backlog", "ready", "blocked") for h in t.get("history") or []))
 
 
 _REQ_ID = re.compile(r"\bREQ-\d+(?:\.\d+)?\b")

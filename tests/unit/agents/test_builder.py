@@ -151,6 +151,16 @@ def test_a_ticket_nobody_worked_on_yet_cannot_be_split(ticket):
     assert "follow-up tickets" in tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes"})[0]
 
 
+def test_a_run_on_the_leaf_model_cannot_split_its_ticket(ticket):
+    pid, tid = ticket
+    store.mutate(pid, lambda p: tickets.get(p, tid).update(attempts=1))
+    tb = builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid)).toolbox
+    tb.changes = 1
+    out = tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes"})[0]
+    assert out.startswith("error: this run cannot split") and "edit_file" in out and "call finish" in out
+    assert not tickets.get(store.load(pid), tid).get("split")
+
+
 def test_a_worker_splits_its_ticket(ticket):
     tb = box(ticket)
     tb.changes = 1  # it wrote a file in this run

@@ -59,3 +59,29 @@ def test_stopping_one_lane_leaves_the_other_lanes_running(project):
     assert stopped == ["F1"] and runner.is_running(project, "F2")
     runner.stop(project)
     runner.wait(project)
+
+
+def test_a_leaf_job_stopped_with_its_lane_does_not_show_the_project_as_stopped(project):
+    """The recipe manager's F6 halted on a shared failure and stopped its two running leaves: the project showed
+    "stopped" while its three lanes built on."""
+    started, release = threading.Event(), threading.Event()
+
+    def leaf(pid, ev):
+        started.set()
+        while not ev.wait(0.02):
+            pass
+        runner.check(ev)
+    store.update(project, status="building")
+    runner.launch(project, lambda pid, ev: release.wait(5), lane="F6")
+    runner.launch(project, leaf, lane="F6/TKT-61")
+    assert started.wait(3)
+    for job in [j for j in runner.workqueue.find_all(project, kind=runner.workqueue.TASK) if j.lane == "F6/TKT-61"]:
+        runner.workqueue.cancel(job)
+    for _ in range(150):
+        if not runner.is_running(project, "F6/TKT-61"):
+            break
+        threading.Event().wait(0.02)
+    assert store.load(project)["status"] == "building"
+    assert any(e["text"] == "F6/TKT-61: stopped with its lane" for e in store.read_events(project, 0)[0])
+    release.set()
+    runner.wait(project)

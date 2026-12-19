@@ -270,6 +270,14 @@ SPLIT_TOO_EARLY = ("error: too early to split: nobody has written a file for {ti
                    "more than one run can do")
 
 
+# After the 8B leaves failed on TKT-44, TKT-46 and TKT-57 they split them into eleven follow-ups from their own to-do
+# lists ("Re-run tests and verify", "Ensure PostgreSQL is running"), each a full ticket for the builder model.
+SPLIT_NOT_HERE = ("error: this run cannot split {tid}: whether a ticket is too big is decided by the next run on it, "
+                  "on the stronger model. Do one piece now: make one of its \"Done when\" tests pass with small "
+                  "edits (edit_file, then run_tests). When you get no further, call finish and say in the summary "
+                  "what works and what is still open: the next run continues from your changes and your report")
+
+
 class Builder(ToolAgent):
     """A worker. role: "builder:TKT-3", "fixer:REQ-1"; ref: what it works on, ("ticket", id) or ("story", id).
     finish_gate() -> (passed, refusal or what passed) runs when it calls finish; run_checks() -> (passed, what ran)
@@ -367,6 +375,8 @@ class Builder(ToolAgent):
 
     def split_ticket(self, keep, rest) -> str:
         t = tickets.get(store.load(self.pid), self.tid) or {}
+        if self.role.startswith("leaf:"):
+            return SPLIT_NOT_HERE.format(tid=self.tid)
         if not self.toolbox.changes and not (t.get("failures") or t.get("attempts") or t.get("reopens")):
             return SPLIT_TOO_EARLY.format(tid=self.tid)
         try:

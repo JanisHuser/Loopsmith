@@ -103,8 +103,13 @@ def launch(pid: str, target, *args, lane: str = "", on_done=None) -> None:
             with branches.resolving(merging.resolver(pid, ev)):  # merge conflicts go to the merge agent
                 target(pid, ev, *args)
         except Stopped:
-            _ended(pid, lane, "stopped", "stopped by user")
-            store.emit(pid, "phase", "Stopped by user" + (f" ({lane})" if lane else ""))
+            if "/" in lane:  # a leaf's job, stopped with its lane: a lane that halts on a shared failure goes on to
+                # the diagnosis and the other lanes build on (F6's halt showed the whole project as stopped); a
+                # feature's job the user stopped reports that itself
+                store.emit(pid, "info", f"{lane}: stopped with its lane")
+            else:
+                _ended(pid, lane, "stopped", "stopped by user")
+                store.emit(pid, "phase", "Stopped by user" + (f" ({lane})" if lane else ""))
         except Exception as e:
             _ended(pid, lane, "error", str(e))
             store.emit(pid, "error", f"{lane + ': ' if lane else ''}{e}\n{traceback.format_exc()[-2000:]}")

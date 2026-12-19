@@ -1069,3 +1069,24 @@ def test_open_tickets_of_a_feature_are_pointed_to_where_the_code_is(p):
     assert tickets.relocated_note(plain) == "" and tickets.relocated_note(other) == ""
     assert tickets.relocate(p, "F2", {"app": "src/app"}) == []  # nothing left to change
     assert tickets.relocate(p, "F3", {}) == []
+
+
+def test_follow_ups_a_leaf_model_run_split_off_are_cancelled_on_load_unless_started(p):
+    src = tickets.add(p, "F4", "Vendor import logging", requirements=["REQ-1"])
+    waits = tickets.add(p, "F4", "Vendor UI", depends_on=[src["id"]])
+    a, b = tickets.split(p, src["id"], ["logs exist"], ["Re-run tests and verify", "Ensure PostgreSQL is running"],
+                         "leaf:TKT-1")
+    mine = tickets.add(p, "F4", "Notes", requirements=["REQ-2"])
+    kept, started = tickets.split(p, mine["id"], ["notes stored"], ["API: notes route", "UI: notes field"],
+                                  "builder:TKT-5")
+    other = tickets.add(p, "F4", "Prices", requirements=["REQ-2"])
+    worked, idle = tickets.split(p, other["id"], ["prices"], ["Compare", "Document"], "leaf:TKT-8")
+    worked["history"].append({"t": 1, "status": "in_progress", "by": "builder:TKT-9"})
+    tickets.migrate(p)
+    assert a["status"] == b["status"] == idle["status"] == "cancelled" and "leaf model" in a["history"][-1]["note"]
+    assert kept["status"] != "cancelled" and started["status"] != "cancelled" and worked["status"] != "cancelled"
+    assert "split" not in src and "SPLIT:" not in src["description"] and waits["depends_on"] == [src["id"]]
+    assert other["split"] == [worked["id"]] and mine["split"] == [kept["id"], started["id"]]
+    before = json.dumps(p)
+    tickets.migrate(p)
+    assert json.dumps(p) == before
