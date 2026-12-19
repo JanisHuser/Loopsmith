@@ -177,3 +177,11 @@ def test_a_leaf_runs_its_commands_in_a_sandbox_of_its_own_and_close_removes_both
 def test_a_leaf_needs_its_features_clone(project):
     with pytest.raises(RuntimeError, match="F2 has no clone"):
         leafclones.ensure(project, "F2", "TKT-1")
+
+
+def test_a_fresh_sandbox_for_a_leaf_removes_only_its_own(project, monkeypatch):
+    from app.workspace import sandbox
+    gone = []
+    monkeypatch.setattr(sandbox, "remove_feature", lambda pid, box: gone.append(box))
+    leafclones.fresh_sandbox(project, "F1", "TKT-7")
+    assert gone == ["F1.TKT-7"]

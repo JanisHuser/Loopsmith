@@ -87,6 +87,8 @@ def test_a_leaf_red_after_the_merge_is_built_again_at_no_cost(project, monkeypat
     monkeypatch.setattr(build, "run_builder", builder)
     monkeypatch.setattr(ticket_qa, "check", lambda *a: (True, []))
     monkeypatch.setattr(finish_gate, "check", gate)
+    fresh = []
+    monkeypatch.setattr(leafclones, "fresh_sandbox", lambda pid, sid, tid: fresh.append(tid))
     clones.ensure(project, "F1", BRANCH)
     with store.in_feature(project, "F1"):
         features.work_tickets(project, threading.Event(), "F1", "Feature F1", BRANCH)
@@ -94,6 +96,7 @@ def test_a_leaf_red_after_the_merge_is_built_again_at_no_cost(project, monkeypat
     t1 = tickets.get(store.load(project), "TKT-1")
     assert runs.count("TKT-1") == 2 and t1["status"] == "done"
     assert t1["qa_fails"] == 0 and not t1.get("failures")  # the merge's failure is not the leaf's
+    assert fresh == ["TKT-1"]  # the retry, not the first run, starts in a new sandbox
     assert any("TypeError" in c["text"] for c in t1["comments"])
     on_branch = git(clones.path(project, "F1"), "ls-tree", "-r", "--name-only", BRANCH).split()
     assert "TKT-1-1.py" in on_branch or "TKT-1-2.py" in on_branch

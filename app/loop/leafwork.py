@@ -94,6 +94,7 @@ def job(pid: str, stop_ev: threading.Event, sid: str, tid: str, label: str, bran
     leafclones.ensure(pid, sid, tid)
     if again:
         leafclones.refresh(pid, sid, tid)  # a retry: what the other leaves merged meanwhile comes in
+        leafclones.fresh_sandbox(pid, sid, tid)  # and nothing an earlier run installed by hand
     with store.in_leaf(pid, sid, tid):
         t = tickets.get(store.load(pid), tid)
         if t is None:

@@ -189,6 +189,13 @@ def _undo(hub: Path, before: str) -> None:
         _ok(hub, "reset", "-q", "--hard", before)
 
 
+def fresh_sandbox(pid: str, sid: str, tid: str) -> None:
+    """The leaf's next run starts in a new sandbox: what an earlier run installed by hand no longer hides a package the
+    dependency files lack (TKT-17 passed its checks beside a hand-installed httpx and failed on the feature branch).
+    The declared dependencies are installed again with its first command (deps.py)."""
+    sandbox.remove_feature(pid, box(sid, tid))
+
+
 def close(pid: str, sid: str, tid: str) -> None:
     """Throw the leaf's clone and its sandbox away (its work is on the feature branch once merged), and its branch
     in the feature's clone."""
