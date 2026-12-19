@@ -99,6 +99,7 @@ def migrate(p: dict) -> None:
             t["status"], t["priority"] = "backlog", "A"
         _legacy_to_comments(t)
     _tidy_splits(p)
+    _scope_splits(p)
 
 
 def _tidy_splits(p: dict) -> None:
@@ -133,6 +134,74 @@ def _tidy_splits(p: dict) -> None:
         t["status"] = "cancelled"
         t["history"].append({"t": _now(), "status": "cancelled", "by": "scrum-master",
                              "note": f"not a ticket: its files belong to {before['id']} (the split's field lines)"})
+
+
+def _scope_splits(p: dict) -> None:
+    """Follow-up tickets an older split made that are not their feature's work (foreign_scope), not started yet: the
+    recipe manager's walking skeleton got F1 to F4 again as follow-ups of its repository tickets. They are cancelled;
+    whatever waited on one waits on what it waited on."""
+    by_id = {t["id"]: t for t in all_(p)}
+    gone: dict[str, dict] = {}
+    for t in sorted(all_(p), key=_num):
+        if not t.get("split_from") or t["status"] not in ("backlog", "ready", "blocked"):
+            continue
+        what = f"{t.get('title', '')}\n{str(t.get('description') or '').split(chr(10) * 2 + '(Split off ')[0]}"
+        if not (why := foreign_scope(p, t, what, skip=(t["split_from"],))):
+            continue
+        gone[t["id"]] = t
+        t["status"] = "cancelled"
+        t["history"].append({"t": _now(), "status": "cancelled", "by": "scrum-master",
+                             "note": f"not this ticket's work: {why}"})
+        if (src := by_id.get(t["split_from"])) and t["id"] in (src.get("split") or []):
+            src["split"] = [d for d in src["split"] if d != t["id"]]
+
+    def through(d: str, seen: set[str]) -> list[str]:
+        if d not in gone:
+            return [d]
+        seen.add(d)
+        return [x for dep in gone[d].get("depends_on") or [] if dep not in seen for x in through(dep, seen)]
+    for x in all_(p):
+        if x["status"] != "cancelled" and any(d in gone for d in x.get("depends_on") or []):
+            deps = [r for d in x["depends_on"] for r in through(d, set()) if r != x["id"]]
+            x["depends_on"] = list(dict.fromkeys(deps))
+
+
+_REQ_ID = re.compile(r"\bREQ-\d+(?:\.\d+)?\b")
+_FEATURE_ID = re.compile(r"\bF\d+\b")
+
+
+def foreign_scope(p: dict, t: dict, text: str, skip: tuple[str, ...] = ()) -> str:
+    """Why `text`, work split off ticket `t` (or a follow-up of it), belongs to another feature or ticket: it names a
+    requirement only other features have (by id, or by its title), another feature, or a file an open ticket of the
+    feature owns (not `t`'s own, nor those of `skip`): that one builds it. '' when it names none of these."""
+    own = t.get("feature", "")
+    features = (p.get("plan") or {}).get("features") or []
+    owners: dict[str, list[str]] = {}
+    for f in features:
+        for r in f.get("requirements") or []:
+            owners.setdefault(r, []).append(f["id"])
+
+    def other(req: str) -> str:
+        built_by = owners.get(req.split(".")[0], [])
+        return built_by[0] if built_by and own not in built_by else ""
+    for req in _REQ_ID.findall(text):
+        if by := other(req):
+            return f"{req} is {by}'s"
+    for fid in _FEATURE_ID.findall(text):
+        if fid != own and any(f["id"] == fid for f in features):
+            return f"{fid} is a feature of its own"
+    low = text.lower()
+    for r in p.get("requirements") or []:
+        title = str(r.get("title") or "").strip().lower()
+        if len(title) >= 12 and title in low and (by := other(r["id"])):
+            return f"\"{r.get('title')}\" is {r['id']}, {by}'s"
+    for x in for_feature(p, own):
+        if x["id"] in (t["id"], *skip) or x["status"] in ("done", "cancelled"):  # a done one's files may change
+            continue
+        for path in x.get("files") or []:
+            if path and not path.endswith("/") and re.search(rf"(?<![\w/.-]){re.escape(path)}(?![\w/-])", text):
+                return f"{path} is {x['id']}'s"
+    return ""
 
 
 def _legacy_to_comments(t: dict) -> None:
@@ -469,6 +538,10 @@ def split(p: dict, tid: str, keep: list[str], rest: list[str], by: str) -> list[
     parts = follow_ups(rest)
     if len(parts) > SPLIT_MAX:
         raise ValueError(f"at most {SPLIT_MAX} follow-up tickets: combine some")
+    for title, what in parts:
+        if why := foreign_scope(p, t, f"{title}\n{what}"):
+            raise ValueError(f"the follow-up \"{title}\" is not {tid}'s work: {why}. Split off only the rest of what "
+                             f"{tid} itself asks for; the other feature or ticket builds the rest")
     waiting = [x for x in all_(p) if tid in x["depends_on"]]
     made: list[dict] = []
     for title, what in parts:

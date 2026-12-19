@@ -1,4 +1,5 @@
 import json
+import re
 import pytest
 
 from app.project import tickets
@@ -914,3 +915,48 @@ def test_a_started_follow_up_is_left_as_it_is():
     named["status"] = "in_progress"
     tickets.migrate(p)
     assert files["status"] == "backlog" and named["description"].startswith("in src/vendor.py\n\n")
+
+
+def _skeleton():
+    """The recipe manager: a walking skeleton (F0) that owns no requirement, F1/F2 that do."""
+    p = {"tickets": [], "requirements": [{"id": "REQ-1", "title": "Recipe Storage and Management"},
+                                         {"id": "REQ-2", "title": "Weekly Meal Planning"}],
+         "plan": {"features": [{"id": "F0"}, {"id": "F1", "requirements": ["REQ-1"]},
+                               {"id": "F2", "requirements": ["REQ-2"]}]}}
+    recipes = tickets.add(p, "F0", "Create recipe repository", files=["src/repositories/recipe_repository.py"])
+    meals = tickets.add(p, "F0", "Create meal plan repository", files=["src/repositories/meal_plan_repository.py"])
+    return p, recipes, meals
+
+
+def test_a_split_cannot_hand_off_another_features_or_tickets_work():
+    p, recipes, meals = _skeleton()
+    for rest, why in (("Recipes: implement REQ-1 in src/services/recipe_service.py", "REQ-1 is F1's"),
+                      ("F2 - Weekly Meal Planning & Shopping List", "F2 is a feature of its own"),
+                      ("Planner: Weekly meal planning, generate plans", "REQ-2, F2's"),
+                      ("Recipes: storage, in src/repositories/recipe_repository.py", f"is {recipes['id']}'s")):
+        with pytest.raises(ValueError, match=re.escape(why)):
+            tickets.split(p, meals["id"], ["the repository class"], [rest], "w")
+    made = tickets.split(p, meals["id"], ["the repository class"],
+                         ["Queries: meal plans by week, in src/repositories/meal_plan_repository.py"], "w")
+    assert len(made) == 1  # its own file, its own scope
+    recipes["status"] = "done"
+    assert not tickets.foreign_scope(p, meals, "Types: in src/repositories/recipe_repository.py")  # done: may change
+
+
+def test_older_follow_ups_of_other_features_work_are_cancelled_on_load():
+    p, recipes, meals = _skeleton()
+    own, f1, f2, file_ = _old_split(p, meals["id"], [
+        ("Queries", "meal plans by week, in src/repositories/meal_plan_repository.py"),
+        ("F1 - Recipe Management (REQ-1)", "Files: src/services/recipe_service.py"),
+        ("Weekly Meal Planning: generate plans", "in src/services/weekly_meal_planner.py"),
+        ("Recipe Management: storage", "in src/repositories/recipe_repository.py")])
+    for t in (own, f1, f2, file_):
+        t["feature"] = "F0"
+    later = tickets.add(p, "F2", "planner UI", depends_on=[file_["id"]])
+    tickets.migrate(p)
+    assert own["status"] == "backlog" and [t["status"] for t in (f1, f2, file_)] == ["cancelled"] * 3
+    assert "REQ-1 is F1's" in f1["history"][-1]["note"] and recipes["id"] in file_["history"][-1]["note"]
+    assert later["depends_on"] == [own["id"]] and meals["split"] == [own["id"]]  # through the cancelled chain
+    before = json.dumps(p)
+    tickets.migrate(p)
+    assert json.dumps(p) == before
