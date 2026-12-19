@@ -82,8 +82,8 @@ def check(pid: str, tid: str) -> dict:
         shown = phases.summary("run", run)
         lines.append(shown + builder.setup_hint(run))
         failed = failed or run.get("passed") is False
-        if run.get("passed") is False and "playbooks" in shown and "failed" in shown:
-            lines.append(playbooks_broken_by(pid, t))
+        if run.get("passed") is False and builder.playbooks_failed(shown):
+            lines.append(builder.playbooks_hint(pid, t["id"]).strip())
     if spare := leftovers(ws, t["id"]):
         failed = True
         lines.append(spare)
@@ -190,21 +190,6 @@ def broken_by(pid: str, t: dict) -> str:
     return ("These failures are NOT old: all unit tests passed before this ticket started. Something it changed since, "
             "in this run or an earlier one, causes them:\n" + "\n".join(files[:CHANGED_SHOWN]) + "\n"
             "undo_changes puts a file of this list back when the ticket does not need its change.")
-
-
-def playbooks_broken_by(pid: str, t: dict) -> str:
-    """Said when the run fails on a sandbox whose playbooks failed, and this ticket changed them: TKT-11's leaf run had
-    rewritten base.yml (a package Debian does not have), its own code was done, and it never learned that putting the
-    file back was all that was left. '' when the ticket did not change a playbook."""
-    ws = store.workspace(pid)
-    mine = [ln for ln in ticketwork.changed(ws, ticketwork.start(ws, t["id"]))
-            if re.match(r"^[AM] ansible/\w+\.yml\b", ln)]
-    if not mine:
-        return ""
-    paths = ", ".join(ln.split(" ", 2)[1] for ln in mine)
-    return (f"The sandbox's playbooks failed, and this ticket changed them: {paths}. The feature branch's playbooks "
-            f"work: put them back with undo_changes (paths: {paths}) unless the ticket needs that change. A package "
-            f"the code imports goes into the dependency file (requirements.txt, package.json), not into a playbook.")
 
 
 def leftovers(ws, tid: str) -> str:

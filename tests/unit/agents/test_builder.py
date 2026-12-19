@@ -358,3 +358,22 @@ def test_a_404_where_the_ready_check_probes_is_named_with_both_ways_out():
     assert builder.setup_hint({**run, "log": log.replace("404 Not Found", "500 Internal Server Error")}) == ""
     assert builder.setup_hint({**run, "passed": True}) == ""
     assert builder.setup_hint({**run, "stage": "setup"}) == builder.SETUP_FAILED
+
+
+def test_run_app_tells_a_ticket_that_its_own_playbook_change_broke_the_sandbox(ticket, monkeypatch):
+    """TKT-11's leaf kept rewriting base.yml after run_app; the feature branch's version worked."""
+    import contextlib
+    pid, tid = ticket
+    ws = store.workspace(pid)
+    (ws / "ansible").mkdir()
+    (ws / "ansible" / "base.yml").write_text("- hosts: localhost\n")
+    store.git_commit(pid, "TKT-9: before")
+    (ws / "ansible" / "base.yml").write_text("- hosts: localhost\n  tasks: [{apt: {name: python3.12}}]\n")
+    store.git_commit(pid, f"{tid}: an earlier run")
+    monkeypatch.setattr(builder.sandbox, "fresh_prod", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(builder.phases, "run_app", lambda *a, **k: {
+        "skipped": False, "passed": False, "stage": "start", "output": "", "log": "",
+        "detail": "the app exited during start-up (exit 3); this sandbox's playbooks failed when it was created"})
+    out = builder.phase_tool_hooks(pid, tid)["run_app"]()
+    assert "this ticket changed them: ansible/base.yml" in out and "undo_changes" in out
+    assert "changed them" not in builder.phase_tool_hooks(pid)["run_app"]()  # no ticket: nothing to name

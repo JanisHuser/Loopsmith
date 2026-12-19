@@ -56,8 +56,29 @@ def missing_hint(output: str, ws: Path) -> str:
                "`environment`)." if devops.on() else "Then run the tests again."))
 
 
-def phase_tool_hooks(pid: str) -> dict:
-    """run_tests / run_app / run_quality for agents: the same phases the verify loop runs."""
+def playbooks_hint(pid: str, tid: str) -> str:
+    """Said when a run fails on a sandbox whose playbooks failed, and ticket `tid` changed them: TKT-11's leaf run had
+    rewritten base.yml (a package Debian does not have), its own code was done, and it kept rewriting the playbook
+    instead of putting it back. '' when the ticket changed no playbook."""
+    if not tid:
+        return ""
+    ws = store.workspace(pid)
+    mine = [ln for ln in ticketwork.changed(ws, ticketwork.start(ws, tid)) if re.match(r"^[AM] ansible/\w+\.yml\b", ln)]
+    if not mine:
+        return ""
+    paths = ", ".join(ln.split(" ", 2)[1] for ln in mine)
+    return (f"\nThe sandbox's playbooks failed, and this ticket changed them: {paths}. The feature branch's playbooks "
+            f"work: put them back with undo_changes (paths: {paths}) unless the ticket needs that change. A package "
+            f"the code imports goes into the dependency file (requirements.txt, package.json), not into a playbook.")
+
+
+def playbooks_failed(shown: str) -> bool:
+    return "playbooks" in shown and "failed" in shown
+
+
+def phase_tool_hooks(pid: str, tid: str = "") -> dict:
+    """run_tests / run_app / run_quality for agents: the same phases the verify loop runs. tid: the ticket the run
+    works on, for what its own changes broke."""
     def run_tests(target: str = ""):
         p = store.load(pid)
         quality.write_configs(store.lsdir(pid), guidance.effective(p))
@@ -77,7 +98,8 @@ def phase_tool_hooks(pid: str) -> dict:
             r = phases.run_app(store.workspace(pid), plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
                                setup=plan.get("setup_command") or "")
         if r["skipped"] or not r["passed"]:
-            return phases.summary("run", r) + setup_hint(r)
+            shown = phases.summary("run", r)
+            return shown + setup_hint(r) + (playbooks_hint(pid, tid) if playbooks_failed(shown) else "")
         return f"run: PASS: {r['detail']}\nsmoke output:\n{r['output'][-2000:]}"
 
     def run_quality():
@@ -298,7 +320,7 @@ class Builder(ToolAgent):
     def hooks(self) -> dict[str, Callable[..., str]]:
         ticket = task_tools.hooks(self.pid, self.role, self.tid, self.clock) if self.tid else {}
         own = {"run_checks": self.run_checks} if self.checks is not None else {}
-        return {"ask_clarification": self.ask_clarification, **ticket, **own, **phase_tool_hooks(self.pid)}
+        return {"ask_clarification": self.ask_clarification, **ticket, **own, **phase_tool_hooks(self.pid, self.tid)}
 
     def grants(self) -> dict[str, Callable[..., str]]:
         out = skill_tools(self.pid, self.role)
