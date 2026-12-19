@@ -19,7 +19,7 @@ from ..core import config, store, workers
 from ..domain import budgets, ladder
 from ..project import tickets
 from ..workspace import branches, leafclones
-from . import features, finish_gate, lanehalt, runner, workqueue
+from . import features, finish_gate, lanehalt, leafmodel, runner, workqueue
 
 POLL = 2.0  # seconds between looks at the stop event while leaves run
 
@@ -152,10 +152,12 @@ def _resolving(pid: str, tid: str) -> Iterator[None]:
 
 
 def _leaf_model_gave_up(pid: str, tid: str) -> bool:
-    """The ticket's next run is its first on the builder model, after the leaf model's runs failed."""
+    """The ticket's next run is its first on the builder model, after a run on the leaf model failed (its two
+    ladder steps, or one when the leaf model is skipped meanwhile: loop/leafmodel.py)."""
     t = tickets.get(store.load(pid), tid) or {}
-    return (ladder.on_ladder(t) and ladder.step(t) == "builder"
-            and budgets.since_grant(t, "failures") == ladder.STEPS.index("builder"))
+    if not ladder.on_ladder(t) or any(str(h.get("by") or "").startswith("builder:") for h in t.get("history") or []):
+        return False
+    return leafmodel.step(pid, t) == "builder" and budgets.since_grant(t, "failures") > 0
 
 
 def _start_clean(pid: str, sid: str, tid: str) -> None:

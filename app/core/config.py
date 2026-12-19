@@ -46,6 +46,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                     "ticket of a lane"),
     "MODEL_LEAF": ("Models per role", "Leaf worker (small specified tickets)", "str", "",
                    "a fast 7-8B coder that fits the GPU; empty = the builder model"),
+    "LEAF_SKIP_FAILING": ("Models per role", "Skip a leaf model that keeps failing", "bool", True,
+                          "while the leaf model finished at most 1 of 8 of its runs in the last 3 hours, tickets start "
+                          "on the builder model; after that it is tried again"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
     "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "", "ideally a different model than the builder"),
     "MODEL_ASK": ("Models per role", "Ask chats", "str", "", "anything fast"),

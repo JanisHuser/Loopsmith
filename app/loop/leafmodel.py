@@ -1,0 +1,53 @@
+"""The leaf model's record in a project, and what follows from it.
+
+A ticket's ladder (domain/ladder.py) starts on the leaf model: small tickets on the small, fast model, and the builder
+model only when that fails. That pays while the leaf model finishes a fair share of its runs. When it does not, every
+ticket costs two failed runs before the builder model builds it anyway, and with one model at a time on the GPU
+(core/swap.py) those runs take the builder model's turn: on the recipe manager the 8B leaf model finished none of 14
+runs in half an hour, in which no run on the builder model got the GPU at all.
+
+So the record decides (LEAF_SKIP_FAILING): while the leaf model finished at most MAX_SHARE of at least MIN_RUNS runs
+that ended in the last WINDOW seconds, a ticket's leaf steps run on the builder model. Once those runs are older than
+WINDOW the leaf model is tried again: another model, other tickets or a fix may have changed its record.
+"""
+import time
+
+from ..core import config, store
+from ..domain import ladder, runs
+
+WINDOW = 3 * 3600
+MIN_RUNS = 8
+MAX_SHARE = 0.125  # 1 of 8
+LEAF_STEPS = ("leaf", "leaf_again")
+_COUNTED = ("finished", "no_progress", "step_limit", "failed")  # a run that was stopped or cut off says nothing
+_said: dict[str, bool] = {}  # per project: what off() last found, so a change is said once
+
+
+def record(pid: str, now: float | None = None) -> tuple[int, int]:
+    """(finished, all) of the leaf model's runs in the project that ended in the last WINDOW seconds."""
+    since = (now if now is not None else time.time()) - WINDOW
+    rows = [r for r in runs.read(pid) if r.get("group") == "leaf" and float(r.get("ended") or 0) >= since
+            and r.get("outcome") in _COUNTED]
+    return sum(r["outcome"] == "finished" for r in rows), len(rows)
+
+
+def off(pid: str, now: float | None = None) -> bool:
+    """The leaf model is skipped for now: it has a model of its own and its record is too poor."""
+    if not config.LEAF_SKIP_FAILING or config.model_for("leaf") == config.model_for("builder"):
+        return False
+    done, n = record(pid, now)
+    is_off = n >= MIN_RUNS and done <= n * MAX_SHARE
+    if _said.get(pid) != is_off and (is_off or pid in _said):
+        store.emit(pid, "warn" if is_off else "info",
+                   f"the leaf model ({config.model_for('leaf')}) finished {done} of its last {n} runs: tickets start "
+                   f"on the builder model for now, it is tried again later" if is_off else
+                   f"the leaf model ({config.model_for('leaf')}) is tried again: its failed runs are over "
+                   f"{WINDOW // 3600} hours old")
+    _said[pid] = is_off
+    return is_off
+
+
+def step(pid: str, t: dict) -> str:
+    """The ticket's ladder step (ladder.step), on the builder model where the leaf model is skipped."""
+    at = ladder.step(t)
+    return "builder" if at in LEAF_STEPS and off(pid) else at

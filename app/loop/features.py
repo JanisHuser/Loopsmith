@@ -45,8 +45,8 @@ from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, held_elsewhere, later_criteria, number,
                                     pending, ready, scope, summary, task_instruction)
 from ..workspace import branches, clones, leafclones, relocated
-from . import (acceptance, attack, build, delivery, fixing, lanehalt, parent_review, pipeline, runner, supervision,
-               ticket_qa, verify)
+from . import (acceptance, attack, build, delivery, fixing, lanehalt, leafmodel, parent_review, pipeline, runner,
+               supervision, ticket_qa, verify)
 
 Merge = Callable[[], tuple[bool, str]]  # a leaf's merge onto its feature branch: (merged, why not)
 
@@ -258,10 +258,11 @@ def _relocate(pid: str, sid: str, label: str) -> None:
                    + f". {len(changed)} ticket(s) now name their files there: {', '.join(changed)}")
 
 
-def _model_of(t: dict) -> str:
-    """The model the ticket's next run uses: its ladder step's (a leaf), the builder's (any other ticket)."""
-    role = ladder.role(t, ladder.step(t)) if ladder.on_ladder(t) else f"builder:{t['id']}"
-    return config.model_for(role)
+def _model_of(t: dict, pid: str = "") -> str:
+    """The model the ticket's next run uses: its ladder step's (a leaf), the builder's (any other ticket). pid: the
+    project, so a leaf model that keeps failing is left out (loop/leafmodel.py)."""
+    at = (leafmodel.step(pid, t) if pid else ladder.step(t)) if ladder.on_ladder(t) else ""
+    return config.model_for(ladder.role(t, at) if at else f"builder:{t['id']}")
 
 
 def _on_loaded(t: dict) -> bool:
@@ -287,7 +288,7 @@ def _work(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str, merge: 
         _work_ticket(pid, stop_ev, sid, t, label, branch, merge)
         return
     try:
-        with swap.claim(f"builder:{t['id']}", _model_of(t), cancel=stop_ev.is_set):
+        with swap.claim(f"builder:{t['id']}", _model_of(t, pid), cancel=stop_ev.is_set):
             _work_ticket(pid, stop_ev, sid, t, label, branch, merge)
     except swap.Cancelled as e:
         raise runner.Stopped() from e
@@ -317,13 +318,13 @@ def _climb(pid: str, stop_ev, tid: str) -> str:
     not run (FAILED for the user, or the diagnosis asked the user a question). The diagnosis step runs the supervisor
     once, then the builder follows it."""
     t = tickets.get(store.load(pid), tid) or {}
-    at = ladder.step(t)
+    at = leafmodel.step(pid, t)
     if at == "diagnose":
         store.emit(pid, "warn", f"{tid} failed on the leaf model twice and on the builder model: the supervisor "
                                 f"looks for the root cause")
         if not supervision.diagnose(pid, stop_ev, tid, ladder.keys(t)):
             return ""
-        at = ladder.step(tickets.get(store.load(pid), tid) or t)
+        at = leafmodel.step(pid, tickets.get(store.load(pid), tid) or t)
     if at == "user":
         _give_up_ladder(pid, tid)
         return ""
