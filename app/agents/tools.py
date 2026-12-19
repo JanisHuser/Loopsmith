@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
-from ..workspace import longrun, structure, ticketwork, treeguard
+from ..workspace import longrun, playbooks, sandbox, structure, ticketwork, treeguard
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
 from ..project.stories import lines
@@ -22,6 +22,15 @@ def _lines(description: str = "") -> dict:
 
 def _ids(description: str) -> dict:
     return {"type": "string", "description": f"{description} (comma-separated)"}
+
+
+PLAYBOOK_FILES = {f"{playbooks.PLAYBOOK_DIR}/{k}.yml" for k in playbooks.KINDS}  # written with write_playbook only
+
+
+def _env_agent_on() -> bool:
+    """Agents change the sandbox's environment through its playbooks (as devops.on())."""
+    mode = config.SANDBOX_ENV_AGENT
+    return mode == "always" or (mode == "auto" and sandbox.enabled())
 
 
 def _fn(name, description, props, required):
@@ -456,6 +465,10 @@ class ToolBox:
             if rel.startswith(PROTECTED + "/acceptance"):
                 raise PermissionError(f"{rel} is a locked acceptance file. If a check is wrong, use dispute_check.")
             raise PermissionError(f"{rel} is only Loopsmith's copy: changing it changes nothing.{PLAN_HINT}")
+        if self.mode == "builder" and rel in PLAYBOOK_FILES and _env_agent_on():
+            raise PermissionError(f"{rel} is a sandbox playbook: save it with write_playbook (load the skill "
+                                  f"`environment` if you do not have it). It checks the playbook first: one that does "
+                                  f"not run breaks every new sandbox.")
         if self.mode == "verifier" and not rel.startswith(PROTECTED + "/acceptance/"):
             raise PermissionError(
                 f"not allowed: {rel}. You write ONLY acceptance tests, never implementation code. The implementation "

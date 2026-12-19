@@ -98,6 +98,41 @@ def migrate(p: dict) -> None:
         if t["status"] in ("rework", "reopened"):  # QA failures go back to the backlog with priority A now
             t["status"], t["priority"] = "backlog", "A"
         _legacy_to_comments(t)
+    _tidy_splits(p)
+
+
+def _tidy_splits(p: dict) -> None:
+    """Follow-up tickets an older split made from a small model's field lines, not started yet: one called "Title"
+    gets the title it described; one called "Files" (or a list of paths) is folded into the follow-up before it and
+    cancelled, and whatever waited on it waits on that one (follow_ups now builds them right)."""
+    by_id = {t["id"]: t for t in all_(p)}
+    for t in sorted(all_(p), key=_num):
+        if not t.get("split_from") or t["status"] not in ("backlog", "ready", "blocked"):
+            continue
+        name = t["title"].strip().lower().rstrip(":")
+        what = t["description"].split("\n\n(Split off ")[0].strip()
+        if name in _TITLE_FIELDS and what and not _pathlike(what):
+            t["title"] = what.splitlines()[0][:100]
+            t["history"].append({"t": _now(), "status": t["status"], "by": "scrum-master",
+                                 "note": "titled from its description (the split named it only \"Title\")"})
+            continue
+        if name not in _DETAIL_FIELDS and not _pathlike(t["title"]):
+            continue
+        before = next((by_id[d] for d in t["depends_on"] if by_id.get(d, {}).get("split_from") == t["split_from"]),
+                      None)
+        if before is None or before["status"] not in ("backlog", "ready", "blocked"):
+            continue
+        head, sep, tail = before["description"].partition("\n\n(Split off ")
+        before["description"] = f"{head}\nFiles: {what}{sep}{tail}"
+        for x in all_(p):
+            if t["id"] in x["depends_on"]:
+                x["depends_on"] = [before["id"] if d == t["id"] else d for d in x["depends_on"]]
+        src = by_id.get(t["split_from"])
+        if src and t["id"] in (src.get("split") or []):
+            src["split"] = [d for d in src["split"] if d != t["id"]]
+        t["status"] = "cancelled"
+        t["history"].append({"t": _now(), "status": "cancelled", "by": "scrum-master",
+                             "note": f"not a ticket: its files belong to {before['id']} (the split's field lines)"})
 
 
 def _legacy_to_comments(t: dict) -> None:

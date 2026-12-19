@@ -1,3 +1,4 @@
+import json
 import pytest
 
 from app.project import tickets
@@ -874,3 +875,42 @@ def test_a_split_with_field_lines_makes_real_tickets():
     assert [m["title"] for m in made] == ["Vendor repository", "Meal plan repository"]
     assert made[0]["description"].startswith("Files: src/vendor.py")
 
+
+
+def _old_split(p, tid, titles_and_text):
+    """What a split made before follow_ups: one ticket per line, called by its field name."""
+    made = []
+    for title, text in titles_and_text:
+        new = tickets.add(p, "F1", title, "task", f"{text}\n\n(Split off {tid}: repositories)",
+                          depends_on=[(made or [tickets.get(p, tid)])[-1]["id"]], by="w")
+        new["split_from"] = tid
+        made.append(new)
+    tickets.get(p, tid)["split"] = [m["id"] for m in made]
+    return made
+
+
+def test_an_older_splits_field_tickets_are_tidied_on_load():
+    p = {"tickets": []}
+    src = tickets.add(p, "F1", "repositories")
+    named, files, paths = _old_split(p, src["id"], [("Title", "Vendor repository, in src/vendor.py"),
+                                                    ("Files", "src/vendor.py, src/db.py"),
+                                                    ("src/a.py, src/b.py", "src/a.py, src/b.py")])
+    later = tickets.add(p, "F1", "uses the vendors", depends_on=[paths["id"]])
+    tickets.migrate(p)
+    assert named["title"] == "Vendor repository, in src/vendor.py"
+    assert files["status"] == paths["status"] == "cancelled"
+    assert named["description"].startswith("Vendor repository, in src/vendor.py\nFiles: src/vendor.py, src/db.py\n"
+                                           "Files: src/a.py, src/b.py\n\n(Split off")
+    assert later["depends_on"] == [named["id"]] and src["split"] == [named["id"]]
+    before = json.dumps(p)
+    tickets.migrate(p)
+    assert json.dumps(p) == before  # once is enough
+
+
+def test_a_started_follow_up_is_left_as_it_is():
+    p = {"tickets": []}
+    src = tickets.add(p, "F1", "repositories")
+    named, files = _old_split(p, src["id"], [("Vendor repository", "in src/vendor.py"), ("Files", "src/vendor.py")])
+    named["status"] = "in_progress"
+    tickets.migrate(p)
+    assert files["status"] == "backlog" and named["description"].startswith("in src/vendor.py\n\n")

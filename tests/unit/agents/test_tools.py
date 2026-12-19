@@ -171,3 +171,16 @@ def test_editing_loopsmiths_copy_of_the_plan_is_refused_with_the_way_out(tmp_pat
     (tmp_path / ".loopsmith" / "plan.json").write_text("{}")
     out = box(tmp_path).execute("edit_file", {"path": ".loopsmith/plan.json", "old": "{}", "new": "{1}"})[0]
     assert "changes nothing" in out and "set_run_commands" in out and "dispute_check" not in out
+
+
+def test_a_builder_saves_sandbox_playbooks_only_through_write_playbook(tmp_path, monkeypatch):
+    monkeypatch.setenv("SANDBOX_ENV_AGENT", "always")
+    tb = ToolBox(tmp_path, "builder", ["write_file"])
+    book = "- hosts: localhost\n  tasks: [{npm: {}}]\n"
+    out = tb.execute("write_file", {"path": "ansible/dev.yml", "content": book})[0]
+    assert out.startswith("error:") and "write_playbook" in out and "skill `environment`" in out
+    assert not (tmp_path / "ansible" / "dev.yml").exists()
+    assert not tb.execute("write_file", {"path": "ansible/roles/x.yml", "content": "x: 1\n"})[0].startswith("error:")
+    monkeypatch.setenv("SANDBOX_ENV_AGENT", "off")  # no agent changes the environment: playbooks are plain files
+    assert not tb.execute("write_file", {"path": "ansible/dev.yml", "content": "x: 1\n"})[0].startswith("error:")
+
