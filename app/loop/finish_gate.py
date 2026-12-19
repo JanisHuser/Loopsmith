@@ -30,9 +30,10 @@ from pathlib import Path
 from ..agents import builder
 from ..agents import context as leaf
 from ..core import guidance, store
+from ..domain import leaves
 from ..project import tickets
 from ..workspace import clones, phases, sandbox, ticketwork
-from ..workspace.shell import run_shell
+from ..workspace.shell import IGNORE_DIRS, run_shell
 from . import acceptance, ticket_qa, verify
 
 OUTPUT_TAIL = 1500
@@ -134,10 +135,36 @@ def done_when_command(test: str, plan_test: str = "") -> str:
     return f"node --test{pattern} {shlex.quote(path)}"
 
 
+def _test_named(ws: Path, name: str) -> str:
+    """The one test file in `ws` that defines a test called `name`, "" when none or several do. For a done_when that
+    names the code file instead of the test's (the plan's mistake, not the worker's to pay for)."""
+    if not name:
+        return ""
+    quoted = re.escape(name)
+    rx = re.compile(rf"^\s*(?:async\s+)?def\s+{quoted}\s*\(|\b(?:test|it)\(\s*['\"`]{quoted}['\"`]", re.M)
+    hits = []
+    for f in sorted(ws.rglob("*")):
+        rel = f.relative_to(ws).as_posix()
+        if any(part in IGNORE_DIRS or part.startswith(".") for part in rel.split("/")[:-1]):
+            continue
+        if (f.is_file() and leaves.is_test_file(rel) and f.suffix in (".py", ".js", ".mjs", ".ts")
+                and rx.search(f.read_text(errors="replace"))):
+            hits.append(rel)
+    return hits[0] if len(hits) == 1 else ""
+
+
 def done_when(ws: Path, test: str, plan_test: str = "") -> tuple[bool, str]:
     """One done_when test of a leaf, run in workspace `ws`: (passed, the line the gate shows)."""
-    path = test.partition("::")[0].strip()
     label = f"done_when {test.strip()}"
+    if not leaves.is_test_file(test.partition("::")[0].strip()):
+        found = _test_named(ws, test.partition("::")[2].strip())
+        if not found:
+            return False, (f"{label}: FAIL (missing) {LEAF_OWN}\n{test.partition('::')[0].strip()} is the code, not a "
+                           f"test file: write a test with exactly the name `{test.partition('::')[2].strip()}` in a "
+                           f"test file of its own under tests/ (one file only); the gate finds it by its name")
+        test = f"{found}::{test.partition('::')[2].strip()}"
+        label += f" (in {found})"
+    path = test.partition("::")[0].strip()
     if not (ws / path).is_file():
         return False, f"{label}: FAIL (missing) {LEAF_OWN}\n{path} does not exist: write this test first, then the code"
     cmd = done_when_command(test, plan_test)

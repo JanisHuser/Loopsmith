@@ -63,6 +63,10 @@ def problems(t: dict) -> list[str]:
     bad = [d for d in tests if not _TEST_NAME.match(d.strip())]
     if bad:
         out.append(f"fix done_when: {', '.join(bad)} is not path::test_name (e.g. tests/test_calc.py::test_add)")
+    code_tests = [d for d in tests if _TEST_NAME.match(d.strip()) and not is_test_file(d.split("::", 1)[0].strip())]
+    if code_tests:  # TKT-46 owed src/app/db/vendor_repository.py::test_import_log_storage: no worker could pass it
+        out.append(f"fix done_when: {', '.join(code_tests)} names a test in a file that is no test file; name the "
+                   f"test file it is written in (e.g. tests/test_calc.py::test_add)")
     if _JOINED.search(str(t.get("title") or "")):
         out.append(f"split it: the title \"{t.get('title')}\" joins two deliverables; one leaf delivers one thing "
                    f"(give each its own sub-task, or name the one thing it delivers)")

@@ -72,3 +72,8 @@ def test_leaves_run_beside_each_other_only_with_disjoint_footprints():
     for alone in (shared, old):
         assert leaves.alone(alone) and leaves.may_run_beside(alone, [])
         assert not leaves.may_run_beside(alone, [a]) and not leaves.may_run_beside(a, [alone])
+
+
+def test_done_when_names_a_test_file_not_the_code():
+    found = leaves.problems(leaf(done_when=["calc.py::test_add", "tests/test_calc.py::test_sub"]))
+    assert len(found) == 1 and found[0].startswith("fix done_when: calc.py::test_add names a test in a file that is no")

@@ -236,3 +236,22 @@ def test_a_ticket_whose_playbook_change_breaks_the_run_is_told_to_put_it_back(pr
     assert text.startswith("FIRST: The sandbox's playbooks failed")
     monkeypatch.setattr(phases, "run_app", lambda *a, **k: {**failed_run, "detail": "the app exited (exit 3)"})
     assert "this ticket changed them" not in finish_gate.check(project, "TKT-1")["text"]  # not the playbooks
+
+
+def test_a_done_when_that_names_the_code_file_is_found_by_the_tests_name(project, monkeypatch):
+    """The recipe manager's TKT-46 owed src/app/db/vendor_repository.py::test_import_log_storage: pytest exit 4."""
+    ran = []
+    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: ran.append(cmd) or (0, "PASSED"))
+    ws = store.workspace(project)
+    (ws / "src").mkdir()
+    (ws / "src/repo.py").write_text("def store(): pass\n")
+    ok, line = finish_gate.done_when(ws, "src/repo.py::test_log_storage")
+    assert not ok and "FAIL (missing)" in line and "is the code, not a test file" in line and "under tests/" in line
+    assert not ran
+    (ws / "tests").mkdir(exist_ok=True)
+    (ws / "tests/test_repo_logging.py").write_text("def test_log_storage():\n    assert True\n")
+    ok, line = finish_gate.done_when(ws, "src/repo.py::test_log_storage")
+    assert ok and "(in tests/test_repo_logging.py)" in line
+    assert ran == ["python3 -m pytest -q -rA tests/test_repo_logging.py::test_log_storage"]
+    (ws / "tests/test_other.py").write_text("def test_log_storage():\n    assert True\n")
+    assert not finish_gate.done_when(ws, "src/repo.py::test_log_storage")[0]  # two of that name: nobody guesses
