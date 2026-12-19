@@ -752,7 +752,10 @@ class ToolBox:
         if server:
             limit = min(limit, longrun.PROBE_SECONDS)
         own = treeguard.own_folder(self.root) if self.guard else None
-        code, out = run_shell(command, self.root, limit)
+        # the declared dependencies first, as before every test run (a stamp check once they are in): a worker's own
+        # pytest saw "No module named psycopg2" in a sandbox Loopsmith had not installed requirements.txt in yet
+        pre = deps.command(self.root)
+        code, out = run_shell(f"{pre}; {command}" if pre else command, self.root, limit)
         note = longrun.probe_note(command, limit) if server and code == 124 else ""
         if own and (undone := treeguard.tidy_own_folder(self.root, own, command)):
             note += (f"\n[undone in {PROTECTED}/: {', '.join(undone)}. These files only show Loopsmith's state; "

@@ -195,3 +195,16 @@ def test_a_package_installed_by_hand_is_said_to_last_only_as_long_as_the_sandbox
         assert "installed in this sandbox only" not in tb.execute("run_command", {"command": command})[0], command
     assert tb.hand_installed == ["sqlalchemy"]  # by name, and only what succeeded (finish checks them: deps.undeclared)
 
+
+
+def test_a_command_in_a_sandbox_gets_the_declared_dependencies_first(tmp_path, monkeypatch):
+    from app.agents import tools
+    ran = []
+    monkeypatch.setattr(tools, "run_shell", lambda cmd, root, limit: ran.append(cmd) or (0, "ok"))
+    monkeypatch.setattr(tools.deps, "command", lambda ws: "test -f /tmp/stamp || install")
+    tb = ToolBox(tmp_path, "builder", ["run_command"])
+    tb.execute("run_command", {"command": "python -m pytest -q"})
+    assert ran == ["test -f /tmp/stamp || install; python -m pytest -q"]
+    monkeypatch.setattr(tools.deps, "command", lambda ws: "")  # no sandbox, or nothing declared
+    tb.execute("run_command", {"command": "ls"})
+    assert ran[-1] == "ls"
