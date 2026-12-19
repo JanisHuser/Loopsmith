@@ -181,6 +181,17 @@ def test_undo_changes_keeps_to_what_the_builder_may_write(later_run):
     assert make().execute("undo_changes", {"paths": ""})[0].startswith("error: give the files")
 
 
+def test_undo_changes_may_put_a_playbook_back(later_run, monkeypatch):
+    """A version that was there is no new playbook: the rule that sends writes to write_playbook does not stop it."""
+    ws, make = later_run
+    monkeypatch.setenv("SANDBOX_ENV_AGENT", "always")
+    commit(ws, {"ansible/base.yml": "# broken\n"}, "TKT-2: a playbook")
+    tb = make()
+    assert tb.execute("write_file", {"path": "ansible/base.yml", "content": "# x\n"})[0].startswith("error:")
+    assert "removed" in tb.execute("undo_changes", {"paths": "ansible/base.yml"})[0]
+    assert not (ws / "ansible" / "base.yml").exists()
+
+
 def test_a_ticket_may_drop_what_it_only_added(later_run):
     ws, make = later_run
     commit(ws, {"vendor.py": STUB + CODE}, "TKT-2: more than asked")

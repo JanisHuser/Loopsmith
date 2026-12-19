@@ -126,6 +126,35 @@ def test_a_leaf_gets_the_features_playbooks_back(project):
     assert leafclones.feature_playbooks(project, "F1", "TKT-8") == []  # the same now: nothing to put back
 
 
+def test_undo_changes_in_a_leaf_puts_a_playbook_back_as_the_feature_has_it(project, monkeypatch):
+    """TKT-11 was told to put base.yml back with undo_changes, and the playbook rule refused it. Back to the ticket's
+    start would also have dropped what DevOps fixed in the feature's playbooks since."""
+    from app.agents.tools import ToolBox
+    from app.workspace import ticketwork
+    monkeypatch.setenv("SANDBOX_ENV_AGENT", "always")
+    (leafclones.ensure(project, "F1", "TKT-7") / "ansible").mkdir()
+    build(project, "TKT-7", "ansible/base.yml", "# v1\n")
+    assert leafclones.merge(project, "F1", "TKT-7", green)[0] is True
+    leaf = leafclones.ensure(project, "F1", "TKT-8")
+    with store.in_leaf(project, "F1", "TKT-8"):
+        (leaf / "calc.py").write_text("x\n")
+        store.git_commit(project, "TKT-8: calc")  # the ticket starts at v1
+    build(project, "TKT-9", "ansible/base.yml", "# v2, fixed by DevOps\n")
+    assert leafclones.merge(project, "F1", "TKT-9", green)[0] is True
+    assert leafclones.refresh(project, "F1", "TKT-8") is True
+    with store.in_leaf(project, "F1", "TKT-8"):
+        (leaf / "ansible" / "base.yml").write_text("# broken\n")
+        store.git_commit(project, "TKT-8: oops")
+    tb = ToolBox(leaf, "builder", ["write_file", "undo_changes"])
+    tb.ticket, tb.ticket_start = "TKT-8", ticketwork.start(leaf, "TKT-8")
+    assert tb.execute("write_file", {"path": "ansible/base.yml", "content": "# new\n"})[0].startswith("error:")
+    out = tb.execute("undo_changes", {"paths": "ansible/base.yml"})[0]
+    assert out == "ansible/base.yml: back as the feature branch has it"
+    assert (leaf / "ansible" / "base.yml").read_text() == "# v2, fixed by DevOps\n" and (leaf / "calc.py").exists()
+    assert tb.execute("undo_changes", {"paths": "ansible/base.yml"})[0].endswith("already as the feature branch has it")
+    assert leafclones.is_leaf(leaf) and not leafclones.is_leaf(clones.path(project, "F1"))
+
+
 def test_a_refresh_still_refuses_a_conflict_in_code(project):
     build(project, "TKT-7", "calc.py", "a\n")
     build(project, "TKT-8", "calc.py", "b\n")

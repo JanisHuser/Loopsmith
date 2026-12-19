@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
-from ..workspace import deps, longrun, playbooks, sandbox, structure, ticketwork, treeguard
+from ..workspace import deps, leafclones, longrun, playbooks, sandbox, structure, ticketwork, treeguard
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
 from ..project.stories import lines
@@ -464,7 +464,9 @@ class ToolBox:
     def _rel(self, full: Path) -> str:
         return str(full.relative_to(self.root)) or "."
 
-    def _check_write(self, full: Path):
+    def _check_write(self, full: Path, restoring: bool = False):
+        """Raises when this run may not write `full`. `restoring`: undo_changes puts back a version that was there,
+        which the playbook rule (write_playbook checks a new one first) does not stop."""
         rel = self._rel(full).replace("\\", "/")
         if self.writable is not None:
             if rel not in self.writable:
@@ -475,7 +477,7 @@ class ToolBox:
             if rel.startswith(PROTECTED + "/acceptance"):
                 raise PermissionError(f"{rel} is a locked acceptance file. If a check is wrong, use dispute_check.")
             raise PermissionError(f"{rel} is only Loopsmith's copy: changing it changes nothing.{PLAN_HINT}")
-        if self.mode == "builder" and rel in PLAYBOOK_FILES and _env_agent_on():
+        if self.mode == "builder" and rel in PLAYBOOK_FILES and _env_agent_on() and not restoring:
             raise PermissionError(f"{rel} is a sandbox playbook: save it with write_playbook (load the skill "
                                   f"`environment` if you do not have it). It checks the playbook first: one that does "
                                   f"not run breaks every new sandbox.")
@@ -647,13 +649,21 @@ class ToolBox:
         rels = []
         for p in lines(paths):
             full = self._path(p)
-            self._check_write(full)
+            self._check_write(full, restoring=True)
             rels.append(self._rel(full))
         if not rels:
             return "error: give the files to put back"
         self._snapshot()  # the start of the run, if this is its first change
         self.changes += 1
-        return "\n".join(ticketwork.undo(self.root, self.ticket, self.ticket_start, rel) for rel in rels)
+        return "\n".join(self._undo(rel) for rel in rels)
+
+    def _undo(self, rel: str) -> str:
+        """One file back as it was before the ticket; a leaf's playbook as the feature branch has it (its playbooks
+        may have been fixed since the leaf started, and going back to the start would lose that)."""
+        if rel.startswith(f"{playbooks.PLAYBOOK_DIR}/") and leafclones.is_leaf(self.root):
+            done = leafclones.from_feature(self.root, [rel])
+            return f"{rel}: " + ("back as" if done else "already as") + " the feature branch has it"
+        return ticketwork.undo(self.root, self.ticket, self.ticket_start, rel)
 
     def t_list_files(self, path: str = ".", depth: int = 3):
         base = self._path(path)

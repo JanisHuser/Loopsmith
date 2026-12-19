@@ -189,6 +189,30 @@ def _undo(hub: Path, before: str) -> None:
         _ok(hub, "reset", "-q", "--hard", before)
 
 
+def is_leaf(clone: Path) -> bool:
+    """Whether `clone` is a leaf's clone (on its leaf branch, started from a feature branch)."""
+    if not (clone / ".git").exists():
+        return False
+    branch = branches.current_branch(clone)
+    return branch.startswith(PREFIX) and bool(branches.base_of(clone, branch))
+
+
+def from_feature(clone: Path, paths: list[str]) -> list[str]:
+    """Put `paths` (files or folders) in the leaf's clone back as the feature branch had them at the leaf's last
+    refresh, a file the feature does not have goes; returns the files changed, nothing is committed. Not back to the
+    ticket's start: DevOps fixes the feature's playbooks while a leaf runs, and that version is the one that works."""
+    upstream = f"{REMOTE}/{_feature_branch(clone)}"
+    differ = _ok(clone, "diff", "--name-only", upstream, "--", *paths).split()
+    there = set(_ok(clone, "ls-tree", "-r", "--name-only", upstream, "--", *paths).split())
+    for f in differ:
+        if f in there:
+            _ok(clone, "checkout", upstream, "--", f)
+        else:
+            _ok(clone, "rm", "-q", "-f", "--ignore-unmatch", "--", f)
+            (clone / f).unlink(missing_ok=True)
+    return differ
+
+
 def feature_playbooks(pid: str, sid: str, tid: str) -> list[str]:
     """Put the leaf's playbooks back as the feature branch has them now; returns the files put back ([] when they
     were the same). TKT-11's leaf broke base.yml, and neither the leaf model nor the builder model put it back, though
@@ -199,17 +223,8 @@ def feature_playbooks(pid: str, sid: str, tid: str) -> list[str]:
     _save_leaf(pid, sid, tid, f"save before putting {folder} back")
     with merge_lock(pid, sid):
         _ok(clone, "fetch", "-q", REMOTE, feature)
-    upstream = f"{REMOTE}/{feature}"
-    differ = _ok(clone, "diff", "--name-only", upstream, "--", folder).split()
-    if not differ:
-        return []
-    there = set(_ok(clone, "ls-tree", "-r", "--name-only", upstream, "--", folder).split())
-    for f in differ:
-        if f in there:
-            _ok(clone, "checkout", upstream, "--", f)
-        else:
-            _ok(clone, "rm", "-q", "-f", "--", f)
-    _save_leaf(pid, sid, tid, f"{tid}: {', '.join(differ)} back as {feature} has them")
+    if differ := from_feature(clone, [folder]):
+        _save_leaf(pid, sid, tid, f"{tid}: {', '.join(differ)} back as {feature} has them")
     return differ
 
 
