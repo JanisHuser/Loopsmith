@@ -1174,6 +1174,7 @@ def brief(t: dict, p: dict | None = None) -> str:
         serves.append(f"Requirements: {', '.join(t['requirements'])}")
     if serves:
         lines += ["", *serves]
+    lines += _others_lines(t, p)
     lines += _spec_lines(t)
     if t.get("depends_on"):
         status = {x["id"]: x["status"] for x in all_(p)} if p is not None else {}
@@ -1183,6 +1184,29 @@ def brief(t: dict, p: dict | None = None) -> str:
     n = len(t.get("comments") or [])
     lines += ["", f"Comments: {n} — read them with read_comments." if n else "Comments: none yet."]
     return "\n".join(lines)
+
+
+OTHERS_SHOWN = 12
+
+
+def _others_lines(t: dict, p: dict | None) -> list[str]:
+    """The other tickets that serve the ticket's requirements, so worker, QA and supervisor see where the ticket ends.
+    The recipe manager's search ticket served REQ-1 like the import tickets of a later feature: QA failed it five
+    times for the missing imports, the supervisor planned them into it, and the worker built them there."""
+    if p is None or not t["requirements"]:
+        return []
+    family = {t["id"], *(x["id"] for x in ancestors(p, t["id"])), *(x["id"] for x in descendants(p, t["id"]))}
+    mine = set(t["requirements"])
+    rows = [x for x in all_(p) if x["id"] not in family and mine & set(x["requirements"]) and is_leaf(p, x)
+            and x["status"] not in ("cancelled", "failed")]
+    if not rows:
+        return []
+    shown = [f"- {x['id']} [{x['status']}{', ' + x['feature'] if x.get('feature') != t.get('feature') else ''}] "
+             f"{x['title']}" for x in rows[:OTHERS_SHOWN]]
+    more = [f"- and {len(rows) - OTHERS_SHOWN} more"] if len(rows) > OTHERS_SHOWN else []
+    return ["", f"Other tickets build the rest of {', '.join(sorted(mine))}. Their work is NOT this ticket's: do not "
+                "build it here, and its absence is no reason to fail this ticket (a finding or plan in the comments "
+                "that asks for it no longer applies):", *shown, *more]
 
 
 def _spec_lines(t: dict) -> list[str]:

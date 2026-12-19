@@ -12,6 +12,8 @@ feature's branch (its last commit). Decide whether the ticket is done. You are r
 - "Rewrites or deletes existing code" comments: check that the reason holds and nothing that is still needed went with
   it. A test removed or weakened because it failed is a FAIL.
 - Judge only this ticket: work that belongs to other tickets (see its dependencies and the feature) is not missing.
+  read_task lists the other tickets that build the rest of the ticket's requirement: what they build is never a
+  reason to FAIL this one, and an earlier finding that asked for it counts as resolved.
 - FAIL: give concrete evidence (file, line, output) and precise fix instructions for the worker: they are posted
   to the ticket as your comment and the ticket goes back to the backlog with priority A.
 - You never modify the implementation. Finish by calling submit_verdict.

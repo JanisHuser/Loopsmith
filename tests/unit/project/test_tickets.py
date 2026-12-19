@@ -985,3 +985,31 @@ def test_older_follow_ups_of_other_features_work_are_cancelled_on_load():
     before = json.dumps(p)
     tickets.migrate(p)
     assert json.dumps(p) == before
+
+
+def test_brief_names_the_other_tickets_that_serve_the_same_requirement(p):
+    """The recipe manager's search ticket (F1) served REQ-1 like six import tickets of F6: QA failed it for the
+    missing imports, the supervisor planned them into it and the worker built them there."""
+    top = tickets.add(p, "F1", "Recipes", "story", requirements=["REQ-1"])
+    crud = tickets.add(p, "F1", "CRUD", requirements=["REQ-1"], parent=top["id"])
+    search = tickets.add(p, "F1", "Search", requirements=["REQ-1"], parent=top["id"])
+    web = tickets.add(p, "F6", "Import from the web", requirements=["REQ-1", "REQ-2"])
+    dropped = tickets.add(p, "F6", "Import from fax", requirements=["REQ-1"])
+    dropped["status"] = "cancelled"
+    tickets.add(p, "F2", "Meal plans", requirements=["REQ-2"])
+    crud["status"] = "done"
+    brief = tickets.brief(search, p)
+    assert "Other tickets build the rest of REQ-1." in brief and "no reason to fail this ticket" in brief
+    rows = [line for line in brief.splitlines() if line.startswith("- TKT-")]
+    assert rows == [f"- {crud['id']} [done] CRUD", f"- {web['id']} [backlog, F6] Import from the web"]
+    assert "Other tickets" not in tickets.brief(search)  # without the project there is nothing to name
+    alone = tickets.add(p, "F3", "Alone", requirements=[])
+    assert "Other tickets" not in tickets.brief(alone, p)
+
+
+def test_brief_names_at_most_a_dozen_other_tickets(p):
+    mine = tickets.add(p, "F1", "Mine", requirements=["REQ-1"])
+    for i in range(15):
+        tickets.add(p, "F6", f"Import {i}", requirements=["REQ-1"])
+    lines = tickets.brief(mine, p).splitlines()
+    assert len([line for line in lines if line.startswith("- TKT-")]) == 12 and "- and 3 more" in lines
