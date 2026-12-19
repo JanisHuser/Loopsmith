@@ -250,3 +250,54 @@ def test_a_failing_assertion_is_not_pushed_out_by_pytests_warnings():
 def test_output_without_a_warnings_summary_stays_as_it_is():
     out = "E   assert 1 == 2\n=== short test summary info ===\nFAILED t.py::x\n"
     assert phases.without_warnings(out) == out
+
+
+def _pytest_run(failures, errors=(), passed=3):
+    """pytest output with long tracebacks: `failures` are (test name, assertion line)."""
+    trace = "".join(f"\nsrc/deep/mod{i}.py:{i}: in call_{i}\n    return call_{i + 1}(x)" for i in range(40))
+    out = "========================= test session starts ==========================\n"
+    if errors:
+        out += "================================ ERRORS ================================\n"
+        for path, msg in errors:
+            out += f"_______________ ERROR collecting {path} _______________\n{trace}\nE   {msg}\n"
+    if failures:
+        out += "=============================== FAILURES ===============================\n"
+        for name, line in failures:
+            out += (f"______________________________ {name} ______________________________\n\n"
+                    f"    def {name}():\n{trace}\n>       {line}\nE       AssertionError: assert False\n\n"
+                    "tests/test_x.py:8: AssertionError\n")
+    out += "=========================== short test summary info ============================\n"
+    out += "".join(f"FAILED tests/test_x.py::{name} - AssertionError: assert False\n" for name, _ in failures)
+    out += "".join(f"ERROR {path}\n" for path, _ in errors)
+    return out + f"============== {len(failures)} failed, {passed} passed in 1.00s ==============\n"
+
+
+def test_long_tracebacks_are_shortened_to_what_failed_and_why():
+    out = _pytest_run([("test_directories_exist", "assert os.path.exists('docs')"),
+                       ("test_totals", "assert total(cart) == 12")])
+    shown = phases.digest(out, 2500)
+    assert len(shown) <= 2500 < len(out)
+    assert "___ test_directories_exist ___" in shown and ">       assert os.path.exists('docs')" in shown
+    assert ">       assert total(cart) == 12" in shown and "tests/test_x.py:8: AssertionError" in shown
+    assert "FAILED tests/test_x.py::test_totals" in shown and "2 failed, 3 passed" in shown
+    assert "assert os.path.exists('docs')" not in out[-2500:]  # the plain tail, as it was
+
+
+def test_a_collection_error_keeps_its_cause():
+    out = _pytest_run([], errors=[("tests/test_db.py", "ModuleNotFoundError: No module named 'sqlalchemy'")])
+    assert "E   ModuleNotFoundError: No module named 'sqlalchemy'" in phases.digest(out, 1500)
+
+
+def test_more_failures_than_fit_are_counted_and_the_totals_kept():
+    out = _pytest_run([(f"test_case_{i}", f"assert f({i}) == {i}") for i in range(30)])
+    shown = phases.digest(out, 1500)
+    assert len(shown) <= 1500 and ">       assert f(0) == 0" in shown
+    assert "[25 more failing tests left out]" in shown and "30 failed, 3 passed" in shown
+    assert "FAILED tests/test_x.py::test_case_0" in shown and "more lines ...]" in shown
+
+
+def test_output_that_is_not_pytest_keeps_its_start_and_its_end():
+    out = "not ok 1 - REQ-1.1 setup\n" + "noise\n" * 2000 + "# failed 1 of 3\n"
+    shown = phases.digest(out, 1500)
+    assert len(shown) <= 1500 and shown.startswith("not ok 1 - REQ-1.1") and shown.endswith("# failed 1 of 3\n")
+    assert "characters left out" in shown

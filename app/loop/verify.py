@@ -93,7 +93,7 @@ def run_check(ws: Path, req: dict, later: set[str] | None = None) -> dict:
     code, out = run_shell(criteria_checks.command(req["check"]["command"]), ws, config.COMMAND_TIMEOUT)
     ids = criteria.ids(req)
     v = criteria_checks.verdict(out, code, ids, set(ids) - later if later and set(ids) & later else None)
-    return {"exit": code, "passed": v["passed"], "output": out[-4000:], "criteria": v,
+    return {"exit": code, "passed": v["passed"], "output": phases.digest(out, 4000), "criteria": v,
             "summary": criteria_checks.summary(v)}
 
 
