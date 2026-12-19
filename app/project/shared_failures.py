@@ -6,6 +6,8 @@ lane halts (app/loop/lanehalt.py) and the cause is fixed once.
 Only reasons that say what is broken count: a module, a test, the run gate. "gate:tests" alone does not: two tickets
 whose own different tests fail do not share a cause. Failures before the lane's last halt do not count either: the
 halt dealt with them."""
+from collections.abc import Callable
+
 from . import tickets
 
 CLOSED = ("done", "cancelled")  # a FAILED ticket still counts: it gave up on the same wall
@@ -18,10 +20,20 @@ def _keys(t: dict, since: float) -> set[str]:
             for k in f.get("keys") or [] if k not in VAGUE}
 
 
-def shared(p: dict, sid: str, since: float = 0.0, at_least: int = 2) -> tuple[list[str], list[str]]:
+def file_of(key: str) -> str:
+    """The file a failure's reason names ("tests/test_db.py::test_connect" -> "tests/test_db.py"), "" for a reason
+    that names none (missing:sqlalchemy, gate:run, REQ-3)."""
+    path = key.split("::", 1)[0]
+    return path if "/" in path or path.endswith((".py", ".js", ".ts", ".go")) else ""
+
+
+def shared(p: dict, sid: str, since: float = 0.0, at_least: int = 2,
+           counts: Callable[[str], bool] | None = None) -> tuple[list[str], list[str]]:
     """The reasons at least `at_least` tickets of feature `sid` that are not done failed on since `since`, and those
     tickets (one FAILED on the same reason counts: with one worker at a time a ticket climbs its whole ladder before
     the next one starts).
+    counts(reason): whether a reason can be a shared one at all (loop/lanehalt.py: a failing test file only when it
+    is on the feature's branch; two leaves that each wrote a file of that name in their own clones share nothing).
     ([], []) when there are none, or `at_least` is 0 (halting is off)."""
     if at_least <= 0:
         return [], []
@@ -29,6 +41,8 @@ def shared(p: dict, sid: str, since: float = 0.0, at_least: int = 2) -> tuple[li
     by_key: dict[str, set[str]] = {}
     for t in open_:
         for k in _keys(t, since):
+            if counts is not None and not counts(k):
+                continue
             by_key.setdefault(k, set()).add(t["id"])
     hits = {k: ids for k, ids in by_key.items() if len(ids) >= max(2, at_least)}
     involved = set().union(*hits.values()) if hits else set()

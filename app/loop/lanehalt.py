@@ -26,6 +26,7 @@ import time
 from ..agents import supervisor
 from ..core import config, store, workers
 from ..project import clarify, shared_failures, tickets
+from ..workspace import clones
 from . import environment, plan_repair, runner
 
 
@@ -39,7 +40,20 @@ def found(pid: str, sid: str) -> tuple[list[str], list[str]]:
     p = store.load(pid)
     if (cut := _unsettled(p, sid)) is not None:
         return list(cut.get("keys") or []), [t for t in cut.get("tickets") or [] if tickets.get(p, t)]
-    return shared_failures.shared(p, sid, float(_feature(p, sid).get("halted_at") or 0), int(config.LANE_HALT_AFTER))
+    return shared_failures.shared(p, sid, float(_feature(p, sid).get("halted_at") or 0), int(config.LANE_HALT_AFTER),
+                                  counts=lambda key: _on_the_branch(pid, sid, key))
+
+
+def _on_the_branch(pid: str, sid: str, key: str) -> bool:
+    """Whether a failure's reason can be the lane's: one that names no file can, one that names a file only when the
+    feature's branch has it. Leaves built side by side each write their tests in their own clone: the recipe
+    manager's F2, F4 and F6 each halted because two leaves failed on a test file of the same name that neither had
+    merged, and the supervisor and a repair ticket went after a cause that was not there."""
+    path = shared_failures.file_of(key)
+    if not path:
+        return True
+    ws = clones.path(pid, sid) if clones.exists(pid, sid) else store.main_workspace(pid)
+    return (ws / path).is_file()
 
 
 def _unsettled(p: dict, sid: str) -> dict | None:

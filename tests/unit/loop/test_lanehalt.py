@@ -103,6 +103,8 @@ def test_a_plan_cause_is_repaired_and_falls_back_to_a_ticket(project, monkeypatc
     fail(pid, ids[:2], "run: FAIL")
     assert lanehalt.settle(pid, threading.Event(), "F0", "F0", *lanehalt.found(pid, "F0"))["fixed_by"] == "plan"
     monkeypatch.setattr(plan_repair, "repair", lambda pid, ev, why: "")
+    (store.main_workspace(pid) / "tests").mkdir(parents=True, exist_ok=True)  # a test the branch has: a shared one
+    (store.main_workspace(pid) / "tests" / "test_db.py").write_text("def test_x(): assert False\n")
     fail(pid, ids[1:], "FAILED tests/test_db.py::test_x")
     d = lanehalt.settle(pid, threading.Event(), "F0", "F0", *lanehalt.found(pid, "F0"))
     assert d["fixed_by"].startswith("TKT-")
@@ -211,3 +213,14 @@ def test_a_halt_from_before_settling_was_recorded_is_not_taken_up_again(project)
         return p
     store.mutate(pid, older)
     assert lanehalt.found(pid, "F0") == ([], [])
+
+
+def test_a_test_file_each_leaf_wrote_in_its_own_clone_is_no_shared_failure(project):
+    """The recipe manager's F2: TKT-25 and TKT-26 each wrote a tests/test_meal_plan_service.py in their own clone."""
+    pid, ids, _ = project
+    fail(pid, ids[:2], "FAILED tests/test_meal_plan_service.py::test_generate")
+    assert lanehalt.found(pid, "F0") == ([], [])
+    ws = store.main_workspace(pid)
+    (ws / "tests").mkdir(parents=True, exist_ok=True)
+    (ws / "tests" / "test_meal_plan_service.py").write_text("def test_generate(): assert False\n")
+    assert lanehalt.found(pid, "F0") == (["tests/test_meal_plan_service.py::test_generate"], ids[:2])

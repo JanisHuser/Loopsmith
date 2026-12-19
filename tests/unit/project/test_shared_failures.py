@@ -66,3 +66,16 @@ def test_halting_off_or_a_higher_threshold():
     assert shared_failures.shared(p, "F1", at_least=3) == ([], [])
     _fail(c, "No module named 'yaml'", 20)
     assert shared_failures.shared(p, "F1", at_least=3)[1] == [a["id"], b["id"], c["id"]]
+
+
+def test_a_reason_names_its_file_and_only_reasons_that_count_are_shared():
+    assert shared_failures.file_of("tests/test_db.py::test_connect") == "tests/test_db.py"
+    assert shared_failures.file_of("test_db.py") == "test_db.py"
+    no_file = ("missing:sqlalchemy", "gate:run", "REQ-3", "env:playbooks")
+    assert [shared_failures.file_of(k) for k in no_file] == [""] * 4
+    p = _project()
+    a, b, _, _ = p["tickets"]
+    _fail(a, "FAILED tests/test_db.py::test_connect\nNo module named 'sqlalchemy'", 10)
+    _fail(b, "FAILED tests/test_db.py::test_connect\nNo module named 'sqlalchemy'", 11)
+    keys, tids = shared_failures.shared(p, "F1", counts=lambda k: not shared_failures.file_of(k))
+    assert keys == ["missing:sqlalchemy"] and tids == [a["id"], b["id"]]
