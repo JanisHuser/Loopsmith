@@ -167,3 +167,36 @@ def test_leaves_failing_for_the_same_reason_halt_the_lane_until_it_is_settled(pr
     assert keys == ["missing:sqlalchemy"] and tids == ["TKT-1", "TKT-2"]
     assert not {"assigned", "in_progress", "review", "qa"} & set(statuses)  # nothing of the lane ran meanwhile
 
+
+
+def test_the_builder_model_starts_from_the_feature_branch_after_the_leaf_models_runs_failed(project, monkeypatch):
+    """The recipe manager's TKT-44: the builder model spent its whole run on what two 8B runs had left."""
+    calls = []
+    monkeypatch.setattr(leafclones, "exists", lambda pid, sid, tid: True)
+    monkeypatch.setattr(leafclones, "ensure", lambda pid, sid, tid: calls.append("ensure"))
+    monkeypatch.setattr(leafclones, "refresh", lambda pid, sid, tid: calls.append("refresh"))
+    monkeypatch.setattr(leafclones, "close", lambda pid, sid, tid: calls.append("close"))
+    monkeypatch.setattr(leafclones, "fresh_sandbox", lambda pid, sid, tid: calls.append("fresh"))
+    seen = []
+    monkeypatch.setattr(features, "_work", lambda pid, ev, sid, t, label, branch, merge=None: seen.append(
+        features._instruction(store.load(pid), sid, tickets.get(store.load(pid), t["id"]))))
+
+    def fail(p):
+        t = tickets.get(p, "TKT-1")
+        tickets.comment(p, "TKT-1", "leaf:TKT-1", "Checkpoint:\nNext steps: fix the mocks", kind="checkpoint")
+        tickets.record_failure(t, "tests", "tests/test_a.py::test_a FAILED")
+    store.mutate(project, fail)
+    leafwork.job(project, threading.Event(), "F1", "TKT-1", "Feature F1", BRANCH)  # leaf_again: goes on in its clone
+    assert calls == ["ensure", "refresh", "fresh"] and "fix the mocks" in seen[0]
+    assert "THE LAST RUN ON THIS TICKET FAILED" in seen[0]
+    calls.clear()
+    store.mutate(project, fail)
+    leafwork.job(project, threading.Event(), "F1", "TKT-1", "Feature F1", BRANCH)  # the builder model: a new clone
+    assert calls == ["ensure", "close", "ensure"]  # close removed its sandbox too
+    assert "their changes were DISCARDED" in seen[1] and "fix the mocks" not in seen[1]
+    assert "THE LAST RUN ON THIS TICKET FAILED" not in seen[1]
+    calls.clear()
+    store.mutate(project, fail)  # the builder model failed too: its work stays for the diagnosis and the next run
+    monkeypatch.setattr(supervision, "diagnose", lambda pid, ev, tid, keys: True)
+    leafwork.job(project, threading.Event(), "F1", "TKT-1", "Feature F1", BRANCH)
+    assert calls == ["ensure", "refresh", "fresh"]

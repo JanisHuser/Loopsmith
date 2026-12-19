@@ -432,7 +432,8 @@ def _instruction(p: dict, sid: str, t: dict) -> str:
     if cp := tickets.latest_checkpoint(t):
         work += (f"\n\nCHECKPOINT OF THE LAST RUN ON THIS TICKET (its changes are on this branch):\n{cp}\n"
                  f"Continue from its next steps. Do not read again what it already lists unless you need exact lines.")
-    if ladder.on_ladder(t) and (last := ladder.latest_failure(t)) and last.get("kind") != "qa":
+    if (ladder.on_ladder(t) and not tickets.started_clean(t) and (last := ladder.latest_failure(t))
+            and last.get("kind") != "qa"):
         work += (f"\n\nTHE LAST RUN ON THIS TICKET FAILED: {last.get('summary') or 'no result'}\n"
                  f"Start from that: fix what it names first, then finish.")
     return task_instruction(p["plan"], feature, work, existing_code(p)) if feature else work

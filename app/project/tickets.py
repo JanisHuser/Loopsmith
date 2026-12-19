@@ -441,6 +441,20 @@ def latest_checkpoint(t: dict) -> str:
     return c["text"].removeprefix("Checkpoint:").strip() if c and c.get("kind") == "checkpoint" else ""
 
 
+STARTS_CLEAN = ("The earlier runs on this ticket, on the smaller model, did not get it to pass, and their changes "
+                "were DISCARDED: nothing of what the comments and failures before this one describe exists any more "
+                "(no file they wrote, no test they named). You start from the feature branch as it is now.\n"
+                "Next steps:\n1. Read the ticket and the files it names as they are now.\n"
+                "2. Build the ticket from its description: its tests first, then the code, with small edits to what "
+                "exists.")
+
+
+def started_clean(t: dict) -> bool:
+    """The ticket's newest checkpoint says its earlier work was discarded (loop/leafwork.py): what failed before is
+    gone with it."""
+    return latest_checkpoint(t).startswith(STARTS_CLEAN[:60])
+
+
 def report_text(rep: dict | None) -> str:
     """A worker's finish report as comment text."""
     rep = rep or {}

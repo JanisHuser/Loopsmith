@@ -14,6 +14,7 @@ follow (loop/features.py)."""
 import threading
 
 from ..core import config, store, workers
+from ..domain import budgets, ladder
 from ..project import tickets
 from ..workspace import leafclones
 from . import features, finish_gate, lanehalt, runner, workqueue
@@ -103,7 +104,9 @@ def job(pid: str, stop_ev: threading.Event, sid: str, tid: str, label: str, bran
     """One leaf in its own clone: the worker, its QA, its merge. The clone stays while the leaf is not DONE."""
     again = leafclones.exists(pid, sid, tid)
     leafclones.ensure(pid, sid, tid)
-    if again:
+    if again and _leaf_model_gave_up(pid, tid):
+        _start_clean(pid, sid, tid)
+    elif again:
         try:
             leafclones.refresh(pid, sid, tid)  # a retry: what the other leaves merged meanwhile comes in
         except RuntimeError as e:  # cannot be merged: never the whole project's error (TKT-13's refresh was)
@@ -130,6 +133,24 @@ def _start_over(pid: str, sid: str, tid: str, why: str) -> None:
             f"current state: build on what is there now.")
     store.mutate(pid, lambda p: tickets.comment(p, tid, "loopsmith", note))
     store.emit(pid, "warn", f"{tid}: {note}")
+
+
+def _leaf_model_gave_up(pid: str, tid: str) -> bool:
+    """The ticket's next run is its first on the builder model, after the leaf model's runs failed."""
+    t = tickets.get(store.load(pid), tid) or {}
+    return (ladder.on_ladder(t) and ladder.step(t) == "builder"
+            and budgets.since_grant(t, "failures") == ladder.STEPS.index("builder"))
+
+
+def _start_clean(pid: str, sid: str, tid: str) -> None:
+    """The leaf model's runs failed: the builder model starts from the feature branch's head, not from what they left
+    (TKT-44's builder spent its 83 steps on the duplicate methods and broken mocks of two 8B runs, and ran out). The
+    note is the ticket's newest checkpoint, so the leaf model's next steps are not handed on."""
+    leafclones.close(pid, sid, tid)
+    leafclones.ensure(pid, sid, tid)
+    note = f"Checkpoint:\n{tickets.STARTS_CLEAN}"
+    store.mutate(pid, lambda p: tickets.comment(p, tid, "loopsmith", note, kind="checkpoint"))
+    store.emit(pid, "info", f"{tid}: the leaf model's runs failed; the builder model starts from the feature branch")
 
 
 def awaited(p: dict, sid: str, tid: str) -> bool:
