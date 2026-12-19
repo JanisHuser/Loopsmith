@@ -235,3 +235,17 @@ def test_asking_for_a_skill_the_run_started_with_says_it_is_loaded(tmp_path):
     out = tb.t_use_skill("implement")
     assert "loaded already" in out and "write_file" in out and not out.startswith("error")
     assert tb.t_use_skill("nonsense").startswith("error: no skill 'nonsense'")
+
+
+def test_a_short_slice_of_a_file_is_widened(tmp_path):
+    (tmp_path / "small.py").write_text("".join(f"a{i} = {i}\n" for i in range(1, 103)))
+    (tmp_path / "big.py").write_text("".join(f"b{i} = {i}\n" for i in range(1, 401)))
+    tb = ToolBox(tmp_path, "builder", ["read_file"])
+    small = tb.t_read_file("small.py", 18, 28)
+    assert "    1| a1 = 1" in small and "  102| a102 = 102" in small and "the whole file, 102 lines" in small
+    assert "the whole file" in tb.t_read_file("small.py", 200, 210)  # past its end: not "(empty file)"
+    part = tb.t_read_file("big.py", 100, 110)
+    assert "  100| b100" in part and "  179| b179" in part and "  180|" not in part and "lines 100-179 of 400" in part
+    assert "[" not in tb.t_read_file("big.py", 100, 300) and "[" not in tb.t_read_file("big.py")
+    last = tb.t_read_file("big.py", 500, 520)
+    assert "  400| b400" in last and "  321| b321" in last and "only 400 lines" in last

@@ -394,6 +394,26 @@ def numbered(text: str, start: int | None = None, end: int | None = None) -> str
     return "\n".join(f"{i:5}| {rows[i - 1]}" for i in range(s, e + 1))
 
 
+# A small model read a 102-line file ten lines per step (TKT-23's leaf: nine reads, then ended as idle).
+READ_MIN = 80  # lines a read shows at least; a file up to twice that is shown whole
+
+
+def _whole_read(text: str, start: int | None, end: int | None) -> tuple[int | None, int | None, str]:
+    """The range read_file shows for the one asked for, and a note when it is wider: a slice shorter than READ_MIN
+    lines becomes READ_MIN lines from its start, or the whole file when that is short."""
+    total = len(text.splitlines())
+    s, e = max(1, start or 1), min(total, end or total)
+    if (start is None and end is None) or not total or (e >= s and e - s + 1 >= READ_MIN):
+        return start, end, ""
+    if total <= 2 * READ_MIN:
+        return None, None, f"\n[the whole file, {total} lines: it is short, no need to read it in parts]"
+    if e < s:  # past the end: its last lines, not "(empty file)"
+        s = max(1, total - READ_MIN + 1)
+        return s, total, f"\n[the file has only {total} lines: these are its last ones]"
+    e = min(total, s + READ_MIN - 1)
+    return s, e, f"\n[lines {s}-{e} of {total}: a read shows at least {READ_MIN} lines]"
+
+
 def digest(text: str) -> str:
     """What tells whether a file changed since an agent was given it (ToolBox.known)."""
     return hashlib.sha256(text.encode()).hexdigest()
@@ -692,7 +712,9 @@ class ToolBox:
         rel = self._rel(full)
         if self.known.pop(rel, None) == digest(text):
             return KNOWN.format(where=self.known_as, path=rel)
-        return _truncate(numbered(text, start_line, end_line) or "(empty file)", config.TOOL_OUTPUT_LIMIT * 2)
+        start_line, end_line, note = _whole_read(text, start_line, end_line)
+        return _truncate((numbered(text, start_line, end_line) or "(empty file)") + note,
+                         config.TOOL_OUTPUT_LIMIT * 2)
 
     def t_write_file(self, path: str, content: str):
         full = self._path(path)
