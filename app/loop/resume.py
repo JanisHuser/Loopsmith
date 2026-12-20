@@ -15,6 +15,7 @@ from ..core import config, store
 from . import pipeline
 
 RUNNING = ("requirements", "planning", "testing", "building", "verifying")  # a job was in the middle of it
+BUILDING = ("testing", "building", "verifying")  # only a build is in these
 BUILD_JOBS = ("pipeline.run", "pipeline.after_features", "audit.run")  # what pipeline.start_build starts again
 RESUMES, WINDOW = 3, 3600
 STOPPED = "Interrupted by a server restart. Press Continue loop to resume."
@@ -22,10 +23,19 @@ TOO_OFTEN = (f"Interrupted by a server restart for the {RESUMES + 1}th time with
              f"any more. Press Continue loop to resume.")
 
 
-def _resume(pid: str, now: float) -> bool:
-    """Queue the build of an interrupted project again; False when it stays stopped (and why is in its log)."""
+def _job(p: dict, was: str) -> str:
+    """The job the restart interrupted. A project whose build was started by a version that did not note it has
+    none: with a plan and in the middle of building or verifying (`was`, its status then) it was the build."""
+    if p.get("job"):
+        return str(p["job"])
+    return BUILD_JOBS[0] if was in BUILDING and (p.get("plan") or {}).get("features") else ""
+
+
+def _resume(pid: str, now: float, was: str = "") -> bool:
+    """Queue the build of an interrupted project again; False when it stays stopped (and why is in its log).
+    `was`: the status the restart found it in."""
     p = store.load(pid)
-    if p.get("archived") or p.get("job") not in BUILD_JOBS:
+    if p.get("archived") or _job(p, was) not in BUILD_JOBS:
         return False
     recent = [t for t in p.get("resumed") or [] if now - t < WINDOW]
     if len(recent) >= RESUMES:
@@ -51,7 +61,7 @@ def recover(now: float | None = None) -> list[str]:
     for row in store.list_projects():
         if row["status"] not in RUNNING:
             continue
-        store.update(row["id"], status="stopped", phase_detail=STOPPED)
-        if config.RESUME_ON_START and _resume(row["id"], now):
+        store.update(row["id"], status="stopped", phase_detail=STOPPED, lanes={})  # no lane survived the restart
+        if config.RESUME_ON_START and _resume(row["id"], now, row["status"]):
             out.append(row["id"])
     return out

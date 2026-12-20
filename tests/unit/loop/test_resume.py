@@ -82,3 +82,22 @@ def test_an_archived_project_is_not_continued(projects, monkeypatch):
     ids, started = projects
     store.update(ids["built"], archived=True)
     assert resume.recover() == [] and started == []
+
+
+def test_a_build_started_before_the_job_was_noted_is_continued_too(projects, monkeypatch):
+    """The office PC's project when RESUME_ON_START arrived: building, three lanes, and no `job` in its data."""
+    monkeypatch.setenv("RESUME_ON_START", "true")
+    ids, started = projects
+    lanes = {"F2": {"status": "building"}}
+    plan = {"features": [{"id": "F1", "title": "one", "requirements": [], "status": "active"}], "contract": ""}
+    store.mutate(ids["built"], lambda p: (p.pop("job"), p.update(plan=plan, lanes=lanes)))
+    store.mutate(ids["drafted"], lambda p: (p.pop("job"), p.update(plan=plan)))  # a draft is not a build
+    assert resume.recover(now=1000.0) == [ids["built"]] and started == [ids["built"]]
+    assert store.load(ids["built"])["lanes"] == {}  # no lane survived the restart: the card does not count them
+
+
+def test_a_building_project_without_a_plan_or_a_job_is_not_started(projects, monkeypatch):
+    monkeypatch.setenv("RESUME_ON_START", "true")
+    ids, started = projects
+    store.mutate(ids["built"], lambda p: p.pop("job"))
+    assert resume.recover(now=1000.0) == [] and started == []

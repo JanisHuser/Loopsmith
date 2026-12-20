@@ -171,3 +171,32 @@ def test_the_event_log_can_be_read_page_by_page(tmp_path, monkeypatch):
     assert seen == [f"e{i}" for i in range(8)]  # all of it, in order, the damaged line skipped
     assert store.read_events_page(p["id"], off, 3) == ([], off)
 
+
+
+def test_a_file_is_replaced_whole_or_not_at_all(tmp_path, monkeypatch):
+    f = tmp_path / "project.json"
+    f.write_text("old")
+    synced = []
+    monkeypatch.setattr(store.os, "fsync", lambda fd: synced.append(fd))
+    store.write_whole(f, "new")
+    assert f.read_text() == "new" and synced and list(tmp_path.iterdir()) == [f]
+
+    def fails(fd):
+        raise OSError("disk full")
+    monkeypatch.setattr(store.os, "fsync", fails)
+    with pytest.raises(OSError):
+        store.write_whole(f, "half")
+    assert f.read_text() == "new"  # what was there stays
+
+
+def test_one_damaged_project_or_chat_does_not_take_the_others_away(monkeypatch, tmp_path):
+    """The PC is switched off every evening: a project.json or a chat cut off in the middle made the engine's start
+    (resume.recover lists the projects) and the chat list fail."""
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    good, bad = store.create_project("good", "test"), store.create_project("bad", "test")
+    (store.project_dir(bad["id"]) / "project.json").write_text('{"id": "bad", "na')
+    assert [r["id"] for r in store.list_projects()] == [good["id"]]
+    s = store.create_session(good["id"], "requirements")
+    d = store.main_workspace(good["id"]) / store.LS / "sessions"
+    (d / "zz-torn.json").write_text('{"id": "zz-torn", "mess')
+    assert [x["id"] for x in store.list_sessions(good["id"])] == [s["id"]]

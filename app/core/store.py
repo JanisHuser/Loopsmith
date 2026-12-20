@@ -12,6 +12,7 @@ project's git repo under .loopsmith/ so it travels with the code on GitHub:
   .loopsmith/quality/            locked analyzer configs generated from the quality goals, baseline.json
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -251,14 +252,22 @@ def load(pid: str) -> dict:
     return p
 
 
+def write_whole(f: Path, text: str) -> None:
+    """Put `text` into `f` so that a crash or a power cut leaves the old file or the new one, never half of one:
+    written beside it, flushed to the disk, then moved into its place."""
+    tmp = f.with_name(f.name + ".tmp")
+    with tmp.open("w") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
+    tmp.replace(f)
+
+
 def save(p: dict) -> None:
     writable()
     with _lock:
         p["updated"] = time.time()
-        f = project_dir(p["id"]) / "project.json"
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(json.dumps(p, indent=2))
-        tmp.replace(f)
+        write_whole(project_dir(p["id"]) / "project.json", json.dumps(p, indent=2))
         _mirror(p)
 
 
@@ -350,7 +359,10 @@ def list_projects(busy: Mapping[str, str] | None = None, extra: Callable[[dict],
     for d in sorted(PROJECTS_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
         f = d / "project.json"
         if f.exists():
-            p = json.loads(f.read_text())
+            try:
+                p = json.loads(f.read_text())
+            except (OSError, ValueError):  # one damaged project does not take the list (and the engine's start) away
+                continue
             row = {k: p.get(k) for k in ("id", "name", "status", "iteration", "updated")}
             row["archived"] = bool(p.get("archived"))
             reqs = p.get("requirements") or []
@@ -515,7 +527,7 @@ def save_session(pid: str, s: dict) -> None:
     s["updated"] = time.time()
     f = _sfile(pid, s["id"])
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(s, indent=1))
+    write_whole(f, json.dumps(s, indent=1))
 
 
 def load_session(pid: str, sid: str) -> dict:
@@ -544,7 +556,10 @@ def list_sessions(pid: str, busy: Mapping[str, str] | None = None) -> list[dict]
     d.mkdir(parents=True, exist_ok=True)
     out = []
     for f in sorted(d.glob("*.json"), reverse=True):
-        s = json.loads(f.read_text())
+        try:
+            s = json.loads(f.read_text())
+        except (OSError, ValueError):  # a damaged chat does not take the others away
+            continue
         state = busy.get(s["id"])
         out.append({k: s.get(k) for k in ("id", "mode", "title", "updated", "mockup")} |
                    {"busy": bool(state), "status": session_status(s, state),
