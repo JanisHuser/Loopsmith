@@ -293,3 +293,26 @@ def test_two_features_planned_side_by_side_never_make_the_same_ticket(project, m
     others[0].join(5)
     assert len(set(made)) == 2
     assert sorted(t["title"] for t in store.load(project)["tickets"]) == ["Vendors", "the other lane's ticket"]
+
+
+def test_a_leaf_that_would_create_a_second_module_of_a_name_is_refused_once(project, monkeypatch):
+    """The recipe manager's TKT-23 was given src/app/models/recipe.py beside src/models/recipe.py."""
+    ws = store.workspace(project)
+    (ws / "src" / "models").mkdir(parents=True)
+    (ws / "src" / "models" / "recipe.py").write_text("class Recipe: ...\n")
+    outs = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        twin = leaf("Filter recipes", ["REQ-1.1"], files=["src/app/models/recipe.py"])
+        for args in (twin, twin, leaf("Sign", ["REQ-1.2"], files=["src/models/recipe.py"]),
+                     leaf("List recipes", [], files=["lib/recipe.py"], requirements=[])):
+            outs.append(tb.execute("create_ticket", args)[0])
+        return {"result": "planned"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    ScrumMaster(project, two_criteria(project)).plan()
+    assert outs[0].startswith("error: src/app/models/recipe.py would be a second module named like "
+                              "src/models/recipe.py") and "Name that file in `files` instead" in outs[0]
+    assert outs[1] == "created TKT-1" and outs[2] == "created TKT-2"  # meant; and the existing file is no twin
+    assert outs[3].startswith("error: lib/recipe.py would be a second module named like")
+    assert "src/app/models/recipe.py" in outs[3]  # the one another ticket of the feature creates

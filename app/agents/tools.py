@@ -452,6 +452,7 @@ class ToolBox:
         # Its first read_file of one that is unchanged says so instead of repeating it; known_as names where it is.
         self.known: dict[str, str] = {}
         self.numbered: dict[str, str] = {}  # the files whose line numbers the run has seen, as they were then
+        self.twins_told: set[str] = set()  # new files refused once for the name of an existing module
         self.known_as = "bundle"
         self.changes = 0  # how often a tool changed files (a write, an edit, a command; runtime's no-progress rule)
         self.versions: dict[str, set[int]] = {}  # the contents each file had in this run (hashes), see _changed
@@ -734,6 +735,8 @@ class ToolBox:
             content = bare
         if err := self._rewrite_error(self._rel(full), now, content):
             return err
+        if new and (err := self._twin(self._rel(full))):
+            return err
         if now == content:
             return (f"unchanged: {self._rel(full)} has exactly this content already, nothing was written. Writing it "
                     f"again changes no test result: read what the latest run reported and change what it names.")
@@ -742,6 +745,16 @@ class ToolBox:
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""
         rel = self._rel(full)
         return f"wrote {rel} ({len(content.splitlines())} lines){warn}{self._broken(rel, content)}"
+
+    def _twin(self, rel: str) -> str:
+        """A new source file with the name of an existing module is refused once in a run (structure.twins); written
+        again, it is meant."""
+        if rel in self.twins_told or not (found := structure.twins(structure.list_files(self.root), rel)):
+            return ""
+        self.twins_told.add(rel)
+        return ("error: not written. " + structure.TWIN.format(path=rel, twins=", ".join(found[:4]))
+                + f" If a second module of this name is really meant here, call write_file for {rel} again: it is "
+                  "then written.")
 
     def _broken(self, rel: str, text: str) -> str:
         """What a write is told besides when the file does not parse as it is now (Python, JSON): the line, and

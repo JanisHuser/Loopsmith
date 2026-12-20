@@ -74,3 +74,17 @@ def test_check_path_only_reports_single_file_rules():
     r = parse_rules("require: README.md\nforbid: *.bak\nnaming: files=snake_case")
     assert rules_of(structure.check_path("src/BadName.py", r)) == ["naming"]
     assert structure.check_path("node_modules/x/Y.js", r) == []
+
+
+def test_a_new_module_with_the_name_of_an_existing_one_is_a_twin():
+    """The recipe manager: src/models/vendor.py beside src/app/db/models.py, src/repositories/ beside src/app/db/."""
+    have = ["src/models/recipe.py", "src/repositories/recipe_repository.py", "src/app/db/models.py",
+            "src/app/__init__.py", "tests/test_recipe.py", "web/recipe.ts", "src/app/main.py"]
+    assert structure.twins(have, "src/app/models/recipe.py") == ["src/models/recipe.py"]
+    assert structure.twins(have, "./src/app/repositories/recipe_repository.py") == [
+        "src/repositories/recipe_repository.py"]
+    assert structure.twins(have, "src/models/recipe.py") == []  # the file itself
+    assert structure.twins(have, "src/models/models.py") == []  # a name every package has
+    assert structure.twins(have, "src/models/__init__.py") == [] and structure.twins(have, "src/main.py") == []
+    assert structure.twins(have, "tests/unit/test_recipe.py") == []  # tests are not modules of the app
+    assert structure.twins(have, "docs/recipe.md") == [] and structure.twins(have, "src/recipe.js") == []

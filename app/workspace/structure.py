@@ -190,6 +190,27 @@ def validate_layout(paths: list[str], rules: Rules) -> list[dict]:
     return _check_paths(files, rules, lambda d: d in dirs)
 
 
+GENERIC = {x.lower() for x in NAMING_EXEMPT} | {
+    "models", "schemas", "routes", "views", "urls", "admin", "apps", "utils", "helpers", "config", "settings", "types",
+    "constants", "exceptions", "errors", "dependencies", "deps", "base", "common", "core", "api", "app", "database",
+    "db", "service", "services", "router", "routers", "handlers", "middleware", "mod", "lib"}
+TWIN = ("{path} would be a second module named like {twins}. Two modules for one thing is how an app ends up with two "
+        "models that disagree about a field. Change the existing one (read it first) and import it where it is "
+        "needed.")
+
+
+def twins(files: list[str], path: str) -> list[str]:
+    """The source files among `files` that carry the name of the new file `path` in another directory: the recipe
+    manager grew src/models/vendor.py beside src/app/db/models.py and src/repositories/ beside src/app/db/, and its
+    vendor route passed a field to a model that did not have it (seven criteria failed on that one answer). Names
+    every package has (__init__, models, utils, ...) and test files are no twins."""
+    p = path.replace("\\", "/").lstrip("./")
+    name, ext = Path(p).stem, Path(p).suffix
+    if ext not in SOURCE_EXT or name.lower() in GENERIC or is_test_file(p) or set(p.split("/")[:-1]) & SKIP_DIRS:
+        return []
+    return [f for f in files if f != p and Path(f).stem == name and Path(f).suffix == ext and not is_test_file(f)]
+
+
 def check_path(path: str, rules: Rules) -> list[dict]:
     """Rules one new file can break on its own (forbid, test location, naming, depth). For write-time warnings."""
     single = Rules(forbid=rules.forbid, tests=rules.tests, naming=rules.naming,

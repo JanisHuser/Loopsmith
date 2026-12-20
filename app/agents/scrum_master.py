@@ -8,6 +8,7 @@ from ..domain import criteria, leaves
 from ..project import stories, ticket_deps, tickets
 from ..project.feature_plan import ARCH_ID, own_criteria
 from ..project.stories import lines
+from ..workspace import structure
 from .base import ToolAgent
 from .briefs import existing_code, existing_note, file_tree, req_brief
 
@@ -105,6 +106,7 @@ class ScrumMaster(ToolAgent):
         self.role = f"{self.name}:{self.sid}"
         self.created: list[str] = []
         self.followup = ""  # the coverage check's correction, before the context of the second run
+        self.twins_told: set[str] = set()  # files refused once for the name of an existing module
 
     def hooks(self):
         return {"create_ticket": self.create_ticket, "list_tickets": self.list_tickets}
@@ -183,6 +185,21 @@ class ScrumMaster(ToolAgent):
             return (f"error: \"{spec['title']}\" is not a valid leaf:\n" + "\n".join(f"- {x}" for x in found)
                     + "\nSplit it into sub-tasks (create a parent without files, then leaves with parent=<its id>), "
                       "or fix the field")
+        return self._twins(p, spec)
+
+    def _twins(self, p: dict, spec: dict) -> str:
+        """A leaf that would create a module with the name of one that exists, or that another ticket of the feature
+        creates, is refused once (structure.twins): the recipe manager's TKT-23 was given src/app/models/recipe.py
+        and src/app/repositories/recipe_repository.py beside src/models/recipe.py and src/repositories/."""
+        have = structure.list_files(store.workspace(self.pid))
+        planned = [f for t in tickets.for_feature(p, self.sid) for f in t.get("files") or []]
+        for f in spec["files"]:
+            found = [] if f in have or f in self.twins_told else structure.twins([*have, *planned], f)
+            if found:
+                self.twins_told.add(f)
+                return ("error: " + structure.TWIN.format(path=f, twins=", ".join(dict.fromkeys(found[:4])))
+                        + " Name that file in `files` instead. If a second module of this name is really meant, "
+                          "create the ticket again as it is: it is then created.")
         return ""
 
     def list_tickets(self) -> str:

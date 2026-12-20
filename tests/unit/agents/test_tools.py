@@ -618,3 +618,17 @@ def test_what_a_role_adds_to_a_tools_answer_is_part_of_it(tmp_path):
     tb.after = lambda name, out: f"\n[{name}]"
     assert tb.execute("read_file", {"path": "a.py"})[0].endswith("x = 1\n[read_file]")
     assert tb.execute("finish", {"summary": "done"}) == ("done\n[finish]", True)
+
+
+def test_a_second_module_of_an_existing_name_is_refused_once(tmp_path):
+    (tmp_path / "src" / "models").mkdir(parents=True)
+    (tmp_path / "src" / "models" / "vendor.py").write_text("class Vendor: ...\n")
+    tb = box(tmp_path)
+    out = tb.t_write_file("src/app/models/vendor.py", "class Vendor: ...\n")
+    assert out.startswith("error: not written. src/app/models/vendor.py would be a second module named like "
+                          "src/models/vendor.py") and "call write_file for src/app/models/vendor.py again" in out
+    assert not (tmp_path / "src/app/models/vendor.py").exists()
+    assert tb.t_write_file("src/app/models/vendor.py", "class Vendor: ...\n").startswith("wrote ")  # it is meant
+    assert tb.t_write_file("src/models/vendor.py", "class Vendor:\n    x = 1\n").startswith("wrote ")  # no new file
+    assert tb.t_write_file("src/app/models/__init__.py", "").startswith("wrote ")
+    assert tb.t_write_file("src/app/models/discount.py", "x = 1\n").startswith("wrote ")

@@ -65,7 +65,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          clone, its hub; merge tests it on the feature branch and undoes it when red), provision (Terraform behind pluggable providers, Docker first),
                          arena (a throwaway copy of the app in a sandbox without a network, the only place it is
                          attacked), tunnel (a local port that leads to a port inside a sandbox), playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
-                         (one per feature), commits (messages), gitview, github, structure (rules), phases (Test:
+                         (one per feature), commits (messages), gitview, github, structure (rules; twins: a new module with the name of an existing one, refused once at
+                         write_file and when a leaf is specified), phases (Test:
                          run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
                          locked configs, baseline), screenshots, longrun,
                          treeguard (what an agent's shell command changed, and undoing it), syntax (whether files an agent
