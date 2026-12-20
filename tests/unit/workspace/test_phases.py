@@ -247,6 +247,78 @@ def test_a_failing_assertion_is_not_pushed_out_by_pytests_warnings():
     assert "assert os.path.exists('docs')" not in PYTEST_WITH_WARNINGS[-2500:]  # as it was: cut off
 
 
+NOT_IMPORTED = """/usr/local/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The \
+configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-8.3.2, pluggy-1.7.0 -- /usr/local/bin/python
+cachedir: .pytest_cache
+rootdir: /workspace
+configfile: pyproject.toml
+plugins: cov-5.0.0, asyncio-1.5.0, anyio-4.16.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None
+collecting ... ERROR: found no collectors for /workspace/tests/test_importers.py::test_word_import_success
+
+collected 0 items / 1 error
+
+==================================== ERRORS ====================================
+___________________ ERROR collecting tests/test_importers.py ___________________
+/usr/local/lib/python3.12/site-packages/_pytest/python.py:493: in importtestmodule
+    mod = import_path(
+/usr/local/lib/python3.12/site-packages/_pytest/pathlib.py:582: in import_path
+    importlib.import_module(module_name)
+/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<frozen importlib._bootstrap>:1387: in _gcd_import
+    ???
+<frozen importlib._bootstrap>:935: in _load_unlocked
+    ???
+/usr/local/lib/python3.12/site-packages/_pytest/assertion/rewrite.py:339: in _rewrite_test
+    tree = ast.parse(source, filename=strfn)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/ast.py:52: in parse
+    return compile(source, filename, mode, flags,
+E     File "/workspace/tests/test_importers.py", line 75
+E       mock_file_content = b\"\"\"
+E                           ^
+E   SyntaxError: unterminated triple-quoted string literal (detected at line 130)
+=========================== short test summary info ============================
+ERROR tests/test_importers.py
+=============================== 1 error in 0.05s ===============================
+"""
+
+
+def test_a_test_file_that_does_not_import_shows_its_error_not_pytests_own_frames():
+    """What the recipe manager's 8B worker got 14 times in a row: the SyntaxError of its own test file came last,
+    after a plugin's warning, the session's header and ten frames of pytest and importlib."""
+    shown = phases.digest(NOT_IMPORTED, 2500)
+    assert "SyntaxError: unterminated triple-quoted string literal" in shown
+    assert 'File "/workspace/tests/test_importers.py", line 75' in shown
+    assert "ERROR collecting tests/test_importers.py" in shown and "1 error in" in shown
+    for noise in ("PytestDeprecationWarning", "platform linux", "plugins:", "rootdir:", "_pytest/python.py",
+                  "frozen importlib", "importlib/__init__.py", "ast.py:52", "^^^^"):
+        assert noise not in shown
+    assert len(shown) < 800
+
+
+def test_the_projects_own_frames_and_an_error_before_the_session_stay():
+    out = ("============================= test session starts ==============================\n"
+           "rootdir: /workspace\ncollected 1 item\n\n"
+           "=================================== FAILURES ===================================\n"
+           "____ test_x ____\nsrc/app/service.py:12: in load\n    return parse(raw)\n"
+           "src/app/parse.py:4: in parse\n    raise ValueError(raw)\nE   ValueError: bad\n"
+           "=========================== 1 failed in 0.01s ===========================\n")
+    shown = phases.quiet(out)
+    assert "src/app/service.py:12: in load\n    return parse(raw)" in shown and "rootdir" not in shown
+    crashed = "Traceback (most recent call last):\nModuleNotFoundError: No module named 'pytest'\n"
+    assert phases.quiet(crashed) == crashed  # no session: nothing of it is a header
+    before = "ImportError: cannot import conftest\nUserWarning: old\n" + out
+    assert phases.quiet(before).startswith("ImportError: cannot import conftest")  # an error up front is kept
+
+
 def test_output_without_a_warnings_summary_stays_as_it_is():
     out = "E   assert 1 == 2\n=== short test summary info ===\nFAILED t.py::x\n"
     assert phases.without_warnings(out) == out

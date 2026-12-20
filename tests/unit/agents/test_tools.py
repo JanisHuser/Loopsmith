@@ -1,4 +1,4 @@
-from app.agents.tools import REWRITE_MIN_LINES, REWRITE_SHARE, ToolBox
+from app.agents.tools import REWRITE_MIN_LINES, REWRITE_SHARE, ToolBox, digest
 from app.project.skills import Skill
 
 BIG = "".join(f"def f{i}():\n    return {i}\n\n" for i in range(40))
@@ -379,3 +379,143 @@ def test_a_skill_loaded_on_the_way_is_not_sent_a_second_time(tmp_path):
     again, _ = tb.execute("use_skill", {"name": "`debugging`"})
     assert first.startswith("=== SKILL: debugging ===") and "Find the root cause" not in again
     assert "loaded already" in again and "take the next step it describes" in again
+
+
+LONG = "".join(f"def f{i}():\n    return {i}\n\n" for i in range(40))  # 120 lines: not shown whole on a miss
+
+
+def reading(tmp_path, text=LONG, name="m.py"):
+    (tmp_path / name).write_text(text)
+    return ToolBox(tmp_path, "builder", ["read_file", "write_file", "edit_file", "allow_rewrite", "finish"])
+
+
+def test_an_edit_by_line_number_replaces_the_lines_read_file_showed(tmp_path):
+    """200 of the 8B's 509 edits missed their `old` text: it cannot repeat a text letter for letter, a number it can."""
+    tb = reading(tmp_path, "a = 1\nb = 2\nc = 3\n")
+    assert "    2| b = 2" in tb.execute("read_file", {"path": "m.py"})[0]
+    out = tb.execute("edit_file", {"path": "m.py", "start_line": 2, "end_line": 2, "new": "b = 20\nbb = 21"})[0]
+    assert (tmp_path / "m.py").read_text() == "a = 1\nb = 20\nbb = 21\nc = 3\n"
+    assert out.startswith("edited m.py: lines 2-2 replaced with 2 lines. The file now:")
+    assert "    3| bb = 21" in out and "    4| c = 3" in out and tb.changes == 1
+    # the answer showed the whole file, so its numbers are good for the next edit
+    out = tb.execute("edit_file", {"path": "m.py", "start_line": 4, "end_line": 4, "new": ""})[0]
+    assert (tmp_path / "m.py").read_text() == "a = 1\nb = 20\nbb = 21\n" and "replaced with 0 lines" in out
+
+
+def test_an_edit_by_line_number_needs_the_file_as_it_was_read(tmp_path):
+    tb = reading(tmp_path)
+    out = tb.execute("edit_file", {"path": "m.py", "start_line": 2, "end_line": 2, "new": "    return 999"})[0]
+    assert out.startswith("error: not replaced: m.py is not as you last read it") and 'read_file(path="m.py")' in out
+    assert (tmp_path / "m.py").read_text() == LONG
+    tb.execute("read_file", {"path": "m.py"})
+    assert tb.execute("edit_file", {"path": "m.py", "old": "return 5\n", "new": "return 55\n"})[0] == "edited m.py"
+    # the file changed after the read: the numbers may have moved, so they are not taken
+    out = tb.execute("edit_file", {"path": "m.py", "start_line": 2, "end_line": 2, "new": "    return 999"})[0]
+    assert out.startswith("error: not replaced") and "return 999" not in (tmp_path / "m.py").read_text()
+    tb.execute("read_file", {"path": "m.py", "start_line": 1, "end_line": 90})
+    out = tb.execute("edit_file", {"path": "m.py", "start_line": 2, "end_line": 2, "new": "    return 999"})[0]
+    assert out.startswith("edited m.py: lines 2-2 replaced with 1 line. It reads there now")
+    assert (tmp_path / "m.py").read_text().startswith("def f0():\n    return 999\n\ndef f1():")
+    assert "    2|     return 999" in out and "   40|" not in out  # the lines around the edit, not the file
+
+
+def test_a_file_shown_in_the_bundle_can_be_edited_by_its_numbers(tmp_path):
+    tb = reading(tmp_path, "a = 1\nb = 2\n")
+    tb.known = {"m.py": digest("a = 1\nb = 2\n")}
+    out = tb.execute("edit_file", {"path": "m.py", "start_line": 1, "end_line": 1, "new": "a = 10"})[0]
+    assert out.startswith("edited m.py") and (tmp_path / "m.py").read_text() == "a = 10\nb = 2\n"
+
+
+def test_an_edit_that_missed_can_be_sent_again_with_the_numbers_it_was_shown(tmp_path):
+    tb = reading(tmp_path)
+    out = tb.execute("edit_file", {"path": "m.py", "old": "def f17():\n    return 71\n", "new": "x"})[0]
+    assert "   52| def f17():" in out and "   53|     return 17" in out
+    assert 'edit_file(path="m.py", start_line=N, end_line=M, new=...)' in out
+    out = tb.execute("edit_file", {"path": "m.py", "start_line": 53, "end_line": 53, "new": "    return 71"})[0]
+    assert out.startswith("edited m.py: lines 53-53")
+    assert "def f17():\n    return 71\n" in (tmp_path / "m.py").read_text()
+
+
+def test_an_old_text_that_misses_does_not_stop_an_edit_that_also_names_its_lines(tmp_path):
+    tb = reading(tmp_path, "a = 1\nb = 2\nc = 3\n")
+    tb.execute("read_file", {"path": "m.py"})
+    edit = {"path": "m.py", "old": "b=2", "new": "b = 20", "start_line": 2, "end_line": 2}
+    assert tb.execute("edit_file", edit)[0].startswith("edited m.py: lines 2-2")
+    assert (tmp_path / "m.py").read_text() == "a = 1\nb = 20\nc = 3\n"
+    # an `old` that is there once says where: it wins over numbers that may be off by one
+    edit = {"path": "m.py", "old": "c = 3", "new": "c = 30", "start_line": 1, "end_line": 1}
+    assert tb.execute("edit_file", edit)[0] == "edited m.py"
+    assert (tmp_path / "m.py").read_text() == "a = 1\nb = 20\nc = 30\n"
+
+
+def test_an_old_text_copied_with_its_line_numbers_is_found(tmp_path):
+    tb = reading(tmp_path)
+    edit = {"path": "m.py", "old": "   52| def f17():\n   53|     return 17",
+            "new": "   52| def f17():\n   53|     return 71"}
+    assert tb.execute("edit_file", edit)[0] == "edited m.py"
+    now = (tmp_path / "m.py").read_text()
+    assert "def f17():\n    return 71\n" in now and "52|" not in now
+
+
+def test_an_edit_by_line_number_says_what_is_wrong_with_it(tmp_path):
+    tb = reading(tmp_path, "a = 1\nb = 2\n")
+    tb.execute("read_file", {"path": "m.py"})
+    out = tb.execute("edit_file", {"path": "m.py", "start_line": 3, "end_line": 4, "new": "c = 3"})[0]
+    assert out.startswith("error: m.py has lines 1 to 2; start_line 3 to end_line 4 is not a part of it")
+    assert "replace it with itself plus the new lines" in out
+    out = tb.execute("edit_file", {"path": "m.py", "start_line": 2, "end_line": 1, "new": "c = 3"})[0]
+    assert out.startswith("error: m.py has lines 1 to 2")
+    out = tb.execute("edit_file", {"path": "m.py", "start_line": 2, "end_line": 2, "new": "b = 2"})[0]
+    assert out.startswith("error: nothing changed: lines 2-2 of m.py are exactly that already") and tb.changes == 0
+    assert tb.execute("edit_file", {"path": "m.py", "start_line": 2, "new": "b = 3"})[0].startswith("edited m.py")
+    assert (tmp_path / "m.py").read_text() == "a = 1\nb = 3\n"  # one number: that line
+    out = tb.execute("edit_file", {"path": "m.py", "new": "b = 4"})[0]
+    assert out.startswith("error: nothing to replace: give `old`") and "start_line and end_line" in out
+    out = tb.execute("edit_file", {"path": "nope.py", "start_line": 1, "end_line": 1, "new": "x"})[0]
+    assert out == "error: nope.py does not exist: create it with write_file."
+
+
+def test_an_edit_by_line_number_keeps_the_rules_of_every_write(tmp_path):
+    tb = reading(tmp_path, BIG, "mod.py")
+    tb.execute("read_file", {"path": "mod.py"})
+    last = len(BIG.splitlines())
+    out = tb.execute("edit_file", {"path": "mod.py", "start_line": 1, "end_line": last, "new": "pass"})[0]
+    assert out.startswith("error") and "allow_rewrite" in out and (tmp_path / "mod.py").read_text() == BIG
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("[core]\n")
+    out = tb.execute("edit_file", {"path": ".git/config", "start_line": 1, "end_line": 1, "new": "x"})[0]
+    assert out.startswith("error") and (tmp_path / ".git" / "config").read_text() == "[core]\n"
+
+
+def test_an_old_text_that_is_there_several_times_names_the_line_numbers(tmp_path):
+    tb = reading(tmp_path, "x = 1\nx = 1\n")
+    out = tb.execute("edit_file", {"path": "m.py", "old": "x = 1", "new": "x = 2"})[0]
+    assert out.startswith("error: `old` text occurs 2 times") and "start_line and end_line" in out
+
+
+BROKEN = 'def test_x():\n    content = b"""\n    Title\n    assert run(content) == 1\n'
+
+
+def test_a_write_that_leaves_a_file_unparseable_says_so_with_the_line(tmp_path):
+    """One 8B run edited its test file 14 times and ran the test after each: the same unterminated string every
+    time, which pytest reports after ten of its own frames."""
+    tb = reading(tmp_path, "x = 1\n")
+    out = tb.execute("write_file", {"path": "tests/test_x.py", "content": BROKEN})[0]
+    assert out.startswith("wrote tests/test_x.py (4 lines)\nBUT tests/test_x.py DOES NOT PARSE as it is now (line 2: ")
+    assert '    2|     content = b"""' in out and "No test of it can pass like this" in out
+    assert (tmp_path / "tests/test_x.py").read_text() == BROKEN  # the write stands: a long file comes in parts
+    # the lines it showed are good for the edit that corrects them, without another read
+    fix = {"path": "tests/test_x.py", "start_line": 2, "end_line": 3, "new": '    content = b"Title"'}
+    out = tb.execute("edit_file", fix)[0]
+    assert out.startswith("edited tests/test_x.py: lines 2-3 replaced with 1 line.") and "DOES NOT PARSE" not in out
+    out = tb.execute("edit_file", {"path": "tests/test_x.py", "old": 'b"Title"', "new": 'b"Title'})[0]
+    assert out.startswith("edited tests/test_x.py\nBUT tests/test_x.py DOES NOT PARSE") and "    2|" in out
+
+
+def test_a_write_that_parses_or_is_of_another_kind_gets_no_note(tmp_path):
+    tb = reading(tmp_path, "x = 1\n")
+    assert tb.execute("write_file", {"path": "a.py", "content": "y = 2\n"})[0] == "wrote a.py (1 lines)"
+    assert tb.execute("write_file", {"path": "notes.md", "content": "def (:\n"})[0] == "wrote notes.md (1 lines)"
+    out = tb.execute("write_file", {"path": "data.json", "content": '{"a": 1,}\n'})[0]
+    assert out.startswith("wrote data.json (1 lines)\nBUT data.json DOES NOT PARSE as it is now (")
+    assert tb.execute("edit_file", {"path": "data.json", "old": "1,}", "new": "1}"})[0] == "edited data.json"

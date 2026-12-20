@@ -63,3 +63,17 @@ def test_a_miss_shows_a_short_file_whole_and_the_closest_part_of_a_long_one():
     assert edits.miss(long, "zzz qqq", "x") == ("error: `old` text not found. Re-read the file and copy the snippet "
                                                 "exactly.")
     assert "matches 3 places" in edits.miss(long, "x", "y", 3)
+
+
+def test_a_snippet_copied_with_read_files_line_numbers_loses_them():
+    """The 8B sent `old` as it stood in its read: "   75|             x = 1"."""
+    assert edits.unnumbered("   75|     x = 1\n   76| \n   77|     return x") == "    x = 1\n\n    return x"
+    assert edits.unnumbered("    1| a\n\n    3| c\n") == "a\n\nc\n"  # a blank line in between carries none
+    assert edits.unnumbered("12| a") == "a"
+
+
+def test_ordinary_text_is_not_taken_for_numbered_lines():
+    assert edits.unnumbered("x = 1\nreturn x") is None
+    assert edits.unnumbered("    1| a\nreturn x") is None  # not every line: left as it is
+    assert edits.unnumbered("a | b\nc | d") is None and edits.unnumbered("") is None
+    assert edits.unnumbered("total = 3|4") is None

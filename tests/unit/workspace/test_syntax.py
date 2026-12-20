@@ -17,3 +17,13 @@ def test_files_that_do_not_parse_are_named_with_what_is_wrong(tmp_path):
 def test_undecodable_python_counts_as_broken(tmp_path):
     (tmp_path / "bin.py").write_bytes(b"\xff\xfe\x00")
     assert "cannot be read" in syntax.errors(tmp_path, ["bin.py"])["bin.py"]
+
+
+def test_the_problem_of_one_text_comes_with_its_line():
+    why, at = syntax.problem('def f():\n    x = """\n    return 1\n', "tests/test_f.py")
+    assert at == 2 and why.startswith("line 2: unterminated triple-quoted string")
+    assert syntax.problem("x = 1\n", "a.py") == ("", 0)
+    assert syntax.problem("def (:\n", "notes.md") == ("", 0)  # not a kind that is checked
+    why, at = syntax.problem('{"a": 1,}', "a.json")
+    assert why and at == 0  # JSON says where in its own words
+    assert syntax.problem("x = 1\x00\n", "a.py")[0]

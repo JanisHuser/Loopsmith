@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
-from ..workspace import deps, leafclones, longrun, playbooks, sandbox, structure, ticketwork, treeguard
+from ..workspace import deps, leafclones, longrun, playbooks, sandbox, structure, syntax, ticketwork, treeguard
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
 from ..project.stories import lines
@@ -63,10 +63,10 @@ DEFS = {
     "write_file": _fn("write_file", "Create a file. Change existing ones with edit_file; replacing most of one needs "
                       "allow_rewrite first.",
                       {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
-    "edit_file": _fn("edit_file", "Replace an exact, unique snippet of a file you have read. To insert, repeat an "
-                     "anchor line in `new`. Keep edits small.",
-                     {"path": {"type": "string"}, "old": {"type": "string", "description": "exact text to replace"},
-                      "new": {"type": "string"}}, ["path", "old", "new"]),
+    "edit_file": _fn("edit_file", "Replace `old` (exact, unique text) or, without `old`, read_file's lines "
+                     "start_line-end_line with `new`.",
+                     {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"},
+                      "start_line": {"type": "integer"}, "end_line": {"type": "integer"}}, ["path", "new"]),
     "search": _fn("search", "Regex search in the workspace; returns file:line: text.",
                   {"pattern": {"type": "string"}, "path": {"type": "string"}}, ["pattern"]),
     "run_command": _fn("run_command",
@@ -435,6 +435,7 @@ class ToolBox:
         # files the agent was given in full at the start (a leaf's bundle, app/agents/context.py): rel path -> digest.
         # Its first read_file of one that is unchanged says so instead of repeating it; known_as names where it is.
         self.known: dict[str, str] = {}
+        self.numbered: dict[str, str] = {}  # the files whose line numbers the run has seen, as they were then
         self.known_as = "bundle"
         self.changes = 0  # how often a tool changed files (a write, an edit, a command; runtime's no-progress rule)
         self.versions: dict[str, set[int]] = {}  # the contents each file had in this run (hashes), see _changed
@@ -698,6 +699,7 @@ class ToolBox:
         full = self._path(path)
         text = full.read_text(errors="replace")
         rel = self._rel(full)
+        self.numbered[rel] = digest(text)  # shown now, or in the bundle with the same numbers
         if self.known.pop(rel, None) == digest(text):
             return KNOWN.format(where=self.known_as, path=rel)
         start_line, end_line, note = _whole_read(text, start_line, end_line)
@@ -718,32 +720,110 @@ class ToolBox:
         full.write_text(content)
         self._changed(self._rel(full), now, content)
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""
-        return f"wrote {self._rel(full)} ({len(content.splitlines())} lines){warn}"
+        rel = self._rel(full)
+        return f"wrote {rel} ({len(content.splitlines())} lines){warn}{self._broken(rel, content)}"
 
-    def t_edit_file(self, path: str, old: str, new: str):
+    def _broken(self, rel: str, text: str) -> str:
+        """What a write is told besides when the file does not parse as it is now (Python, JSON): the line, and
+        that line with its numbers, good for the next edit. A worker of the recipe manager edited its test file 14
+        times and ran the test after each: every run failed on the same unterminated string, which pytest reports
+        after its own frames. The write stands: a long file is written in parts."""
+        why, at = syntax.problem(text, rel)
+        if not why:
+            return ""
+        note = f"\nBUT {rel} DOES NOT PARSE as it is now ({why})"
+        if not at:
+            return note + ". Correct that before you run anything."
+        self.numbered[rel] = digest(text)
+        return (f"{note}:\n{numbered(text, max(1, at - 2), at + 2)}\nNo test of it can pass like this. If the file "
+                f"is not finished, add the rest; else correct it now: edit_file(path=\"{rel}\", start_line=N, "
+                f"end_line=M, new=...) with the numbers above.")
+
+    def _by_number(self, rel: str, text: str, told: str) -> str:
+        """What an edit whose `old` missed is told besides: the same edit by line number. Where the answer shows the
+        file's lines as they are now, their numbers are good for the next call."""
+        if "as it is now" not in told:  # no lines shown (or the edit is applied already): nothing to number
+            return told
+        self.numbered[rel] = digest(text)
+        return (f"{told}\nOr send the edit by line number, without `old`: edit_file(path=\"{rel}\", start_line=N, "
+                f"end_line=M, new=...) replaces lines N to M of those shown above.")
+
+    def t_edit_file(self, path: str, new: str, old: str = "", start_line: int | None = None,
+                    end_line: int | None = None):
+        """An edit by its old text, or by line number. Of 509 edit_file calls of the recipe manager's 8B runs 200
+        missed because `old` was not the file's text, and 128 of those were the same call again: a model that cannot
+        repeat a text letter for letter can still read a number."""
         full = self._path(path)
         self._check_write(full)
+        rel = self._rel(full)
+        if not full.is_file():
+            return f"error: {rel} does not exist: create it with write_file."
         text = full.read_text()
-        n = text.count(old)
-        if n > 1:
-            return f"error: `old` text occurs {n} times; include more surrounding lines to make it unique."
+        lines = start_line is not None or end_line is not None
+        if not old and not lines:
+            return ("error: nothing to replace: give `old` (the exact text to replace) or start_line and end_line "
+                    "(the numbers read_file shows).")
+        if old and old not in text and (bare := edits.unnumbered(old)) is not None:  # copied with the line numbers
+            bare_new = edits.unnumbered(new)
+            old, new = bare, new if bare_new is None else bare_new
+        n = text.count(old) if old else 0
         if n == 1:
             result = text.replace(old, new, 1)
+        elif lines:  # no `old`, or one that does not say where: the numbers do
+            return self._replace_lines(rel, full, text, start_line, end_line, new)
+        elif n > 1:
+            return (f"error: `old` text occurs {n} times; include more surrounding lines to make it unique. Or "
+                    f"leave `old` out and give start_line and end_line, the numbers read_file shows.")
         else:  # not letter for letter: its lines apart from whitespace and one indentation (agents/edits.py)
             found = edits.locate(text, old, new)
             if isinstance(found, int):
-                return edits.miss(text, old, new, found)
+                return self._by_number(rel, text, edits.miss(text, old, new, found))
             start, end, put = found
             result = text[:start] + put + text[end:]
-        if err := self._rewrite_error(self._rel(full), text, result):
+        if err := self._rewrite_error(rel, text, result):
             return err
         if result == text:
-            return (f"error: nothing changed: `old` and `new` are the same text, {self._rel(full)} is as it was. "
-                    f"Put the lines as they should be into `new`; if the file is right already, the failure is "
-                    f"somewhere else: read what the latest test run names.")
+            return ("error: nothing changed: `old` and `new` are the same text, so the file is as it was. If the "
+                    "file is right already, the failure is somewhere else: read what the latest test run names.")
         full.write_text(result)
-        self._changed(self._rel(full), text, result)
-        return f"edited {self._rel(full)}"
+        self._changed(rel, text, result)
+        return f"edited {rel}{self._broken(rel, result)}"
+
+    def _replace_lines(self, rel: str, full: Path, text: str, start_line: int | None, end_line: int | None,
+                       new: str) -> str:
+        if digest(text) not in (self.numbered.get(rel), self.known.get(rel)):  # known: shown in its bundle
+            return (f"error: not replaced: {rel} is not as you last read it (or you have not read it), so its line "
+                    f"numbers may have moved. Call read_file(path=\"{rel}\") now, then send the edit with the "
+                    f"numbers it shows.")
+        rows = text.split("\n")
+        last = len(rows) - 1 if text.endswith("\n") else len(rows)
+        try:
+            a = int(start_line if start_line is not None else end_line or 0)
+            b = int(end_line if end_line is not None else a)
+        except (TypeError, ValueError):
+            return "error: start_line and end_line are the whole numbers read_file shows in front of the lines."
+        if not 1 <= a <= b <= last:
+            return (f"error: {rel} has lines 1 to {last}; start_line {a} to end_line {b} is not a part of it. To add "
+                    f"after the last line, replace it with itself plus the new lines.")
+        bare = edits.unnumbered(new)
+        put = (new if bare is None else bare).rstrip("\n")
+        result = "\n".join(rows[:a - 1] + (put.split("\n") if put.strip() else []) + rows[b:])
+        if err := self._rewrite_error(rel, text, result):
+            return err
+        if result == text:
+            return (f"error: nothing changed: lines {a}-{b} of {rel} are exactly that already. If the file is right, "
+                    f"the failure is somewhere else: read what the latest test run names.")
+        full.write_text(result)
+        self._changed(rel, text, result)
+        count = len(result.split("\n")) - len(rows) + (b - a + 1)
+        whole = result.count("\n") <= edits.WHOLE_LINES
+        if whole:
+            self.numbered[rel] = digest(result)
+        there = numbered(result) if whole else numbered(result, max(1, a - 3), a + count + 2)
+        how = ("The file now:" if whole else
+               "It reads there now (read_file before the next edit by line number: the lines after it moved):")
+        return (f"edited {rel}: lines {a}-{b} replaced with {count} line{'s' if count != 1 else ''}. {how}\n{there}"
+                f"{self._broken(rel, result)}")
 
     def _changed(self, rel: str, before: str | None, after: str) -> None:
         """Count a write as a change of the run (runtime's no-progress rule) when it leaves `rel` as it has not been

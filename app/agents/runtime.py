@@ -104,6 +104,11 @@ STUCK = ("\n\nYOU ARE REPEATING YOURSELF: this is the same {name} call for the {
          "says, or start the work itself (write_file or edit_file on the task's files, then run_tests). An edit "
          "whose `old` is not found: copy one whole line from your latest read_file of that file as `old`, without "
          "its line number, and put that line plus what you add into `new`.")
+SAME_FAILURE = ("\n\nTHE SAME FAILURE AS BEFORE ({n}. time in this run, nothing about it changed): what you changed "
+                "since did not touch its cause, so do not make that change again. Look at the lines above that start "
+                "with `E`: they give the error and the file and line it is in. A SyntaxError, ImportError or "
+                "NameError is in the file it names (often the test file itself): read that line with read_file and "
+                "correct it with edit_file(path, start_line, end_line, new).")
 # No progress ends a worker's run as a failure (docs/build-loop-redesign.md §7): two refused finishes in a row with the
 # same failure keys, or IDLE_STEPS tool steps without a file change, a new test result or a new read.
 NO_PROGRESS_ROLES = ("builder", "leaf", "fixer")
@@ -128,6 +133,7 @@ class Progress:
     results: set[int] = field(default_factory=set)  # the RESULT_TOOLS outputs seen (hashes, without timings)
     last: str = ""  # the latest test result, said when the run ends
     read: set[int] = field(default_factory=set)  # the READ_TOOLS outputs seen (hashes), at most NEW_READS
+    failed: dict[int, int] = field(default_factory=dict)  # each failing test result seen, and how often
 
     def after(self, name: str, out: str, tools: ToolBox) -> str:
         """Why the run makes no progress after this call, "" while it does."""
@@ -154,6 +160,17 @@ class Progress:
             return ""
         return (f"{IDLE_STEPS} tool steps without a file change, a new test result or anything new read."
                 + (f" Latest test result:\n{self.last}" if self.last else " No tests were run."))
+
+    def same_result(self, name: str, out: str) -> str:
+        """What a failing test result is given besides when the run has seen exactly this result before: of 335
+        test runs of the recipe manager's 8B leaf runs 206 returned a result the run already had, mostly right
+        after an edit that could not have changed it. "" for a new result or one that passed."""
+        if name not in ("run_tests", "run_checks") or "FAIL" not in out[:400]:
+            return ""
+        key = hash((name, _TIMING.sub("", out)))
+        n = self.failed.get(key, 0) + 1
+        self.failed[key] = n
+        return SAME_FAILURE.format(n=n) if n > 1 else ""
 
     def _new_read(self, out: str) -> bool:
         """Whether this read showed something the run had not seen (not an error, not a re-read), while fewer than
@@ -631,6 +648,8 @@ def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], t
         store.emit(pid, "tool_result", out[:2000], role=role, tool=name, **tag)
         message = {"role": "tool", "tool_call_id": call["id"], "content": out}
         message["content"] = _repeat(seen, name, args, out, message) + _stuck(seen, name, args, out)
+        if progress is not None:
+            message["content"] += progress.same_result(name, out)
         messages.append(message)
         usage.record_tool(meter, tool=name, ms=ms, output=len(message["content"]) // 3, error=out.startswith("error"))
         if on_step:

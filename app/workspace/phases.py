@@ -302,6 +302,26 @@ def without_warnings(output: str) -> str:
     return _WARNINGS.sub("(pytest's warnings summary left out)\n", output)
 
 
+_SESSION = re.compile(r"^=+ test session starts =+$", re.M)
+_HEADER = re.compile(r"^(?:platform \S+ -- Python|cachedir: |rootdir: |configfile: |plugins: |asyncio: mode=).*\n",
+                     re.M)
+# pytest's and Python's own frames on the way to a test file that does not import: the error is below them
+_INTERNAL = re.compile(r"^(?:\S*/site-packages/(?:_pytest|pluggy)/\S+|<frozen importlib\.\w+>"
+                       r"|\S*/python\d[\d.]*/(?:importlib/__init__|ast)\.py):\d+: in .*\n(?:[ \t]+.*\n){0,2}", re.M)
+
+
+def quiet(output: str) -> str:
+    """pytest's output without what says nothing about the failure: a plugin's warning before the session starts,
+    the session's header (platform, plugins, ...) and pytest's own frames above a collection error. Every result the
+    recipe manager's workers got began with 1100 characters of those; where the test file did not import, the
+    error itself came last, after ten frames of importlib."""
+    start = _SESSION.search(output)
+    before = output[:start.start()] if start else ""
+    if before and "Warning" in before and not re.search(r"Error|Traceback", before):
+        output = output[start.start():] if start else output
+    return _INTERNAL.sub("", _HEADER.sub("", output))
+
+
 def _key_lines(lines: list[str]) -> list[str]:
     """Of one failing test's traceback: the test's own failing line and the innermost one (>), what pytest says (E),
     and the place it failed (the last file.py:N:); its last lines when it has none of those."""
@@ -330,7 +350,7 @@ def digest(output: str, limit: int) -> str:
     pytest's warnings). Longer pytest output becomes each failing test's key lines (_failures) and pytest's own
     summary, as many tests as fit; other output keeps its start and its end. A plain tail, as it was, cut off the
     failing assertion whenever the failures were long or warnings followed them."""
-    text = without_warnings(output)
+    text = quiet(without_warnings(output))
     if len(text) <= limit:
         return text
     tests = _failures(text)

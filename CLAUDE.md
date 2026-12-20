@@ -68,7 +68,7 @@ app/                   FastAPI backend, one package per layer, one module per co
                          run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
                          locked configs, baseline), screenshots, longrun,
                          treeguard (what an agent's shell command changed, and undoing it), syntax (whether files an agent
-                         rewrote still parse),
+                         wrote still parse: a merge's, and said in the answer of every write and edit),
                          ticketwork (what a ticket changed over all its runs, and undoing it)
   agents/                one base agent (base.py: Agent, with ToolAgent for runs with tools and OneShot for one JSON
                          answer); a role is a subclass that declares its skills, tools, permissions and task; judge.py

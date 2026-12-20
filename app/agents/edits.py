@@ -10,6 +10,7 @@ the edit again after a later step failed: it is told so (`applied`), not sent to
 else misses gets the closest part of the file, or all of a short one (`miss`).
 """
 import difflib
+import re
 
 CLOSEST_LINES = 40
 WHOLE_LINES = 80  # a file up to this long is shown whole on a miss: the next call would read it anyway
@@ -142,6 +143,19 @@ def closest(text: str, old: str) -> str:
     hi = min(len(have), best + len(want) + 2, lo + CLOSEST_LINES)
     return (f" The closest part of the file is lines {lo + 1}-{hi} (as it is now):\n{_numbered(have, lo, hi)}\n"
             f"Copy `old` from these lines exactly (without the line numbers).")
+
+
+_NUMBER = re.compile(r"^ {0,6}\d+\|(?: |$)")  # the line number read_file puts in front of a line
+
+
+def unnumbered(snippet: str) -> str | None:
+    """`snippet` without read_file's line numbers when every line of it that says anything carries one (a small
+    model copies "   75|     x = 1" out of its read as the text to replace); None when it is ordinary text."""
+    lines = snippet.split("\n")
+    said = [ln for ln in lines if ln.strip()]
+    if not said or not all(_NUMBER.match(ln) for ln in said):
+        return None
+    return "\n".join(_NUMBER.sub("", ln, count=1) if ln.strip() else ln for ln in lines)
 
 
 def miss(text: str, old: str, new: str, places: int = 0) -> str:

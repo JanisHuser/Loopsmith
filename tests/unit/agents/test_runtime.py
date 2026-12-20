@@ -493,6 +493,29 @@ def test_a_new_test_result_is_progress_the_same_one_is_not(tmp_path):
     assert not watch.after("run_tests", "tests: FAIL 2", tb) and watch.idle == 0
 
 
+def test_a_failing_test_result_seen_before_says_so(monkeypatch, tmp_path):
+    """Of 335 test runs of the recipe manager's 8B leaf runs 206 returned a result the run already had: one run
+    edited the same string 14 times and got the same SyntaxError of its test file each time."""
+    watch = runtime.Progress()
+    fail = "tests: FAIL (`pytest tests/t.py` exit 4)\nE   SyntaxError: unterminated string\n=== 1 error in {}s ==="
+    assert watch.same_result("run_tests", fail.format("0.05")) == ""
+    again = watch.same_result("run_tests", fail.format("0.07"))  # another duration is the same result
+    assert "THE SAME FAILURE AS BEFORE (2. time in this run" in again and "start_line, end_line" in again
+    assert "(3. time" in watch.same_result("run_tests", fail.format("0.04"))
+    assert watch.same_result("run_tests", fail.format("0.05").replace("unterminated", "another")) == ""
+    assert watch.same_result("run_tests", "tests: PASS (`pytest` exit 0)") == ""
+    assert watch.same_result("run_tests", "tests: PASS (`pytest` exit 0)") == ""  # passing twice is no failure
+    assert watch.same_result("read_file", fail) == "" and watch.same_result("read_file", fail) == ""
+    # in a run: the second identical result carries the note, the first does not
+    (tmp_path / "a.py").write_text("x = 1\n")
+    sent = scripted(monkeypatch, [call("run_tests"), call("run_tests"), call("finish", '{"summary": "s"}')])
+    tb = ToolBox(tmp_path, "builder", ["run_tests", "finish"])
+    monkeypatch.setattr(tb, "t_run_tests", lambda target="": fail.format("0.01"), raising=False)
+    runtime.loop("p", "builder:TKT-3", [{"role": "user", "content": "t"}], tb, max_steps=5)
+    results = [m["content"] for m in sent[-1] if m["role"] == "tool"]
+    assert "THE SAME FAILURE" not in results[0] and "THE SAME FAILURE AS BEFORE (2. time" in results[1]
+
+
 def test_the_same_test_result_with_another_duration_or_one_seen_before_is_no_progress(tmp_path):
     """TKT-11's leaf ran the same failing test 35 times in 35 seconds: each "in 0.1Xs" looked like a new result."""
     tb = ToolBox(tmp_path, "builder", ["run_tests", "finish"])
