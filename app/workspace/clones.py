@@ -234,6 +234,13 @@ def publish_checks(pid: str, message: str) -> None:
             store.git_commit(pid, message)
 
 
+def checks_mark(pid: str) -> str:
+    """A fingerprint of the locked checks as they are now: it changes when one is written, revised or deleted."""
+    with _checks_lock(pid):
+        marks = _marks(_tree(checks_dir(pid)))
+    return hashlib.sha256(repr(sorted(marks.items())).encode()).hexdigest()
+
+
 def sync_checks(pid: str) -> bool:
     """Replace the current workspace's acceptance checks (main's or a clone's) with the authoritative ones. True when
     anything had changed."""

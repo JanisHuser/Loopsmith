@@ -945,3 +945,97 @@ def test_tickets_that_name_a_directory_the_code_is_not_in_are_pointed_to_it_befo
     assert t["files"] == ["src/app/api/vendors.py"] and t["title"] == "vendors, in src/app/api/vendors.py"
     assert "WHERE THE CODE IS: in this repository the plan's `app/` is `src/app/`" in runs[0][2]
     assert any("the plan's app/ is src/app/ in the repository" in e["text"] for e in store.read_events(project, 0)[0])
+
+
+def stuck(project):
+    """F1 whose ticket for REQ-2 waits for one that FAILED for good: QA sends nothing back while the requirement is
+    still being built, and no worker can take either."""
+    p = store.load(project)
+    a = tickets.add(p, "F1", "import")
+    b = tickets.add(p, "F1", "uses import", "story", requirements=["REQ-2"], depends_on=[a["id"]])
+    tickets.give_up(p, a["id"], "scrum-master", "failed 8 times in all")
+    store.save(p)
+    pipeline.to_development(project)
+    features._save_feature(project, "F1", status="active")
+    return a["id"], b["id"]
+
+
+def test_a_qa_round_that_would_judge_the_same_as_the_failed_one_before_is_not_run(project, monkeypatch):
+    """The recipe manager's F4: its tickets waited for a dependency that never came, QA failed, nothing could be
+    sent back, and the next round judged the same code: four rounds in four minutes, then the feature was out of
+    rounds."""
+    monkeypatch.setenv("FEATURE_MAX_ITERATIONS", "6")
+    calls = scripted_verify(monkeypatch, [["REQ-2"]] * 6)
+    runs, _ = scripted_workers(monkeypatch)
+    a, b = stuck(project)
+    said = []
+    emit = store.emit
+
+    def heard(pid, kind, text, **k):
+        said.append((kind, text))
+        return emit(pid, kind, text, **k)
+
+    monkeypatch.setattr(store, "emit", heard)
+    assert features._rounds(project, threading.Event(), "F1", "Feature F1") is False
+    p = store.load(project)
+    assert len(calls) == 1 and runs == [] and p["plan"]["features"][1]["rounds"] == 1
+    assert p["status"] == "needs_attention"
+    assert "Feature F1 fails QA (REQ-2) and no ticket of it can be worked on" in p["phase_detail"]
+    assert f"{b} waits for {a}" in p["phase_detail"] and f"{a} failed" in p["phase_detail"]
+    assert "Another round would judge the same code with the same checks" in p["phase_detail"]
+    assert [t for k, t in said if k == "warn" and "QA round 2/6 not run" in t]
+    assert features._rounds(project, threading.Event(), "F1", "Feature F1") is False  # "continue": QA looks once
+    assert len(calls) == 2 and store.load(project)["plan"]["features"][1]["rounds"] == 2
+
+
+def test_with_carry_over_a_feature_nothing_can_change_is_carried_at_once(project, monkeypatch):
+    monkeypatch.setenv("FEATURE_ON_FAIL", "carry_over")
+    monkeypatch.setenv("FEATURE_MAX_ITERATIONS", "6")
+    calls = scripted_verify(monkeypatch, [["REQ-2"]] * 6)
+    scripted_workers(monkeypatch)
+    stuck(project)
+    assert features._rounds(project, threading.Event(), "F1", "Feature F1") is True
+    s = store.load(project)["plan"]["features"][1]
+    assert (s["status"], s["carried"], s["rounds"]) == ("carried", ["REQ-2"], 1) and len(calls) == 1
+
+
+def test_a_round_is_run_again_when_a_check_or_the_code_changed_or_another_lane_still_builds(project, monkeypatch):
+    monkeypatch.setenv("FEATURE_MAX_ITERATIONS", "3")
+    scripted_workers(monkeypatch)
+    a, b = stuck(project)
+    calls = []
+
+    def verify_and(change):
+        def fake(pid, stop_ev, scope=None, smoke_blocks=True, label="", later=None, review=True):
+            calls.append(label)
+            change(len(calls))
+            return [{"id": r, "passed": r != "REQ-2", "check": None, "verdict": None} for r in sorted(scope)], {}
+        return fake
+
+    def new_check(n):  # the Verifier revised the check on the way back (a dispute)
+        acceptance.set_req(project, "REQ-2", check={"command": f"bash REQ-2.sh  # revision {n}"})
+    monkeypatch.setattr(verify, "verify", verify_and(new_check))
+    assert features._rounds(project, threading.Event(), "F1", "Feature F1") is False
+    assert calls == ["F1 r1", "F1 r2", "F1 r3"] and "fails QA after 3 round(s)" in store.load(project)["phase_detail"]
+
+    calls.clear()
+
+    def new_code(n):  # a feature finished meanwhile was merged in
+        (store.workspace(project) / f"merged_{n}.py").write_text("x = 1\n")
+    monkeypatch.setattr(verify, "verify", verify_and(new_code))
+    features._rounds(project, threading.Event(), "F1", "Feature F1")
+    assert len(calls) == 3
+
+    calls.clear()
+    p = store.load(project)
+    other = tickets.add(p, "F2", "the importer of another feature")
+    tickets.set_depends(p, b, [a, other["id"]])
+    store.save(p)
+    monkeypatch.setattr(verify, "verify", verify_and(lambda n: None))
+    monkeypatch.setattr(features.runner, "lanes_running", lambda pid: {"F1", "F2"})
+    features._rounds(project, threading.Event(), "F1", "Feature F1")
+    assert len(calls) == 3  # F2 is building what F1's ticket waits for: its QA goes on as before
+    monkeypatch.setattr(features.runner, "lanes_running", lambda pid: {"F1"})
+    calls.clear()
+    features._rounds(project, threading.Event(), "F1", "Feature F1")
+    assert len(calls) == 1

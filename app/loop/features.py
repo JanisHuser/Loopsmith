@@ -20,6 +20,8 @@ run commands). Each feature F1..Fn then, on top of it, on branch loopsmith-ai/fe
      (app/loop/attack.py); every exploit that works becomes a bug. What fails goes back to the tickets that
      built it (priority A) or becomes a bug, and the workers go on. At most FEATURE_MAX_ITERATIONS such rounds; what
      still fails is carried over or stops the feature for the user (no new feature starts until they continue).
+     A round that would judge what the failed round before it judged (no ticket worked on, the same code and
+     checks) is not run: the feature ends there, with what its tickets wait for,
      Requirements that pass are not enough: with a ticket that is not DONE the feature stops for the user just the
      same, so nothing is built on half of it,
   5. when it ends (done or carried over), is collected into main, merged into development and delivered to the remote
@@ -32,6 +34,8 @@ change is a worker's ticket, checked by QA.
 The rules of the feature plan (normalize, assign_new, scope, ready, ...) are in app/project/feature_plan.py; the
 ticket rules in app/project/tickets.py. This module drives the features (kept as plan["features"] in the data).
 """
+import hashlib
+import json
 import threading
 from collections.abc import Callable
 from functools import partial
@@ -44,7 +48,7 @@ from ..domain import ladder
 from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, held_elsewhere, later_criteria, number,
                                     pending, ready, scope, summary, task_instruction)
-from ..workspace import branches, clones, leafclones, relocated
+from ..workspace import branches, clones, leafclones, relocated, treeguard
 from . import (acceptance, attack, build, delivery, fixing, lanehalt, leafmodel, parent_review, pipeline, runner,
                supervision, ticket_qa, verify)
 
@@ -590,24 +594,91 @@ def _open_work(pid: str, sid: str, label: str, rounds: int, last: bool) -> bool 
     return True
 
 
+def _judged(pid: str, p: dict, held: set[str]) -> str:
+    """What a QA round of the feature judges: the code in its workspace, the requirements it holds, their locked
+    checks and the plan's commands; '' when the code's state cannot be told. Two rounds on the same one differ by
+    nothing but the reviewer's mood."""
+    code = treeguard.code_state(store.workspace(pid))
+    if not code:
+        return ""
+    plan = p.get("plan") or {}
+    reqs = [(r["id"], r.get("acceptance_criteria"), (r.get("check") or {}).get("command"))
+            for r in p["requirements"] if r["id"] in held]
+    commands = [plan.get("setup_command"), plan.get("test"), plan.get("run")]
+    told = json.dumps([code, reqs, commands, clones.checks_mark(pid)], sort_keys=True, default=str)
+    return hashlib.sha256(told.encode()).hexdigest()
+
+
+def _building_elsewhere(pid: str, p: dict, sid: str) -> bool:
+    """A ticket of the feature waits for one that another feature's lane builds right now: what this feature's
+    tickets can do may change without any of them having run."""
+    running = runner.lanes_running(pid) - {sid}
+    return any((dep := tickets.get(p, d)) is not None and dep["status"] not in ("done", "cancelled")
+               and dep.get("feature") in running
+               for t in tickets.waiting(p, sid) for d in tickets.inherited_deps(p, t))
+
+
+def _idle(p: dict, sid: str, failing: list[str]) -> str:
+    """Why no ticket of the feature can be worked on, for the user: which wait for what, which failed, which of
+    QA's questions wait for an answer."""
+    parts = []
+    for t in tickets.waiting(p, sid)[:5]:
+        deps = [d for d in tickets.inherited_deps(p, t) if (tickets.get(p, d) or {}).get("status") != "done"]
+        parts.append(f"{t['id']} waits for {', '.join(deps) or 'its dependencies'}")
+    if failed := tickets.needing_rework(p, sid):
+        parts.append(f"{', '.join(failed[:8])} failed")
+    for rid in failing:
+        if (c := clarify.open_for(p, "story", rid)) is not None:
+            parts.append(f"{c['id']} on {rid} waits for your answer")
+    return "; ".join(parts)
+
+
+def _ends(pid: str, sid: str, rounds: int, what: list[str], why: str, message: str) -> bool:
+    """The feature's QA rounds end without a pass: it is carried over (FEATURE_ON_FAIL=carry_over), or the loop stops
+    for the user with `message`. Returns whether the loop may go on."""
+    _save_feature(pid, sid, rounds=rounds)
+    if config.FEATURE_ON_FAIL == "carry_over":
+        store.mutate(pid, partial(carry_over, sid=sid, why=why, failing=what))
+        return True
+    runner.phase(pid, "needs_attention", message)
+    store.git_commit(pid, f"feature {sid}: fails QA, waiting for you")
+    return False
+
+
 def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
     """Work the tickets, then verify the feature (this feature + earlier ones), until it passes or this run's
     round budget is spent. Then either stop the loop for the user (FEATURE_ON_FAIL=stop, the default; continuing
-    gives the feature another budget) or carry the feature over. Returns whether the loop may go on."""
+    gives the feature another budget) or carry the feature over. Returns whether the loop may go on.
+    A round is not run when nothing was built, merged or written again since the one before it failed: the recipe
+    manager's F4 spent four rounds in four minutes on the same code while its tickets waited for a dependency that
+    never came, and a feature out of rounds waits for the user."""
     budget = max(1, config.FEATURE_MAX_ITERATIONS)
     branch = branch or feature_branch(_feature(store.load(pid), sid))
     done_before = _feature(store.load(pid), sid).get("rounds") or 0
+    seen = ""  # what the round before judged, when it failed
+    what: list[str] = []  # what failed in it
     for round_no in range(1, budget + 1):
         p = store.load(pid)
         pipeline.between_iterations(pid, stop_ev, f"before round {round_no} of feature {sid}",
                                     only=scope(p["plan"], _feature(p, sid)))
-        work_tickets(pid, stop_ev, sid, label, branch)
+        ran = work_tickets(pid, stop_ev, sid, label, branch)
         if store.lane(pid):  # verified on top of the features finished meanwhile
             clones.refresh(pid, sid)
             build.remirror(pid, f"bookkeeping after merging {branches.DEV_BRANCH}")
         p = store.load(pid)
         rounds = done_before + round_no
         held = accepted_scope(p, _feature(p, sid))
+        state = _judged(pid, p, held)
+        if seen and state == seen and not ran and not _building_elsewhere(pid, p, sid):
+            idle = _idle(p, sid, [w for w in what if not w.startswith(("gate:", "exploit "))])
+            store.emit(pid, "warn", f"{label}: QA round {round_no}/{budget} not run: no ticket was worked on and "
+                                    f"neither the code nor a check changed since round {round_no - 1} failed"
+                                    + (f" ({idle})" if idle else ""), feature=sid)
+            return _ends(pid, sid, rounds - 1, what, "QA fails and no ticket can be worked on",
+                         f"Feature {sid} fails QA ({', '.join(what)}) and no ticket of it can be worked on"
+                         f"{': ' + idle if idle else ''}. Another round would judge the same code with the same "
+                         f"checks, so none is run. Give those tickets what they wait for or add guidance, then "
+                         f"continue, or skip the feature.")
         if round_no == 1 and (later := scope(p["plan"], _feature(p, sid)) - held):
             store.emit(pid, "info", f"{label}: {', '.join(sorted(later))} not verified in this feature: tickets of "
                                     f"another unfinished feature serve it too, it is verified where the last of them "
@@ -626,21 +697,17 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
             _settle(pid, sid, results, gates, f"{sid} QA round {rounds}")
             ended = _open_work(pid, sid, label, rounds, last=round_no == budget)
             if ended is None:
+                seen = ""
                 continue
             return ended
         send_back(pid, stop_ev, sid, results, blocked, gates, f"{sid} QA round {rounds}", broken)
         what = [r["id"] for r in failing] + [f"gate:{k}" for k in blocked]
         what += [f"exploit {x['id']}" for x in broken]
+        seen = state  # as it was judged: a check revised on the way back is a change
         if round_no == budget:
-            _save_feature(pid, sid, rounds=rounds)
-            if config.FEATURE_ON_FAIL == "carry_over":
-                store.mutate(pid, partial(carry_over, sid=sid, why="out of QA rounds", failing=what))
-                return True
-            runner.phase(pid, "needs_attention",
+            return _ends(pid, sid, rounds, what, "out of QA rounds",
                          f"Feature {sid} fails QA after {rounds} round(s): {', '.join(what)}. Add guidance or fix "
                          f"the stories, then continue (another {budget} rounds), or skip the feature.")
-            store.git_commit(pid, f"feature {sid}: fails QA, waiting for you")
-            return False
         store.mutate(pid, lambda p: p.update(iteration=p["iteration"] + 1))
         _save_feature(pid, sid, rounds=rounds)
     return False
