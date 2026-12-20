@@ -1,9 +1,11 @@
 """Acceptance checks: the Verifier writes a locked test per requirement before the code exists, and reviews the
 checks the builder (or a reviewer) disputes. Inside a feature's lane the Verifier works in the feature's clone, on
 the locked copy from main, and what it writes goes back to main at once (app/workspace/clones.py)."""
+import threading
+
 from ..agents.verifier import Verifier, dispute_note, flaw_note, hollow
 from ..core import store
-from ..project import checkrules
+from ..project import checkrules, feature_plan
 from ..workspace import clones, deps
 from ..workspace.shell import run_shell
 from . import runner
@@ -48,12 +50,27 @@ ASIDE = "no automated check: `{cmd}` could not pass whatever the code does and t
 
 def flaws(pid: str, p: dict, req: dict, chk: dict | None = None) -> list[str]:
     """Why the requirement's check (or `chk` in its place) cannot pass whatever the code does
-    (project/checkrules.py); [] when it can or there is none."""
+    (project/checkrules.py); [] when it can or there is none. In a feature's lane the check is not held to the
+    criteria another unfinished feature delivers: a test they lack is missing only once that feature runs."""
     cmd = (chk or req.get("check") or {}).get("command") or ""
     if not cmd:
         return []
     ws = store.workspace(pid)
-    return checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), p.get("plan") or {}, checkrules.stacks(ws))
+    plan = p.get("plan") or {}
+    feature = next((f for f in plan.get("features") or [] if f["id"] == store.lane(pid)), None)
+    return checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws),
+                            later=feature_plan.later_criteria(plan, feature))
+
+
+_rewriting: dict[tuple[str, str], threading.Lock] = {}
+_guard = threading.Lock()
+
+
+def _one_at_a_time(pid: str, rid: str) -> threading.Lock:
+    """Features run side by side and each looks at the checks of the features before it: the check of one
+    requirement is written again by one lane at a time; the next one finds it done."""
+    with _guard:
+        return _rewriting.setdefault((pid, rid), threading.Lock())
 
 
 def _rewrite(pid: str, stop_ev, req: dict, found: list[str]) -> None:
@@ -102,8 +119,13 @@ def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
                                     f"taken:\n{checkrules.note(found)}")
             chk = None
         set_req(pid, req["id"], check=chk or {"command": "", "description": "no automated check"})
-    for req, found in flawed:
-        _rewrite(pid, stop_ev, req, found)
+    for req, _ in flawed:
+        with _one_at_a_time(pid, req["id"]):
+            clones.sync_checks(pid)  # another lane may have written it meanwhile
+            now = store.load(pid)
+            req = next(r for r in now["requirements"] if r["id"] == req["id"])
+            if found := flaws(pid, now, req):
+                _rewrite(pid, stop_ev, req, found)
     store.git_commit(pid, "acceptance checks")
     clones.publish_checks(pid, "acceptance checks")
 

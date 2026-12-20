@@ -68,6 +68,16 @@ def test_every_criterion_needs_a_test_named_with_its_id():
     assert "REQ-4.2, REQ-4.3" in flaws("bash .loopsmith/acceptance/r.sh", "echo 'ok 1 - REQ-4.1 a'\n", plan={})[0]
 
 
+def test_a_criterion_a_later_feature_delivers_needs_no_test_yet():
+    two = GOOD.replace("def test_REQ_4_3_imports_pdf", "def test_imports_pdf")
+    assert "REQ-4.3" in flaws("python -m pytest -q .loopsmith/acceptance/test_req_4.py", two, strict=False)[0]
+    assert checkrules.flaws(REQ, "python -m pytest -q .loopsmith/acceptance/test_req_4.py",
+                            {"t.py": two}, SERVICE, {"pytest"}, later={"REQ-4.3"}) == []
+    held = checkrules.flaws(REQ, "python -m pytest -q .loopsmith/acceptance/test_req_4.py",
+                            {"t.py": two}, SERVICE, {"pytest"}, strict=True, later={"REQ-4.3"})
+    assert "REQ-4.3" in held[0]  # a check being registered names every criterion
+
+
 def test_a_check_may_not_start_the_app_it_talks_to():
     """REQ-4's check: execSync('python3 src/app/main.py'), then fetch('http://localhost:8000/...')."""
     js = ("import { execSync } from 'child_process';\nexecSync('python3 src/app/main.py');\n"

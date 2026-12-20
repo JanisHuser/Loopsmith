@@ -164,3 +164,42 @@ def test_requirements_outside_the_scope_keep_their_checks(pid, flawed, monkeypat
     monkeypatch.setattr(acceptance, "write_check", lambda pid, ev, req, extra="": asked.append(req["id"]))
     acceptance.ensure_checks(pid, threading.Event(), only={"REQ-2"})
     assert asked == []
+
+
+def test_two_lanes_do_not_write_the_same_check_again_at_once(pid, flawed, monkeypatch):
+    """Features run side by side and each verifies the requirements of the features before it."""
+    import time
+    acc = store.workspace(pid) / ".loopsmith" / "acceptance"
+    asked = []
+
+    def write_check(pid, ev, req, extra=""):
+        asked.append(req["id"])
+        time.sleep(0.2)  # the Verifier's run
+        (acc / "test_req_1.py").write_text("def test_REQ_1_1_adds():\n    assert False\n")
+    monkeypatch.setattr(acceptance, "write_check", write_check)
+    lanes = [threading.Thread(target=acceptance.ensure_checks, args=(pid, threading.Event())) for _ in range(3)]
+    for t in lanes:
+        t.start()
+    for t in lanes:
+        t.join(10)
+    assert asked == ["REQ-1"] and sum("check written again" in text for _, text in flawed) == 1
+
+
+def test_a_check_is_not_held_to_criteria_a_later_feature_delivers(pid, flawed, monkeypatch):
+    acc = store.workspace(pid) / ".loopsmith" / "acceptance"
+    (acc / "test_req_2.py").write_text("def test_REQ_2_1_lists():\n    assert False\n")
+
+    def change(p):
+        p["requirements"][1]["acceptance_criteria"] = ["lists", "exports"]  # REQ-2.2 has no test
+    store.mutate(pid, change)
+    p = store.load(pid)
+    p["plan"]["features"] = [{"id": "F1", "status": "active", "requirements": ["REQ-2"]},
+                             {"id": "F2", "status": "todo", "requirements": [], "criteria": ["REQ-2.2"]}]
+    req = p["requirements"][1]
+    main = store.workspace(pid)
+    monkeypatch.setattr(store, "workspace", lambda pid: main)  # a lane's clone has the same locked checks
+    assert "REQ-2.2" in acceptance.flaws(pid, p, req)[0]  # the whole project: every criterion needs its test
+    with store.in_feature(pid, "F1"):
+        assert acceptance.flaws(pid, p, req) == []  # F2 delivers REQ-2.2: missing only once F2 runs
+    with store.in_feature(pid, "F2"):
+        assert "REQ-2.2" in acceptance.flaws(pid, p, req)[0]

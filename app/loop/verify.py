@@ -127,7 +127,7 @@ def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | N
     check could not pass; three QA rounds sent tickets back over it."""
     cmd = criteria_checks.command(req["check"]["command"])
     plan = plan or {}
-    if found := checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws)):
+    if found := checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws), later=later):
         return {"exit": -1, "passed": False, "void": found, "output": VOID.format(why=checkrules.note(found)),
                 "criteria": {"passed": False, "by": "exit", "criteria": {}, "later": []},
                 "summary": "not run: the check cannot pass as it is"}
