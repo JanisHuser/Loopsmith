@@ -335,6 +335,13 @@ def test_orphaned_tickets_go_back_to_the_backlog(p):
     assert tickets.requeue_orphans(p, "S1") == [a["id"], b["id"], d["id"]]
     assert (a["status"], b["status"], c["status"], d["status"]) == ("ready", "ready", "done", "ready")
     assert b["history"][-2]["note"] == "run stopped; taken again"
+    assert d["qa_due"] and d["history"][-2]["note"] == tickets.QA_DUE and "qa_due" not in a and "qa_due" not in b
+    assert tickets.qa_resume(p, a["id"]) is None  # no worker had finished it
+    tickets.take(p, "S1", "w", first=lambda t: t["id"] == d["id"])
+    assert tickets.qa_resume(p, d["id"])["status"] == "review" and "qa_due" not in d
+    d["qa_due"] = True
+    tickets.qa_not_due(p, d["id"])
+    assert "qa_due" not in d
 
 
 def test_hand_over_needs_a_leaf_with_done_dependencies_and_an_unlocked_feature(p):

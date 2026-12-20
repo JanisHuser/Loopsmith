@@ -3,7 +3,8 @@ import threading
 import pytest
 
 from app.core import config, store
-from app.loop import build, features, finish_gate, lanehalt, leafwork, pipeline, supervision, ticket_qa, workqueue
+from app.loop import (build, features, finish_gate, lanehalt, leafwork, pipeline, runner, supervision, ticket_qa,
+                      workqueue)
 from app.project import feature_plan, tickets
 from app.workspace import clones, leafclones
 
@@ -220,3 +221,40 @@ def test_a_refresh_conflict_of_leaf_model_work_is_not_given_to_the_merge_agent(p
             {"t": 1, "status": "in_progress", "by": "builder:TKT-1"}))
         leafwork.job(project, threading.Event(), "F1", "TKT-1", "Feature F1", BRANCH)
     assert seen == [None, agent]
+
+
+def test_a_leaf_that_waited_for_qa_when_the_run_was_stopped_gets_no_other_worker_run(project, monkeypatch):
+    """The recipe manager's vendor bug had finished and waited for QA at two restarts; each time it was built again,
+    a run of the builder model for work that was done."""
+    runs, checks = [], []
+
+    def builder(pid, stop_ev, role, instruction, focus=None, squash=None, ref=None):
+        tid = role.split(":")[1]
+        runs.append(tid)
+        (store.workspace(pid) / f"{tid}.py").write_text("x\n")
+        store.git_commit(pid, f"{tid}: built")
+        return {"ok": True, "result": "built", "report": {"summary": "built", "files_changed": [f"{tid}.py"]}}
+
+    def qa(pid, stop_ev, tid, changed):
+        checks.append((tid, changed))
+        if tid == "TKT-1" and len([c for c in checks if c[0] == tid]) == 1:
+            raise runner.Stopped()  # the restart comes while QA has it
+        return True, []
+
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(ticket_qa, "check", qa)
+    monkeypatch.setattr(finish_gate, "check", lambda pid, tid: {"passed": True, "text": ""})
+    monkeypatch.setattr(leafclones, "fresh_sandbox", lambda pid, sid, tid: None)
+    clones.ensure(project, "F1", BRANCH)
+    for _ in range(2):
+        with store.in_feature(project, "F1"):
+            try:
+                features.work_tickets(project, threading.Event(), "F1", "Feature F1", BRANCH)
+            except runner.Stopped:
+                pass
+        assert workqueue.wait_idle(20, pid=project)
+    t1 = tickets.get(store.load(project), "TKT-1")
+    assert t1["status"] == "done" and runs.count("TKT-1") == 1 and "qa_due" not in t1
+    assert [c for c in checks if c[0] == "TKT-1"][1] == ("TKT-1", ["TKT-1.py"])  # QA is told what the ticket changed
+    assert any(h.get("note") == tickets.QA_DUE for h in t1["history"])
+    assert "TKT-1.py" in git(clones.path(project, "F1"), "ls-tree", "-r", "--name-only", BRANCH).split()

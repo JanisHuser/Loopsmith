@@ -845,16 +845,39 @@ def waiting(p: dict, sid: str) -> list[dict]:
 
 
 def requeue_orphans(p: dict, sid: str) -> list[str]:
-    """Tickets a stopped run left ASSIGNED or IN_PROGRESS have no worker any more, and tickets left in REVIEW or QA
-    have no QA verdict: back to the BACKLOG (built again; the feature's branch keeps the work). Containers are left
-    to rollup."""
+    """Tickets a stopped run left ASSIGNED or IN_PROGRESS have no worker any more: back to the BACKLOG (built
+    again; the feature's branch keeps the work). Tickets left in REVIEW or QA have no QA verdict, but their worker
+    had finished: they go back marked `qa_due`, and when they are taken QA follows without another worker run
+    (qa_resume). The recipe manager's vendor bug waited for QA at two restarts and was built again each time, a run
+    of the builder model for work that was done. Containers are left to rollup."""
     out = []
     for t in for_feature(p, sid):
         if t["status"] in ("assigned", "in_progress", "review", "qa", "reopened") and is_leaf(p, t):
-            set_status(p, t["id"], "backlog", "scrum-master", "run stopped; taken again")
+            if t["status"] in ("review", "qa"):
+                t["qa_due"] = True
+                set_status(p, t["id"], "backlog", "scrum-master", QA_DUE)
+            else:
+                set_status(p, t["id"], "backlog", "scrum-master", "run stopped; taken again")
             out.append(t["id"])
     refresh(p, sid)
     return out
+
+
+QA_DUE = "stopped before QA's verdict: its worker had finished, QA follows"
+
+
+def qa_resume(p: dict, tid: str) -> dict | None:
+    """The ticket's worker had finished when a stop came before QA's verdict (requeue_orphans): REVIEW again, for
+    QA, and the mark is gone. None when the ticket is not marked."""
+    t = _need(p, tid)
+    if not t.pop("qa_due", None):
+        return None
+    return set_status(p, tid, "review", "scrum-master", "its worker had finished when the run was stopped")
+
+
+def qa_not_due(p: dict, tid: str) -> None:
+    """The work QA was due for is gone (the leaf's clone started over): a worker builds it again."""
+    _need(p, tid).pop("qa_due", None)
 
 
 def take(p: dict, sid: str, worker: str, first: Callable[[dict], bool] | None = None) -> dict | None:

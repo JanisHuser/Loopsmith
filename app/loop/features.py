@@ -48,7 +48,7 @@ from ..domain import ladder
 from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, held_elsewhere, later_criteria, number,
                                     pending, ready, scope, summary, task_instruction)
-from ..workspace import branches, clones, leafclones, relocated, treeguard
+from ..workspace import branches, clones, leafclones, relocated, ticketwork, treeguard
 from . import (acceptance, attack, build, delivery, fixing, lanehalt, leafmodel, parent_review, pipeline, runner,
                supervision, ticket_qa, verify)
 
@@ -302,6 +302,8 @@ def _work_ticket(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str, 
     """One ticket: the worker builds it on its feature's branch `branch` (one commit), QA checks it there. PASS:
     DONE. FAIL: back to the backlog with priority A; the work stays on the branch for the next worker."""
     _adopt_ticket_branch(pid, t["id"], branch)
+    if _qa_was_due(pid, stop_ev, t["id"], label, merge):
+        return
     at = ""
     if ladder.on_ladder(tickets.get(store.load(pid), t["id"]) or t):
         if not (at := _climb(pid, stop_ev, t["id"])):
@@ -315,6 +317,21 @@ def _work_ticket(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str, 
         # The ticket's QA left its last step (a gate, "review", "dispute"): the lane is back at its tickets until the
         # next one is taken or the feature's own QA round starts, so the lane map shows no station it never reached.
         runner.step(pid, "tickets", f"{label} · {t['id']} checked, on to the next ticket")
+
+
+def _qa_was_due(pid: str, stop_ev, tid: str, label: str, merge: Merge | None) -> bool:
+    """A ticket whose worker had finished when a stop came before QA's verdict (tickets.requeue_orphans: a restart,
+    a halted lane): QA follows now, without another worker run. Whether it was one."""
+    if not (tickets.get(store.load(pid), tid) or {}).get("qa_due"):
+        return False
+    cur = store.mutate(pid, lambda p: tickets.qa_resume(p, tid))
+    if cur is None:
+        return False
+    store.emit(pid, "info", f"{tid}: its worker had finished when the run was stopped: QA follows, without another "
+                            f"worker run")
+    _qa(pid, stop_ev, cur, sorted(ticketwork.files(store.workspace(pid), {tid})), merge)
+    runner.step(pid, "tickets", f"{label} · {tid} checked, on to the next ticket")
+    return True
 
 
 def _climb(pid: str, stop_ev, tid: str) -> str:

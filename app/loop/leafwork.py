@@ -106,7 +106,10 @@ def job(pid: str, stop_ev: threading.Event, sid: str, tid: str, label: str, bran
     """One leaf in its own clone: the worker, its QA, its merge. The clone stays while the leaf is not DONE."""
     again = leafclones.exists(pid, sid, tid)
     leafclones.ensure(pid, sid, tid)
-    if again and _leaf_model_gave_up(pid, tid):
+    due = bool((tickets.get(store.load(pid), tid) or {}).get("qa_due"))  # its work waits for QA in its clone
+    if due and not again:
+        store.mutate(pid, lambda p: tickets.qa_not_due(p, tid))
+    if again and not due and _leaf_model_gave_up(pid, tid):
         _start_clean(pid, sid, tid)
     elif again:
         try:
@@ -131,6 +134,7 @@ def _start_over(pid: str, sid: str, tid: str, why: str) -> None:
     feature branch's head (that work never passed, or it would be merged), and its ticket says why."""
     leafclones.close(pid, sid, tid)
     leafclones.ensure(pid, sid, tid)
+    store.mutate(pid, lambda p: tickets.qa_not_due(p, tid))  # the work QA was due for is gone with the clone
     note = (f"Your earlier work on this ticket could not be merged with what other tickets added to the feature "
             f"branch meanwhile ({why.splitlines()[0][:300]}), so this try starts again from the feature branch's "
             f"current state: build on what is there now.")
