@@ -30,6 +30,7 @@ from ..project import clarify, shared_failures, tickets
 from ..workspace import branches, clones, deps
 from . import environment, finish_gate, plan_repair, runner
 
+RUN_GATE = "gate:run"
 _on_branch: dict[tuple[str, str, str, str], bool] = {}  # (project, feature, test, the branch's head) -> it fails there
 
 
@@ -53,9 +54,11 @@ def _on_the_branch(pid: str, sid: str, key: str) -> bool:
     manager's F2, F4 and F6 each halted because two leaves failed on a test file of the same name that neither had
     merged, and the supervisor and a repair ticket went after a cause that was not there."""
     path = shared_failures.file_of(key)
+    ws = clones.path(pid, sid) if clones.exists(pid, sid) else store.main_workspace(pid)
+    if key == RUN_GATE:
+        return _run_fails_on_the_branch(pid, sid, ws)
     if not path:
         return True
-    ws = clones.path(pid, sid) if clones.exists(pid, sid) else store.main_workspace(pid)
     if not (ws / path).is_file():
         return False
     return _fails_on_the_branch(pid, sid, ws, key) if leaves.is_test_file(path) else True
@@ -75,6 +78,24 @@ def _fails_on_the_branch(pid: str, sid: str, ws, key: str) -> bool:
         if ok:
             store.emit(pid, "info", f"{sid}: {key} passes on the feature's branch: the tickets that fail on it each "
                                     f"broke it in their own clone, the lane does not halt for it")
+    return _on_branch[memo]
+
+
+def _run_fails_on_the_branch(pid: str, sid: str, ws) -> bool:
+    """Whether the app of the feature's branch fails to run: only then is "the run gate fails" the lane's. The recipe
+    manager's F6: TKT-68 and TKT-74 each rewrote src/app/main.py in its own clone on the leaf model and the app
+    started in neither; the lane halted on gate:run, and when both failed on it once more they were FAILED for the
+    user, while the branch's app started all along. Run once per head of the branch; a gate that cannot be run
+    (no start command) leaves the failure the lane's, as before."""
+    memo = (pid, sid, RUN_GATE, branches.head(ws))
+    if memo not in _on_branch:
+        p = store.load(pid)
+        runs = bool((((p.get("plan") or {}).get("run") or {}).get("start") or "").strip())
+        ok = runs and finish_gate.run_gate(ws, p).get("passed") is True
+        _on_branch[memo] = not ok
+        if ok:
+            store.emit(pid, "info", f"{sid}: the app runs on the feature's branch: the tickets whose run gate fails "
+                                    f"each broke it in their own clone, the lane does not halt for it")
     return _on_branch[memo]
 
 

@@ -248,3 +248,25 @@ def test_a_test_that_passes_on_the_features_branch_halts_nothing(project, monkey
     assert lanehalt.found(pid, "F0") == (["tests/test_recipe_service.py::test_import_logging"], ids[:2])
     fail(pid, ids[2:3], "FAILED tests/test_other.py::test_only_one_ticket")  # what one ticket fails on is not run
     assert lanehalt.found(pid, "F0")[0] == ["tests/test_recipe_service.py::test_import_logging"]
+
+
+def test_a_run_gate_that_passes_on_the_features_branch_halts_nothing(project, monkeypatch):
+    """The recipe manager's F6: TKT-68 and TKT-74 each rewrote src/app/main.py in its own clone and the app started in
+    neither. The lane halted on gate:run; failing on it once more, both were FAILED for the user. The branch's app
+    started all along."""
+    pid, ids, events = project
+    fail(pid, ids[:2], "run: FAIL: the app did not get ready")
+    store.mutate(pid, lambda p: p.setdefault("plan", {}).update(run={"start": "uvicorn app:app"}) or p)
+    ran = []
+    lanehalt._on_branch.clear()
+    monkeypatch.setattr(lanehalt.finish_gate, "run_gate", lambda ws, p: (ran.append(ws), {"passed": True})[1])
+    assert lanehalt.found(pid, "F0") == ([], [])
+    assert lanehalt.found(pid, "F0") == ([], []) and len(ran) == 1  # once per head of the branch
+    assert any("the app runs on the feature's branch" in text for _, text in events)
+    lanehalt._on_branch.clear()  # a new head, where the app does not start: the lane's
+    monkeypatch.setattr(lanehalt.finish_gate, "run_gate", lambda ws, p: {"passed": False})
+    assert lanehalt.found(pid, "F0") == (["gate:run"], ids[:2])
+    lanehalt._on_branch.clear()  # no start command: nothing to run, the failure stays the lane's
+    store.mutate(pid, lambda p: p["plan"].update(run={}) or p)
+    monkeypatch.setattr(lanehalt.finish_gate, "run_gate", lambda ws, p: 1 / 0)
+    assert lanehalt.found(pid, "F0") == (["gate:run"], ids[:2])

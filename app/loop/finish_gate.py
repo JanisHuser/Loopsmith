@@ -97,10 +97,7 @@ def check(pid: str, tid: str, asked: set[str] | None = None) -> dict:
             lines.append(broken_by(pid, t))
     g = guidance.effective(p)
     if "run" in owed and g["RUN_IN_VERIFY"]:
-        with sandbox.fresh_prod(ws, "finish gate"):
-            run = phases.run_app(ws, plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
-                                 setup=plan.get("setup_command") or "")
-        run = verify.smoke_not_blocking(run)
+        run = run_gate(ws, p)
         shown = phases.summary("run", run)
         lines.append(shown + builder.setup_hint(run))
         failed = failed or run.get("passed") is False
@@ -267,6 +264,15 @@ def standing(pid: str, tid: str) -> str:
 
 
 ACCEPTANCE_FILE = re.compile(r"\.loopsmith/acceptance/[\w./-]*\w")
+def run_gate(ws: Path, p: dict) -> dict:
+    """The run gate in `ws`: the plan's app started in a sandbox of its own, ready, smoke (which never blocks)."""
+    g, plan = guidance.effective(p), p.get("plan") or {}
+    with sandbox.fresh_prod(ws, "finish gate"):
+        run = phases.run_app(ws, plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
+                             setup=plan.get("setup_command") or "")
+    return verify.smoke_not_blocking(run)
+
+
 def failing_output(c: dict) -> str:
     """A failing check's output for the worker: the tests shortened, what the app logged kept whole. Shortened as one
     text the app's lines went first: the vendor bug's worker read "expected 201, got 500" for seven criteria three
