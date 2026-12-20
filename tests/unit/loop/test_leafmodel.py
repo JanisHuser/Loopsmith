@@ -47,8 +47,11 @@ def test_a_leaf_model_that_keeps_failing_is_skipped_until_its_failures_are_old(p
     assert leafmodel.step(pid, t) == "builder"
     events = [e["text"] for e in store.read_events(pid, 0)[0]]
     assert sum("finished 1 of its last 9 runs" in e for e in events) == 1  # said once
-    assert not leafmodel.off(pid, NOW + leafmodel.WINDOW)  # tried again
+    later = NOW + leafmodel.WINDOW
+    assert not leafmodel.off(pid, later)  # tried again
     assert any("is tried again" in e["text"] for e in store.read_events(pid, 0)[0])
+    ran(pid, ["no_progress"], ago=-leafmodel.WINDOW)  # the one run of that try failed: its record still counts
+    assert leafmodel.record(pid, later + 60) == (1, 10) and leafmodel.off(pid, later + 60)
 
 
 def test_the_setting_or_one_model_for_both_switches_it_off(project, monkeypatch):

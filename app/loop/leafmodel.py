@@ -6,9 +6,10 @@ ticket costs two failed runs before the builder model builds it anyway, and with
 (core/swap.py) those runs take the builder model's turn: on the recipe manager the 8B leaf model finished none of 14
 runs in half an hour, in which no run on the builder model got the GPU at all.
 
-So the record decides (LEAF_SKIP_FAILING): while the leaf model finished at most MAX_SHARE of at least MIN_RUNS runs
-that ended in the last WINDOW seconds, a ticket's leaf steps run on the builder model. Once those runs are older than
-WINDOW the leaf model is tried again: another model, other tickets or a fix may have changed its record.
+So the record decides (LEAF_SKIP_FAILING): while the leaf model finished at most MAX_SHARE of its last RECENT runs
+(at least MIN_RUNS), a ticket's leaf steps run on the builder model. WINDOW seconds after its last run it is tried
+again: another model, other tickets or a fix may have changed things. Its record stays, so a single failed run puts it
+back (after a night with the PC off the first version started from nothing: eight more failed runs).
 """
 import time
 
@@ -17,6 +18,7 @@ from ..domain import ladder, runs
 
 WINDOW = 3 * 3600
 MIN_RUNS = 8
+RECENT = 16  # runs its record is read from
 MAX_SHARE = 0.125  # 1 of 8
 LEAF_STEPS = ("leaf", "leaf_again")
 _COUNTED = ("finished", "no_progress", "step_limit", "failed")  # a run that was stopped or cut off says nothing
@@ -24,10 +26,12 @@ _said: dict[str, bool] = {}  # per project: what off() last found, so a change i
 
 
 def record(pid: str, now: float | None = None) -> tuple[int, int]:
-    """(finished, all) of the leaf model's runs in the project that ended in the last WINDOW seconds."""
+    """(finished, all) of the leaf model's last RECENT runs in the project; (0, 0) while the latest of them ended
+    over WINDOW seconds ago: then it is tried again, and one more failed run puts it back."""
+    rows = [r for r in runs.read(pid) if r.get("group") == "leaf" and r.get("outcome") in _COUNTED][-RECENT:]
     since = (now if now is not None else time.time()) - WINDOW
-    rows = [r for r in runs.read(pid) if r.get("group") == "leaf" and float(r.get("ended") or 0) >= since
-            and r.get("outcome") in _COUNTED]
+    if not rows or max(float(r.get("ended") or 0) for r in rows) < since:
+        return 0, 0
     return sum(r["outcome"] == "finished" for r in rows), len(rows)
 
 
@@ -41,8 +45,8 @@ def off(pid: str, now: float | None = None) -> bool:
         store.emit(pid, "warn" if is_off else "info",
                    f"the leaf model ({config.model_for('leaf')}) finished {done} of its last {n} runs: tickets start "
                    f"on the builder model for now, it is tried again later" if is_off else
-                   f"the leaf model ({config.model_for('leaf')}) is tried again: its failed runs are over "
-                   f"{WINDOW // 3600} hours old")
+                   f"the leaf model ({config.model_for('leaf')}) is tried again: its last run is over "
+                   f"{WINDOW // 3600} hours ago")
     _said[pid] = is_off
     return is_off
 
