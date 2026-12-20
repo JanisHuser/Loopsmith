@@ -79,7 +79,7 @@ def check(pid: str, tid: str, asked: set[str] | None = None) -> dict:
         note = f" [{c['summary']}]" if c["summary"] else ""
         verdict = "PASS" if c["passed"] else f"FAIL (exit {c['exit']})"
         lines.append(f"{rid} check: {verdict} (`{cmd}`){note}{whose}"
-                     + ("" if c["passed"] else f"\n{phases.digest(c['output'], OUTPUT_TAIL)}"))
+                     + ("" if c["passed"] else f"\n{failing_output(c)}"))
         failed = failed or not c["passed"]
     for test in owed_tests(t):
         ok, line = done_when(ws, test, _plan_test(p))
@@ -267,6 +267,16 @@ def standing(pid: str, tid: str) -> str:
 
 
 ACCEPTANCE_FILE = re.compile(r"\.loopsmith/acceptance/[\w./-]*\w")
+def failing_output(c: dict) -> str:
+    """A failing check's output for the worker: the tests shortened, what the app logged kept whole. Shortened as one
+    text the app's lines went first: the vendor bug's worker read "expected 201, got 500" for seven criteria three
+    times over, while the app had logged the reason each time."""
+    out, app = str(c.get("output") or ""), str(c.get("app") or "")
+    if not app or not out.endswith(app):
+        return phases.digest(out, OUTPUT_TAIL)
+    return f"{phases.digest(out[:-len(app)].rstrip(), OUTPUT_TAIL)}\n{app}"
+
+
 BY_HAND = ("This is the check as QA runs it: all of it, whichever test of it you named, against the app started fresh "
            "from the code.")
 HELD_TO = " What your finish is held to is listed in your task; run_checks runs exactly that."
@@ -298,8 +308,7 @@ def by_hand(pid: str, tid: str, command: str, told: str = "") -> str:
         elif c["passed"]:
             out.append(f"{r['id']} check: PASS (`{cmd}`){note}")
         else:
-            out.append(f"{r['id']} check: FAIL (exit {c['exit']}) (`{cmd}`){note}\n"
-                       f"{phases.digest(c['output'], OUTPUT_TAIL)}")
+            out.append(f"{r['id']} check: FAIL (exit {c['exit']}) (`{cmd}`){note}\n{failing_output(c)}")
     return "\n\n".join(out) + f"\n\n{BY_HAND}{told}"
 
 

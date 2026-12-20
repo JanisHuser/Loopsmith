@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import store
-from . import branches, clones, leases, playbooks, sandbox
+from . import appstate, branches, clones, leases, playbooks, sandbox
 
 REMOTE = "feature"
 PREFIX = "leaf/"
@@ -168,6 +168,7 @@ def merge(pid: str, sid: str, tid: str, verify: Verify) -> tuple[bool, str]:
         with store.in_feature(pid, sid):
             if clones.sync_checks(pid):  # whatever the leaf's branch did to the locked checks
                 store.git_commit(pid, f"locked acceptance checks restored after {branch(tid)}")
+        _fresh_state(pid, hub, f"the feature's clone, before {tid} is tested there")
         try:
             ok, out = verify(hub)
         except Exception as e:  # a verify that cannot run is no pass
@@ -231,8 +232,17 @@ def feature_playbooks(pid: str, sid: str, tid: str) -> list[str]:
 def fresh_sandbox(pid: str, sid: str, tid: str) -> None:
     """The leaf's next run starts in a new sandbox: what an earlier run installed by hand no longer hides a package the
     dependency files lack (TKT-17 passed its checks beside a hand-installed httpx and failed on the feature branch).
-    The declared dependencies are installed again with its first command (deps.py)."""
+    The declared dependencies are installed again with its first command (deps.py). Nor does a database an earlier
+    run left in its clone answer for the app (appstate.py)."""
     sandbox.remove_feature(pid, box(sid, tid))
+    if exists(pid, sid, tid):
+        _fresh_state(pid, path(pid, sid, tid), f"{tid}'s clone, before its next run")
+
+
+def _fresh_state(pid: str, clone: Path, where: str) -> None:
+    if gone := appstate.clear(clone):
+        store.emit(pid, "info", f"{', '.join(gone[:4])} removed from {where}: git ignores it, so it is in no merge, "
+                                f"and a check is run on what a fresh checkout has")
 
 
 def close(pid: str, sid: str, tid: str) -> None:

@@ -72,7 +72,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          locked configs, baseline), screenshots, longrun,
                          treeguard (what an agent's shell command changed, and undoing it), syntax (whether files an agent
                          wrote still parse: a merge's, and said in the answer of every write and edit),
-                         ticketwork (what a ticket changed over all its runs, and undoing it)
+                         ticketwork (what a ticket changed over all its runs, and undoing it), appstate (the
+                         database files git ignores in a clone: cleared before a leaf's next run and before a merge
+                         is tested, so a check runs on what a fresh checkout has)
   agents/                one base agent (base.py: Agent, with ToolAgent for runs with tools and OneShot for one JSON
                          answer); a role is a subclass that declares its skills, tools, permissions and task; judge.py
                          is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control

@@ -230,3 +230,29 @@ def test_a_fresh_sandbox_for_a_leaf_removes_only_its_own(project, monkeypatch):
     monkeypatch.setattr(sandbox, "remove_feature", lambda pid, box: gone.append(box))
     leafclones.fresh_sandbox(project, "F1", "TKT-7")
     assert gone == ["F1.TKT-7"]
+
+
+def test_a_database_git_ignores_answers_for_no_check(project, monkeypatch):
+    """The recipe manager's vendor bug passed in its own clone on the tables an earlier run had left in recipes.db and
+    failed on the feature branch, whose recipes.db was empty: the app never created them."""
+    monkeypatch.setattr(sandbox, "remove_feature", lambda pid, box: None)
+    hub = clones.path(project, "F1")
+    (hub / ".gitignore").write_text("*.db\n")
+    git(hub, "add", "-A")
+    git(hub, "commit", "-q", "-m", "ignore databases")
+    leaf = leafclones.ensure(project, "F1", "TKT-7")
+    (leaf / "recipes.db").write_text("tables of an earlier run")
+    (leaf / "calc.py").write_text("x\n")
+    (hub / "recipes.db").write_text("")
+    leafclones.fresh_sandbox(project, "F1", "TKT-7")
+    assert not (leaf / "recipes.db").exists() and (leaf / "calc.py").exists()
+    seen = []
+
+    def verify(ws):
+        seen.append((ws / "recipes.db").exists())
+        return True, ""
+    assert leafclones.merge(project, "F1", "TKT-7", verify) == (True, "")
+    assert seen == [False]
+    said = [e["text"] for e in store.read_events(project, 0)[0] if "removed from" in e.get("text", "")]
+    assert len(said) == 2 and "recipes.db removed from TKT-7's clone" in said[0] and "feature's clone" in said[1]
+    leafclones.fresh_sandbox(project, "F1", "TKT-99")  # no clone: nothing to clear

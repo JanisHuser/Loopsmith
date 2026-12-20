@@ -391,3 +391,15 @@ def test_an_acceptance_check_named_in_the_shell_is_run_as_qa_runs_it(project, mo
     assert finish_gate.by_hand(project, "TKT-1", "pytest .loopsmith/acceptance/") == ""  # no check named: the gate
     assert finish_gate.by_hand(project, "", "pytest .loopsmith/acceptance/test_REQ-1.py").startswith(
         "REQ-1 check: PASS")  # the judge of a requirement: no ticket
+
+
+def test_what_the_app_logged_is_kept_when_a_failing_check_is_shortened():
+    """The vendor bug's worker read "expected 201, got 500" for seven criteria; the app's reason was cut off."""
+    app = "What the app logged while the check ran:\nPOST /api/v1/vendors/ 500 (7x)\nno such table: vendors"
+    tests = "\n".join(f"FAILED t.py::test_REQ_4_{i}_x - AssertionError: Expected 200/201, got 500 {'.' * 300}"
+                      for i in range(1, 15))
+    out = finish_gate.failing_output({"output": f"{tests}\n{app}", "app": app})
+    assert out.endswith(app) and len(out) < len(tests) / 2 and "test_REQ_4_1_x" in out
+    short = "FAILED t.py::test_x - boom"
+    assert finish_gate.failing_output({"output": short, "app": ""}) == short
+    assert finish_gate.failing_output({"output": short}) == short

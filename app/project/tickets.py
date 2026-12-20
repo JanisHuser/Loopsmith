@@ -1143,12 +1143,15 @@ def qa_pass(p: dict, tid: str, label: str) -> dict:
     return t
 
 
+MERGE_SHOWN = 4000  # of what failed on the feature branch: the failing check and what the app logged with it
+
+
 def merge_back(p: dict, tid: str, why: str) -> dict:
     """A leaf passed in its own clone but did not merge onto its feature branch (a conflict, or red there beside
     the leaves merged meanwhile): back to the BACKLOG with priority A, the output in its thread. It costs no attempt
     and no failure: the next run continues in its clone with the feature branch merged in."""
     comment(p, tid, "scrum-master", f"Merging onto the feature branch failed, built again on its new head:\n"
-                                    f"{why.strip()[-1500:]}", kind="finding")
+                                    f"{why.strip()[-MERGE_SHOWN:]}", kind="finding")
     t = set_status(p, tid, "backlog", "scrum-master", "did not merge onto the feature branch: built again")
     t["priority"] = "A"
     refresh(p, t["feature"])
