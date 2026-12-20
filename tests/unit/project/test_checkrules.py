@@ -105,3 +105,22 @@ def test_a_new_check_may_not_skip():
     assert flaws(f"pytest {PY}", skips, strict=False) == []  # an existing one can still pass: it stays
     js = "test('REQ-4.1 a')\ntest.skip('REQ-4.2 b')\ntest('REQ-4.3 c', { skip: true })\n"
     assert "skips tests" in flaws("node --test .loopsmith/acceptance/r.mjs", js, has=("node",))[0]
+
+
+def test_a_check_that_only_reads_its_test_files_checks_nothing(tmp_path):
+    """REQ-4's second check: it counted the criteria named in its own test files, and "passed"."""
+    acc = tmp_path / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True)
+    (acc / "req_4.test.mjs").write_text("// REQ-4.1\n")
+    (acc / "req_4.sh").write_text("exit 0\n")
+    fake = ('cd /workspace && echo "REQ-4 acceptance tests verified" && [ -f ".loopsmith/acceptance/req_4.test.mjs" ] '
+            '&& grep -c "REQ-4\\." .loopsmith/acceptance/req_4.test.mjs | grep -q "14" && echo "All covered"')
+    why = checkrules.hollow(fake, tmp_path)
+    assert "only reads the test files under .loopsmith/acceptance/ ([, grep)" in why and "never runs them" in why
+    assert "only reads" in checkrules.hollow("wc -l .loopsmith/acceptance/req_4.test.mjs && python -m pytest tests/")
+    assert checkrules.hollow("true") and checkrules.hollow('echo ok; ls')
+    for real in ("test -f .loopsmith/acceptance/req_4.sh && bash .loopsmith/acceptance/req_4.sh",
+                 "node --test .loopsmith/acceptance/req_4.test.mjs | grep -v skipped",
+                 "grep -q usage README.md",  # a check of the project's own files, not of the test
+                 "bash .loopsmith/acceptance/req_4.sh"):
+        assert checkrules.hollow(real, tmp_path) == "", real

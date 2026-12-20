@@ -58,9 +58,9 @@ def check(pid: str, tid: str) -> dict:
     for rid, (own, cmd) in checks(p, t).items():
         c = verify.run_check(ws, reqs[rid], later, p.get("plan"))
         if c.get("void"):  # not the worker's to fix, and nothing its code could pass
-            lines.append(f"{rid} check: NOT RUN (`{cmd}`): it cannot pass whatever the code does, so it is not held "
-                         f"against this ticket. The Verifier writes it again; your done_when tests and the gates "
-                         f"below decide.")
+            lines.append(f"{rid} check: NOT RUN (`{cmd}`): it says nothing about the code as it is, so it is not "
+                         f"held against this ticket. The Verifier writes it again; your done_when tests and the "
+                         f"gates below decide.")
             continue
         whose = "" if c["passed"] else f" {OWN if own else builder.REGRESSION}"
         note = f" [{c['summary']}]" if c["summary"] else ""

@@ -49,13 +49,16 @@ ASIDE = "no automated check: `{cmd}` could not pass whatever the code does and t
 
 
 def flaws(pid: str, p: dict, req: dict, chk: dict | None = None) -> list[str]:
-    """Why the requirement's check (or `chk` in its place) cannot pass whatever the code does
-    (project/checkrules.py); [] when it can or there is none. In a feature's lane the check is not held to the
-    criteria another unfinished feature delivers: a test they lack is missing only once that feature runs."""
+    """Why the requirement's check (or `chk` in its place) says nothing about the code: it cannot pass whatever the
+    code does, or the test file it names is not there (project/checkrules.py); [] when it counts or there is none.
+    In a feature's lane the check is not held to the criteria another unfinished feature delivers: a test they lack
+    is missing only once that feature runs."""
     cmd = (chk or req.get("check") or {}).get("command") or ""
     if not cmd:
         return []
     ws = store.workspace(pid)
+    if why := checkrules.hollow(cmd, ws):  # its test file is not there (any more): pytest would end on "not found"
+        return [why]
     plan = p.get("plan") or {}
     feature = next((f for f in plan.get("features") or [] if f["id"] == store.lane(pid)), None)
     return checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws),
@@ -97,6 +100,14 @@ def _rewrite(pid: str, stop_ev, req: dict, found: list[str]) -> None:
                             f"(the verifier wrote no check that can pass in {FLAW_TRIES} runs)")
 
 
+def _publish(pid: str) -> None:
+    """What the Verifier wrote is the locked check from now on, in every lane. Right after it was written: the next
+    sync of this workspace replaces whatever is not published (five of six checks written again in a row were lost
+    that way, their commands kept and their files gone)."""
+    store.git_commit(pid, "acceptance checks")
+    clones.publish_checks(pid, "acceptance checks")
+
+
 def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
     """Write the missing acceptance checks, and again those that cannot pass whatever the code does (only for the
     requirements in `only`, when given)."""
@@ -119,6 +130,8 @@ def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
                                     f"taken:\n{checkrules.note(found)}")
             chk = None
         set_req(pid, req["id"], check=chk or {"command": "", "description": "no automated check"})
+    if todo:
+        _publish(pid)
     for req, _ in flawed:
         with _one_at_a_time(pid, req["id"]):
             clones.sync_checks(pid)  # another lane may have written it meanwhile
@@ -126,8 +139,7 @@ def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
             req = next(r for r in now["requirements"] if r["id"] == req["id"])
             if found := flaws(pid, now, req):
                 _rewrite(pid, stop_ev, req, found)
-    store.git_commit(pid, "acceptance checks")
-    clones.publish_checks(pid, "acceptance checks")
+                _publish(pid)  # before the lane that waits for it looks: it finds the check and its file
 
 
 def resolve_disputes(pid: str, stop_ev, disputes: list[dict]) -> None:

@@ -45,8 +45,9 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     run = _run_app(pid, stop_ev, p, g, smoke_blocks, prod_check.gate_note(prod)) if g["RUN_IN_VERIFY"] else None
     gates = {"tests": slim_tests(tests), "run": run, "structure": slim(analysis["structure"]),
              "quality": slim(analysis["quality"]), "iteration": p["iteration"]}
-    round_info = "\n".join([phases.summary("tests", tests), phases.summary("run", run) if run else "run: off",
-                            quality.summary(analysis, 15)])
+    # what a requirement's reviewer goes by; structure and quality are gates of their own, and a small reviewer
+    # that was shown their findings failed REQ-4 over lint and directory names although its check passed
+    round_info = "\n".join([phases.summary("tests", tests), phases.summary("run", run) if run else "run: off"])
     results = []
     whole = treeguard.code_state(ws)
     broken = tests.get("passed") is False or (run is not None and run.get("passed") is False)
@@ -83,7 +84,7 @@ def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict], later: set[str]) -
             runner.step(pid, "acceptance_tests", f"Iteration {p['iteration']}: acceptance test of {req['id']}")
             c = run_check(store.workspace(pid), req, later, p.get("plan"))
             if c.get("void"):  # judged by review this round; acceptance.ensure_checks has it written again
-                store.emit(pid, "warn", f"{req['id']} check not run, it cannot pass whatever the code does:\n"
+                store.emit(pid, "warn", f"{req['id']} check not run, it says nothing about the code:\n"
                                         f"{checkrules.note(c['void'])}", req=req["id"])
                 continue
             checks[req["id"]] = c
@@ -100,8 +101,8 @@ _NO_APP = re.compile(r"ECONNREFUSED|fetch failed|Connection refused|Failed to es
                      r"|Connect call failed|connection attempts failed", re.IGNORECASE)
 _CHECK_EXIT = "__LOOPSMITH_CHECK_EXIT__"
 WITH_APP = "(run with the app started by the plan's run commands, since the check talks to it over HTTP)"
-VOID = ("NOT RUN: this check cannot pass whatever the code does, so it is not held against the code:\n{why}\n"
-        "The Verifier writes it again before the next QA round.")
+VOID = ("NOT RUN: this check says nothing about the code (it cannot pass, or cannot fail, whatever the code does), "
+        "so it is not held against the code:\n{why}\nThe Verifier writes it again before the next QA round.")
 NO_APP = ("(the check talks to the app over HTTP, but the app did not start with the plan's run commands: {why}. "
           "The check ran without it.)")
 
@@ -127,10 +128,12 @@ def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | N
     check could not pass; three QA rounds sent tickets back over it."""
     cmd = criteria_checks.command(req["check"]["command"])
     plan = plan or {}
-    if found := checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws), later=later):
+    found = [why] if (why := checkrules.hollow(cmd, ws)) else checkrules.flaws(
+        req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws), later=later)
+    if found:
         return {"exit": -1, "passed": False, "void": found, "output": VOID.format(why=checkrules.note(found)),
                 "criteria": {"passed": False, "by": "exit", "criteria": {}, "later": []},
-                "summary": "not run: the check cannot pass as it is"}
+                "summary": "not run: the check says nothing about the code as it is"}
     can_start = bool(((plan.get("run") or {}).get("start") or "").strip())
     served: tuple[int, str] | str | None = None
     if can_start and checkrules.needs_app(checkrules.sources(ws, cmd), plan):

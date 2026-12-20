@@ -10,6 +10,9 @@ and its QA rounds went by on a check, not on code:
 - seven were `node --test` files for a project whose tests run with pytest;
 - one had no test for one of its criteria (REQ-4.9), which fails the requirement for good (domain/checks.py).
 
+And two could not fail: REQ-1's was an `echo`, REQ-4's second one counted the criteria named in its own test files
+with grep (`hollow`).
+
 These are properties of the check's text, so they are decided here without a model: `flaws` names each with what to
 write instead. The Verifier cannot register a check that has one (agents/verifier.py); a check that already exists
 with one that keeps it from ever passing is written again before it is run (loop/acceptance.py). `needs_app`: a
@@ -35,6 +38,42 @@ _EXAMPLE = {"pytest": f"`python -m pytest -q -rA {ACCEPTANCE}test_req_1.py`, tes
             "node": f"`node --test {ACCEPTANCE}req_1.test.mjs`, tests named `test('REQ-1.3 ...', ...)`"}
 IN_PROCESS = ("call the app in-process (FastAPI/Starlette: `TestClient(app)`, Flask: `app.test_client()`, Express: "
               "supertest)")
+
+
+_ACCEPTANCE_PATH = re.compile(rf"{re.escape(PROTECTED)}/acceptance(?:/[\w./-]*)?")
+_NO_TEST = {"echo", "printf", "true", ":", "cd", "exit", "sleep", "pwd", "ls", "cat"}
+# What reads a file and never runs it: REQ-4's check was `echo "... verified" && [ -f req_4.test.mjs ] && grep -c
+# "REQ-4\." req_4.test.mjs req_4.test.py | grep -q "14"`. It counted the criteria named in its own test files.
+_LOOKS = _NO_TEST | {"[", "[[", "test", "grep", "egrep", "fgrep", "rg", "wc", "head", "tail", "find", "stat", "file",
+                     "sort", "uniq", "cut", "diff", "cmp", "md5sum", "sha256sum"}
+_SEGMENT = re.compile(r"&&|\|\||[;|\n]")
+
+
+def hollow(command: str, ws: Path | None = None) -> str:
+    """Why `command` checks nothing ('' when it may): REQ-1's locked check was `echo "... acceptance tests are properly
+    structured ..."`, which passes whatever the code does. A command that runs only echo, cd, true and the like tests
+    nothing, and neither does one that only reads its test files under .loopsmith/acceptance (grep, [ -f ], wc)
+    without running them; with `ws`, a test it names there must exist too."""
+    segments = [seg.split() for seg in _SEGMENT.split(command or "") if seg.split()]
+    firsts = [seg[0] for seg in segments]
+    if all(f in _NO_TEST for f in firsts):
+        ran = ", ".join(dict.fromkeys(firsts)) or "nothing"
+        return f"it runs {ran} and no test, so it passes whatever the code does"
+    named = _ACCEPTANCE_PATH.findall(command)
+    about = [seg[0] for seg in segments if _ACCEPTANCE_PATH.search(" ".join(seg))]
+    if about and all(f in _LOOKS for f in about):
+        return (f"it only reads the test files under {ACCEPTANCE} ({', '.join(dict.fromkeys(about))}) and never "
+                f"runs them, so it passes whatever the code does")
+    if ws is not None and named and not any((ws / n.split("::", 1)[0]).exists() for n in named):
+        return f"{', '.join(dict.fromkeys(named))} does not exist: write the test first (write_file)"
+    if "pytest" in firsts or re.search(r"\bpytest\b", command or ""):
+        for n in named:
+            file = n.split("::", 1)[0].rsplit("/", 1)[-1]
+            if file.endswith(".py") and "." in file[:-3]:  # the recipe manager's req_4.test.py: "No module named req_4"
+                good = "test_" + re.sub(r"\W", "_", re.sub(r"\.?test$|^test_", "", file[:-3]))
+                return (f"pytest cannot import {file}: a Python test file's name may have no dot but the one of .py. "
+                        f"Write the test as {ACCEPTANCE}{good}.py (write_file) and register that")
+    return ""
 
 
 def sources(ws: Path, command: str) -> dict[str, str]:

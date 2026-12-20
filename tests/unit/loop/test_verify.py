@@ -271,4 +271,11 @@ def test_a_check_that_cannot_pass_is_not_run(project, monkeypatch, tmp_path):
     good = {**REQ, "id": "REQ-2", "check": {"command": "bash check.sh"}}
     checks = verify._run_checks(project, threading.Event(), p, [req, good], set())
     assert list(checks) == ["REQ-2"] and ran == ["bash check.sh"]  # REQ-1 has no check result: the reviewer judges
-    assert ("warn", said[0][1]) == said[0] and said[0][1].startswith("REQ-1 check not run, it cannot pass")
+    assert ("warn", said[0][1]) == said[0] and said[0][1].startswith("REQ-1 check not run, it says nothing about")
+    counts = {**req, "check": {"command": 'echo "verified" && [ -f .loopsmith/acceptance/req_4.test.mjs ] && grep -c '
+                                          '"REQ-1\\." .loopsmith/acceptance/req_4.test.mjs | grep -q "1"'}}
+    r = verify.run_check(tmp_path, counts, plan=plan)  # the check the Verifier registered next: it cannot fail
+    assert r["void"] and "only reads the test files" in r["void"][0] and not r["passed"] and ran == ["bash check.sh"]
+    lost = {**req, "check": {"command": "python -m pytest -q .loopsmith/acceptance/test_req_9.py"}}
+    r = verify.run_check(tmp_path, lost, plan=plan)  # its file is gone: pytest would only say "not found"
+    assert r["void"] and "test_req_9.py does not exist" in r["void"][0] and ran == ["bash check.sh"]

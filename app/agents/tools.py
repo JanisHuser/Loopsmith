@@ -425,6 +425,7 @@ class ToolBox:
         # builder on a ticket: QA's deterministic checks, run when it calls finish -> (passed, refusal or what passed)
         self.finish_gate: Callable[[], tuple[bool, str]] | None = None
         self.hand_installed: list[str] = []  # pip packages installed by name in this run (deps.pip_packages)
+        self.verdict_gate: Callable[[dict], str] | None = None  # why a judge's verdict is not taken as it is
         self.refused = ""  # the gate's last refusal of finish (what still failed)
         self.refusals = 0  # how often the gate refused finish in this run
         self.max_refusals = 0  # after this many the run ends as failed (0 = no limit)
@@ -820,8 +821,11 @@ class ToolBox:
                          check_is_wrong: bool = False, needs_review: bool = False, missing: str = "",
                          repro_steps=None, tickets=""):
         needs = bool(needs_review) and not bool(passed)
-        return json.dumps({"passed": bool(passed) and not needs, "evidence": evidence,
-                           "fix_instructions": fix_instructions, "check_is_wrong": bool(check_is_wrong),
-                           "outcome": "NEEDS_REVIEW" if needs else ("PASS" if passed else "FAIL"),
-                           "missing": str(missing), "repro_steps": _str_list(repro_steps),
-                           "tickets": list(dict.fromkeys(re.findall(r"TKT-\d+", str(tickets))))})
+        verdict = {"passed": bool(passed) and not needs, "evidence": evidence,
+                   "fix_instructions": fix_instructions, "check_is_wrong": bool(check_is_wrong),
+                   "outcome": "NEEDS_REVIEW" if needs else ("PASS" if passed else "FAIL"),
+                   "missing": str(missing), "repro_steps": _str_list(repro_steps),
+                   "tickets": list(dict.fromkeys(re.findall(r"TKT-\d+", str(tickets))))}
+        if self.verdict_gate is not None and (refused := self.verdict_gate(verdict)):
+            return refused  # an "error: ..." reply: the judge corrects its verdict in the same run
+        return json.dumps(verdict)

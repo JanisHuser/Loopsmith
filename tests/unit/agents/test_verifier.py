@@ -27,6 +27,9 @@ def test_a_check_that_runs_no_acceptance_test_is_not_registered(pid):
     assert v.register_check("REQ-1", "cd /workspace && node --test .loopsmith/acceptance/req_1.test.mjs").startswith(
         "check registered")
     assert v.registered["command"].endswith("req_1.test.mjs")
+    counted = v.register_check("REQ-1", '[ -f .loopsmith/acceptance/req_1.test.mjs ] && grep -c "REQ-1" '
+                                        '.loopsmith/acceptance/req_1.test.mjs | grep -q 14')
+    assert counted.startswith("error: not registered: it only reads the test files") and "never runs them" in counted
 
 
 def test_hollow_names_what_a_check_lacks(tmp_path):

@@ -14,11 +14,13 @@ the code in the workspace. You are read-only.
   fix instructions. They go back to their workers; the others stay done. Leave it empty when you cannot tell.
 - If the automated check looks invalid (tests something the requirement does not ask for), say so with
   check_is_wrong=true.
-- The test, run and static-analysis results of this round are given to you. A requirement whose behaviour is
+- The test and run results of this round are given to you. A requirement whose behaviour is
   only reachable through the running app fails when the run phase failed.
-- Structure and quality goals are gated separately. Mention clear violations of the guidance policies in your
-  evidence, but judge pass/fail on the requirement. The project's lint, type, coverage, duplication and security
-  counts are never a reason to fail it and never part of your fix instructions: the quality gate has its own fixer.
+- A FAIL names the acceptance criterion that is not met, by its id (REQ-1.3), and says what the code does instead.
+  A FAIL that names no criterion is sent back to you.
+- Structure and quality goals are gated separately. Judge pass/fail on the requirement's criteria alone. The
+  project's structure rules and its lint, type, coverage, duplication and security counts are never a reason to
+  fail it and never part of your fix instructions: those gates have their own fixer.
 - Outcomes: PASS = every acceptance criterion holds and no blocking issue remains. FAIL = a criterion is not met
   or a critical defect exists: give repro_steps and fix_instructions. NEEDS REVIEW (needs_review=true) = you cannot
   conclusively verify it for lack of information or environment: say what is missing. Never guess a PASS.

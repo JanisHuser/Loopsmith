@@ -14,9 +14,12 @@ away. Merges into main are serialised per project.
 The locked acceptance checks: their authoritative copy is projects/<pid>/checks/, which no sandbox mounts and no git
 tree contains. sync_checks() copies it over the workspace's .loopsmith/acceptance/ (main or a clone) right before
 anything is verified and before the Verifier works, so nothing a command in a sandbox did to them counts, committed or
-not; publish_checks() takes what the Verifier just wrote as the new authoritative copy (and commits it in main).
-collect() restores them in main after every merge.
+not; publish_checks() takes what the Verifier just wrote into the authoritative copy (and commits it in main): the
+files it changed since the workspace was synced, not the folder as a whole, because features write checks side by
+side. What a Verifier wrote and nobody published is gone with the workspace's next sync. collect() restores them in
+main after every merge.
 """
+import hashlib
 import shutil
 import subprocess
 import threading
@@ -28,6 +31,8 @@ from . import branches, leases, sandbox
 REMOTE = "loopsmith"
 CHECKS = f"{store.LS}/acceptance"
 _merge_locks: dict[str, threading.Lock] = {}
+_check_locks: dict[str, threading.Lock] = {}
+_synced: dict[str, dict[str, str]] = {}  # a workspace's checks (file: digest) when it was last synced or published
 _guard = threading.Lock()
 
 
@@ -51,6 +56,12 @@ def merge_lock(pid: str) -> threading.Lock:
     """Held while anything merges into the project's main checkout."""
     with _guard:
         return _merge_locks.setdefault(pid, threading.Lock())
+
+
+def _checks_lock(pid: str) -> threading.Lock:
+    """Held while the authoritative copy of the checks is read or written: lanes sync and publish side by side."""
+    with _guard:
+        return _check_locks.setdefault(pid, threading.Lock())
 
 
 def path(pid: str, sid: str) -> Path:
@@ -164,32 +175,61 @@ def _copy_dir(src: Path, dst: Path) -> None:
         dst.mkdir(parents=True)
 
 
-def _same(a: Path, b: Path) -> bool:
-    def tree(d: Path) -> dict[str, bytes]:
-        return {str(f.relative_to(d)): f.read_bytes() for f in d.rglob("*") if f.is_file()} if d.exists() else {}
-    return tree(a) == tree(b)
+def _tree(d: Path) -> dict[str, bytes]:
+    return {str(f.relative_to(d)): f.read_bytes() for f in d.rglob("*") if f.is_file()} if d.exists() else {}
+
+
+def _marks(tree: dict[str, bytes]) -> dict[str, str]:
+    return {rel: hashlib.sha256(data).hexdigest() for rel, data in tree.items()}
+
+
+def _put(dst: Path, written: dict[str, bytes], gone: set[str]) -> None:
+    for rel in gone:
+        (dst / rel).unlink(missing_ok=True)
+    for rel, data in written.items():
+        (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+        (dst / rel).write_bytes(data)
 
 
 def _restore(pid: str, ws: Path) -> bool:
     """Make ws's checks the authoritative ones. True when anything changed. A project from before the authoritative
     copy existed starts it from main's checks."""
     auth = checks_dir(pid)
-    if not auth.exists():
-        _copy_dir(store.main_workspace(pid) / CHECKS, auth)
-    if _same(auth, ws / CHECKS):
-        return False
-    _copy_dir(auth, ws / CHECKS)
-    return True
+    with _checks_lock(pid):
+        if not auth.exists():
+            _copy_dir(store.main_workspace(pid) / CHECKS, auth)
+        locked = _tree(auth)
+        _synced[str(ws)] = _marks(locked)  # what a publish from here is compared with
+        if locked == _tree(ws / CHECKS):
+            return False
+        _copy_dir(auth, ws / CHECKS)
+        return True
 
 
 def publish_checks(pid: str, message: str) -> None:
-    """The Verifier just wrote checks in the current workspace: they become the authoritative copy, committed in main
-    (copied there first when the Verifier worked in a feature's clone)."""
+    """The Verifier just wrote checks in the current workspace: what it changed there since the workspace was synced
+    goes into the authoritative copy, and into main (when the Verifier worked in a feature's clone), where it is
+    committed. Only the files it wrote, changed or deleted: features write checks side by side, and a copy of the
+    whole folder took out again what another lane had published meanwhile. A workspace that was never synced (a
+    project's first checks) publishes all it has."""
     ws = store.workspace(pid)
+    main = store.main_workspace(pid) / CHECKS
     with merge_lock(pid):
-        _copy_dir(ws / CHECKS, checks_dir(pid))
-        if store.lane(pid):
-            _copy_dir(checks_dir(pid), store.main_workspace(pid) / CHECKS)
+        with _checks_lock(pid):
+            auth, mine = checks_dir(pid), _tree(ws / CHECKS)
+            marks = _marks(mine)
+            base = _synced.get(str(ws)) if auth.exists() else None
+            if base is None:
+                _copy_dir(ws / CHECKS, auth)
+                if store.lane(pid):
+                    _copy_dir(auth, main)
+            else:
+                written = {rel: data for rel, data in mine.items() if base.get(rel) != marks[rel]}
+                gone = base.keys() - mine.keys()
+                _put(auth, written, gone)
+                if store.lane(pid):
+                    _put(main, written, gone)
+            _synced[str(ws)] = marks
         with store.on_main(pid):
             store.git_commit(pid, message)
 

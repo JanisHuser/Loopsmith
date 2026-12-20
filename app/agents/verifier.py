@@ -3,39 +3,14 @@
 It writes only under .loopsmith/acceptance/ (ToolBox mode "verifier") and registers the check command; the builder
 can read these tests but never change them. It also reviews checks the builder disputes.
 """
-import re
-from pathlib import Path
-
 from ..core import store
 from ..project import checkrules, notes
 from ..workspace.shell import PROTECTED
 from .base import ToolAgent
 from .briefs import req_brief, user_notes
 
-ACCEPTANCE = f"{PROTECTED}/acceptance/"
-_ACCEPTANCE_PATH = re.compile(rf"{re.escape(PROTECTED)}/acceptance(?:/[\w./-]*)?")
-_NO_TEST = {"echo", "printf", "true", ":", "cd", "exit", "sleep", "pwd", "ls", "cat"}
-
-
-def hollow(command: str, ws: Path | None = None) -> str:
-    """Why `command` checks nothing ('' when it may): REQ-1's locked check was `echo "... acceptance tests are properly
-    structured ..."`, which passes whatever the code does. A command that runs only echo, cd, true and the like tests
-    nothing; with `ws`, a test it names under .loopsmith/acceptance must exist there too."""
-    firsts = [seg.split()[0] for seg in re.split(r"&&|\|\||[;|\n]", command or "") if seg.split()]
-    if all(f in _NO_TEST for f in firsts):
-        ran = ", ".join(dict.fromkeys(firsts)) or "nothing"
-        return f"it runs {ran} and no test, so it passes whatever the code does"
-    named = _ACCEPTANCE_PATH.findall(command)
-    if ws is not None and named and not any((ws / n.split("::", 1)[0]).exists() for n in named):
-        return f"{', '.join(dict.fromkeys(named))} does not exist: write the test first (write_file)"
-    if "pytest" in firsts or re.search(r"\bpytest\b", command or ""):
-        for n in named:
-            file = n.split("::", 1)[0].rsplit("/", 1)[-1]
-            if file.endswith(".py") and "." in file[:-3]:  # the recipe manager's req_4.test.py: "No module named req_4"
-                good = "test_" + re.sub(r"\W", "_", re.sub(r"\.?test$|^test_", "", file[:-3]))
-                return (f"pytest cannot import {file}: a Python test file's name may have no dot but the one of .py. "
-                        f"Write the test as {ACCEPTANCE}{good}.py (write_file) and register that")
-    return ""
+ACCEPTANCE = checkrules.ACCEPTANCE
+hollow = checkrules.hollow
 
 
 OUTPUT_SHOWN = 2500

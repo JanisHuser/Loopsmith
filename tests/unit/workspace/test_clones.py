@@ -167,3 +167,50 @@ def test_the_code_tab_can_show_main_or_a_features_clone_while_it_exists(project)
                      "base": f"{clones.REMOTE}/development", "status": "active"}
     clones.close(project, "F1")
     assert [w["id"] for w in clones.listing(project)] == ["main"]
+
+
+def test_lanes_that_write_checks_side_by_side_keep_each_other_s(project):
+    """A publish used to copy the lane's whole folder over the locked copy: the check another lane had published in
+    the meantime was gone again, its command kept and its file nowhere."""
+    main = store.main_workspace(project)
+    for name in ("req_1.test.mjs", "req_2.test.mjs"):
+        (main / clones.CHECKS / name).write_text("// old\n")
+    clones.publish_checks(project, "acceptance checks")
+    one, two = clones.ensure(project, "F1", BRANCH), clones.ensure(project, "F2", "loopsmith-ai/feature-2/x")
+    for sid in ("F1", "F2"):
+        with store.in_feature(project, sid):
+            clones.sync_checks(project)
+    (one / clones.CHECKS / "test_req_1.py").write_text("def test_REQ_1_1():\n    assert False\n")
+    (one / clones.CHECKS / "req_1.test.mjs").unlink()  # its Verifier wrote the check again, for pytest
+    (two / clones.CHECKS / "test_req_2.py").write_text("def test_REQ_2_1():\n    assert False\n")
+    with store.in_feature(project, "F1"):
+        clones.publish_checks(project, "acceptance checks")
+    with store.in_feature(project, "F2"):
+        clones.publish_checks(project, "acceptance checks")  # F2 never saw what F1 wrote
+        (two / clones.CHECKS / "test_req_2.py").write_text("def test_REQ_2_1():\n    assert 1 == 2\n")
+    with store.in_feature(project, "F1"):
+        (one / clones.CHECKS / "test_req_3.py").write_text("def test_REQ_3_1():\n    assert False\n")
+        clones.publish_checks(project, "dispute review")
+    with store.in_feature(project, "F2"):
+        clones.publish_checks(project, "dispute review")  # again without a sync: only what changed since its last
+    for folder in (clones.checks_dir(project), main / clones.CHECKS):
+        names = {f.name for f in folder.iterdir()}
+        assert {"req_2.test.mjs", "test_req_1.py", "test_req_2.py", "test_req_3.py"} <= names, folder
+        assert "req_1.test.mjs" not in names  # what a Verifier deleted stays deleted
+        assert "1 == 2" in (folder / "test_req_2.py").read_text()
+    assert f"{clones.CHECKS}/test_req_1.py" in files(main, "development")
+    assert "dispute review" in git(main, "log", "-1", "--format=%s")
+    with store.in_feature(project, "F1"):
+        assert clones.sync_checks(project) is True and (one / clones.CHECKS / "test_req_2.py").exists()
+        assert clones.sync_checks(project) is False
+
+
+def test_what_nobody_published_is_gone_with_the_next_sync(project):
+    main = store.main_workspace(project)
+    (main / clones.CHECKS / "req_1.sh").write_text("exit 1\n")
+    clones.publish_checks(project, "acceptance checks")
+    (main / clones.CHECKS / "req_2.sh").write_text("exit 1  # written, never published\n")
+    assert clones.sync_checks(project) is True and not (main / clones.CHECKS / "req_2.sh").exists()
+    (main / clones.CHECKS / "req_2.sh").write_text("exit 1\n")
+    clones.publish_checks(project, "acceptance checks")
+    assert clones.sync_checks(project) is False and (main / clones.CHECKS / "req_2.sh").exists()

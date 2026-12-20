@@ -5,6 +5,7 @@ import pytest
 from app.agents.verifier import Verifier
 from app.core import store
 from app.loop import acceptance
+from app.workspace import clones
 
 
 @pytest.fixture
@@ -50,9 +51,17 @@ def test_a_check_that_runs_no_acceptance_test_is_written_again(pid, monkeypatch)
             {"id": "REQ-3", "title": "c", "verification": "automated", "check": {"command": "", "description": "none"}},
             {"id": "REQ-4", "title": "d", "verification": "automated"}]
     store.mutate(pid, change)
+    real = store.workspace(pid) / ".loopsmith" / "acceptance" / "req_2.test.mjs"
+    real.parent.mkdir(parents=True, exist_ok=True)
+    real.write_text("test('REQ-2.1 lists', () => { assert.ok(false) })\n")
     written = []
-    monkeypatch.setattr(acceptance, "write_check", lambda pid, ev, req, extra="": written.append(req["id"]) or {
-        "command": f"bash .loopsmith/acceptance/{req['id']}.sh"})
+
+    def write_check(pid, ev, req, extra=""):
+        written.append(req["id"])
+        (real.parent / f"{req['id']}.sh").write_text("exit 1\n")
+        return {"command": f"bash .loopsmith/acceptance/{req['id']}.sh"}
+
+    monkeypatch.setattr(acceptance, "write_check", write_check)
     for name in ("run_setup",):
         monkeypatch.setattr(acceptance, name, lambda pid: None)
     monkeypatch.setattr(acceptance.clones, "sync_checks", lambda pid: None)
@@ -203,3 +212,70 @@ def test_a_check_is_not_held_to_criteria_a_later_feature_delivers(pid, flawed, m
         assert acceptance.flaws(pid, p, req) == []  # F2 delivers REQ-2.2: missing only once F2 runs
     with store.in_feature(pid, "F2"):
         assert "REQ-2.2" in acceptance.flaws(pid, p, req)[0]
+
+
+def test_a_check_that_only_reads_its_test_files_is_written_anew(pid, flawed, monkeypatch):
+    counted = 'grep -c "REQ-2" .loopsmith/acceptance/test_req_2.py | grep -q 1'
+    acceptance.set_req(pid, "REQ-2", check={"command": counted})
+    asked = []
+    good = {"command": "python -m pytest -q .loopsmith/acceptance/test_req_2.py"}
+    monkeypatch.setattr(acceptance, "write_check", lambda pid, ev, req, extra="": asked.append(req["id"]) or good)
+    acceptance.ensure_checks(pid, threading.Event(), only={"REQ-2"})
+    assert asked == ["REQ-2"] and store.load(pid)["requirements"][1]["check"] == good
+
+
+def test_checks_written_again_in_a_row_all_keep_their_files(pid, monkeypatch):
+    """Six checks were written again one after the other. The sync before each replaced the workspace's checks with
+    the locked copy, and nothing had published the check written just before: five commands were left without their
+    file."""
+    def change(p):
+        p["plan"] = {"test": {"command": "python -m pytest -v"}, "contract": ""}
+        p["requirements"] = [
+            {"id": f"REQ-{n}", "title": "t", "verification": "automated", "acceptance_criteria": ["works"],
+             "check": {"command": f"node --test .loopsmith/acceptance/req_{n}.test.mjs"}} for n in (1, 2, 3)]
+        p["requirements"].append({"id": "REQ-4", "title": "new", "verification": "automated",
+                                  "acceptance_criteria": ["works"]})
+    store.mutate(pid, change)
+    ws = store.workspace(pid)
+    acc = ws / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True, exist_ok=True)
+    (ws / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    for n in (1, 2, 3):
+        (acc / f"req_{n}.test.mjs").write_text(f"test('REQ-{n}.1 works', () => {{}})\n")
+    clones.publish_checks(pid, "acceptance checks")  # the locked copy: three node checks in a pytest project
+
+    def write_check(pid, ev, req, extra=""):
+        n = req["id"].split("-")[1]
+        (acc / f"test_req_{n}.py").write_text(f"def test_REQ_{n}_1_works():\n    assert False\n")
+        return {"command": f"python -m pytest -q .loopsmith/acceptance/test_req_{n}.py"}
+    monkeypatch.setattr(acceptance, "write_check", write_check)
+    monkeypatch.setattr(acceptance, "run_setup", lambda pid: None)
+    monkeypatch.setattr(acceptance.runner, "phase", lambda *a, **k: None)
+    monkeypatch.setattr(acceptance.runner, "step", lambda *a, **k: None)
+    acceptance.ensure_checks(pid, threading.Event())
+    p = store.load(pid)
+    for n, req in zip((1, 2, 3, 4), p["requirements"], strict=True):
+        assert req["check"]["command"].endswith(f"test_req_{n}.py")
+        assert (acc / f"test_req_{n}.py").exists() and (clones.checks_dir(pid) / f"test_req_{n}.py").exists(), n
+        assert acceptance.flaws(pid, p, req) == []
+    assert clones.sync_checks(pid) is False  # nothing left to lose
+
+
+def test_a_check_whose_test_file_is_gone_is_written_again(pid, flawed, monkeypatch):
+    """What the lost files left behind: `pytest .loopsmith/acceptance/test_req_2.py`, and no such file."""
+    acc = store.workspace(pid) / ".loopsmith" / "acceptance"
+    (acc / "test_req_2.py").unlink()
+    req = store.load(pid)["requirements"][1]
+    assert "test_req_2.py does not exist" in acceptance.flaws(pid, store.load(pid), req)[0]
+    told = []
+
+    def write_check(pid, ev, req, extra=""):
+        told.append(extra)
+        (acc / "test_req_2.py").write_text("def test_REQ_2_1_lists():\n    assert False\n")
+        return None  # the same command, its file is back
+
+    monkeypatch.setattr(acceptance, "write_check", write_check)
+    acceptance.ensure_checks(pid, threading.Event(), only={"REQ-2"})
+    assert len(told) == 1 and "does not exist" in told[0]
+    again = "REQ-2: check written again: `python -m pytest -q .loopsmith/acceptance/test_req_2.py`"
+    assert ("dispute", again) in flawed

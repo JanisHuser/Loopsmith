@@ -41,8 +41,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          concept, stories, tickets (pool; reports/QA findings live in comments), ticket_deps
                          (dependency rules: what a ticket waits for, its ancestors' dependencies and its sub-tasks
                          included; a circle of waiting is refused where it would be set and opened in data that has
-                         one), checkrules (what an acceptance check must be to count: the project's test framework, a
-                         test per criterion, no start of the app, no skips), clarify,
+                         one), checkrules (what an acceptance check must be to count: it runs its tests (no echo,
+                         no grep over them) and their file is there, the project's test framework, a test per
+                         criterion, no start of the app, no skips), clarify,
                          headlines (the lines on a project's card), lifecycle, notes (docs/notes/*.md), mockups
                          (docs/mockups/*.html + .json markups), board,
                          exploits (what the exploiter proved, with its script),
@@ -56,7 +57,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          main, each feature's clone and the user's demo; prod ones live for one use, fresh_prod),
                          idle (removes the main sandbox when unused), plancheck (tries the plan's commands out), leases (agents request a
                          sandbox with their first command, SANDBOX_MAX at once), demo (the user's own checkout; a new sandbox on every Start app, removed on Stop), clones (a clone per feature; main is the hub; the locked
-                         checks' authoritative copy), leafclones (a clone per leaf built beside others, off the feature's
+                         checks' authoritative copy: a lane publishes the files its Verifier changed, right after
+                         they are written), leafclones (a clone per leaf built beside others, off the feature's
                          clone, its hub; merge tests it on the feature branch and undoes it when red), provision (Terraform behind pluggable providers, Docker first),
                          arena (a throwaway copy of the app in a sandbox without a network, the only place it is
                          attacked), tunnel (a local port that leads to a port inside a sandbox), playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
@@ -121,8 +123,8 @@ docs/                  design specs
   gate can fail on, someone must be able to correct without the user: the code, the tests, the environment, a check,
   or the plan itself (plan_repair).
 - A rule about the project's data is checked where the data is written, not only in a prompt: in the function every
-  tool and API route goes through (tickets.add / set_depends / set_parent, Verifier.register_check and its finish),
-  again where it is used (verify.run_check never runs a check that cannot pass; tickets.refresh blocks a circle), and
+  tool and API route goes through (tickets.add / set_depends / set_parent, Verifier.register_check and its finish,
+  the Reviewer's submit_verdict: a FAIL names the criterion that is not met), again where it is used (verify.run_check never runs a check that cannot pass; tickets.refresh blocks a circle), and
   data that already breaks it is repaired when the project loads (tickets.migrate) or before the next round
   (acceptance.ensure_checks).
 - An exploit counts only when Loopsmith's own run of its script works, in the arena and nowhere else: never run one
