@@ -64,6 +64,21 @@ def test_a_failing_check_beats_a_kept_pass(project, reviews):
     assert not judge(project, "c1", {"exit": 1, "passed": False, "output": "boom"})["passed"]
 
 
+def test_a_pass_on_a_check_that_passed_before_its_tickets_were_built_holds_only_for_the_code_it_saw(project, reviews):
+    """Such a check says little (acceptance.passes_unbuilt): a verdict is not kept on its word once the code changes."""
+    green = {"exit": 0, "passed": True, "output": "ok"}
+
+    def with_check(**mark):
+        store.mutate(project, lambda p: p["requirements"][0].update(check={"command": "bash c.sh", **mark}))
+    with_check()
+    assert judge(project, "c1", green)["passed"] and reviews == ["REQ-1"]
+    assert judge(project, "c2", green)["passed"] and reviews == ["REQ-1"]  # a sound check: its pass is the proof
+    with_check(early=True)
+    store.mutate(project, lambda p: p["requirements"][0]["result"].update(code="c2"))
+    assert judge(project, "c2", green)["passed"] and reviews == ["REQ-1"]  # the code it saw
+    assert not judge(project, "c3", green)["passed"] and len(reviews) == 2  # changed code: the reviewer looks
+
+
 def test_send_back_hands_on_the_tickets_the_reviewer_named(project, monkeypatch):
     seen = {}
     monkeypatch.setattr(features.tickets, "feature_findings", lambda *a, **kw: seen.update(kw) or [])

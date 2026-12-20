@@ -3,6 +3,7 @@
 It writes only under .loopsmith/acceptance/ (ToolBox mode "verifier") and registers the check command; the builder
 can read these tests but never change them. It also reviews checks the builder disputes.
 """
+import json
 from collections.abc import Callable
 
 from ..core import store
@@ -56,9 +57,11 @@ class Verifier(ToolAgent):
         super().__init__(pid, **kw)
         self.role = f"{self.name}:{req['id']}"
         self.req, self.extra = req, extra
-        # the loop's question to a command about to be registered: why it cannot be the check of a requirement
-        # that is not built yet ('' when it can; loop/acceptance.passes_unbuilt runs it)
+        # the loop's question to a command about to be registered: why it looks like the check of nothing ('' when
+        # it does not): it passes in full while tickets of the requirement are not started
+        # (loop/acceptance.passes_unbuilt runs it). Asked once per version of the test files: see register_check.
         self.unbuilt = unbuilt
+        self.early = ""  # the test files (their mark) that passed too early, as they were when it was told
         self.registered: dict = {}
 
     def hooks(self):
@@ -98,9 +101,13 @@ class Verifier(ToolAgent):
                                    self.project.get("plan") or {}, checkrules.stacks(self.toolbox.root), strict=True):
             return (f"error: not registered, the check cannot count as it is:\n{checkrules.note(bad)}\nCorrect the "
                     f"test file (write_file, edit_file), run it once, then call register_check again.")
-        if self.unbuilt is not None and (why := self.unbuilt(command)):
+        mark = json.dumps(checkrules.sources(self.toolbox.root, command), sort_keys=True)
+        if self.unbuilt is not None and mark != self.early and (why := self.unbuilt(command)):
+            self.early = mark
             return why
-        self.registered = {"command": command, "description": description}
+        # Registered again with the same files: it has looked and says the code is there (another ticket may have
+        # built it). Taken, and marked: QA keeps no earlier verdict on such a check once the code changes.
+        self.registered = {"command": command, "description": description} | ({"early": True} if self.early else {})
         return f"check registered for {req_id}: {command}"
 
     def task(self) -> str:

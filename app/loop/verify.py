@@ -203,7 +203,9 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
     if check and not check["passed"] and streak < 2:
         # Deterministic failure: the test output is the feedback. No need to spend a review.
         passed = False
-    elif req.get("passed_review") and check and check["passed"] and _reviewed(req, check):
+    elif req.get("passed_review") and check and check["passed"] and _reviewed(req, check) and (
+            not (req.get("check") or {}).get("early") or (code and (req.get("result") or {}).get("code") == code)):
+        # (a check that passed before its tickets were built says little: its verdict holds for the code it saw)
         # Reviewed before and the check still passes: no regression, keep the verdict.
         passed = True
         verdict = (req.get("result") or {}).get("verdict")

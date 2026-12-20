@@ -305,9 +305,9 @@ def test_a_check_that_passes_before_its_code_exists_is_not_registered(pid, monke
     monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: said.append(text))
     req = store.load(pid)["requirements"][0]
     why = acceptance.passes_unbuilt(pid, req, "python -m pytest -q .loopsmith/acceptance/test_req_1.py")
-    assert why.startswith("error: not registered") and "PASSES in full (2/2 criteria passed)" in why
-    assert f"REQ-1 is not built yet: {tid} not started" in why and "call register_check again" in why
-    assert "call finish and say where" in why  # the way out when it IS built already
+    assert why.startswith("error: not registered yet") and "PASSES in full (2/2 criteria passed)" in why
+    assert f"although {tid} is not started: REQ-1 is not built yet" in why and "call register_check again" in why
+    assert "again with the same command and files" in why  # the way on when another ticket built it already
     assert ran == ["python -m pytest -q .loopsmith/acceptance/test_req_1.py"]
     assert any("passes in full although" in text for text in said)
 
@@ -338,3 +338,18 @@ def test_a_try_that_dies_is_no_refusal(pid, monkeypatch):
     monkeypatch.setattr(verify, "run_check", dies)
     assert acceptance.passes_unbuilt(pid, store.load(pid)["requirements"][0], "pytest x") == ""
     assert any("could not be tried" in text for text in said)
+
+
+def test_a_ticket_for_what_a_later_feature_delivers_does_not_make_the_check_too_early(pid):
+    """The mock build's REQ-1: its check passed REQ-1.1, which was built, and the ticket nobody had started was the
+    one for REQ-1.2 in a later feature."""
+    from app.project import tickets
+    p = store.load(pid)
+    named = tickets.add(p, "F2", "the later part", "task", requirements=["REQ-1"], criteria=["REQ-1.2"])
+    plain = tickets.add(p, "F2", "no criteria named", "task", requirements=["REQ-1"])
+    own = tickets.add(p, "F1", "this feature's part", "task", requirements=["REQ-1"])
+    store.save(p)
+    p = store.load(pid)
+    assert acceptance.unstarted(p, "REQ-1") == [named["id"], plain["id"], own["id"]]  # all of it is held
+    assert acceptance.unstarted(p, "REQ-1", {"REQ-1.2"}, "F1") == [own["id"]]
+    assert acceptance.unstarted(p, "REQ-1", {"REQ-1.3"}, "F1") == [named["id"], own["id"]]

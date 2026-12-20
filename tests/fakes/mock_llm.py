@@ -490,6 +490,9 @@ async def chat(req: Request):
         # First version of every check uses `set -e`, which makes REQ-3's check impossible to pass (deliberately
         # broken test). When the check is disputed the verifier writes a corrected version.
         header = "#!/bin/bash\n" if "disputes the existing check" in task else "#!/bin/bash\nset -e\n"
+        if "PASSES in full" in str(msgs[-1].get("content") or ""):  # an earlier ticket built it: the same files again
+            return reply("", [tc("register_check", req_id=rid, command=f"bash {path}", description="cli check")],
+                         prompt)
         return reply("", [[tc("write_file", path=path, content=header + TESTS[rid] + "\n"),
                            tc("register_check", req_id=rid, command=f"bash {path}", description="cli check"),
                            tc("finish", summary="check written")][min(steps, 2)]], prompt)

@@ -35,7 +35,7 @@ Rules:
   inside `if response.status_code == 200:` or a loop: assert the status (or that the list is not empty) first; never
   `assert True`; never the same test under the names of several criteria. When your run shows the tests PASSING
   although the feature is not built, they test nothing: tighten them, do not register them. register_check tries
-  the check itself: one that passes in full while tickets of the requirement are not started is not registered.
+  the check itself: one that passes in full while tickets of the requirement are not started comes back to you once.
 - NEVER SKIP: no `pytest.skip`, `skipif`, `xfail`, `test.skip`, `{ skip: true }`. A skipped test counts as not found,
   never as passed. While the code does not exist the test must FAIL with its assertion or its import error.
 - Make sure the test file itself is valid: run it once. A failure because the implementation is missing

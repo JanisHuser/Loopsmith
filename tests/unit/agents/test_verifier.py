@@ -128,10 +128,30 @@ def test_the_loops_probe_can_refuse_a_command_that_meets_the_rules(pid):
 
     def unbuilt(command):
         asked.append(command)
-        return "error: not registered: it PASSES in full" if len(asked) == 1 else ""
+        return "error: not registered yet: it PASSES in full"
     v = Verifier(pid, {"id": "REQ-4", "title": "Vendors", "acceptance_criteria": ["adds", "lists"]}, unbuilt=unbuilt)
     cmd = "python -m pytest -q -rA .loopsmith/acceptance/test_req_4.py"
-    assert v.register_check("REQ-4", cmd) == "error: not registered: it PASSES in full" and not v.registered
+    assert v.register_check("REQ-4", cmd) == "error: not registered yet: it PASSES in full" and not v.registered
+    # it changed a test: the new files are tried again
+    (acc / "test_req_4.py").write_text("def test_REQ_4_1_adds():\n    assert add('x') == 2\n"
+                                       "def test_REQ_4_2_lists():\n    assert vendors() == ['x']\n")
+    assert v.register_check("REQ-4", cmd).startswith("error: not registered yet") and asked == [cmd, cmd]
+    # the same files again: it says the code is there already. Taken, and marked
     assert v.register_check("REQ-4", cmd).startswith("check registered") and asked == [cmd, cmd]
+    assert v.registered == {"command": cmd, "description": "", "early": True}
     # a command that breaks a rule is refused for that, and not tried
     assert v.register_check("REQ-4", "echo ok").startswith("error: not registered") and len(asked) == 2
+
+
+def test_a_check_the_probe_has_nothing_against_is_registered_without_a_mark(pid):
+    ws = store.workspace(pid)
+    (ws / "pyproject.toml").write_text("")
+    acc = ws / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True, exist_ok=True)
+    (acc / "test_req_4.py").write_text("def test_REQ_4_1_adds():\n    assert add('x') == 1\n"
+                                       "def test_REQ_4_2_lists():\n    assert vendors() == ['x']\n")
+    v = Verifier(pid, {"id": "REQ-4", "title": "Vendors", "acceptance_criteria": ["adds", "lists"]},
+                 unbuilt=lambda command: "")
+    cmd = "python -m pytest -q -rA .loopsmith/acceptance/test_req_4.py"
+    assert v.register_check("REQ-4", cmd).startswith("check registered")
+    assert v.registered == {"command": cmd, "description": ""}
