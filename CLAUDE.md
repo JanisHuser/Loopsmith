@@ -26,7 +26,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          openai-compatible, anthropic; context windows, slots), swap (one model at a time on the GPU:
                          models take turns, a run holds its model's turn, LLM_SWAP; a run placed elsewhere takes none),
                          livecalls + resources + usage
-                         (Debug page), models
+                         (Debug page), models, drain (before a restart: no agent run starts, the ones in flight
+                         end; GET/POST /engine/drain)
   domain/                what the work is made of, no LLM, imports only core: criteria (stable ids REQ-1.3: a changed
                          text is a new criterion), tickets (the state machine: which status may follow which; set_status
                          checks it for leaves), budgets (a ticket's ledger, counted only up; a new budget is a recorded

@@ -80,6 +80,7 @@ NOT_IN_CONTRACT = {
     "/download/model-host/{name}": "a file download for the GPU PC, not read by the UI",
     "/docs": "FastAPI's own", "/docs/oauth2-redirect": "FastAPI's own", "/redoc": "FastAPI's own",
     "/openapi.json": "FastAPI's own",
+    "/engine/drain": "the engine's own, for whoever restarts it (app/core/drain.py)",
     "/engine/live": "the engine's own, for the web process (app/web/)",
 }
 

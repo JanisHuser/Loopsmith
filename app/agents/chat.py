@@ -266,6 +266,7 @@ class ChatAgent(ToolAgent):
     "Waiting for you" after a turn unless the agent says nothing is open."""
     handle: ClassVar[str] = ""
     does: ClassVar[str] = ""  # for the user and the other agents
+    waits_for_restart = False  # the user is waiting for the answer; a turn in flight is still waited for
     mode: ClassVar[str] = ""
     job = "chat"
 

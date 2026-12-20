@@ -13,7 +13,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, ClassVar
 
-from ..core import llm, store
+from ..core import drain, llm, store
 from ..project import skills
 from .runtime import run_agent
 from .tools import ToolBox
@@ -67,6 +67,7 @@ class ToolAgent(Agent):
     job: ClassVar[str] = ""  # it may load more skills, those made for this job (skills.JOBS); "": none
     terminal: ClassVar[str] = "finish"
     max_steps: int | None = None  # None: the configured limit; an instance may set its own (a worker on a leaf)
+    waits_for_restart: ClassVar[bool] = True  # its run does not start while a restart is announced (core/drain.py)
     options: ClassVar[dict[str, Any]] = {}  # further options of runtime.loop
 
     # ---- what a role fills in
@@ -119,8 +120,14 @@ class ToolAgent(Agent):
         return "\n\n".join(parts)
 
     def run(self) -> dict:
-        """Work until the terminal tool, a stop or the step limit: {"ok", "tool", "result", ...}."""
-        self.toolbox.start_with(self.first_skills())
-        return run_agent(self.pid, self.role, self.system(), self.task(), self.toolbox, should_stop=self.should_stop,
-                         meter=self.meter, terminal=self.terminal, max_steps=self.max_steps,
-                         remind=self.toolbox.remind, **self.options)
+        """Work until the terminal tool, a stop or the step limit: {"ok", "tool", "result", ...}. A run does not
+        start while the engine is about to be restarted (core/drain.py)."""
+        with drain.run(self.pid, self.role, self.should_stop, hold=self.waits_for_restart, on_hold=self.held):
+            self.toolbox.start_with(self.first_skills())
+            return run_agent(self.pid, self.role, self.system(), self.task(), self.toolbox,
+                             should_stop=self.should_stop, meter=self.meter, terminal=self.terminal,
+                             max_steps=self.max_steps, remind=self.toolbox.remind, **self.options)
+
+    def held(self) -> None:
+        store.emit(self.pid, "info", "waits to start: Loopsmith is about to restart for an update, and starts no "
+                                     "run that the restart would interrupt", role=self.role)

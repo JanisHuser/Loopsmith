@@ -115,3 +115,34 @@ def test_no_placeholder_is_left_in_a_prompt(pid):
     for name in skills.load():
         assert "{{" not in skills.text(name, pid, **used.get(name, {})), name
     assert "scores{clarity},dod" in skills.text("story-changes", pid, criteria="clarity")
+
+
+def test_a_run_does_not_start_while_a_restart_is_announced_and_a_chat_does(pid, monkeypatch):
+    import threading
+    import time
+
+    from app.core import drain
+    monkeypatch.setattr(drain, "POLL", 0.01)
+    said, ran = [], []
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: said.append((kind, text, k.get("role"))))
+    monkeypatch.setattr(base, "run_agent", lambda pid, role, *a, **kw: ran.append(
+        (role, [r["role"] for r in drain.state()["active"]])) or {"ok": True})
+    drain.begin()
+    try:
+        t = threading.Thread(target=lambda: Reader(pid).run())
+        t.start()
+        time.sleep(0.1)
+        assert ran == [] and [r["role"] for r in drain.state()["waiting"]] == ["reader"]
+        assert said == [("info", said[0][1], "reader")] and "about to restart" in said[0][1]
+
+        class Talker(chat.ChatAgent):
+            skills, tools = ("chat-rules",), ("read_file", "finish")
+
+            def task(self):
+                return "hello"
+        assert Talker.waits_for_restart is False and Reader.waits_for_restart is True
+    finally:
+        drain.end()
+    t.join(2)
+    assert ran == [("reader", ["reader"])]  # it started once the drain ended, and was in flight while it ran
+    assert drain.state()["active"] == []
