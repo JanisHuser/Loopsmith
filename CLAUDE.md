@@ -87,7 +87,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          per-lane step), pipeline (the loop), planning,
                          acceptance, build, verify (gates), fixing, report, features (schedules them side by
                          side), ticket_qa, finish_gate (QA's checks when a worker calls finish; a leaf's done_when
-                         tests), parent_review (a leaf is held to its checks; its parent is reviewed once all its
+                         tests and its own criteria of each requirement's check: the others are never its to make
+                         pass, ticket_qa files them as a bug of the feature), parent_review (a leaf is held to its checks; its parent is reviewed once all its
                          sub-tasks are done, a finding reopens the leaf that owns the file or becomes a new leaf), supervision (a
                          diagnosis for a ticket stuck on the same failure), leafmodel (a leaf model that keeps failing
                          is skipped for a while), resume (a build the engine's restart interrupted: marked, or

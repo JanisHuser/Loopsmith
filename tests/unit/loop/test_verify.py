@@ -300,12 +300,17 @@ def test_what_the_app_logged_while_a_check_failed():
     """The recipe manager's REQ-4: seven criteria failed with "expected 201, got 500", all on one route."""
     log = "\n".join(['INFO: 127.0.0.1:1 - "POST /api/v1/vendors HTTP/1.1" 307 Temporary Redirect',
                      'INFO: 127.0.0.1:1 - "POST /api/v1/vendors/ HTTP/1.1" 500 Internal Server Error'] * 3
-                    + ['INFO: 127.0.0.1:1 - "GET /health HTTP/1.1" 200 OK',
+                    + ['INFO: 127.0.0.1:1 - "GET /health HTTP/1.1" 200 OK', "INFO: something unrelated",
+                       'INFO: 127.0.0.1:1 - "GET /health HTTP/1.1" 200 OK',
+                       "Error creating vendor: 'contact_email' is an invalid keyword argument for Vendor",
+                       'INFO: 127.0.0.1:1 - "POST /api/v1/vendors/ HTTP/1.1" 500 Internal Server Error',
                        'INFO: 127.0.0.1:1 - "GET /api/v1/vendors/7/notes?x=1 HTTP/1.1" 404 Not Found',
                        "Traceback (most recent call last):", '  File "/workspace/src/app/api/vendors.py", line 3',
                        "sqlalchemy.exc.OperationalError: no such table: vendors"])
     said = verify.app_said(log).splitlines()
-    assert said[0] == verify.APP_SAID and "  POST /api/v1/vendors/ -> 500 (3 times)" in said
+    assert said[0] == verify.APP_SAID and said[1] == "  POST /api/v1/vendors/ -> 500 (4 times)"
+    assert said[2] == "      Error creating vendor: 'contact_email' is an invalid keyword argument for Vendor"
+    assert not any("unrelated" in x for x in said)  # logged before a request that was answered
     assert "  POST /api/v1/vendors -> 307 (3 times)" in said and "  GET /api/v1/vendors/<id>/notes -> 404" in said
     assert said[-1] == "  raised: sqlalchemy.exc.OperationalError: no such table: vendors"
     assert not any("/health" in x for x in said)

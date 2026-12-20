@@ -110,22 +110,39 @@ NO_APP = ("(the check talks to the app over HTTP, but the app did not start with
 _REQUEST = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE) (/\S*?)(?:\?\S*)?(?: HTTP/[\d.]+)?\"? (\d{3})\b")
 _NUMBER = re.compile(r"/\d+(?=/|$)")
 _RAISED = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception)\b.*$", re.MULTILINE)
-APP_SAID = "What the app logged while the check ran (the requests it did not answer with success, what it raised):"
+APP_SAID = ("What the app logged while the check ran (the requests it did not answer with success, what it logged "
+            "before an error, what it raised):")
 
 
 def app_said(log: str, limit: int = 12) -> str:
     """What the app's log says about a failing check: each request it answered with a redirect or an error, counted,
-    and the errors it raised. '' when it logged neither. A check from outside says "expected 201, got 500": the
-    recipe manager's worker on the bug for seven such criteria ended without a change, and the one route behind
-    all seven (POST /api/v1/vendors/) was in the app's log the whole time."""
+    with what it logged right before the first such answer, and the errors it raised. '' when it logged neither. A
+    check from outside says "expected 201, got 500": the recipe manager's worker on the bug for seven such criteria
+    ended without a change, while the app's log named the one route behind all seven (POST /api/v1/vendors/) and
+    why ("'contact_email' is an invalid keyword argument for Vendor")."""
     seen: dict[str, int] = {}
-    for method, path, status in _REQUEST.findall(log or ""):
+    why: dict[str, list[str]] = {}
+    before: list[str] = []  # what was logged since the last request
+    for line in (log or "").splitlines():
+        m = _REQUEST.search(line)
+        if m is None:
+            if line.strip():
+                before.append(line.strip()[:300])
+            continue
+        method, path, status = m.groups()
         if status[0] in "345":
             key = f"{method} {_NUMBER.sub('/<id>', path)} -> {status}"
             seen[key] = seen.get(key, 0) + 1
-    raised = list(dict.fromkeys(m.group(0).strip()[:300] for m in _RAISED.finditer(log or "")))
-    rows = [f"  {k}" + (f" ({n} times)" if n > 1 else "") for k, n in sorted(seen.items(), key=lambda kv: -kv[1])]
-    rows = rows[:limit] + [f"  raised: {x}" for x in raised[-5:]]
+            if status[0] == "5" and before:
+                why.setdefault(key, before[-2:])
+        before = []
+    shown = {x for lines in why.values() for x in lines}
+    raised = [x for x in dict.fromkeys(m.group(0).strip()[:300] for m in _RAISED.finditer(log or ""))
+              if x not in shown]
+    rows = []
+    for key, n in sorted(seen.items(), key=lambda kv: -kv[1])[:limit]:
+        rows += [f"  {key}" + (f" ({n} times)" if n > 1 else ""), *(f"      {x}" for x in why.get(key, []))]
+    rows += [f"  raised: {x}" for x in raised[-5:]]
     return "\n".join([APP_SAID, *rows]) if rows else ""
 
 
