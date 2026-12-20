@@ -399,10 +399,10 @@ KNOWN = "already in your context ({where}): {path} — read it again only after 
 # middle, where the failing assertion is.
 AS_RUN_CHECKS = ("This is run_checks instead: the same checks with the app started fresh from your code, and what the "
                  "app logged.")
-AS_NAMED = "This is the check you named instead, with the app started fresh from your code, and what the app logged."
+AS_NAMED = "This is the check you named instead, with the app started fresh from the code, and what the app logged."
 CHECK_BY_HAND = ("(Not run as typed. An acceptance check calls the app, and run by hand it gets whatever server is "
-                 f"left running in the sandbox: one started before your changes answers with the old code. "
-                 f"{AS_RUN_CHECKS})\n")
+                 "left running in the sandbox: one started before the latest changes answers with the old code, and "
+                 f"with none running the test only says \"connection refused\". {AS_RUN_CHECKS})\n")
 CHECK_NAMED = "check_by_hand"  # the hook that runs the acceptance check a shell command names (loop/finish_gate)
 TEST_RUN = re.compile(r"\bpytest\b|\bnode\s+--test\b|-m\s+unittest\b|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b"
                       r"|\b(?:vitest|jest)\b")

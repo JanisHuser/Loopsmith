@@ -384,7 +384,10 @@ def test_an_acceptance_check_named_in_the_shell_is_run_as_qa_runs_it(project, mo
     out = finish_gate.by_hand(project, "TKT-1", "cd /ws && pytest -v .loopsmith/acceptance/test_REQ-3.py::test_x")
     assert ran == ["REQ-3"] and out.startswith("REQ-3 check: FAIL (exit 1)") and "[1 of 2 criteria]" in out
     assert "got 500 for REQ-3.1" in out and out.endswith(finish_gate.BY_HAND)
+    told = finish_gate.by_hand(project, "TKT-1", "pytest .loopsmith/acceptance/test_REQ-3.py", finish_gate.HELD_TO)
+    assert told.endswith("run_checks runs exactly that.")  # a worker; a judge has no finish
     assert finish_gate.by_hand(project, "TKT-1", "pytest .loopsmith/acceptance/test_REQ-1.py").startswith(
         "REQ-1 check: PASS")
     assert finish_gate.by_hand(project, "TKT-1", "pytest .loopsmith/acceptance/") == ""  # no check named: the gate
-    assert finish_gate.by_hand(project, "TKT-99", "pytest .loopsmith/acceptance/test_REQ-1.py") == ""
+    assert finish_gate.by_hand(project, "", "pytest .loopsmith/acceptance/test_REQ-1.py").startswith(
+        "REQ-1 check: PASS")  # the judge of a requirement: no ticket

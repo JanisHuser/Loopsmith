@@ -268,25 +268,27 @@ def standing(pid: str, tid: str) -> str:
 
 ACCEPTANCE_FILE = re.compile(r"\.loopsmith/acceptance/[\w./-]*\w")
 BY_HAND = ("This is the check as QA runs it: all of it, whichever test of it you named, against the app started fresh "
-           "from your code. What your finish is held to is listed in your task; run_checks runs exactly that.")
+           "from the code.")
+HELD_TO = " What your finish is held to is listed in your task; run_checks runs exactly that."
 
 
-def by_hand(pid: str, tid: str, command: str) -> str:
+def by_hand(pid: str, tid: str, command: str, told: str = "") -> str:
     """The acceptance checks a worker's shell command names, run as the gate runs them: the app started fresh from
     the code, the criteria judged, what the app logged. '' when the command names no requirement's check. The recipe
     manager's TKT-134 (a repair for REQ-2's failing check, with no requirement of its own) asked for REQ-2's test and
-    was answered with its own gate: "All of it passes"."""
+    was answered with its own gate: "All of it passes". tid: '' for a judge of a requirement; told: what a worker
+    is told after it (HELD_TO)."""
     p = store.load(pid)
     t = tickets.get(p, tid)
     asked = set(ACCEPTANCE_FILE.findall(command))
     named = [r for r in p["requirements"]
              if asked & set(ACCEPTANCE_FILE.findall((r.get("check") or {}).get("command") or ""))]
-    if t is None or not named:
+    if not named:
         return ""
     ws = store.workspace(pid)
     clones.sync_checks(pid)
     acceptance.run_setup(pid)
-    later = ticket_qa.later_for(p, t)
+    later = ticket_qa.later_for(p, t) if t else set()
     out = []
     for r in named[:3]:
         c, cmd = verify.run_check(ws, r, later, p.get("plan")), r["check"]["command"]
@@ -298,7 +300,7 @@ def by_hand(pid: str, tid: str, command: str) -> str:
         else:
             out.append(f"{r['id']} check: FAIL (exit {c['exit']}) (`{cmd}`){note}\n"
                        f"{phases.digest(c['output'], OUTPUT_TAIL)}")
-    return "\n\n".join(out) + f"\n\n{BY_HAND}"
+    return "\n\n".join(out) + f"\n\n{BY_HAND}{told}"
 
 
 def checks(p: dict, t: dict) -> dict[str, tuple[bool, str]]:

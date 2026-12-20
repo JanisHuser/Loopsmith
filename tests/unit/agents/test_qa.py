@@ -82,3 +82,18 @@ def test_the_reviewer_is_told_which_finished_tickets_built_the_requirement(proje
     assert "TICKETS THAT BUILT IT:\n- TKT-2: Search" in reviewer.task() and "Not built yet" not in reviewer.task()
     verdict = json.loads(reviewer.toolbox.t_submit_verdict(False, "e", tickets="TKT-2, tkt, TKT-2"))
     assert verdict["tickets"] == ["TKT-2"]
+
+
+def test_a_judge_that_types_an_acceptance_check_gets_qas_run_of_it(project, monkeypatch):
+    """The recipe manager's vendor bug passed its gate with all 14 criteria of REQ-4. Its judge ran the test by hand
+    in a sandbox with no app running, read "connection refused" and sent the ticket back."""
+    from app.loop import finish_gate
+    asked = []
+    monkeypatch.setattr(finish_gate, "by_hand",
+                        lambda pid, tid, cmd: (asked.append((tid, cmd)), "REQ-1 check: PASS")[1])
+    cmd = "cd /workspace && python -m pytest .loopsmith/acceptance/test_req_1.py::test_REQ_1_1 -v"
+    req = {"id": "REQ-1", "title": "recipes", "description": "", "acceptance_criteria": [], "priority": "must",
+           "verification": "review"}
+    for judge, tid in ((TicketQA(project, "TKT-1", []), "TKT-1"), (Reviewer(project, req, ""), "")):
+        out = judge.toolbox.execute("run_command", {"command": cmd})[0]
+        assert out.endswith("REQ-1 check: PASS") and "Not run as typed" in out and asked[-1] == (tid, cmd)
