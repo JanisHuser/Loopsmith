@@ -20,7 +20,7 @@ from . import context as leaf
 from . import devops, task_tools
 from .base import ToolAgent
 from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
-from .tools import PLAYBOOK_FILES, ToolBox, digest
+from .tools import CHECK_NAMED, PLAYBOOK_FILES, ToolBox, digest
 
 # What every worker has from the start. The rest comes with the skills it loads (Builder.grants).
 TOOLS = ("list_files", "read_file", "write_file", "edit_file", "replace_lines", "search", "run_command", "run_tests",
@@ -304,8 +304,9 @@ class Builder(ToolAgent):
                  ref: tuple[str, str] | None = None, *, finish_gate: Callable[[], tuple[bool, str]] | None = None,
                  dispute: Callable[[str, str], str] | None = None,
                  run_checks: Callable[[], tuple[bool, str]] | None = None, checks: str = "",
-                 standing: Callable[[], str] | None = None, **kw):
+                 standing: Callable[[], str] | None = None, by_hand: Callable[[str], str] | None = None, **kw):
         super().__init__(pid, **kw)
+        self.by_hand = by_hand  # an acceptance check typed into the shell, run as the gate runs it
         self.standing = standing  # where a leaf's own tests stand before its first step (loop/finish_gate.standing)
         self.role, self.instruction, self.focus, self.ref = role, instruction, focus, ref
         self.tid = ref[1] if ref is not None and ref[0] == "ticket" else ""
@@ -361,7 +362,9 @@ class Builder(ToolAgent):
 
     def hooks(self) -> dict[str, Callable[..., str]]:
         ticket = task_tools.hooks(self.pid, self.role, self.tid, self.clock) if self.tid else {}
-        own = {"run_checks": self.run_checks} if self.checks is not None else {}
+        own: dict[str, Callable[..., str]] = {"run_checks": self.run_checks} if self.checks is not None else {}
+        if self.by_hand is not None:
+            own[CHECK_NAMED] = self.by_hand  # no tool: run_command asks it
         return {"ask_clarification": self.ask_clarification, **ticket, **own, **phase_tool_hooks(self.pid, self.tid)}
 
     def grants(self) -> dict[str, Callable[..., str]]:

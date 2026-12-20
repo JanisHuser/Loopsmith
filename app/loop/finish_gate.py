@@ -266,6 +266,41 @@ def standing(pid: str, tid: str) -> str:
     return f"{STANDS}\n{said}\n{STANDS_GREEN if all(ok for ok, _ in rows) else STANDS_RED}"
 
 
+ACCEPTANCE_FILE = re.compile(r"\.loopsmith/acceptance/[\w./-]*\w")
+BY_HAND = ("This is the check as QA runs it: all of it, whichever test of it you named, against the app started fresh "
+           "from your code. What your finish is held to is listed in your task; run_checks runs exactly that.")
+
+
+def by_hand(pid: str, tid: str, command: str) -> str:
+    """The acceptance checks a worker's shell command names, run as the gate runs them: the app started fresh from
+    the code, the criteria judged, what the app logged. '' when the command names no requirement's check. The recipe
+    manager's TKT-134 (a repair for REQ-2's failing check, with no requirement of its own) asked for REQ-2's test and
+    was answered with its own gate: "All of it passes"."""
+    p = store.load(pid)
+    t = tickets.get(p, tid)
+    asked = set(ACCEPTANCE_FILE.findall(command))
+    named = [r for r in p["requirements"]
+             if asked & set(ACCEPTANCE_FILE.findall((r.get("check") or {}).get("command") or ""))]
+    if t is None or not named:
+        return ""
+    ws = store.workspace(pid)
+    clones.sync_checks(pid)
+    acceptance.run_setup(pid)
+    later = ticket_qa.later_for(p, t)
+    out = []
+    for r in named[:3]:
+        c, cmd = verify.run_check(ws, r, later, p.get("plan")), r["check"]["command"]
+        note = f" [{c['summary']}]" if c.get("summary") else ""
+        if c.get("void"):
+            out.append(f"{r['id']} check: NOT RUN (`{cmd}`)\n{c['output']}")
+        elif c["passed"]:
+            out.append(f"{r['id']} check: PASS (`{cmd}`){note}")
+        else:
+            out.append(f"{r['id']} check: FAIL (exit {c['exit']}) (`{cmd}`){note}\n"
+                       f"{phases.digest(c['output'], OUTPUT_TAIL)}")
+    return "\n\n".join(out) + f"\n\n{BY_HAND}"
+
+
 def checks(p: dict, t: dict) -> dict[str, tuple[bool, str]]:
     """The acceptance checks QA runs on ticket `t`, in requirement order: {id: (the ticket's own, command)}. Own: a
     requirement the ticket completes; the others passed before it and must not regress (ticket_qa.scope_for)."""

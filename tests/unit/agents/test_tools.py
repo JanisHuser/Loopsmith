@@ -648,6 +648,16 @@ def test_an_acceptance_check_run_by_hand_is_run_as_the_gate_runs_it(tmp_path, mo
     assert tb.t_run_command("cat .loopsmith/acceptance/test_req_4.py").startswith("exit code: 0")  # reading it is fine
     plain = ToolBox(tmp_path, "builder", ["run_command", "finish"])  # no gate to run (not a ticket's run)
     assert plain.t_run_command("python -m pytest .loopsmith/acceptance/test_req_4.py").startswith("exit code: 0")
+    # the check it names is run, not the ticket's own gate: a repair ticket's gate does not hold that check at all
+    asked = []
+    named = ToolBox(tmp_path, "builder", ["run_command", "run_checks", "finish"], hooks={
+        "run_checks": lambda: "tests: PASS",
+        tools.CHECK_NAMED: lambda cmd: (asked.append(cmd), "REQ-2 check: FAIL")[1]})
+    out = named.t_run_command("python -m pytest .loopsmith/acceptance/test_req_2.py::test_req_2_1 -v")
+    assert out.endswith("REQ-2 check: FAIL") and tools.AS_NAMED in out and "tests: PASS" not in out
+    assert asked == ["python -m pytest .loopsmith/acceptance/test_req_2.py::test_req_2_1 -v"]
+    named.hooks[tools.CHECK_NAMED] = lambda cmd: ""  # it names no requirement's check: the ticket's gate, as before
+    assert named.t_run_command("pytest .loopsmith/acceptance/").endswith("tests: PASS")
 
 
 def test_new_code_outside_the_source_tree_is_refused_once(tmp_path):

@@ -397,10 +397,13 @@ KNOWN = "already in your context ({where}): {path} — read it again only after 
 # A shell command that runs tests. Of the 30B's runs that ended at the step limit, 89 test runs went through
 # run_command (the acceptance check is run that way): its answer began with a plugin's warning and was cut in the
 # middle, where the failing assertion is.
+AS_RUN_CHECKS = ("This is run_checks instead: the same checks with the app started fresh from your code, and what the "
+                 "app logged.")
+AS_NAMED = "This is the check you named instead, with the app started fresh from your code, and what the app logged."
 CHECK_BY_HAND = ("(Not run as typed. An acceptance check calls the app, and run by hand it gets whatever server is "
-                 "left running in the sandbox: one started before your changes answers with the old code. This is "
-                 "run_checks instead: the same checks with the app started fresh from your code, and what the app "
-                 "logged.)\n")
+                 f"left running in the sandbox: one started before your changes answers with the old code. "
+                 f"{AS_RUN_CHECKS})\n")
+CHECK_NAMED = "check_by_hand"  # the hook that runs the acceptance check a shell command names (loop/finish_gate)
 TEST_RUN = re.compile(r"\bpytest\b|\bnode\s+--test\b|-m\s+unittest\b|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b"
                       r"|\b(?:vitest|jest)\b")
 
@@ -922,10 +925,13 @@ class ToolBox:
         before = self._snapshot()
         if self.mode == "reviewer" and (err := _read_only_error(command, guarded=bool(before))):
             return err
-        if "run_checks" in self.hooks and TEST_RUN.search(command) and f"{PROTECTED}/acceptance/" in command:
+        if TEST_RUN.search(command) and f"{PROTECTED}/acceptance/" in command:
             # the recipe manager's worker on the vendor bug ran the acceptance test by hand 13 times in two runs:
             # each time a server left running in its sandbox answered 500 with the code it was started with
-            return CHECK_BY_HAND + str(self.hooks["run_checks"]())
+            if CHECK_NAMED in self.hooks and (said := self.hooks[CHECK_NAMED](command)):
+                return CHECK_BY_HAND.replace(AS_RUN_CHECKS, AS_NAMED) + str(said)
+            if "run_checks" in self.hooks:
+                return CHECK_BY_HAND + str(self.hooks["run_checks"]())
         limit = min(timeout or config.COMMAND_TIMEOUT, 1800)
         server = longrun.looks_like_server(command)
         if server:

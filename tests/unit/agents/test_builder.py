@@ -493,3 +493,12 @@ def test_a_leafs_task_says_where_its_tests_stand_and_goes_on_without_when_that_c
     assert said and said[0][0] == "warn" and "no sandbox" in said[0][1]
     empty = builder.Builder(pid, f"leaf:{tid}", "do it", ref=("ticket", tid), standing=lambda: "").task()
     assert "\n\n\n\n=== YOUR TASK" not in empty
+
+
+def test_an_acceptance_check_typed_into_the_shell_reaches_the_gates_run_of_it(ticket, monkeypatch):
+    """run_command asks the hook the loop gave the builder (finish_gate.by_hand), not the ticket's own gate."""
+    pid, tid = ticket
+    tb = builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid), run_checks=lambda: (True, "tests: PASS"),
+                         by_hand=lambda cmd: f"REQ-2 check: FAIL for {cmd.split()[-1]}").toolbox
+    out = tb.execute("run_command", {"command": "pytest .loopsmith/acceptance/test_req_2.py"})[0]
+    assert out.endswith("REQ-2 check: FAIL for .loopsmith/acceptance/test_req_2.py") and "tests: PASS" not in out

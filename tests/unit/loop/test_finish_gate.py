@@ -368,3 +368,23 @@ def test_a_leaf_is_asked_once_a_run_for_its_own_criteria_while_other_tickets_are
     res = finish_gate.check(project, "TKT-1", set())
     assert res["passed"] and "REQ-2 check: PASS for this ticket's criteria" in res["text"]
     assert "REQ-2.1" not in res["text"]
+
+
+def test_an_acceptance_check_named_in_the_shell_is_run_as_qa_runs_it(project, monkeypatch):
+    """The recipe manager's TKT-134 repaired what failed REQ-2's check and had no requirement of its own: it asked
+    for REQ-2's test and was answered with its own gate, "All of it passes"."""
+    ran = []
+
+    def run_check(ws, req, later=None, plan=None):
+        ran.append(req["id"])
+        return {**criteria_result(["REQ-3.1"]), "summary": "1 of 2 criteria"} if req["id"] == "REQ-3" else GREEN
+    monkeypatch.setattr(finish_gate.verify, "run_check", run_check)
+    store.mutate(project, lambda p: [r["check"].update(command=f"pytest .loopsmith/acceptance/test_{r['id']}.py -q")
+                                     for r in p["requirements"]] and p)
+    out = finish_gate.by_hand(project, "TKT-1", "cd /ws && pytest -v .loopsmith/acceptance/test_REQ-3.py::test_x")
+    assert ran == ["REQ-3"] and out.startswith("REQ-3 check: FAIL (exit 1)") and "[1 of 2 criteria]" in out
+    assert "got 500 for REQ-3.1" in out and out.endswith(finish_gate.BY_HAND)
+    assert finish_gate.by_hand(project, "TKT-1", "pytest .loopsmith/acceptance/test_REQ-1.py").startswith(
+        "REQ-1 check: PASS")
+    assert finish_gate.by_hand(project, "TKT-1", "pytest .loopsmith/acceptance/") == ""  # no check named: the gate
+    assert finish_gate.by_hand(project, "TKT-99", "pytest .loopsmith/acceptance/test_REQ-1.py") == ""
