@@ -519,3 +519,13 @@ def test_a_write_that_parses_or_is_of_another_kind_gets_no_note(tmp_path):
     out = tb.execute("write_file", {"path": "data.json", "content": '{"a": 1,}\n'})[0]
     assert out.startswith("wrote data.json (1 lines)\nBUT data.json DOES NOT PARSE as it is now (")
     assert tb.execute("edit_file", {"path": "data.json", "old": "1,}", "new": "1}"})[0] == "edited data.json"
+
+
+def test_a_file_locked_for_the_run_is_not_written_but_can_be_put_back(tmp_path):
+    tb = reading(tmp_path, "a==1\n", "requirements.txt")
+    tb.locked = {"requirements.txt": "error: not for this run: ask the next one"}
+    out = tb.execute("write_file", {"path": "requirements.txt", "content": "b==2\n"})[0]
+    assert out == "error: not for this run: ask the next one"
+    assert (tmp_path / "requirements.txt").read_text() == "a==1\n"
+    tb._check_write(tmp_path / "requirements.txt", restoring=True)  # undo_changes puts a version back
+    assert tb.execute("write_file", {"path": "other.txt", "content": "x\n"})[0].startswith("wrote other.txt")

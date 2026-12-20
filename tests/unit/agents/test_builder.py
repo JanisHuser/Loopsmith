@@ -411,3 +411,41 @@ def test_a_run_on_the_leaf_model_is_not_offered_the_split(ticket):
     out = leaf_run.toolbox.execute("use_skill", {"name": "split-ticket"})[0]
     assert out.startswith("error: this run cannot split") and "call finish" in out
     assert "split_ticket" in builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid)).grants()
+
+
+def test_a_run_on_the_leaf_model_does_not_change_the_environment(ticket, monkeypatch):
+    """13 of the recipe manager's 71 runs on the 8B answered a failing test by rewriting requirements.txt, up to 34
+    times in one run, with packages that do not exist (jose==1.0.0, fastapi==0.21.0): then the install failed too."""
+    monkeypatch.setattr(devops, "on", lambda: True)
+    pid, tid = ticket
+    ws = store.workspace(pid)
+    (ws / "requirements.txt").write_text("fastapi==0.115.0\n")
+    leaf_run = builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid))
+    tb = leaf_run.toolbox
+    assert "write_playbook" not in leaf_run.grants() and "environment" not in tb.offered
+    edit = {"path": "requirements.txt", "old": "fastapi==0.115.0", "new": "fastapi==0.115.0\njose==1.0.0"}
+    for out in (tb.execute("edit_file", edit)[0],
+                tb.execute("write_file", {"path": "requirements.txt", "content": "jose==1.0.0\n"})[0],
+                tb.execute("edit_file", {"path": "requirements.txt", "start_line": 1, "end_line": 1, "new": "x"})[0],
+                tb.execute("write_file", {"path": "pyproject.toml", "content": "[project]\n"})[0],
+                tb.execute("write_file", {"path": "ansible/dev.yml", "content": "- hosts: all\n"})[0]):
+        # the refusal says what the run does instead: nothing here is a dead end
+        assert out.startswith("error: not for this run:") and "write_comment, then call finish" in out
+        assert "your ticket's own files" in out and "The next run on this ticket installs it" in out
+    assert (ws / "requirements.txt").read_text() == "fastapi==0.115.0\n" and not (ws / "pyproject.toml").exists()
+    assert tb.changes == 0
+    for out in (tb.execute("use_skill", {"name": "environment"})[0],
+                tb.execute("write_playbook", {"kind": "dev", "content": "- hosts: all\n"})[0]):
+        assert out.startswith("error: not for this run: the environment is the project's packages and sandboxes")
+    # its own files are its to write, as before
+    assert tb.execute("write_file", {"path": "calc.py", "content": "x = 1\n"})[0].startswith("wrote calc.py")
+
+
+def test_a_run_on_the_builder_model_changes_the_environment_as_before(ticket, monkeypatch):
+    monkeypatch.setattr(devops, "on", lambda: True)
+    pid, tid = ticket
+    (store.workspace(pid) / "requirements.txt").write_text("fastapi==0.115.0\n")
+    run = builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid))
+    assert "write_playbook" in run.grants() and "environment" in run.toolbox.offered and not run.toolbox.locked
+    edit = {"path": "requirements.txt", "old": "fastapi==0.115.0", "new": "fastapi==0.115.0\nhttpx==0.28.0"}
+    assert run.toolbox.execute("edit_file", edit)[0] == "edited requirements.txt"

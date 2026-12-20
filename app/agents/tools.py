@@ -415,6 +415,7 @@ class ToolBox:
         self.offered: dict[str, Skill] = {}  # the skills this run may load (base.ToolAgent)
         self.grants: set[str] = set()  # the tools those may bring along
         self.withheld: dict[str, str] = {}  # tools this run is not offered, with what it does instead when it asks
+        self.locked: dict[str, str] = {}  # files this run does not write (relative), with what it does instead
         self.started: set[str] = set()  # the skills in its system prompt (start_with)
         self.loaded: dict[str, Skill] = {}  # the ones it loaded on the way
         self.rewrites: dict[str, str] = {}  # existing files it may rewrite or delete -> the reason (allow_rewrite)
@@ -464,6 +465,8 @@ class ToolBox:
         if ".git" in rel.split("/"):  # git runs what .git/config and .git/hooks name: in the engine (core/gitenv.py)
             raise PermissionError(f"not allowed: {rel} is git's own data. Loopsmith commits your work itself: change "
                                   f"the project's files, and put what git should ignore into .gitignore.")
+        if rel in self.locked and not restoring:
+            raise PermissionError(self.locked[rel].removeprefix("error: "))  # execute() puts it in front
         if self.writable is not None:
             if rel not in self.writable:
                 raise PermissionError(f"not allowed: {rel}. You may only write: {', '.join(sorted(self.writable))}")

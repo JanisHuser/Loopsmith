@@ -20,7 +20,7 @@ from . import context as leaf
 from . import devops, task_tools
 from .base import ToolAgent
 from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
-from .tools import ToolBox, digest
+from .tools import PLAYBOOK_FILES, ToolBox, digest
 
 # What every worker has from the start. The rest comes with the skills it loads (Builder.grants).
 TOOLS = ("list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
@@ -272,6 +272,16 @@ SPLIT_TOO_EARLY = ("error: too early to split: nobody has written a file for {ti
 
 # After the 8B leaves failed on TKT-44, TKT-46 and TKT-57 they split them into eleven follow-ups from their own to-do
 # lists ("Re-run tests and verify", "Ensure PostgreSQL is running"), each a full ticket for the builder model.
+# 13 of the 71 runs of the recipe manager's 8B leaf model answered a failing test by rewriting requirements.txt, up to
+# 34 times in one run, with packages and versions that do not exist (jose==1.0.0, fastapi==0.21.0, rate-limiter):
+# after that the install failed too. The failures were in the ticket's own files (a test file that did not parse, a
+# module of the project that was not there yet).
+ENV_NOT_HERE = ("error: not for this run: {what} is the project's packages and sandboxes, which this run does not "
+                "change. A failing test is almost always in your ticket's own files: the lines that start with `E` in "
+                "the latest test result give the file and the line. `No module named ...` for a module of this "
+                "project (src..., app...) means that file is missing or misspelled: create it with write_file or "
+                "correct the import. Only when a package from outside the project is missing: say which one in one "
+                "sentence with write_comment, then call finish. The next run on this ticket installs it")
 SPLIT_NOT_HERE = ("error: this run cannot split {tid}: whether a ticket is too big is decided by the next run on it, "
                   "on the stronger model. Do one piece now: make one of its \"Done when\" tests pass with small "
                   "edits (edit_file, then run_tests). When you get no further, call finish and say in the summary "
@@ -340,6 +350,8 @@ class Builder(ToolAgent):
 
     def grants(self) -> dict[str, Callable[..., str]]:
         out = skill_tools(self.pid, self.role)
+        if self.role.startswith("leaf:"):  # the environment is not a leaf model's to change (ENV_NOT_HERE)
+            out.pop("write_playbook", None)
         if self.dispute is not None:
             out["dispute_check"] = self.dispute_check
         if self.tid and not self.role.startswith("leaf:"):  # a leaf's run cannot split: not offered, not refused
@@ -356,6 +368,9 @@ class Builder(ToolAgent):
         tb.max_refusals = int(config.FINISH_MAX_REFUSALS)
         if self.tid and self.role.startswith("leaf:"):
             tb.withheld["split_ticket"] = SPLIT_NOT_HERE.format(tid=self.tid)
+        if self.role.startswith("leaf:"):
+            tb.withheld["write_playbook"] = tb.withheld["environment"] = ENV_NOT_HERE.format(what="the environment")
+            tb.locked = {f: ENV_NOT_HERE.format(what=f) for f in sorted(devops.DEP_FILES | PLAYBOOK_FILES)}
         return tb
 
     def build(self) -> tuple[dict, ToolBox]:
