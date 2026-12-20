@@ -1196,3 +1196,24 @@ def test_a_ticket_that_keeps_failing_lets_the_others_go_first(p):
     tickets.record_failure(stuck, "run", "x")
     tickets.record_failure(stuck, "run", "x")
     assert budgets.since_grant(stuck, "failures") == tickets.KEEPS_FAILING
+
+
+def test_a_failing_requirement_goes_back_to_the_tickets_whose_own_criteria_fail(p):
+    """The recipe manager's REQ-2 failed its QA round on eleven tests and went back to eight tickets with one text:
+    the tests were then a failure all of them "shared", and the lane halted on it."""
+    plans, filter_, details, old = (tickets.add(p, "S1", x, requirements=["REQ-1"]) for x in ("plans", "filter",
+                                                                                              "details", "old"))
+    for t in (plans, filter_, details, old):
+        tickets.set_status(p, t["id"], "done", "qa")
+    said = {plans["id"]: "FAILED test_req_1_1 - assert 422 == 201", filter_["id"]: "FAILED test_req_1_2 - 500",
+            details["id"]: "", old["id"]: None}
+    out = tickets.feature_findings(p, "S1", {"REQ-1": "REQ-1 FAILS verification: 2 failed"}, {}, "S1 QA round 1",
+                                   own=lambda rid, t: said[t["id"]])
+    assert out == [plans["id"], filter_["id"], old["id"]] and details["status"] == "done"  # its criteria pass
+    assert plans["failures"][-1]["keys"] == ["test_req_1_1"] and filter_["failures"][-1]["keys"] == ["test_req_1_2"]
+    assert "REQ-1 FAILS verification" in old["comments"][-1]["text"]  # no criteria of its own: the whole finding
+    for t in (plans, filter_, old):
+        t["status"] = "done"
+    said.update({plans["id"]: "", filter_["id"]: "", old["id"]: ""})  # the check names no owner: all, as before
+    assert len(tickets.feature_findings(p, "S1", {"REQ-1": "x"}, {}, "S1 QA round 2",
+                                        own=lambda rid, t: said[t["id"]])) == 4

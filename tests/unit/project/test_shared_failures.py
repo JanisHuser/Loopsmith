@@ -79,3 +79,16 @@ def test_a_reason_names_its_file_and_only_reasons_that_count_are_shared():
     _fail(b, "FAILED tests/test_db.py::test_connect\nNo module named 'sqlalchemy'", 11)
     keys, tids = shared_failures.shared(p, "F1", counts=lambda k: not shared_failures.file_of(k))
     assert keys == ["missing:sqlalchemy"] and tids == [a["id"], b["id"]]
+
+
+def test_the_id_of_a_requirement_is_no_shared_cause():
+    """A feature's QA round sends a failing requirement back to its tickets, each for its own criteria: what they
+    share is the requirement, not what is broken."""
+    p = _project()
+    a, b, _, _ = p["tickets"]
+    _fail(a, "REQ-2: this ticket's criteria REQ-2.1 FAIL the acceptance check\nFAILED acc/test_req_2.py::test_2_1", 10)
+    _fail(b, "REQ-2: this ticket's criteria REQ-2.4 FAIL the acceptance check\nFAILED acc/test_req_2.py::test_2_4", 11)
+    assert "REQ-2" in a["failures"][-1]["keys"]
+    assert shared_failures.shared(p, "F1") == ([], [])
+    _fail(b, "FAILED acc/test_req_2.py::test_2_1", 12)
+    assert shared_failures.shared(p, "F1") == (["acc/test_req_2.py::test_2_1"], [a["id"], b["id"]])

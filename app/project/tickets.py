@@ -1184,11 +1184,17 @@ def file_bug(p: dict, sid: str, key: str, title: str, description: str, requirem
 def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: dict[str, list[str]],
                      label: str, max_fails: int = 0, max_failures: int = 0, supervise: bool = False,
                      concerned: dict[str, list[str]] | None = None,
-                     titles: dict[str, str] | None = None) -> list[str]:
+                     titles: dict[str, str] | None = None,
+                     own: Callable[[str, dict], str | None] | None = None) -> list[str]:
     """Feature verification failed: each failing requirement goes back to its done leaves (their worker built it;
     one comment each, priority A), only to those in `concerned` (requirement -> tickets the reviewer named) when it
     names any of them; a failure no ticket owns (a gate, an exploit, an earlier feature's story) becomes a bug (named by
     `titles`, when it is in there).
+    own(requirement, ticket): the finding about the ticket's own criteria of it; "" when none of its criteria fail,
+    None when the check does not say which criteria fail (or the ticket has none). Where it names an owner, the
+    requirement goes back to the tickets whose criteria fail, each with its own finding, and the others stay done:
+    the recipe manager's REQ-2 went back to eight tickets with one text, which made its eleven failing tests a failure
+    "shared" by all of them and halted the lane.
     Returns the tickets sent back (not those that are FAILED now: they wait for the user)."""
     out: list[str] = []
     for key in sorted(failures):
@@ -1198,9 +1204,13 @@ def feature_findings(p: dict, sid: str, failures: dict[str, str], requirements: 
             continue  # still being built: QA judges it again when it is done
         if mine:
             named = [t for t in mine if t["id"] in (concerned or {}).get(key, [])]
+            theirs = {t["id"]: own(key, t) for t in named or mine} if own is not None else {}
+            held = any(theirs.values())  # someone's own criteria fail: the tickets whose criteria pass stay done
             for t in named or mine:
-                if qa_fail(p, t["id"], [text], label, max_fails, max_failures=max_failures,
-                           supervise=supervise)["status"] != "failed":
+                if held and theirs[t["id"]] == "":
+                    continue
+                if qa_fail(p, t["id"], [(theirs.get(t["id"]) if held else "") or text], label, max_fails,
+                           max_failures=max_failures, supervise=supervise)["status"] != "failed":
                     out.append(t["id"])
             continue
         what = key.replace("gate:", "the ") + (" gate" if key.startswith("gate:") else "")

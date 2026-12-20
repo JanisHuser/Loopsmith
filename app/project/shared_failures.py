@@ -4,20 +4,23 @@ same reason mean the project itself is broken, and every worker that starts runs
 lane halts (app/loop/lanehalt.py) and the cause is fixed once.
 
 Only reasons that say what is broken count: a module, a test, the run gate. "gate:tests" alone does not: two tickets
-whose own different tests fail do not share a cause. Failures before the lane's last halt do not count either: the
-halt dealt with them."""
+whose own different tests fail do not share a cause. Neither does a requirement's id: a feature's QA round sends a
+failing requirement back to all its tickets, and each fails its own criteria of it. Failures before the lane's last
+halt do not count either: the halt dealt with them."""
+import re
 from collections.abc import Callable
 
 from . import tickets
 
 CLOSED = ("done", "cancelled")  # a FAILED ticket still counts: it gave up on the same wall
 VAGUE = ("gate:tests", "step limit")
+REQUIREMENT = re.compile(r"REQ-\d+")  # which requirement fails, not what is broken: its tickets each fail their part
 
 
 def _keys(t: dict, since: float) -> set[str]:
     """The reasons of the ticket's failures since `since` that say what is broken."""
     return {k for f in t.get("failures") or [] if float(f.get("t") or 0) > since
-            for k in f.get("keys") or [] if k not in VAGUE}
+            for k in f.get("keys") or [] if k not in VAGUE and not REQUIREMENT.fullmatch(k)}
 
 
 def file_of(key: str) -> str:

@@ -88,6 +88,26 @@ def test_send_back_hands_on_the_tickets_the_reviewer_named(project, monkeypatch)
     assert seen["concerned"] == {"REQ-1": ["TKT-3"]}
 
 
+def test_send_back_says_what_the_check_found_for_a_tickets_own_criteria(project, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(features.tickets, "feature_findings", lambda *a, **kw: seen.update(kw) or [])
+    store.mutate(project, lambda p: p["requirements"][0].update(check={"command": "pytest acc"}))
+    check = {"command": "pytest acc", "exit": 1, "passed": False, "app": "",
+             "output": "FAILED acc/test_req_1.py::test_REQ_1_1_adds - assert 500 == 201\n"
+                       "FAILED acc/test_req_1.py::test_REQ_1_2_lists - assert 404 == 200",
+             "criteria": {"passed": False, "by": "criteria", "later": [],
+                          "criteria": {"REQ-1.1": False, "REQ-1.2": False, "REQ-1.3": True}}}
+    failed = {"id": "REQ-1", "passed": False, "outcome": "FAIL", "check": check, "verdict": None}
+    features.send_back(project, threading.Event(), "F1", [failed], [], {}, "F1 QA round 1")
+    own = seen["own"]
+    mine = own("REQ-1", {"id": "TKT-1", "files": ["a.py"], "criteria": ["REQ-1.1"]})
+    assert "this ticket's criteria REQ-1.1 FAIL" in mine and "test_REQ_1_1_adds" in mine
+    assert "test_REQ_1_2_lists" not in mine  # another ticket's
+    assert own("REQ-1", {"id": "TKT-2", "files": ["b.py"], "criteria": ["REQ-1.3"]}) == ""  # its criteria pass
+    assert own("REQ-1", {"id": "TKT-3", "files": [], "criteria": []}) is None  # no leaf with criteria: as before
+    assert own("REQ-1", {"id": "TKT-4", "files": ["c.py"], "criteria": []}) is None
+
+
 def test_a_requirements_code_is_what_its_tickets_changed(project, tmp_path):
     from app.project import tickets
     from tests.unit.gitrepo import commit, init
