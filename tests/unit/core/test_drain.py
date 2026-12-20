@@ -69,3 +69,22 @@ def test_a_drain_nobody_ends_does_not_hold_a_build_for_good(monkeypatch):
     monkeypatch.setattr(drain, "MAX_SECONDS", 0)
     time.sleep(0.01)
     assert not drain.draining() and drain.state()["since"] is None
+
+
+def test_a_restart_that_does_not_come_does_not_hold_the_runs_back(monkeypatch):
+    """The first drained update: the script failed one line before the restart; five runs waited four minutes, and
+    would have waited the rest of the hour."""
+    now = [1000.0]
+    monkeypatch.setattr(drain.time, "time", lambda: now[0])
+    with drain.run("p", "builder"):
+        drain.begin()
+        now[0] += drain.IDLE_SECONDS * 3
+        assert drain.draining()  # a run is in flight: the restart is not due yet
+    assert drain.draining()  # nothing in flight from now on
+    now[0] += drain.IDLE_SECONDS - 1
+    assert drain.draining()
+    now[0] += 2
+    assert not drain.draining() and drain.state()["since"] is None
+    drain.begin()  # the next announcement starts its own count
+    now[0] += drain.IDLE_SECONDS - 1
+    assert drain.draining()

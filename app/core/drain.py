@@ -6,7 +6,9 @@ RESUME_ON_START continues loses nothing. Five builder runs were in flight at eve
 build: every update stopped them, 11 runs and 2.7 hours of them in two days.
 
 The state is the engine's memory only: a restart ends a drain, and so does MAX_SECONDS, so that a drain nobody ends
-cannot hold a build for good. Chats do not wait (HOLD is the caller's), they are only counted as in flight.
+cannot hold a build for good. So does IDLE_SECONDS with nothing in flight: the restart was due and did not come (the
+first drained update's script failed one line before it, and five runs waited until someone looked). Chats do not
+wait (HOLD is the caller's), they are only counted as in flight.
 """
 import itertools
 import threading
@@ -15,10 +17,12 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 MAX_SECONDS = 3600
+IDLE_SECONDS = 300
 POLL = 1.0
 
 _lock = threading.Lock()
 _since: float | None = None
+_idle: float | None = None  # since when nothing is in flight, while a drain is on
 _active: dict[int, dict] = {}
 _waiting: dict[int, dict] = {}
 _ids = itertools.count(1)
@@ -26,25 +30,30 @@ _ids = itertools.count(1)
 
 def begin() -> dict:
     """No agent run starts from now on."""
-    global _since
+    global _since, _idle
     with _lock:
-        _since = _since or time.time()
+        if _since is None:
+            _since, _idle = time.time(), None
     return state()
 
 
 def end() -> dict:
     """Runs start again; the ones that waited go on."""
-    global _since
+    global _since, _idle
     with _lock:
-        _since = None
+        _since = _idle = None
     return state()
 
 
 def draining() -> bool:
-    global _since
+    global _since, _idle
+    now = time.time()
     with _lock:
-        if _since is not None and time.time() - _since > MAX_SECONDS:
-            _since = None
+        if _since is None:
+            return False
+        _idle = None if _active else _idle or now
+        if now - _since > MAX_SECONDS or (_idle is not None and now - _idle > IDLE_SECONDS):
+            _since = _idle = None
         return _since is not None
 
 
