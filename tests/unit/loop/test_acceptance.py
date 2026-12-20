@@ -62,3 +62,73 @@ def test_a_check_that_runs_no_acceptance_test_is_written_again(pid, monkeypatch)
     acceptance.ensure_checks(pid, threading.Event())
     assert written == ["REQ-1", "REQ-4"]  # not a real one, not one left empty on purpose
     assert store.load(pid)["requirements"][0]["check"]["command"] == "bash .loopsmith/acceptance/REQ-1.sh"
+
+
+@pytest.fixture
+def flawed(pid, monkeypatch):
+    """A FastAPI project whose REQ-1 check starts the app itself (the recipe manager's REQ-4) and whose REQ-2 check
+    is sound."""
+    def change(p):
+        p["plan"] = {"test": {"command": "python -m pytest -v"}, "run": {"start": "uvicorn src.app.main:app"},
+                     "contract": ""}
+        p["requirements"] = [
+            {"id": "REQ-1", "title": "a", "verification": "automated", "acceptance_criteria": ["adds"],
+             "fail_streak": 3, "passed_review": True,
+             "check": {"command": "python -m pytest -q .loopsmith/acceptance/test_req_1.py"}},
+            {"id": "REQ-2", "title": "b", "verification": "automated", "acceptance_criteria": ["lists"],
+             "check": {"command": "python -m pytest -q .loopsmith/acceptance/test_req_2.py"}}]
+    store.mutate(pid, change)
+    acc = store.workspace(pid) / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True, exist_ok=True)
+    (acc / "test_req_1.py").write_text("import subprocess\nsubprocess.Popen(['python3', 'src/app/main.py'])\n"
+                                       "def test_REQ_1_1_adds():\n    import requests\n"
+                                       "    assert requests.get('http://localhost:8000/x').ok\n")
+    (acc / "test_req_2.py").write_text("def test_REQ_2_1_lists():\n    assert False\n")
+    events = []
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: events.append((kind, text)))
+    monkeypatch.setattr(acceptance, "run_setup", lambda pid: None)
+    monkeypatch.setattr(acceptance.clones, "sync_checks", lambda pid: None)
+    monkeypatch.setattr(acceptance.clones, "publish_checks", lambda pid, msg: None)
+    monkeypatch.setattr(acceptance.runner, "phase", lambda *a, **k: None)
+    monkeypatch.setattr(acceptance.runner, "step", lambda *a, **k: None)
+    return events
+
+
+def test_a_check_that_cannot_pass_is_written_again_before_it_is_run(pid, flawed, monkeypatch):
+    asked = []
+
+    def write_check(pid, ev, req, extra=""):
+        asked.append((req["id"], extra))
+        return {"command": "python -m pytest -q -rA .loopsmith/acceptance/test_req_1_again.py"}
+    monkeypatch.setattr(acceptance, "write_check", write_check)
+    acceptance.ensure_checks(pid, threading.Event())
+    assert [rid for rid, _ in asked] == ["REQ-1"]  # the sound one stays
+    assert "CANNOT PASS" in asked[0][1] and "it starts the app itself" in asked[0][1]
+    r = store.load(pid)["requirements"][0]
+    assert r["check"]["command"].endswith("test_req_1_again.py") and r["fail_streak"] == 0 and not r["passed_review"]
+    assert any(kind == "dispute" and "cannot pass whatever the code does" in text for kind, text in flawed)
+    assert any("check written again" in text for _, text in flawed)
+
+
+def test_a_check_the_verifier_leaves_as_it_is_is_not_asked_for_forever(pid, flawed, monkeypatch):
+    asked = []
+    monkeypatch.setattr(acceptance, "write_check", lambda pid, ev, req, extra="": asked.append(req["id"]))
+    for _ in range(4):
+        acceptance.ensure_checks(pid, threading.Event())
+    assert asked == ["REQ-1"] * acceptance.FLAW_TRIES  # then the check stays; its rounds and disputes decide
+    r = store.load(pid)["requirements"][0]
+    assert r["check_flaws"] == {"command": r["check"]["command"], "tries": 2} and r["fail_streak"] == 3
+    assert sum("registered no other check" in text for _, text in flawed) == 2
+    # another check command with a flaw is a new case
+    (store.workspace(pid) / ".loopsmith/acceptance/test_req_1b.py").write_text(
+        "import subprocess\nsubprocess.Popen(['x'])\nURL = 'http://localhost:1'\ndef test_REQ_1_1_a():\n    pass\n")
+    acceptance.set_req(pid, "REQ-1", check={"command": "pytest .loopsmith/acceptance/test_req_1b.py"})
+    acceptance.ensure_checks(pid, threading.Event())
+    assert len(asked) == 3
+
+
+def test_requirements_outside_the_scope_keep_their_checks(pid, flawed, monkeypatch):
+    asked = []
+    monkeypatch.setattr(acceptance, "write_check", lambda pid, ev, req, extra="": asked.append(req["id"]))
+    acceptance.ensure_checks(pid, threading.Event(), only={"REQ-2"})
+    assert asked == []

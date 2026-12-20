@@ -5,6 +5,10 @@ TKT-9 only. Indirect ones are dropped (`direct`), cycles are refused (`would_cyc
 ticket it names is DONE (it passed QA and is merged into its feature); a worker never starts a ticket before that.
 A dependency on a ticket that does not exist (any more) is dropped when the project loads (app/project/tickets.py).
 Cycles in data written before these rules or by hand are found by `on_cycle`: those tickets can never start.
+
+A ticket never depends on its own parent, grandparent or sub-task (`family`): a parent is DONE when its sub-tasks
+are, so the two would wait for each other. The recipe manager's planner gave three sub-tasks their parent as a
+dependency; they never started, and their feature went through its QA rounds without five of its criteria built.
 """
 
 MET = ("done",)
@@ -33,6 +37,26 @@ def direct(tickets: list[dict], deps: list[str]) -> list[str]:
     """`deps` without duplicates and without the ones another dep already depends on (indirect dependencies)."""
     deps = list(dict.fromkeys(deps))
     return [d for d in deps if not any(d in reachable(tickets, [o]) for o in deps if o != d)]
+
+
+def family(tickets: list[dict], tid: str, parent: str | None = None) -> set[str]:
+    """The ticket's ancestors and descendants by `parent`: tickets it can never wait for. parent: its parent, for a
+    ticket that is not in the list yet."""
+    parents = {t["id"]: t.get("parent") or "" for t in tickets}
+    if parent is not None:
+        parents[tid] = parent
+    out: set[str] = set()
+    up = parents.get(tid, "")
+    while up and up not in out and up != tid:
+        out.add(up)
+        up = parents.get(up, "")
+    todo = [tid]
+    while todo:
+        cur = todo.pop()
+        for child in (i for i, par in parents.items() if par == cur and i not in out and i != tid):
+            out.add(child)
+            todo.append(child)
+    return out
 
 
 def would_cycle(tickets: list[dict], tid: str, deps: list[str]) -> bool:

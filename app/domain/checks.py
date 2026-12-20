@@ -34,12 +34,17 @@ def _status(line: str) -> bool | None:
     return None
 
 
+def named(text: str) -> set[str]:
+    """The criterion ids a text names, as REQ-1.3 or REQ_1_3 (a test file's test names, a line of output)."""
+    return {f"REQ-{a}.{b}" for a, b in _ID.findall(text or "")}
+
+
 def criteria_results(output: str) -> dict[str, bool]:
     """{criterion id: passed} for every criterion a test line names. A criterion with several tests passes only when
     all of them do."""
     out: dict[str, bool] = {}
     for line in (output or "").splitlines():
-        ids = {f"REQ-{a}.{b}" for a, b in _ID.findall(line)}
+        ids = named(line)
         if not ids or (ok := _status(line)) is None:
             continue
         for cid in ids:

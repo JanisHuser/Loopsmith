@@ -78,15 +78,19 @@ def test_scrum_master_builds_a_ticket_tree(project, monkeypatch):
         top = tb.execute("create_ticket", {"title": "Calculator", "type": "story", "description": "all of it"})[0]
         mid = tb.execute("create_ticket", {"title": "Parser", "type": "task", "description": "p",
                                            "parent": top.split()[1]})[0]
-        tb.execute("create_ticket", {"title": "Tokens", "type": "chore", "description": "t", "parent": mid.split()[1]})
+        low = tb.execute("create_ticket", {"title": "Tokens", "type": "chore", "description": "t",
+                                           "parent": mid.split()[1], "depends_on": [mid.split()[1]]})[0]
+        said.append(low)  # the recipe manager's planner gave sub-tasks their parent as a dependency: a deadlock
         assert tb.execute("create_ticket", {"title": "x", "type": "task", "description": "x",
                                             "parent": "TKT-99"})[0].startswith("error: parent TKT-99")
         return {"result": "planned"}
 
+    said: list[str] = []
     monkeypatch.setattr(base, "run_agent", agent)
     ScrumMaster(project, store.load(project)["plan"]["features"][1]).plan()
     t = store.load(project)["tickets"]
     assert [(x["id"], x["parent"]) for x in t] == [("TKT-1", ""), ("TKT-2", "TKT-1"), ("TKT-3", "TKT-2")]
+    assert t[2]["depends_on"] == [] and "not on TKT-2: a sub-task never waits for its parent" in said[0]
 
 
 def test_a_ticket_is_created_once(project, monkeypatch):

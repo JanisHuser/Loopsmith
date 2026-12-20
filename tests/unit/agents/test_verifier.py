@@ -37,3 +37,43 @@ def test_hollow_names_what_a_check_lacks(tmp_path):
     dotted = verifier.hollow("cd /workspace && python3 -m pytest -q .loopsmith/acceptance/req_4.test.py")
     assert "cannot import req_4.test.py" in dotted and ".loopsmith/acceptance/test_req_4.py" in dotted
     assert not verifier.hollow("node --test .loopsmith/acceptance/req_4.test.mjs")
+
+
+def test_a_check_that_cannot_pass_is_not_registered(pid):
+    """What the recipe manager's checks did: another framework than the project's, no test for a criterion, the app
+    started by the test, skips. Each refusal says what to write instead."""
+    p = store.load(pid)
+    p["plan"] = {"test": {"command": "python -m pytest -v"}, "contract": "",
+                 "run": {"start": "uvicorn src.app.main:app --port 8000"}}
+    store.save(p)
+    ws = store.workspace(pid)
+    (ws / "pyproject.toml").write_text("")
+    acc = ws / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True, exist_ok=True)
+    v = Verifier(pid, {"id": "REQ-4", "title": "Vendors", "acceptance_criteria": ["adds", "lists"]})
+    (acc / "req_4.test.mjs").write_text("import { execSync } from 'child_process';\n"
+                                        "test('REQ-4.1 adds', () => fetch('http://localhost:8000/v'))\n")
+    out = v.register_check("REQ-4", "node --test .loopsmith/acceptance/req_4.test.mjs")
+    assert out.startswith("error: not registered, the check cannot count as it is:") and not v.registered
+    assert "- it runs with node" in out and "- no test is named with REQ-4.2" in out
+    assert "- it starts the app itself" in out and "register_check again" in out
+    (acc / "test_req_4.py").write_text("import pytest\ndef test_REQ_4_1_adds():\n    pytest.skip('later')\n"
+                                       "def test_REQ_4_2_lists():\n    assert False\n")
+    out = v.register_check("REQ-4", "python -m pytest -q -rA .loopsmith/acceptance/test_req_4.py")
+    assert "- it skips tests" in out and out.count("\n- ") == 1 and not v.registered
+    (acc / "test_req_4.py").write_text("def test_REQ_4_1_adds():\n    assert False\n"
+                                       "def test_REQ_4_2_lists():\n    assert False\n")
+    assert v.register_check("REQ-4", "python -m pytest -q -rA .loopsmith/acceptance/test_req_4.py").startswith(
+        "check registered")
+
+
+def test_the_verifier_is_told_what_the_check_printed_and_why_it_cannot_pass():
+    req = {"id": "REQ-4", "check": {"command": "node --test x.mjs"},
+           "result": {"check": {"output": "Command failed: python3 src/app/main.py\nNo module named 'src'"}}}
+    note = verifier.dispute_note(req, "Reviewer: the test file is missing")
+    assert "the test file is missing" in note and "What the check printed when it last ran:" in note
+    assert "No module named 'src'" in note
+    assert "What the check printed" not in verifier.dispute_note({"id": "REQ-4", "check": {"command": "x"}}, "why")
+    note = verifier.flaw_note(req, ["it starts the app itself", "no test is named with REQ-4.9"])
+    assert "CANNOT PASS" in note and "- it starts the app itself\n- no test is named with REQ-4.9" in note
+    assert "No module named 'src'" in note and "register the new check" in note

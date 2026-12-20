@@ -1,8 +1,9 @@
 """Acceptance checks: the Verifier writes a locked test per requirement before the code exists, and reviews the
 checks the builder (or a reviewer) disputes. Inside a feature's lane the Verifier works in the feature's clone, on
 the locked copy from main, and what it writes goes back to main at once (app/workspace/clones.py)."""
-from ..agents.verifier import Verifier, dispute_note, hollow
+from ..agents.verifier import Verifier, dispute_note, flaw_note, hollow
 from ..core import store
+from ..project import checkrules
 from ..workspace import clones, deps
 from ..workspace.shell import run_shell
 from . import runner
@@ -41,20 +42,59 @@ def _missing(req: dict) -> bool:
     return not chk or bool(chk.get("command") and hollow(chk["command"]))
 
 
-def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
-    """Write the missing acceptance checks (only for the requirements in `only`, when given)."""
-    p = store.load(pid)
-    todo = [r for r in p["requirements"] if r["verification"] == "automated" and _missing(r)
-            and (only is None or r["id"] in only)]
-    if not todo:
+FLAW_TRIES = 2  # so often the Verifier is asked to write a check again that cannot pass, per check command
+
+
+def _flaws(pid: str, p: dict, req: dict) -> list[str]:
+    """Why the requirement's check cannot pass whatever the code does (project/checkrules.py); [] when it can, has
+    none, or the Verifier was asked FLAW_TRIES times for this very check already."""
+    cmd = (req.get("check") or {}).get("command") or ""
+    asked = req.get("check_flaws") or {}
+    if not cmd or (asked.get("command") == cmd and asked.get("tries", 0) >= FLAW_TRIES):
+        return []
+    ws = store.workspace(pid)
+    return checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), p.get("plan") or {}, checkrules.stacks(ws))
+
+
+def _rewrite(pid: str, stop_ev, req: dict, found: list[str]) -> None:
+    """The Verifier writes a check again that cannot pass. One that it leaves as it is stays (it is asked FLAW_TRIES
+    times): the check then fails its rounds and is disputed like any other."""
+    cmd = req["check"]["command"]
+    store.emit(pid, "dispute", f"{req['id']}: its check cannot pass whatever the code does, the verifier writes it "
+                               f"again:\n{checkrules.note(found)}")
+    runner.step(pid, "write_tests", f"QA: writing the acceptance test for {req['id']} again")
+    chk = write_check(pid, stop_ev, req, flaw_note(req, found))
+    if chk and chk != req.get("check"):
+        set_req(pid, req["id"], check=chk, fail_streak=0, passed_review=False, check_flaws=None)
+        store.emit(pid, "dispute", f"{req['id']}: check written again: `{chk['command']}`")
         return
-    runner.phase(pid, "testing", f"Writing locked acceptance checks for {len(todo)} requirement(s)")
+    tries = ((req.get("check_flaws") or {}).get("tries", 0) if (req.get("check_flaws") or {}).get("command") == cmd
+             else 0) + 1
+    set_req(pid, req["id"], check_flaws={"command": cmd, "tries": tries})
+    store.emit(pid, "warn", f"{req['id']}: the verifier registered no other check (attempt {tries}/{FLAW_TRIES}); "
+                            f"the check stays as it is")
+
+
+def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
+    """Write the missing acceptance checks, and again those that cannot pass whatever the code does (only for the
+    requirements in `only`, when given)."""
+    p = store.load(pid)
+    mine = [r for r in p["requirements"] if r["verification"] == "automated" and (only is None or r["id"] in only)]
+    todo = [r for r in mine if _missing(r)]
+    if any((r.get("check") or {}).get("command") for r in mine if r not in todo):
+        clones.sync_checks(pid)  # their files as they are locked, before they are read
+    flawed = [(r, found) for r in mine if r not in todo and (found := _flaws(pid, p, r))]
+    if not todo and not flawed:
+        return
+    runner.phase(pid, "testing", f"Writing locked acceptance checks for {len(todo) + len(flawed)} requirement(s)")
     clones.sync_checks(pid)
     run_setup(pid)
     for req in todo:
         runner.step(pid, "write_tests", f"QA: writing the acceptance test for {req['id']}")
         chk = write_check(pid, stop_ev, req)
         set_req(pid, req["id"], check=chk or {"command": "", "description": "no automated check"})
+    for req, found in flawed:
+        _rewrite(pid, stop_ev, req, found)
     store.git_commit(pid, "acceptance checks")
     clones.publish_checks(pid, "acceptance checks")
 

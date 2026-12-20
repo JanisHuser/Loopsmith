@@ -12,7 +12,7 @@ from ..agents.briefs import existing_code
 from ..core import config, guidance, store
 from ..domain import checks as criteria_checks
 from ..domain import criteria
-from ..project import clarify, tickets
+from ..project import checkrules, clarify, tickets
 from ..workspace import clones, phases, quality, sandbox, screenshots, ticketwork, treeguard
 from ..workspace.shell import run_shell
 from . import acceptance, prod_check, report, runner
@@ -88,36 +88,46 @@ def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict], later: set[str]) -
     return checks
 
 
-# A check that talks to the app over HTTP finds nobody there: checks run without the app (the recipe manager's
-# REQ-5 check fetched http://localhost:8000 nine times, "fetch failed", and no ticket could ever pass it).
+# A check that talks to the app over HTTP needs it running. The recipe manager's REQ-5 check fetched
+# http://localhost:8000 nine times, "fetch failed", and no ticket could ever pass it. One that names localhost
+# (project/checkrules.py) is run with the plan's app started; so is one whose output says nobody answered.
 _NO_APP = re.compile(r"ECONNREFUSED|fetch failed|Connection refused|Failed to establish a new connection"
                      r"|Connect call failed|connection attempts failed", re.IGNORECASE)
 _CHECK_EXIT = "__LOOPSMITH_CHECK_EXIT__"
-WITH_APP = "(the check found no app to talk to: it was run again with the app started by the plan's run commands)"
+WITH_APP = "(run with the app started by the plan's run commands, since the check talks to it over HTTP)"
+NO_APP = ("(the check talks to the app over HTTP, but the app did not start with the plan's run commands: {why}. "
+          "The check ran without it.)")
 
 
-def _with_app(ws: Path, cmd: str, plan: dict) -> tuple[int, str] | None:
-    """The check `cmd` run while the plan's app is up (started and ready): (exit, output), None when the app did
-    not get ready (the run gate says why)."""
-    r = phases.run_app(ws, plan.get("run"), after_ready=f"( {cmd} ) 2>&1; echo {_CHECK_EXIT}$?",
-                       setup=plan.get("setup_command") or "")
+def _with_app(ws: Path, cmd: str, plan: dict) -> tuple[int, str] | str:
+    """The check `cmd` run while the plan's app is up (started and ready): (exit, output); why not, when the app
+    did not get ready. The smoke command is left out: it is the run gate's."""
+    r = phases.run_app(ws, {**(plan.get("run") or {}), "smoke": ""}, smoke_timeout=config.COMMAND_TIMEOUT,
+                       after_ready=f"( {cmd} ) 2>&1; echo {_CHECK_EXIT}$?", setup=plan.get("setup_command") or "")
     out = str(r.get("after_ready") or "")
     if _CHECK_EXIT not in out:
-        return None
+        return str(r.get("detail") or "it did not get ready")
     body, _, code = out.rpartition(_CHECK_EXIT)
-    return int(code.strip() or 1) if code.strip().lstrip("-").isdigit() else 1, body
+    return int(code.strip()) if code.strip().lstrip("-").isdigit() else 1, body
 
 
 def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | None = None) -> dict:
     """The requirement's check, judged by its criteria (domain/checks.py): those in `later` are not held. plan: the
-    project's plan; a check that fails because no app answers is run once more with the plan's app started.
+    project's plan; a check that talks to the app over HTTP is run with the plan's app started.
     {exit, passed, output, criteria, summary}"""
     cmd = criteria_checks.command(req["check"]["command"])
-    code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
-    note = ""
-    if (code != 0 and plan and ((plan.get("run") or {}).get("start") or "").strip() and _NO_APP.search(out)
-            and (again := _with_app(ws, cmd, plan)) is not None):
-        (code, out), note = again, WITH_APP
+    plan = plan or {}
+    can_start = bool(((plan.get("run") or {}).get("start") or "").strip())
+    served: tuple[int, str] | str | None = None
+    if can_start and checkrules.needs_app(checkrules.sources(ws, cmd), plan):
+        served = _with_app(ws, cmd, plan)
+    if not isinstance(served, tuple):
+        code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
+        if served is None and code != 0 and can_start and _NO_APP.search(out):
+            served = _with_app(ws, cmd, plan)
+    note = NO_APP.format(why=served) if isinstance(served, str) else ""
+    if isinstance(served, tuple):
+        (code, out), note = served, WITH_APP
     ids = criteria.ids(req)
     v = criteria_checks.verdict(out, code, ids, set(ids) - later if later and set(ids) & later else None)
     return {"exit": code, "passed": v["passed"], "output": "\n".join(x for x in (note, phases.digest(out, 4000)) if x),

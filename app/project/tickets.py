@@ -77,11 +77,16 @@ def all_(p: dict) -> list[dict]:
     return p.setdefault("tickets", [])
 
 
+FAMILY_NOTE = ("dropped the dependency on {deps}: its own parent or sub-task, which it could never wait for (a "
+               "parent is done when its sub-tasks are)")
+
+
 def migrate(p: dict) -> None:
     """Older projects: tree, link and priority fields, REWORK/REOPENED became BACKLOG with priority A, report and
     findings moved into the thread, every ticket on its user story, dependencies on tickets that no longer exist
-    dropped."""
+    and on a ticket's own parent or sub-task (ticket_deps.family) dropped."""
     known = {t["id"] for t in all_(p)}
+    tree = {i for t in all_(p) if t.get("parent") for i in (t["id"], t["parent"])}  # tickets with a parent or a child
     for t in sorted(all_(p), key=lambda t: len(ancestors(p, t["id"]))):  # parents first: sub-tasks take their story
         t.setdefault("story", "")
         if not t["story"]:
@@ -90,6 +95,11 @@ def migrate(p: dict) -> None:
             t["depends_on"] = [d for d in t["depends_on"] if d in known]
             t.setdefault("history", []).append({"t": _now(), "status": t["status"], "by": "scrum-master",
                                                 "note": f"dropped dependencies on missing tickets {', '.join(gone)}"})
+        if t["id"] in tree and (own := [d for d in t.get("depends_on") or []
+                                        if d in ticket_deps.family(all_(p), t["id"])]):
+            t["depends_on"] = [d for d in t["depends_on"] if d not in own]
+            t.setdefault("history", []).append({"t": _now(), "status": t["status"], "by": "scrum-master",
+                                                "note": FAMILY_NOTE.format(deps=", ".join(own))})
     for t in all_(p):
         t.setdefault("parent", "")
         t.setdefault("links", [])
@@ -529,7 +539,8 @@ def add(p: dict, feature: str, title: str, kind: str = "task", description: str 
         "description": description.strip(), "acceptance": [str(a) for a in acceptance or [] if str(a).strip()],
         "requirements": [r for r in requirements or [] if r in req_ids],
         "story": story if story in {s["id"] for s in p.get("stories") or []} else "",  # repaired below
-        "depends_on": ticket_deps.direct(tickets, [d for d in depends_on or [] if d in known]),
+        "depends_on": ticket_deps.direct(tickets, [d for d in depends_on or [] if d in known and d not in
+                                                   ticket_deps.family(tickets, f"TKT-{n}", parent)]),
         "status": "backlog", "key": key, "priority": priority if priority in PRIORITIES else DEFAULT_PRIORITY,
         "parent": parent if parent in known else "",
         "links": [{"type": x["type"], "ticket": x["ticket"]} for x in links or []
@@ -641,6 +652,9 @@ def set_depends(p: dict, tid: str, deps: list[str], by: str = "user") -> dict:
     for d in deps:
         if get(p, d) is None:
             raise ValueError(f"unknown ticket {d}")
+    if own := [d for d in deps if d in ticket_deps.family(all_(p), tid)]:
+        raise ValueError(f"{tid} cannot depend on {', '.join(own)}: its own parent or sub-task (a parent is done "
+                         f"when its sub-tasks are, and a sub-task waits for what its parent waits for)")
     if ticket_deps.would_cycle(all_(p), tid, deps):
         raise ValueError(f"{tid} cannot depend on {', '.join(deps)}: that would make a cycle")
     new = ticket_deps.direct(all_(p), deps)

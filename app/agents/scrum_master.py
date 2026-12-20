@@ -142,12 +142,16 @@ class ScrumMaster(ToolAgent):
                         files=spec["files"], interface=str(interface or ""), done_when=spec["done_when"])
         store.save(p)
         self.created.append(t["id"])
-        dropped = [d for d in wanted if d not in t["depends_on"]]
+        above = {a["id"] for a in tickets.ancestors(p, t["id"])}
+        own = [d for d in wanted if d in above]
+        dropped = [d for d in wanted if d not in t["depends_on"] and d not in own]
         return (f"created {t['id']}" + (f" under {parent}" if parent else "")
                 + (f" for {t['story']}" if t["story"] else "")
                 + (f", depends on {', '.join(t['depends_on'])}" if t["depends_on"] else "")
                 + (f" (dropped indirect dependencies {', '.join(dropped)}: they come through the others)"
-                   if dropped else ""))
+                   if dropped else "")
+                + (f" (not on {', '.join(own)}: a sub-task never waits for its parent, which is done when its "
+                   f"sub-tasks are; it waits for what the parent depends on)" if own else ""))
 
     def _refuse_spec(self, p: dict, spec: dict, parent: str) -> str:
         """Why the ticket cannot be created as it is ('' when it can): criteria not of this feature, a parent that is

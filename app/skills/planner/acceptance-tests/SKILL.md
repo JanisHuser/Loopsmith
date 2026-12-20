@@ -19,12 +19,17 @@ Rules:
   `test('REQ-1.3 imports a recipe from a PDF', ...)` (node --test) or `def test_REQ_1_3_imports_pdf():` (pytest).
   Several tests of one criterion all carry its id. Never put two ids in one test name.
 - Write the tests in the PROJECT'S OWN language and test framework from the plan/guidance (e.g. a JavaScript
-  project gets `node --test` tests, a Python project gets pytest). Never switch languages just to test.
+  project gets `node --test` tests, a Python project gets pytest). Never switch languages just to test: a check
+  for another framework than the project's test command is not registered.
 - The check command runs from the workspace root and must exit 0 only when ALL criteria pass. Use one
   test file per requirement, e.g. `node --test .loopsmith/acceptance/req_3.test.mjs` or
   `python3 -m pytest -q -rA .loopsmith/acceptance/test_req_3.py` (-rA names the passing tests too).
-- NO APP IS RUNNING when the check runs. A test of an HTTP API calls the app in-process (FastAPI: `TestClient(app)`,
-  Express: supertest, ...). Never fetch http://localhost assuming a server is up: nobody starts one for your test.
+- A SERVICE (the plan has a start command): prefer calling the app in-process (FastAPI/Starlette: `TestClient(app)`,
+  Flask: `app.test_client()`, Express: supertest). A test that sends requests to http://localhost:<port> works too:
+  Loopsmith starts the app with the plan's run commands before it runs such a check. NEVER start the app from the
+  test yourself (no subprocess, execSync or spawn of the server): such a check is not registered.
+- NEVER SKIP: no `pytest.skip`, `skipif`, `xfail`, `test.skip`, `{ skip: true }`. A skipped test counts as not found,
+  never as passed. While the code does not exist the test must FAIL with its assertion or its import error.
 - Make sure the test file itself is valid: run it once. A failure because the implementation is missing
   (module not found, ImportError, missing file) is CORRECT at this stage. A syntax error in your test is not.
 - Steps: write the test file under .loopsmith/acceptance/ -> run it once -> register_check -> finish.

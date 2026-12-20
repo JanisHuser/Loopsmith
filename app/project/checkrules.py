@@ -1,0 +1,111 @@
+"""What an acceptance check must be to count, whatever it tests.
+
+The Verifier writes a requirement's check before the code exists. On the recipe manager, written by a small model,
+seven of eleven checks could not pass for any implementation, and nobody noticed until the first feature was built
+and its QA rounds went by on a check, not on code:
+
+- REQ-4's started the app itself (`execSync('python3 src/app/main.py')`), a command that cannot work;
+- REQ-5's fetched http://localhost:8000 while no app ran;
+- REQ-1's skipped its tests when the app did not answer, so their criteria counted as not found;
+- seven were `node --test` files for a project whose tests run with pytest;
+- one had no test for one of its criteria (REQ-4.9), which fails the requirement for good (domain/checks.py).
+
+These are properties of the check's text, so they are decided here without a model: `flaws` names each with what to
+write instead. The Verifier cannot register a check that has one (agents/verifier.py); a check that already exists
+with one that keeps it from ever passing is written again before it is run (loop/acceptance.py). `needs_app`: a
+check that talks to localhost is run with the plan's app started (loop/verify.py).
+"""
+import re
+from pathlib import Path
+
+from ..domain import checks, criteria
+from ..workspace.shell import PROTECTED
+
+ACCEPTANCE = f"{PROTECTED}/acceptance/"
+_PATH = re.compile(rf"{re.escape(PROTECTED)}/acceptance/[\w./-]+")
+_LOCAL = re.compile(r"\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)\b")
+_SPAWN = re.compile(r"\bchild_process\b|\bexec(?:File)?Sync\s*\(|\bspawn(?:Sync)?\s*\(|\bsubprocess\.\w+\s*\("
+                    r"|\bPopen\s*\(|\bos\.system\s*\(|\buvicorn\.run\s*\(")
+_SKIP = re.compile(r"\bpytest\.skip\s*\(|\bpytest\.mark\.(?:skip|skipif|xfail)\b|\bunittest\.skip\w*\s*\("
+                   r"|\b(?:test|it|t|describe|suite)\.(?:skip|todo)\s*\(|\bskip\s*:\s*true\b")
+_FRAMEWORKS = (("pytest", re.compile(r"\bpytest\b")),
+               ("node", re.compile(r"\b(?:node|npm|npx|yarn|pnpm|jest|vitest|mocha)\b")))
+_MARKERS = {"pytest": ("pyproject.toml", "requirements.txt", "setup.py", "setup.cfg"), "node": ("package.json",)}
+_EXAMPLE = {"pytest": f"`python -m pytest -q -rA {ACCEPTANCE}test_req_1.py`, tests named `def test_REQ_1_3_...():`",
+            "node": f"`node --test {ACCEPTANCE}req_1.test.mjs`, tests named `test('REQ-1.3 ...', ...)`"}
+IN_PROCESS = ("call the app in-process (FastAPI/Starlette: `TestClient(app)`, Flask: `app.test_client()`, Express: "
+              "supertest)")
+
+
+def sources(ws: Path, command: str) -> dict[str, str]:
+    """{path: text} of the test files under .loopsmith/acceptance/ the check command names (a `::test` suffix cut
+    off). A directory or a file that is not there is left out: the rules then do not apply to it."""
+    out: dict[str, str] = {}
+    for found in dict.fromkeys(_PATH.findall(command or "")):
+        rel = found.split("::", 1)[0].rstrip(".")
+        try:
+            if (ws / rel).is_file():
+                out[rel] = (ws / rel).read_text(errors="replace")
+        except OSError:
+            continue
+    return out
+
+
+def framework(command: str) -> str:
+    """The test framework a command runs with: "pytest", "node" or "" (another one, or none named)."""
+    return next((name for name, rx in _FRAMEWORKS if rx.search(command or "")), "")
+
+
+def stacks(ws: Path) -> set[str]:
+    """The frameworks the workspace is set up for, by its project files (package.json, pyproject.toml, ...)."""
+    return {name for name, files in _MARKERS.items() if any((ws / f).is_file() for f in files)}
+
+
+def _start(plan: dict) -> str:
+    return ((plan.get("run") or {}).get("start") or "").strip()
+
+
+def needs_app(texts: dict[str, str], plan: dict) -> bool:
+    """The check talks to an app on this machine, and the plan says how to start one: it is run with the app up."""
+    return bool(_start(plan)) and any(_LOCAL.search(t) for t in texts.values())
+
+
+def flaws(req: dict, command: str, texts: dict[str, str], plan: dict, has: set[str] | None = None,
+          strict: bool = False) -> list[str]:
+    """Why the check `command` (its test files: `texts`) cannot count, each with what to write instead; [] when it
+    can. has: the frameworks the workspace is set up for (`stacks`). strict (a check being registered): also what
+    only blurs its result (skips, a pytest or node check that names no criterion at all); without it only what keeps
+    the check from ever passing."""
+    out: list[str] = []
+    own = framework(((plan.get("test") or {}).get("command")) or "")
+    used = framework(command)
+    if own and used and used != own and used not in (has or set()):
+        out.append(f"it runs with {used}, but this project's tests run with `{plan['test']['command']}`: write the "
+                   f"test for {own} ({_EXAMPLE[own]}) and register that command")
+    text = "\n".join(texts.values())
+    if not text:
+        return out
+    named = checks.named(text)
+    missing = [c for c in criteria.ids(req) if c not in named]
+    if missing and (named or (strict and used)):  # a script names no test: its exit code decides (domain/checks.py)
+        out.append(f"no test is named with {', '.join(missing)}: write one test (or more) per criterion with the "
+                   f"criterion's id in its name ({_EXAMPLE.get(used or own, _EXAMPLE['pytest'])}); a criterion "
+                   f"without a test fails the whole requirement")
+    start = _start(plan)
+    local, spawns = _LOCAL.search(text), _SPAWN.search(text)
+    if start and local and spawns:
+        out.append(f"it starts the app itself (`{spawns.group(0).strip()}`) and talks to http://{local.group(0)}: "
+                   f"Loopsmith starts the app with the plan's run commands (`{start}`) before a check that names "
+                   f"localhost, so take the start out of the test and only send the requests; or {IN_PROCESS}")
+    elif local and not start and not spawns:
+        out.append(f"it talks to http://{local.group(0)}, but the plan has no start command, so no app runs when "
+                   f"the check does: {IN_PROCESS}, or call the code's functions directly")
+    if strict and (skip := _SKIP.search(text)):
+        out.append(f"it skips tests (`{skip.group(0).strip()}`): a skipped test counts as not found, never as "
+                   f"passed, and hides why. Take every skip out: a test whose code does not exist yet must FAIL "
+                   f"with its assertion")
+    return out
+
+
+def note(found: list[str]) -> str:
+    return "\n".join(f"- {x}" for x in found)

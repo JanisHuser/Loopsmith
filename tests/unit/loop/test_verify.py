@@ -201,20 +201,45 @@ def test_a_check_that_finds_no_app_is_run_again_with_the_app_started(monkeypatch
     started = []
 
     def run_app(ws, run, after_ready="", setup="", **kw):
-        started.append((run, after_ready, setup))
+        started.append((run, after_ready, setup, kw))
         return {"passed": True, "after_ready": f"ok 1 - REQ-1.1 adds\nok 2 - REQ-1.2 imports from the web\n"
                                                f"{verify._CHECK_EXIT}0\n"}
     monkeypatch.setattr(verify.phases, "run_app", run_app)
     req = {**REQ, "acceptance_criteria": ["adds", "imports from the web"], "check": {"command": "node --test t.mjs"}}
-    plan = {"run": {"start": "uvicorn app:app"}, "setup_command": "pip install -r requirements.txt"}
+    plan = {"run": {"start": "uvicorn app:app", "smoke": "curl x"}, "setup_command": "pip install -r requirements.txt"}
     assert not verify.run_check(tmp_path, req)["passed"] and not started  # no plan: as it failed
     assert not verify.run_check(tmp_path, req, plan={"run": {"smoke": "curl x"}})["passed"] and not started
     r = verify.run_check(tmp_path, req, plan=plan)
     assert r["passed"] and r["exit"] == 0 and r["output"].startswith(verify.WITH_APP)
-    assert started == [(plan["run"], f"( node --test t.mjs ) 2>&1; echo {verify._CHECK_EXIT}$?", plan["setup_command"])]
-    monkeypatch.setattr(verify.phases, "run_app", lambda *a, **k: {"passed": False, "after_ready": ""})
+    run, after, setup, kw = started[0]
+    assert run == {"start": "uvicorn app:app", "smoke": ""}  # the smoke command is the run gate's
+    assert after == f"( node --test t.mjs ) 2>&1; echo {verify._CHECK_EXIT}$?" and setup == plan["setup_command"]
+    assert kw["smoke_timeout"] == verify.config.COMMAND_TIMEOUT  # the time the check may take
+    monkeypatch.setattr(verify.phases, "run_app", lambda *a, **k: {"passed": False, "after_ready": "",
+                                                                    "detail": "not ready within 60s"})
     r = verify.run_check(tmp_path, req, plan=plan)  # the app did not get ready: the check's own failure stands
-    assert not r["passed"] and "fetch failed" in r["output"] and verify.WITH_APP not in r["output"]
+    assert not r["passed"] and "fetch failed" in r["output"] and "did not start" in r["output"]
+    assert "not ready within 60s" in r["output"] and verify.WITH_APP not in r["output"]
     monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, t: (1, "not ok 1 - REQ-1.1 adds\nAssertionError"))
     monkeypatch.setattr(verify.phases, "run_app", lambda *a, **k: 1 / 0)
     assert not verify.run_check(tmp_path, req, plan=plan)["passed"]  # another failure: the app is not started
+
+
+def test_a_check_that_names_localhost_is_run_with_the_app_from_the_start(monkeypatch, tmp_path):
+    """Decided by the check's text, not by what a failed run printed: REQ-1's check skipped when nobody answered."""
+    acc = tmp_path / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True)
+    (acc / "test_req_1.py").write_text("BASE = 'http://localhost:8000/api/v1'\n")
+    plain = []
+    monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, t: plain.append(cmd) or (1, "SKIPPED API not running"))
+    monkeypatch.setattr(verify.phases, "run_app", lambda ws, run, **kw: {
+        "after_ready": f"PASSED test_REQ_1_1_adds\nPASSED test_REQ_1_2_imports\n{verify._CHECK_EXIT}0\n"})
+    req = {**REQ, "acceptance_criteria": ["adds", "imports from the web"],
+           "check": {"command": "python -m pytest -q .loopsmith/acceptance/test_req_1.py"}}
+    plan = {"run": {"start": "uvicorn src.app.main:app --port 8000"}}
+    r = verify.run_check(tmp_path, req, plan=plan)
+    assert r["passed"] and plain == [] and r["output"].startswith(verify.WITH_APP)
+    assert not verify.run_check(tmp_path, req, plan={})["passed"] and len(plain) == 1  # nothing to start it with
+    monkeypatch.setattr(verify.phases, "run_app", lambda ws, run, **kw: {"detail": "the app exited during start-up"})
+    r = verify.run_check(tmp_path, req, plan=plan)
+    assert not r["passed"] and len(plain) == 2 and "the app exited during start-up" in r["output"]

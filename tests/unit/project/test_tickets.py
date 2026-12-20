@@ -1090,3 +1090,36 @@ def test_follow_ups_a_leaf_model_run_split_off_are_cancelled_on_load_unless_star
     before = json.dumps(p)
     tickets.migrate(p)
     assert json.dumps(p) == before
+
+
+def test_a_sub_task_never_waits_for_its_parent(p):
+    """The recipe manager's F4: TKT-40, 41 and 42 named their parent TKT-39 in depends_on. A parent is done when its
+    sub-tasks are, so they never started, and the feature's QA rounds ran without five criteria built."""
+    base = tickets.add(p, "S1", "endpoints")
+    parent = tickets.add(p, "S1", "imports", depends_on=[base["id"]])
+    child = tickets.add(p, "S1", "PDF import", depends_on=[parent["id"], base["id"]], parent=parent["id"])
+    assert child["depends_on"] == [base["id"]]  # not its parent; what the parent waits for it inherits anyway
+    with pytest.raises(ValueError, match="its own parent or sub-task"):
+        tickets.set_depends(p, child["id"], [parent["id"]])
+    with pytest.raises(ValueError, match="its own parent or sub-task"):
+        tickets.set_depends(p, parent["id"], [child["id"]])
+    tickets.set_status(p, base["id"], "done", "qa")
+    assert tickets.take(p, "S1", "w")["id"] == child["id"]
+
+
+def test_migrate_drops_a_dependency_on_the_own_parent_or_sub_task(p):
+    base = tickets.add(p, "S1", "endpoints")
+    parent = tickets.add(p, "S1", "imports", depends_on=[base["id"]])
+    kids = [tickets.add(p, "S1", f"import {x}", parent=parent["id"]) for x in ("PDF", "HTML")]
+    for k in kids:
+        k["depends_on"] = [parent["id"]]  # as the planner wrote it before the rule
+    tickets.set_status(p, base["id"], "done", "qa")
+    tickets.refresh(p, "S1")
+    assert tickets.ready(p, "S1") == [] and len(tickets.waiting(p, "S1")) == 2  # the deadlock
+    tickets.migrate(p)
+    assert all(k["depends_on"] == [] for k in kids) and parent["depends_on"] == [base["id"]]
+    assert "its own parent or sub-task" in kids[0]["history"][-1]["note"]
+    assert [t["id"] for t in tickets.ready(p, "S1")] == [k["id"] for k in kids]
+    before = json.dumps(p["tickets"])
+    tickets.migrate(p)
+    assert json.dumps(p["tickets"]) == before  # nothing left to repair

@@ -34,3 +34,13 @@ def test_cycles_in_existing_data_are_found_with_their_path():
     assert ticket_deps.on_cycle(loop) == {"TKT-1", "TKT-2", "TKT-3"} and ticket_deps.on_cycle(ALL) == set()
     assert ticket_deps.cycle_path(loop, "TKT-1") == ["TKT-1", "TKT-3", "TKT-2", "TKT-1"]
     assert ticket_deps.cycle_path(loop, "TKT-4") == []
+
+
+def test_the_family_of_a_ticket_is_its_ancestors_and_descendants():
+    tree = [{"id": "A"}, {"id": "B", "parent": "A"}, {"id": "C", "parent": "B"}, {"id": "D", "parent": "A"},
+            {"id": "E"}]
+    assert ticket_deps.family(tree, "B") == {"A", "C"} and ticket_deps.family(tree, "A") == {"B", "C", "D"}
+    assert ticket_deps.family(tree, "C") == {"A", "B"} and ticket_deps.family(tree, "E") == set()
+    assert ticket_deps.family(tree, "NEW", parent="B") == {"A", "B"}  # a ticket that is not in the list yet
+    loop = [{"id": "A", "parent": "B"}, {"id": "B", "parent": "A"}]  # data written by hand: it ends
+    assert ticket_deps.family(loop, "A") == {"B"}
