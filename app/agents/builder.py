@@ -367,9 +367,8 @@ class Builder(ToolAgent):
         if self.ref is None:
             return "noted, but there is no ticket or story to attach it to: state your assumption in finish"
         kind, xid = self.ref
-        p = store.load(self.pid)
-        c = clarify.ask(p, kind, xid, str(question), self.role, str(assumption or ""))
-        store.save(p)
+        c = store.mutate(self.pid, lambda p: clarify.ask(p, kind, xid, str(question), self.role,
+                                                         str(assumption or "")))
         store.emit(self.pid, "clarification", f"{c['id']} {xid}: {c['question']}"
                    + (f" (assuming: {c['assumption']})" if c["assumption"] else " (waiting for the user)"))
         return (f"{c['id']} recorded; continue on your assumption." if c["assumption"] else

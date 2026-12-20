@@ -4,7 +4,7 @@ import pytest
 from app.agents import base
 from app.agents.scrum_master import ScrumMaster
 from app.core import store
-from app.project import feature_plan
+from app.project import feature_plan, tickets
 
 
 @pytest.fixture
@@ -265,3 +265,31 @@ def test_old_style_plans_and_the_architecture_skip_coverage(project, monkeypatch
     assert len(tasks) == 1 and warnings(project) == []
     ScrumMaster(project, f1).plan()
     assert len(tasks) == 2 and len(warnings(project)) == 1 and "without spec'd leaves" in warnings(project)[0]
+
+
+def test_two_features_planned_side_by_side_never_make_the_same_ticket(project, monkeypatch):
+    """create_ticket numbers the ticket from the project as loaded: between that load and the save nobody adds one."""
+    import threading
+    made, others = [], []
+    add = tickets.add
+
+    def slow_add(p, *a, **k):
+        if not others:  # another lane creates a ticket while this one is in the middle of its own
+            t = threading.Thread(target=lambda: made.append(store.mutate(
+                project, lambda q: add(q, "F0", "the other lane's ticket")["id"])))
+            others.append(t)
+            t.start()
+            t.join(0.3)
+        return add(p, *a, **k)
+
+    monkeypatch.setattr(tickets, "add", slow_add)
+
+    def agent(pid, role, system, task, tb, **kw):
+        made.append(tb.execute("create_ticket", {"title": "Vendors", "type": "task"})[0].split()[1])
+        return {"result": "planned"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    ScrumMaster(project, store.load(project)["plan"]["features"][1]).plan()
+    others[0].join(5)
+    assert len(set(made)) == 2
+    assert sorted(t["title"] for t in store.load(project)["tickets"]) == ["Vendors", "the other lane's ticket"]

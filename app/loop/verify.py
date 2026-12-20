@@ -305,12 +305,13 @@ def _settle_question(pid: str, req: dict, verdict: dict, code: str, broken: bool
 
 def escalate(pid: str, req: dict, verdict: dict, code: str = "") -> None:
     """QA could not verify a story: ask the user (once per open question), noting the code it was about."""
-    p = store.load(pid)
-    c = clarify.ask(p, "story", req["id"], verdict.get("missing") or verdict.get("evidence") or "QA needs more "
-                    "information to verify this story", f"reviewer:{req['id']}")
-    if code:
-        c["code"] = code
-    store.save(p)
+    def ask(p: dict) -> dict:
+        c = clarify.ask(p, "story", req["id"], verdict.get("missing") or verdict.get("evidence") or "QA needs more "
+                        "information to verify this story", f"reviewer:{req['id']}")
+        if code:
+            c["code"] = code
+        return c
+    c = store.mutate(pid, ask)
     store.emit(pid, "clarification", f"{c['id']} {req['id']} NEEDS REVIEW: {c['question'][:300]}")
 
 

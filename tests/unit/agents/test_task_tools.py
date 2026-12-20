@@ -57,3 +57,26 @@ def test_a_status_update_is_due_every_n_minutes_and_a_comment_resets_the_clock(p
     now[0] = 880
     assert remind() is None and clock.last == 590
     assert task_tools.StatusClock(0, now=lambda: 10 ** 6).due() is False  # 0 = off
+
+
+def test_a_comment_takes_nothing_back_that_another_lane_changed_meanwhile(project, monkeypatch):
+    """F2, F4 and F6 ran side by side: a worker's write_comment saved the project as it had loaded it, and another
+    lane's ticket transition in between was gone."""
+    import threading
+    other = []
+    comment = tickets.comment
+
+    def slow_comment(p, tid, by, text):  # another lane moves TKT-1 while this one is in the middle of its comment
+        t = threading.Thread(target=lambda: store.mutate(
+            project, lambda q: tickets.get(q, "TKT-1").update(status="review")))
+        t.start()
+        other.append(t)
+        t.join(0.3)  # it waits for this lane's step to end
+        return comment(p, tid, by, text)
+
+    monkeypatch.setattr(tickets, "comment", slow_comment)
+    h = task_tools.hooks(project, "builder:TKT-2", "TKT-2")
+    assert h["write_comment"]("done") == "comment 1 added to TKT-2"
+    other[0].join(5)
+    p = store.load(project)
+    assert tickets.get(p, "TKT-1")["status"] == "review" and len(tickets.get(p, "TKT-2")["comments"]) == 1

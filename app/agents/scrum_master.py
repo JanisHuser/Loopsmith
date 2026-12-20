@@ -54,15 +54,15 @@ def _context(p: dict, feature: dict) -> str:
 
 
 def _fallback(pid: str, feature: dict) -> list[str]:
-    p = store.load(pid)
-    out: list[str] = []
-    for t in p["plan"]["tasks"]:
-        if t.get("feature") == feature["id"]:
-            kind = "task" if feature["id"] == ARCH_ID or not t["requirements"] else "story"
-            out.append(tickets.add(p, feature["id"], t["title"], kind, t.get("details", ""),
-                                   requirements=t["requirements"], depends_on=out[-1:], by="planner")["id"])
-    store.save(p)
-    return out
+    def add(p: dict) -> list[str]:
+        out: list[str] = []
+        for t in p["plan"]["tasks"]:
+            if t.get("feature") == feature["id"]:
+                kind = "task" if feature["id"] == ARCH_ID or not t["requirements"] else "story"
+                out.append(tickets.add(p, feature["id"], t["title"], kind, t.get("details", ""),
+                                       requirements=t["requirements"], depends_on=out[-1:], by="planner")["id"])
+        return out
+    return store.mutate(pid, add)
 
 
 def _same(title: str) -> str:
@@ -111,6 +111,15 @@ class ScrumMaster(ToolAgent):
 
     def create_ticket(self, title, description="", acceptance=None, requirements=None, depends_on=None, story="",
                       parent="", criteria=None, files=None, interface="", done_when=None, **kw) -> str:
+        # Features are planned side by side: the ticket's number comes from the project as it is loaded, so nobody
+        # adds one or changes a ticket between that load and the save (two lanes made the same TKT-n, and the later
+        # save took the other lane's ticket and its transitions away).
+        with store.repo_lock:
+            return self._create(title, description, acceptance, requirements, depends_on, story, parent, criteria,
+                                files, interface, done_when, **kw)
+
+    def _create(self, title, description, acceptance, requirements, depends_on, story, parent, criteria, files,
+                interface, done_when, **kw) -> str:
         sid = self.sid
         p = store.load(self.pid)
         spec: dict[str, Any] = {"title": str(title), "criteria": [c.upper() for c in stories.ids(criteria)],

@@ -100,7 +100,7 @@ def switch(pid: str, name: str) -> None:
 def remirror(pid: str, message: str) -> None:
     """Write the project's bookkeeping into the checked-out branch again (a merge may have taken another branch's
     copy, branches.REGENERATED) and commit it."""
-    store.save(store.load(pid))
+    store.mutate(pid, lambda p: None)  # loaded and saved in one step: nothing another lane changed is taken back
     store.git_commit(pid, message)
 
 
