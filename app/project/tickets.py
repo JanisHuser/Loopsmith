@@ -79,14 +79,14 @@ def all_(p: dict) -> list[dict]:
 
 FAMILY_NOTE = ("dropped the dependency on {deps}: its own parent or sub-task, which it could never wait for (a "
                "parent is done when its sub-tasks are)")
+CIRCLE_NOTE = "dropped the dependency on {dep}: {circle} waited for each other, so none of them could ever start"
 
 
 def migrate(p: dict) -> None:
     """Older projects: tree, link and priority fields, REWORK/REOPENED became BACKLOG with priority A, report and
     findings moved into the thread, every ticket on its user story, dependencies on tickets that no longer exist
-    and on a ticket's own parent or sub-task (ticket_deps.family) dropped."""
+    dropped, and one dependency of every circle of tickets that wait for each other (_open_circles)."""
     known = {t["id"] for t in all_(p)}
-    tree = {i for t in all_(p) if t.get("parent") for i in (t["id"], t["parent"])}  # tickets with a parent or a child
     for t in sorted(all_(p), key=lambda t: len(ancestors(p, t["id"]))):  # parents first: sub-tasks take their story
         t.setdefault("story", "")
         if not t["story"]:
@@ -95,11 +95,7 @@ def migrate(p: dict) -> None:
             t["depends_on"] = [d for d in t["depends_on"] if d in known]
             t.setdefault("history", []).append({"t": _now(), "status": t["status"], "by": "scrum-master",
                                                 "note": f"dropped dependencies on missing tickets {', '.join(gone)}"})
-        if t["id"] in tree and (own := [d for d in t.get("depends_on") or []
-                                        if d in ticket_deps.family(all_(p), t["id"])]):
-            t["depends_on"] = [d for d in t["depends_on"] if d not in own]
-            t.setdefault("history", []).append({"t": _now(), "status": t["status"], "by": "scrum-master",
-                                                "note": FAMILY_NOTE.format(deps=", ".join(own))})
+    _open_circles(p)
     for t in all_(p):
         t.setdefault("parent", "")
         t.setdefault("links", [])
@@ -111,6 +107,21 @@ def migrate(p: dict) -> None:
         _legacy_to_comments(t)
     _tidy_splits(p)
     _scope_splits(p)
+
+
+def _open_circles(p: dict) -> None:
+    """Tickets that wait for each other can never start (ticket_deps.waits): a sub-task that names its parent in
+    depends_on, a parent that names its sub-task, or a longer circle. One dependency of each is dropped
+    (ticket_deps.cut), with a note in the ticket's history. Nothing sets such a dependency any more (add,
+    set_depends, set_parent); this repairs data that has one."""
+    every = all_(p)
+    while found := ticket_deps.cut(every):
+        owner, dep, circle = found
+        t = _need(p, owner)
+        t["depends_on"] = [d for d in t["depends_on"] if d != dep]
+        note = (FAMILY_NOTE.format(deps=dep) if dep in ticket_deps.family(every, owner)
+                else CIRCLE_NOTE.format(dep=dep, circle=" → ".join(circle)))
+        t.setdefault("history", []).append({"t": _now(), "status": t["status"], "by": "scrum-master", "note": note})
 
 
 def _tidy_splits(p: dict) -> None:
@@ -365,6 +376,17 @@ def set_parent(p: dict, tid: str, parent: str, by: str = "user") -> dict:
             raise ValueError(f"unknown ticket {parent}")
         if parent in {d["id"] for d in descendants(p, tid)}:
             raise ValueError(f"{parent} is below {tid}: that would make a cycle")
+        moved = {tid, *(d["id"] for d in descendants(p, tid))}
+        above = {parent, *(a["id"] for a in ancestors(p, parent))}
+        if clash := [f"{x['id']} depends on {d}" for x in all_(p) for d in x.get("depends_on") or []
+                     if (x["id"] in moved and d in above) or (x["id"] in above and d in moved)]:
+            raise ValueError(f"{tid} cannot move under {parent}: {', '.join(clash)}, and a ticket never waits for its "
+                             f"own parent or sub-task (a parent is done when its sub-tasks are). Remove that "
+                             f"dependency first")
+        if circle := ticket_deps.closes(all_(p), tid, parent=parent):
+            raise ValueError(f"{tid} cannot move under {parent}: {' → '.join(circle)} would wait for each other and "
+                             f"never start (a sub-task waits for what its parent waits for, a parent for its "
+                             f"sub-tasks). Remove one of those dependencies first")
     if t.get("parent", "") != parent:
         t["parent"] = parent
         t["history"].append({"t": _now(), "status": t["status"], "by": by,
@@ -526,7 +548,8 @@ def add(p: dict, feature: str, title: str, kind: str = "task", description: str 
         parent: str = "", links: list[dict] | None = None, priority: str = DEFAULT_PRIORITY,
         criteria: list[str] | None = None, files: list[str] | None = None, interface: str = "",
         done_when: list[str] | None = None) -> dict:
-    """A new ticket in the BACKLOG. depends_on keeps only known tickets and only the direct ones. A story that is not
+    """A new ticket in the BACKLOG. depends_on keeps only known tickets, only the direct ones and none the ticket
+    would wait for in a circle (its own parent, or a ticket that waits for its parent). A story that is not
     given (or unknown) is repaired: the parent's, the one holding its requirements, else its feature's first.
     A leaf's spec (domain/leaves.py): the criterion ids it delivers, the non-test files it changes, the signatures it
     implements and the unit tests it writes first ("path::name"); older tickets have none of them."""
@@ -534,15 +557,17 @@ def add(p: dict, feature: str, title: str, kind: str = "task", description: str 
     n = max((_num(t) for t in tickets), default=0) + 1
     known = {t["id"] for t in tickets}
     req_ids = {r["id"] for r in p.get("requirements") or []}
+    parent = parent if parent in known else ""
+    deps = [d for d in depends_on or [] if d in known  # never one it would wait for in a circle (its own parent)
+            and not ticket_deps.closes(tickets, f"TKT-{n}", deps=[d], parent=parent)]
     t: dict[str, Any] = {
         "id": f"TKT-{n}", "feature": feature, "type": kind if kind in TYPES else "task", "title": title.strip()[:200],
         "description": description.strip(), "acceptance": [str(a) for a in acceptance or [] if str(a).strip()],
         "requirements": [r for r in requirements or [] if r in req_ids],
         "story": story if story in {s["id"] for s in p.get("stories") or []} else "",  # repaired below
-        "depends_on": ticket_deps.direct(tickets, [d for d in depends_on or [] if d in known and d not in
-                                                   ticket_deps.family(tickets, f"TKT-{n}", parent)]),
+        "depends_on": ticket_deps.direct(tickets, deps),
         "status": "backlog", "key": key, "priority": priority if priority in PRIORITIES else DEFAULT_PRIORITY,
-        "parent": parent if parent in known else "",
+        "parent": parent,
         "links": [{"type": x["type"], "ticket": x["ticket"]} for x in links or []
                   if x.get("type") in LINK_TYPES and x.get("ticket") in known],
         "reopens": 0, "comments": [],
@@ -655,8 +680,10 @@ def set_depends(p: dict, tid: str, deps: list[str], by: str = "user") -> dict:
     if own := [d for d in deps if d in ticket_deps.family(all_(p), tid)]:
         raise ValueError(f"{tid} cannot depend on {', '.join(own)}: its own parent or sub-task (a parent is done "
                          f"when its sub-tasks are, and a sub-task waits for what its parent waits for)")
-    if ticket_deps.would_cycle(all_(p), tid, deps):
-        raise ValueError(f"{tid} cannot depend on {', '.join(deps)}: that would make a cycle")
+    if circle := ticket_deps.closes(all_(p), tid, deps=deps):
+        raise ValueError(f"{tid} cannot depend on {', '.join(deps)}: that would make a cycle, {' → '.join(circle)} "
+                         f"would wait for each other and never start (a sub-task waits for what its parent waits "
+                         f"for, a parent for its sub-tasks)")
     new = ticket_deps.direct(all_(p), deps)
     if new != t["depends_on"]:
         t["depends_on"] = new

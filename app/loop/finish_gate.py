@@ -57,6 +57,11 @@ def check(pid: str, tid: str) -> dict:
     later = ticket_qa.later_for(p, t)
     for rid, (own, cmd) in checks(p, t).items():
         c = verify.run_check(ws, reqs[rid], later, p.get("plan"))
+        if c.get("void"):  # not the worker's to fix, and nothing its code could pass
+            lines.append(f"{rid} check: NOT RUN (`{cmd}`): it cannot pass whatever the code does, so it is not held "
+                         f"against this ticket. The Verifier writes it again; your done_when tests and the gates "
+                         f"below decide.")
+            continue
         whose = "" if c["passed"] else f" {OWN if own else builder.REGRESSION}"
         note = f" [{c['summary']}]" if c["summary"] else ""
         verdict = "PASS" if c["passed"] else f"FAIL (exit {c['exit']})"

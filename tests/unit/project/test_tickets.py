@@ -1123,3 +1123,56 @@ def test_migrate_drops_a_dependency_on_the_own_parent_or_sub_task(p):
     before = json.dumps(p["tickets"])
     tickets.migrate(p)
     assert json.dumps(p["tickets"]) == before  # nothing left to repair
+
+
+def test_a_ticket_cannot_move_under_one_it_depends_on(p):
+    """The same deadlock by another door: the board's "move under" (PUT .../parent)."""
+    a = tickets.add(p, "S1", "a")
+    b = tickets.add(p, "S1", "b", depends_on=[a["id"]])
+    c = tickets.add(p, "S1", "c", parent=b["id"])
+    with pytest.raises(ValueError, match=r"TKT-2 depends on TKT-1.*Remove that dependency first"):
+        tickets.set_parent(p, b["id"], a["id"])  # b waits for a: it cannot become its sub-task
+    d = tickets.add(p, "S1", "d", depends_on=[c["id"]])
+    with pytest.raises(ValueError, match="TKT-4 depends on TKT-3"):
+        tickets.set_parent(p, b["id"], d["id"])  # d waits for b's sub-task c: b cannot go under d
+    tickets.set_depends(p, b["id"], [])
+    assert tickets.set_parent(p, b["id"], a["id"])["parent"] == a["id"]
+
+
+def test_a_circle_through_a_parent_is_refused_like_one_through_dependencies(p):
+    """What a ticket waits for is more than its depends_on: a sub-task waits for what its parent waits for, a parent
+    for its sub-tasks. A circle through them stops the tickets as surely as TKT-40's dependency on its parent did."""
+    story = tickets.add(p, "S1", "import recipes")
+    pdf = tickets.add(p, "S1", "PDF import", parent=story["id"])
+    after = tickets.add(p, "S1", "import report", depends_on=[story["id"]])  # needs the whole story
+    with pytest.raises(ValueError, match="TKT-2 → TKT-3 → TKT-1 → TKT-2 would wait for each other"):
+        tickets.set_depends(p, pdf["id"], [after["id"]])  # the story's sub-task would wait for what waits for the story
+    late = tickets.add(p, "S1", "HTML import", parent=story["id"], depends_on=[after["id"], pdf["id"]])
+    assert late["depends_on"] == [pdf["id"]]  # created without the one that closes the circle
+    other = tickets.add(p, "S1", "export")
+    tickets.set_depends(p, other["id"], [after["id"]])
+    with pytest.raises(ValueError, match=r"TKT-1 cannot move under TKT-5: .* would wait for each other"):
+        tickets.set_parent(p, story["id"], other["id"])  # other waits for `after`, which waits for the story
+    tickets.refresh(p, "S1")
+    assert not [t["id"] for t in tickets.for_feature(p, "S1") if t["status"] == "blocked"]
+
+
+def test_migrate_opens_a_circle_of_tickets_that_wait_for_each_other(p):
+    story = tickets.add(p, "S1", "import recipes")
+    pdf = tickets.add(p, "S1", "PDF import", parent=story["id"])
+    after = tickets.add(p, "S1", "import report", depends_on=[story["id"]])
+    pdf["depends_on"] = [after["id"]]  # written by hand, or before the rule
+    story2 = tickets.add(p, "S1", "export")
+    sub = tickets.add(p, "S1", "export PDF", parent=story2["id"])
+    story2["depends_on"] = [sub["id"]]  # a parent that names its own sub-task: the sub-task waits for itself
+    tickets.refresh(p, "S1")
+    assert {t["id"] for t in tickets.for_feature(p, "S1") if t["status"] == "blocked"} >= {pdf["id"], sub["id"]}
+    assert pdf["history"][-1]["note"] == "dependency cycle: TKT-2 → TKT-3 → TKT-1 → TKT-2"
+    tickets.migrate(p)
+    assert pdf["depends_on"] == [] and after["depends_on"] == [story["id"]]  # the one added afterwards is dropped
+    assert "TKT-1 → TKT-2 → TKT-3 → TKT-1 waited for each other" in pdf["history"][-1]["note"]
+    assert story2["depends_on"] == [] and "its own parent or sub-task" in story2["history"][-1]["note"]
+    assert {t["id"] for t in tickets.ready(p, "S1")} == {pdf["id"], sub["id"]}
+    before = json.dumps(p["tickets"])
+    tickets.migrate(p)
+    assert json.dumps(p["tickets"]) == before

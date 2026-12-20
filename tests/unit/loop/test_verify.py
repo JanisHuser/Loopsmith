@@ -239,7 +239,36 @@ def test_a_check_that_names_localhost_is_run_with_the_app_from_the_start(monkeyp
     plan = {"run": {"start": "uvicorn src.app.main:app --port 8000"}}
     r = verify.run_check(tmp_path, req, plan=plan)
     assert r["passed"] and plain == [] and r["output"].startswith(verify.WITH_APP)
-    assert not verify.run_check(tmp_path, req, plan={})["passed"] and len(plain) == 1  # nothing to start it with
     monkeypatch.setattr(verify.phases, "run_app", lambda ws, run, **kw: {"detail": "the app exited during start-up"})
     r = verify.run_check(tmp_path, req, plan=plan)
-    assert not r["passed"] and len(plain) == 2 and "the app exited during start-up" in r["output"]
+    assert not r["passed"] and len(plain) == 1 and "the app exited during start-up" in r["output"]
+
+
+def test_a_check_that_cannot_pass_is_not_run(project, monkeypatch, tmp_path):
+    """The recipe manager's REQ-4 check started the app itself with a command that cannot work: three QA rounds sent
+    tickets back over it. Such a check is void: not run, and the requirement is judged like one without a check."""
+    acc = tmp_path / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True)
+    (acc / "req_4.test.mjs").write_text("import { execSync } from 'node:child_process'\n"
+                                        "execSync('python3 src/app/main.py')\n"
+                                        "test('REQ-1.1 adds', async () => { await fetch('http://localhost:8000') })\n")
+    (acc / "test_req_1.py").write_text("BASE = 'http://localhost:8000/api/v1'\n")
+    ran = []
+    monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, t: ran.append(cmd) or (0, "ok 1 - REQ-1.1 adds"))
+    monkeypatch.setattr(verify.phases, "run_app", lambda ws, run, **kw: ran.append("app") or {})
+    req = {**REQ, "acceptance_criteria": ["adds"],
+           "check": {"command": "node --test .loopsmith/acceptance/req_4.test.mjs"}}
+    plan = {"test": {"command": "python -m pytest -v"}, "run": {"start": "uvicorn src.app.main:app --port 8000"}}
+    r = verify.run_check(tmp_path, req, plan=plan)
+    assert not r["passed"] and r["exit"] == -1 and ran == [] and r["output"].startswith("NOT RUN")
+    assert any("it starts the app itself" in why for why in r["void"]) and "not run" in r["summary"]
+    nobody = {**req, "check": {"command": "python -m pytest -q .loopsmith/acceptance/test_req_1.py"}}
+    assert verify.run_check(tmp_path, nobody, plan={})["void"] and ran == []  # names localhost, nothing starts an app
+    said = []
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: said.append((kind, text)))
+    monkeypatch.setattr(store, "workspace", lambda pid: tmp_path)
+    p = {"iteration": 1, "plan": plan}
+    good = {**REQ, "id": "REQ-2", "check": {"command": "bash check.sh"}}
+    checks = verify._run_checks(project, threading.Event(), p, [req, good], set())
+    assert list(checks) == ["REQ-2"] and ran == ["bash check.sh"]  # REQ-1 has no check result: the reviewer judges
+    assert ("warn", said[0][1]) == said[0] and said[0][1].startswith("REQ-1 check not run, it cannot pass")

@@ -99,6 +99,8 @@ def test_a_check_that_cannot_pass_is_written_again_before_it_is_run(pid, flawed,
 
     def write_check(pid, ev, req, extra=""):
         asked.append((req["id"], extra))
+        (store.workspace(pid) / ".loopsmith/acceptance/test_req_1_again.py").write_text(
+            "from src.app.main import app\n\n\ndef test_REQ_1_1_adds():\n    assert app\n")
         return {"command": "python -m pytest -q -rA .loopsmith/acceptance/test_req_1_again.py"}
     monkeypatch.setattr(acceptance, "write_check", write_check)
     acceptance.ensure_checks(pid, threading.Event())
@@ -110,21 +112,51 @@ def test_a_check_that_cannot_pass_is_written_again_before_it_is_run(pid, flawed,
     assert any("check written again" in text for _, text in flawed)
 
 
-def test_a_check_the_verifier_leaves_as_it_is_is_not_asked_for_forever(pid, flawed, monkeypatch):
+def test_a_check_the_verifier_cannot_get_right_is_put_aside(pid, flawed, monkeypatch):
+    """A check that cannot pass is never left in place: every QA round on it fails and no ticket can fix that."""
     asked = []
     monkeypatch.setattr(acceptance, "write_check", lambda pid, ev, req, extra="": asked.append(req["id"]))
-    for _ in range(4):
+    for _ in range(3):
         acceptance.ensure_checks(pid, threading.Event())
-    assert asked == ["REQ-1"] * acceptance.FLAW_TRIES  # then the check stays; its rounds and disputes decide
+    assert asked == ["REQ-1"] * acceptance.FLAW_TRIES  # in a row, then never again
     r = store.load(pid)["requirements"][0]
-    assert r["check_flaws"] == {"command": r["check"]["command"], "tries": 2} and r["fail_streak"] == 3
-    assert sum("registered no other check" in text for _, text in flawed) == 2
-    # another check command with a flaw is a new case
-    (store.workspace(pid) / ".loopsmith/acceptance/test_req_1b.py").write_text(
-        "import subprocess\nsubprocess.Popen(['x'])\nURL = 'http://localhost:1'\ndef test_REQ_1_1_a():\n    pass\n")
-    acceptance.set_req(pid, "REQ-1", check={"command": "pytest .loopsmith/acceptance/test_req_1b.py"})
+    assert r["check"]["command"] == "" and "test_req_1.py` could not pass" in r["check"]["description"]
+    assert "it starts the app itself" in r["check"]["description"] and r["fail_streak"] == 0
+    assert sum("still cannot pass after the verifier's run" in text for _, text in flawed) == 2
+    assert any("put aside, the requirement is judged by review" in text for _, text in flawed)
+    assert store.load(pid)["requirements"][1]["check"]["command"].endswith("test_req_2.py")
+
+
+def test_a_check_corrected_in_its_file_counts_as_written_again(pid, flawed, monkeypatch):
+    """The Verifier may keep the command and correct the file: what decides is whether the check can pass now."""
+    acc = store.workspace(pid) / ".loopsmith" / "acceptance"
+
+    def write_check(pid, ev, req, extra=""):
+        (acc / "test_req_1.py").write_text("def test_REQ_1_1_adds():\n    assert False\n")
+        return None  # nothing registered: the command is the same
+    monkeypatch.setattr(acceptance, "write_check", write_check)
     acceptance.ensure_checks(pid, threading.Event())
-    assert len(asked) == 3
+    r = store.load(pid)["requirements"][0]
+    assert r["check"]["command"].endswith("test_req_1.py") and r["fail_streak"] == 0 and not r["passed_review"]
+    assert any("check written again" in text for _, text in flawed)
+    assert not any("put aside" in text for _, text in flawed)
+
+
+def test_a_new_check_that_cannot_pass_is_not_taken(pid, flawed, monkeypatch):
+    acceptance.set_req(pid, "REQ-2", check=None)
+    acc = store.workspace(pid) / ".loopsmith" / "acceptance"
+    (acc / "req_2.test.mjs").write_text("import { execSync } from 'node:child_process'\n"
+                                        "execSync('python3 src/app/main.py')\n"
+                                        "test('REQ-2.1 lists', async () => { await fetch('http://localhost:8000') })\n")
+
+    def write_check(pid, ev, req, extra=""):
+        return ({"command": "node --test .loopsmith/acceptance/req_2.test.mjs"} if req["id"] == "REQ-2"
+                else {"command": "python -m pytest -q .loopsmith/acceptance/test_req_2.py"})
+    monkeypatch.setattr(acceptance, "write_check", write_check)
+    acceptance.ensure_checks(pid, threading.Event(), only={"REQ-2"})
+    r = store.load(pid)["requirements"][1]
+    assert r["check"] == {"command": "", "description": "no automated check"}
+    assert any("REQ-2: the new check cannot pass" in text and "it starts the app itself" in text for _, text in flawed)
 
 
 def test_requirements_outside_the_scope_keep_their_checks(pid, flawed, monkeypatch):

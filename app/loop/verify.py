@@ -81,7 +81,12 @@ def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict], later: set[str]) -
         runner.check(stop_ev)
         if (req.get("check") or {}).get("command"):
             runner.step(pid, "acceptance_tests", f"Iteration {p['iteration']}: acceptance test of {req['id']}")
-            c = checks[req["id"]] = run_check(store.workspace(pid), req, later, p.get("plan"))
+            c = run_check(store.workspace(pid), req, later, p.get("plan"))
+            if c.get("void"):  # judged by review this round; acceptance.ensure_checks has it written again
+                store.emit(pid, "warn", f"{req['id']} check not run, it cannot pass whatever the code does:\n"
+                                        f"{checkrules.note(c['void'])}", req=req["id"])
+                continue
+            checks[req["id"]] = c
             store.emit(pid, "check", f"{req['id']} check {'PASS' if c['passed'] else 'FAIL'} (exit {c['exit']})"
                                      + (f": {c['summary']}" if c["summary"] else ""),
                        req=req["id"], passed=c["passed"])
@@ -95,6 +100,8 @@ _NO_APP = re.compile(r"ECONNREFUSED|fetch failed|Connection refused|Failed to es
                      r"|Connect call failed|connection attempts failed", re.IGNORECASE)
 _CHECK_EXIT = "__LOOPSMITH_CHECK_EXIT__"
 WITH_APP = "(run with the app started by the plan's run commands, since the check talks to it over HTTP)"
+VOID = ("NOT RUN: this check cannot pass whatever the code does, so it is not held against the code:\n{why}\n"
+        "The Verifier writes it again before the next QA round.")
 NO_APP = ("(the check talks to the app over HTTP, but the app did not start with the plan's run commands: {why}. "
           "The check ran without it.)")
 
@@ -114,9 +121,16 @@ def _with_app(ws: Path, cmd: str, plan: dict) -> tuple[int, str] | str:
 def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | None = None) -> dict:
     """The requirement's check, judged by its criteria (domain/checks.py): those in `later` are not held. plan: the
     project's plan; a check that talks to the app over HTTP is run with the plan's app started.
-    {exit, passed, output, criteria, summary}"""
+    {exit, passed, output, criteria, summary}. A check that breaks the rules of a check (project/checkrules.py: it
+    starts the app itself, it is written for a framework the project does not have, ...) is not run: its result
+    says why in `void`, and whoever asked treats the requirement as one without a check. The recipe manager's REQ-4
+    check could not pass; three QA rounds sent tickets back over it."""
     cmd = criteria_checks.command(req["check"]["command"])
     plan = plan or {}
+    if found := checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws)):
+        return {"exit": -1, "passed": False, "void": found, "output": VOID.format(why=checkrules.note(found)),
+                "criteria": {"passed": False, "by": "exit", "criteria": {}, "later": []},
+                "summary": "not run: the check cannot pass as it is"}
     can_start = bool(((plan.get("run") or {}).get("start") or "").strip())
     served: tuple[int, str] | str | None = None
     if can_start and checkrules.needs_app(checkrules.sources(ws, cmd), plan):

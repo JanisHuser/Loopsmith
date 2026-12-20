@@ -39,6 +39,7 @@ def hollow(command: str, ws: Path | None = None) -> str:
 
 
 OUTPUT_SHOWN = 2500
+FINISH_REFUSALS = 3  # finishes refused over a check that cannot count before the run ends
 
 
 def _last_output(req: dict) -> str:
@@ -81,15 +82,38 @@ class Verifier(ToolAgent):
     def hooks(self):
         return {"register_check": self.register_check}
 
+    def make_toolbox(self, **limits):
+        tb = super().make_toolbox(**limits)
+        tb.finish_gate, tb.max_refusals = self.check_finish, FINISH_REFUSALS
+        return tb
+
+    def _flaws(self, command: str, strict: bool) -> list[str]:
+        root = self.toolbox.root
+        if why := hollow(command, root):
+            return [why]
+        return checkrules.flaws(self.req, command, checkrules.sources(root, command), self.project.get("plan") or {},
+                                checkrules.stacks(root), strict=strict)
+
+    def check_finish(self) -> tuple[bool, str]:
+        """Whether the check that counts after this run still meets the rules: the one it registered, or the
+        requirement's own when it registered none (a test file can be changed after register_check, and a check
+        that cannot pass cannot be upheld either). (passed, the refusal)."""
+        command = (self.registered or self.req.get("check") or {}).get("command") or ""
+        bad = self._flaws(command, strict=bool(self.registered)) if command else []
+        if not bad:
+            return True, ""
+        return False, (f"error: finish refused: the check `{command}` cannot count as it is now:\n"
+                       f"{checkrules.note(bad)}\nCorrect the test file (write_file, edit_file), run it once and call "
+                       f"register_check with its command; then finish.")
+
     def register_check(self, req_id, command, description="") -> str:
         if req_id != self.req["id"]:
             return f"error: you are working on {self.req['id']} only"
         if why := hollow(command, self.toolbox.root):
             return (f"error: not registered: {why}. Register the command that runs the test you wrote, e.g. "
                     f"`node --test {ACCEPTANCE}req_1.test.mjs` or `python -m pytest -q {ACCEPTANCE}test_req_1.py`.")
-        root = self.toolbox.root
-        if bad := checkrules.flaws(self.req, command, checkrules.sources(root, command), self.project.get("plan") or {},
-                                   checkrules.stacks(root), strict=True):
+        if bad := checkrules.flaws(self.req, command, checkrules.sources(self.toolbox.root, command),
+                                   self.project.get("plan") or {}, checkrules.stacks(self.toolbox.root), strict=True):
             return (f"error: not registered, the check cannot count as it is:\n{checkrules.note(bad)}\nCorrect the "
                     f"test file (write_file, edit_file), run it once, then call register_check again.")
         self.registered = {"command": command, "description": description}
@@ -110,6 +134,16 @@ class Verifier(ToolAgent):
         if not self.registered and not self.should_stop():
             store.emit(self.pid, "warn", f"{self.req['id']}: verifier registered no check ({said[:200]}); it will be "
                                          f"judged by review only")
+        return self._result()
+
+    def _result(self) -> dict | None:
+        """The check it registered, if it still counts now that the run is over: a run that ended on refused
+        finishes leaves the test file as it last was."""
+        if self.registered and (bad := self._flaws(self.registered["command"], strict=True)):
+            store.emit(self.pid, "warn", f"{self.req['id']}: the check the verifier registered "
+                                         f"(`{self.registered['command']}`) cannot count as its file is now, it is "
+                                         f"not taken:\n{checkrules.note(bad)}")
+            return None
         return self.registered or None
 
     def review_dispute(self, reason: str) -> tuple[dict | None, str]:
@@ -117,4 +151,4 @@ class Verifier(ToolAgent):
         stays)."""
         self.extra = dispute_note(self.req, reason)
         said = str(self.run()["result"] or "")
-        return self.registered or None, said
+        return self._result(), said

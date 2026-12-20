@@ -5,7 +5,7 @@ from typing import Any
 
 from ..core import store
 from ..domain import criteria, leaves
-from ..project import stories, tickets
+from ..project import stories, ticket_deps, tickets
 from ..project.feature_plan import ARCH_ID, own_criteria
 from ..project.stories import lines
 from .base import ToolAgent
@@ -144,14 +144,18 @@ class ScrumMaster(ToolAgent):
         self.created.append(t["id"])
         above = {a["id"] for a in tickets.ancestors(p, t["id"])}
         own = [d for d in wanted if d in above]
-        dropped = [d for d in wanted if d not in t["depends_on"] and d not in own]
+        circle = {d: " → ".join(path) for d in wanted if d not in t["depends_on"] and d not in own
+                  and (path := ticket_deps.closes(tickets.all_(p), t["id"], deps=[*t["depends_on"], d]))}
+        dropped = [d for d in wanted if d not in t["depends_on"] and d not in own and d not in circle]
         return (f"created {t['id']}" + (f" under {parent}" if parent else "")
                 + (f" for {t['story']}" if t["story"] else "")
                 + (f", depends on {', '.join(t['depends_on'])}" if t["depends_on"] else "")
                 + (f" (dropped indirect dependencies {', '.join(dropped)}: they come through the others)"
                    if dropped else "")
                 + (f" (not on {', '.join(own)}: a sub-task never waits for its parent, which is done when its "
-                   f"sub-tasks are; it waits for what the parent depends on)" if own else ""))
+                   f"sub-tasks are; it waits for what the parent depends on)" if own else "")
+                + "".join(f" (not on {d}: {path} would wait for each other and never start)"
+                          for d, path in circle.items()))
 
     def _refuse_spec(self, p: dict, spec: dict, parent: str) -> str:
         """Why the ticket cannot be created as it is ('' when it can): criteria not of this feature, a parent that is

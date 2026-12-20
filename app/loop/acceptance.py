@@ -42,37 +42,42 @@ def _missing(req: dict) -> bool:
     return not chk or bool(chk.get("command") and hollow(chk["command"]))
 
 
-FLAW_TRIES = 2  # so often the Verifier is asked to write a check again that cannot pass, per check command
+FLAW_TRIES = 2  # so often in a row the Verifier is asked to write a check again that cannot pass
+ASIDE = "no automated check: `{cmd}` could not pass whatever the code does and the Verifier wrote no other ({why})"
 
 
-def _flaws(pid: str, p: dict, req: dict) -> list[str]:
-    """Why the requirement's check cannot pass whatever the code does (project/checkrules.py); [] when it can, has
-    none, or the Verifier was asked FLAW_TRIES times for this very check already."""
-    cmd = (req.get("check") or {}).get("command") or ""
-    asked = req.get("check_flaws") or {}
-    if not cmd or (asked.get("command") == cmd and asked.get("tries", 0) >= FLAW_TRIES):
+def flaws(pid: str, p: dict, req: dict, chk: dict | None = None) -> list[str]:
+    """Why the requirement's check (or `chk` in its place) cannot pass whatever the code does
+    (project/checkrules.py); [] when it can or there is none."""
+    cmd = (chk or req.get("check") or {}).get("command") or ""
+    if not cmd:
         return []
     ws = store.workspace(pid)
     return checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), p.get("plan") or {}, checkrules.stacks(ws))
 
 
 def _rewrite(pid: str, stop_ev, req: dict, found: list[str]) -> None:
-    """The Verifier writes a check again that cannot pass. One that it leaves as it is stays (it is asked FLAW_TRIES
-    times): the check then fails its rounds and is disputed like any other."""
+    """The Verifier writes a check again that cannot pass. One it does not get right in FLAW_TRIES runs is put
+    aside: the requirement is judged by review from then on, like one that never had a check. A check that cannot
+    pass is never left in place: every round on it fails, and the tickets it sends back cannot fix that."""
     cmd = req["check"]["command"]
     store.emit(pid, "dispute", f"{req['id']}: its check cannot pass whatever the code does, the verifier writes it "
                                f"again:\n{checkrules.note(found)}")
-    runner.step(pid, "write_tests", f"QA: writing the acceptance test for {req['id']} again")
-    chk = write_check(pid, stop_ev, req, flaw_note(req, found))
-    if chk and chk != req.get("check"):
-        set_req(pid, req["id"], check=chk, fail_streak=0, passed_review=False, check_flaws=None)
-        store.emit(pid, "dispute", f"{req['id']}: check written again: `{chk['command']}`")
-        return
-    tries = ((req.get("check_flaws") or {}).get("tries", 0) if (req.get("check_flaws") or {}).get("command") == cmd
-             else 0) + 1
-    set_req(pid, req["id"], check_flaws={"command": cmd, "tries": tries})
-    store.emit(pid, "warn", f"{req['id']}: the verifier registered no other check (attempt {tries}/{FLAW_TRIES}); "
-                            f"the check stays as it is")
+    for attempt in range(1, FLAW_TRIES + 1):
+        runner.step(pid, "write_tests", f"QA: writing the acceptance test for {req['id']} again")
+        chk = write_check(pid, stop_ev, req, flaw_note(req, found)) or req["check"]  # the same command, new file
+        left = flaws(pid, store.load(pid), req, chk)
+        if not left:
+            set_req(pid, req["id"], check=chk, fail_streak=0, passed_review=False)
+            store.emit(pid, "dispute", f"{req['id']}: check written again: `{chk['command']}`")
+            return
+        found = left
+        store.emit(pid, "warn", f"{req['id']}: the check still cannot pass after the verifier's run (attempt "
+                                f"{attempt}/{FLAW_TRIES}):\n{checkrules.note(left)}")
+    set_req(pid, req["id"], check={"command": "", "description": ASIDE.format(cmd=cmd, why="; ".join(found)[:400])},
+            fail_streak=0, passed_review=False)
+    store.emit(pid, "warn", f"{req['id']}: its check is put aside, the requirement is judged by review from now on "
+                            f"(the verifier wrote no check that can pass in {FLAW_TRIES} runs)")
 
 
 def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
@@ -83,7 +88,7 @@ def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
     todo = [r for r in mine if _missing(r)]
     if any((r.get("check") or {}).get("command") for r in mine if r not in todo):
         clones.sync_checks(pid)  # their files as they are locked, before they are read
-    flawed = [(r, found) for r in mine if r not in todo and (found := _flaws(pid, p, r))]
+    flawed = [(r, found) for r in mine if r not in todo and (found := flaws(pid, p, r))]
     if not todo and not flawed:
         return
     runner.phase(pid, "testing", f"Writing locked acceptance checks for {len(todo) + len(flawed)} requirement(s)")
@@ -92,6 +97,10 @@ def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
     for req in todo:
         runner.step(pid, "write_tests", f"QA: writing the acceptance test for {req['id']}")
         chk = write_check(pid, stop_ev, req)
+        if chk and (found := flaws(pid, store.load(pid), req, chk)):  # what register_check refuses, once more
+            store.emit(pid, "warn", f"{req['id']}: the new check cannot pass whatever the code does and is not "
+                                    f"taken:\n{checkrules.note(found)}")
+            chk = None
         set_req(pid, req["id"], check=chk or {"command": "", "description": "no automated check"})
     for req, found in flawed:
         _rewrite(pid, stop_ev, req, found)

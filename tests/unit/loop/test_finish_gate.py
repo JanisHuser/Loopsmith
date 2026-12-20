@@ -270,3 +270,19 @@ def test_a_done_when_test_written_as_a_method_of_a_test_class_is_the_same_test(p
     assert ok and "PASS" in line and ran[-1].endswith("tests/test_ui.py::TestUI::test_fits")
     ok, line = finish_gate.done_when(ws, "tests/test_ui.py::test_missing")
     assert not ok and "FAIL (exit 4)" in line
+
+
+def test_a_check_that_cannot_pass_is_not_held_against_the_ticket(project):
+    """A worker cannot fix a check that cannot pass whatever the code does, and its finish is not refused over it."""
+    acc = store.workspace(project) / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True, exist_ok=True)
+    (acc / "test_req_2.py").write_text("URL = 'http://localhost:8000'\n\n\ndef test_REQ_2_1_lists():\n"
+                                       "    import requests\n    assert requests.get(URL).ok\n")
+
+    def change(p):
+        p["requirements"][1]["check"] = {"command": "python -m pytest -q .loopsmith/acceptance/test_req_2.py"}
+    store.mutate(project, change)  # the plan has no start command: nobody starts the app the test calls
+    res = finish_gate.check(project, "TKT-1")
+    assert res["passed"] and "REQ-1 check: PASS" in res["text"]
+    assert "REQ-2 check: NOT RUN (`python -m pytest -q .loopsmith/acceptance/test_req_2.py`)" in res["text"]
+    assert "not held against this ticket" in res["text"]

@@ -77,3 +77,37 @@ def test_the_verifier_is_told_what_the_check_printed_and_why_it_cannot_pass():
     note = verifier.flaw_note(req, ["it starts the app itself", "no test is named with REQ-4.9"])
     assert "CANNOT PASS" in note and "- it starts the app itself\n- no test is named with REQ-4.9" in note
     assert "No module named 'src'" in note and "register the new check" in note
+
+
+def test_the_verifier_cannot_finish_on_a_check_that_cannot_count(pid):
+    """register_check looks at the test file once; the file can change afterwards, and a dispute can end without a
+    new registration. What counts after the run is checked when it calls finish."""
+    p = store.load(pid)
+    p["plan"] = {"test": {"command": "python -m pytest -v"}, "contract": "",
+                 "run": {"start": "uvicorn src.app.main:app --port 8000"}}
+    store.save(p)
+    ws = store.workspace(pid)
+    (ws / "pyproject.toml").write_text("")
+    acc = ws / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True, exist_ok=True)
+    good = "def test_REQ_4_1_adds():\n    assert False\n"
+    (acc / "test_req_4.py").write_text(good)
+    req = {"id": "REQ-4", "title": "Vendors", "acceptance_criteria": ["adds"],
+           "check": {"command": "node --test .loopsmith/acceptance/req_4.test.mjs"}}
+    (acc / "req_4.test.mjs").write_text("test('REQ-4.1 adds', () => {})\n")
+    v = Verifier(pid, req)
+    assert v.toolbox.max_refusals == verifier.FINISH_REFUSALS
+    out, done = v.toolbox.execute("finish", {"summary": "the check is right"})  # upholding one that cannot pass
+    assert not done and out.startswith("error: finish refused: the check `node --test") and "runs with node" in out
+    assert v.register_check("REQ-4", "python -m pytest -q -rA .loopsmith/acceptance/test_req_4.py").startswith("check")
+    (acc / "test_req_4.py").write_text("import pytest\n" + good.replace("assert False", "pytest.skip('later')"))
+    out, done = v.toolbox.execute("finish", {"summary": "done"})  # changed after it was registered
+    assert not done and "it skips tests" in out and "register_check" in out
+    (acc / "test_req_4.py").write_text(good)
+    out, done = v.toolbox.execute("finish", {"summary": "done"})
+    assert done and out == "done"
+    none = Verifier(pid, {"id": "REQ-5", "title": "x"})  # no check at all: judged by review, as before
+    assert none.toolbox.execute("finish", {"summary": "review-only"})[1]
+    assert v._result() == v.registered  # the run is over: what it registered still counts
+    (acc / "test_req_4.py").write_text("import pytest\n" + good.replace("assert False", "pytest.skip('later')"))
+    assert v._result() is None  # a run that ended on refused finishes left the file like this: not taken
