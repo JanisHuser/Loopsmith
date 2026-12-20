@@ -85,3 +85,18 @@ def test_a_leaf_job_stopped_with_its_lane_does_not_show_the_project_as_stopped(p
     assert any(e["text"] == "F6/TKT-61: stopped with its lane" for e in store.read_events(project, 0)[0])
     release.set()
     runner.wait(project)
+
+
+def test_the_projects_own_job_is_noted_for_a_restart(project):
+    """loop/resume.py continues a build the engine's restart interrupted, and only a build."""
+    done = threading.Event()
+
+    def run(pid, ev):
+        done.set()
+
+    runner.launch(project, run)
+    assert done.wait(5) and store.load(project)["job"] == "test_runner.run"
+    done.clear()
+    runner.launch(project, run, lane="F1")  # a feature's lane is not the project's job
+    assert done.wait(5) and store.load(project)["job"] == "test_runner.run"
+    assert runner.job_name(lambda pid, ev: None) == "test_runner.<lambda>"

@@ -109,6 +109,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                      "servers) wait, chats first; raise it when the server serves several requests at once "
                      "(llama-server --parallel N); 0 = no limit"),
     "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
+    "RESUME_ON_START": ("Loop", "Continue interrupted builds when Loopsmith starts", "bool", False,
+                        "a build that was running when Loopsmith stopped (a restart, a reboot, a new version) is "
+                        "queued again by itself, at most 3 times an hour; off = it waits for Continue loop"),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
     "AGENT_STEP_ROUNDS": ("Loop", "Step-limit rounds per worker run", "int", 3,
                           "at the step limit a worker writes a checkpoint (changes, next steps), its conversation is "

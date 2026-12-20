@@ -87,7 +87,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          tests), parent_review (a leaf is held to its checks; its parent is reviewed once all its
                          sub-tasks are done, a finding reopens the leaf that owns the file or becomes a new leaf), supervision (a
                          diagnosis for a ticket stuck on the same failure), leafmodel (a leaf model that keeps failing
-                         is skipped for a while), attack (the exploiter before a delivery:
+                         is skipped for a while), resume (a build the engine's restart interrupted: marked, or
+                         queued again by itself with RESUME_ON_START), attack (the exploiter before a delivery:
                          replay, hunt, confirm, judge), audit (a project that is only attacked: p["exploiter"] =
                          "only"), plan_repair (corrects a plan whose
                          commands do not work, keeping only what provably gets further), discovery, environment,

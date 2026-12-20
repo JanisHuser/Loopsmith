@@ -131,12 +131,20 @@ def launch(pid: str, target, *args, lane: str = "", on_done=None) -> None:
         _finished(pid)
 
     label = _label(target) + (f" · {lane}" if lane else "")
+    if not lane:  # the project's own job: what a restart of the engine would interrupt (loop/resume.py)
+        store.update(pid, job=job_name(target))
     workqueue.submit(pid, workqueue.TASK, label, run, on_cancel=cancelled, on_done=done, lane=lane)
 
 
 def _ended(pid: str, lane: str, status: str, detail: str) -> None:
     """A job stopped or failed: the project shows it (a lane's end also shows on the project, the loop is over)."""
     store.update(pid, orch=None, status=status, phase_detail=f"{lane}: {detail}" if lane else detail)
+
+
+def job_name(target) -> str:
+    """The job as module.function ("pipeline.run"), kept on the project as `job`."""
+    mod = (getattr(target, "__module__", "") or "").rsplit(".", 1)[-1]
+    return f"{mod}.{getattr(target, '__name__', 'job')}"
 
 
 def _label(target) -> str:

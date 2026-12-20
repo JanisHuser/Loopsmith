@@ -10,6 +10,7 @@ from .api import (engine, exploitation, files, git, mockups, models, projects, s
 from .api.paths import NOVNC_DIR, STATIC
 from .chat import sessions as chat
 from .core import store
+from .loop import resume
 from .workspace import idle
 
 app = FastAPI(title="Loopsmith")
@@ -20,11 +21,10 @@ for router in (system, projects, sandbox, sandboxes, files, sessions, mockups, g
 
 @app.on_event("startup")
 def recover_interrupted():
-    """A restart kills running loops; mark them so the UI offers 'Continue loop' instead of looking busy."""
+    """A restart kills running loops: they are marked, so the UI offers 'Continue loop' instead of looking busy, or
+    queued again by themselves (RESUME_ON_START, loop/resume.py)."""
+    resume.recover()
     for row in store.list_projects():
-        if row["status"] in ("requirements", "planning", "testing", "building", "verifying"):
-            store.update(row["id"], status="stopped",
-                         phase_detail="Interrupted by a server restart. Press Continue loop to resume.")
         chat.drain_project(row["id"])  # messages queued for a loop or a turn the restart ended
     webui.start()  # the demo's web UI, on a port of its own
     idle.start()  # idle sandboxes are removed from now on
