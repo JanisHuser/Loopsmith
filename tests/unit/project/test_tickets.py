@@ -2,7 +2,7 @@ import json
 import re
 import pytest
 
-from app.domain import budgets
+from app.domain import budgets, ladder
 from app.project import tickets
 
 
@@ -1217,3 +1217,58 @@ def test_a_failing_requirement_goes_back_to_the_tickets_whose_own_criteria_fail(
     said.update({plans["id"]: "", filter_["id"]: "", old["id"]: ""})  # the check names no owner: all, as before
     assert len(tickets.feature_findings(p, "S1", {"REQ-1": "x"}, {}, "S1 QA round 2",
                                         own=lambda rid, t: said[t["id"]])) == 4
+
+
+def _built_with_failures(p, runs=2):
+    """A leaf that failed `runs` runs on its way to DONE."""
+    a = tickets.add(p, "S1", "a", requirements=["REQ-1"], files=["a.py"])
+    for _ in range(runs):
+        a["status"] = "in_progress"
+        tickets.retry(p, a["id"], "w", "step limit (80) reached", 9)
+    for f in a.get("failures") or []:
+        f["t"] -= 60  # well before it is done, whatever the clock's resolution
+    tickets.qa_pass(p, a["id"], "QA")
+    return a
+
+
+def test_a_ticket_reopened_after_it_was_done_starts_its_ladder_again(p):
+    """The recipe manager's TKT-21 failed two runs on its way to DONE. Feature QA sent it back a day later; its one
+    run after that failed and it was FAILED for the user: "failed 4 times on the escalation ladder"."""
+    a = _built_with_failures(p)
+    tickets.qa_fail(p, a["id"], ["REQ-1 fails"], "S1 QA round 2")
+    assert a["status"] == "ready" and budgets.since_grant(a, "failures") == 1 and a["qa_fails"] == 1
+    assert ladder.step(a) == "leaf_again" and tickets.failures_counted(a) == 1 and len(a["failures"]) == 3
+    assert a["budget"]["grants"][0]["why"].startswith("reopened after it was done (S1 QA round 2)")
+    tickets.qa_pass(p, a["id"], "QA")
+    tickets.qa_fail(p, a["id"], ["REQ-1 fails"], "S1 QA round 3")  # once: sent back again it counts on
+    assert budgets.since_grant(a, "failures") == 2 and len(a["budget"]["grants"]) == 1
+
+
+def test_a_ticket_qa_sends_back_before_it_was_done_gets_no_new_budget(p):
+    a = tickets.add(p, "S1", "a", files=["a.py"])
+    tickets.retry(p, a["id"], "w", "step limit (80) reached", 9)
+    tickets.set_status(p, a["id"], "assigned", "w")
+    tickets.set_status(p, a["id"], "in_progress", "w")
+    tickets.set_status(p, a["id"], "review", "w")
+    tickets.set_status(p, a["id"], "qa", "qa")
+    tickets.qa_fail(p, a["id"], ["sub adds"], "QA of TKT-1")
+    assert budgets.since_grant(a, "failures") == 2 and a["budget"]["grants"] == []
+
+
+def test_migrate_grants_tickets_reopened_before_the_rule_and_takes_back_the_ladders_give_up(p):
+    a, b, c = _built_with_failures(p), _built_with_failures(p), _built_with_failures(p, runs=0)
+    for t in (a, b, c):  # as the data was written before the rule: reopened without a grant
+        t["status"] = "backlog"
+        tickets.record_failure(t, "qa", "REQ-1 fails")
+        t["history"].append({"t": t["failures"][-1]["t"], "status": "backlog", "by": "qa", "note": "FAIL"})
+    tickets.record_failure(a, "run", "finish refused")
+    tickets.give_up(p, a["id"], "scrum-master", ladder.why_user(a))
+    assert a["status"] == "failed" and ladder.step(b) == "diagnose"
+    tickets.migrate(p)
+    assert a["status"] != "failed" and budgets.since_grant(a, "failures") == 2 and ladder.step(a) == "builder"
+    assert "no longer count" in a["history"][-1]["note"] and a["granted"] == 2
+    assert b["status"] != "failed" and ladder.step(b) == "leaf_again" and b["budget"]["grants"][0]["runs"] == 2
+    assert c["budget"]["grants"] == []  # nothing before it was done
+    before = [len(t["budget"]["grants"]) for t in (a, b, c)]
+    tickets.migrate(p)
+    assert [len(t["budget"]["grants"]) for t in (a, b, c)] == before

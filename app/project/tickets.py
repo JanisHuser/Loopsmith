@@ -53,7 +53,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from ..domain import budgets, leaves
+from ..domain import budgets, ladder, leaves
 from ..domain import tickets as machine
 from ..workspace import relocated
 from . import ticket_deps
@@ -106,7 +106,39 @@ def migrate(p: dict) -> None:
         _legacy_to_comments(t)
     _tidy_splits(p)
     _scope_splits(p)
+    _grant_reopened(p)
     _open_circles(p)  # last: whatever the repairs above left
+
+
+REOPENED = "reopened after it was done"
+
+
+def _reopened_before(t: dict) -> bool:
+    return any(g["why"].startswith(REOPENED) for g in budgets.grants(t))
+
+
+def _grant_reopened(p: dict) -> None:
+    """Tickets that were reopened after they were DONE before qa_fail gave them a new budget for it: the failures on
+    their way to DONE still counted, so the recipe manager's TKT-21 (two failed runs, then done) had one run after
+    feature QA sent it back and was FAILED "4 times on the escalation ladder". They get that grant now, where the
+    counters stood when they were done; one the ladder gave up on for it goes back to the backlog."""
+    for t in all_(p):
+        done = [float(h["t"]) for h in t.get("history") or [] if h.get("status") == "done"]
+        if not done or t["status"] in ("done", "cancelled") or _reopened_before(t):
+            continue
+        if any(g["t"] >= done[0] for g in budgets.grants(t)):  # the user's, later: the limits count from there
+            continue
+        before = [f for f in t.get("failures") or [] if float(f["t"]) < done[0]]
+        if not before:
+            continue
+        budgets.grant(t, "scrum-master", f"{REOPENED}: its earlier failures are behind it",
+                      {"failures": len(before), "runs": sum(f.get("kind") != "qa" for f in before)})
+        t["granted"] = max(int(t.get("granted") or 0), len(before))
+        t["diagnosed"] = max(int(t.get("diagnosed") or 0), len(before))
+        last = (t["history"][-1].get("note") or "") if t["status"] == "failed" else ""
+        if "on the escalation ladder" in last and ladder.on_ladder(t) and ladder.step(t) != "user":
+            set_status(p, t["id"], "backlog", "scrum-master",
+                       f"its failures before it was done no longer count: {ladder.step(t)} is next")
 
 
 def _open_circles(p: dict) -> None:
@@ -1127,9 +1159,14 @@ def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int =
             max_failures: int = 0, supervise: bool = False) -> dict:
     """QA failed: one comment per finding on the ticket, then back to the BACKLOG with priority A, so a worker takes
     it before anything else. After `max_fails` failures in a row, or once its failure budget (`max_failures`) is
-    used up, the ticket is FAILED instead (0 = no limit). supervise: a stuck one gets a diagnosis before `max_fails`
+    used up, the ticket is FAILED instead (0 = no limit). A ticket that was DONE is reopened with a new budget, the
+    first time. supervise: a stuck one gets a diagnosis before `max_fails`
     ends it; the budget is final. Neither ends a ticket whose workers still follow a diagnosis."""
     t = _need(p, tid)
+    if t["status"] == "done" and not _reopened_before(t):
+        # The failures on its way to DONE are behind it: without this a ticket that needed three runs to get there
+        # has one run to answer a finding of feature QA. Once: a ticket sent back again and again still runs out.
+        _new_budget(t, by, f"{REOPENED} ({label})")
     record_failure(t, "qa", "\n".join(findings or []))
     for f in findings or ["QA failed without details"]:
         comment(p, tid, by, f"QA ({label}): FAIL.\n{f.strip()}", kind="finding")
