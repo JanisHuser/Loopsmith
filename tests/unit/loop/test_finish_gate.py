@@ -329,10 +329,15 @@ def test_a_leafs_finish_is_not_refused_for_criteria_of_other_tickets(project, mo
                                                                     "summary": "", "criteria": {}}))
     res = finish_gate.check(project, "TKT-1")
     assert res["passed"], res["text"]
-    assert "REQ-2 check: FAIL for REQ-2.1, REQ-2.2" in res["text"] and "not held against it" in res["text"]
-    assert "(REQ-2.3)" in res["text"] and finish_gate.OWN not in res["text"]
+    assert "REQ-2 check: FAIL for REQ-2.1, REQ-2.2" in res["text"] and "Not held against this ticket" in res["text"]
+    assert "(REQ-2.3)" in res["text"] and finish_gate.OWN not in res["text"] and "Of them" not in res["text"]
     monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
         result(["REQ-2.1", "REQ-2.3"]) if req["id"] == "REQ-2" else {"exit": 0, "passed": True, "output": "",
                                                                     "summary": "", "criteria": {}}))
-    res = finish_gate.check(project, "TKT-1")  # one of them is its own: held, as before
+    res = finish_gate.check(project, "TKT-1")  # one of them is its own: said, and the check is still not its to pass
+    assert res["passed"] and "Of them, REQ-2.3 are this ticket's" in res["text"]
+    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
+        result(["REQ-2.3"]) if req["id"] == "REQ-2" else {"exit": 0, "passed": True, "output": "", "summary": "",
+                                                          "criteria": {}}))
+    res = finish_gate.check(project, "TKT-1")  # only its own fails: held, as before
     assert not res["passed"] and "REQ-2 check: FAIL (exit 1)" in res["text"] and finish_gate.OWN in res["text"]

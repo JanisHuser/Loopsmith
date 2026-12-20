@@ -55,24 +55,37 @@ def scope_for(p: dict, t: dict) -> set[str]:
     return completes(p, t) | passed
 
 
-NOT_ITS_OWN = ("{rid} check: FAIL for {theirs} (`{cmd}`). None of them is a criterion of this ticket ({mine}): not "
-               "held against it, and not to be worked on here. QA files them as a ticket of their own.")
-HANDED_ON = ("The acceptance check of {rid} fails for {theirs}. {tid}, the last ticket of the feature that serves "
-             "{rid}, does not own these criteria (its own: {mine}), and the tickets that built them are done: this "
-             "ticket makes them pass.\n\n{finding}")
+NOT_ITS_OWN = ("{rid} check: FAIL for {failing} (`{cmd}`). Not held against this ticket: {theirs} are not its "
+               "criteria ({mine}), and it cannot make the check pass in its files. QA files the failing criteria as "
+               "a ticket of their own, which is held to the whole check.{own}")
+OWN_TOO = (" Of them, {mine} are this ticket's: correct them now if the cause is in its files, and call finish "
+           "either way.")
+HANDED_ON = ("The acceptance check of {rid} fails for {failing}. {tid}, the last ticket of the feature that serves "
+             "{rid}, owns only {mine} of its criteria, and the tickets that built the others are done: this ticket "
+             "makes the whole check pass.\n\n{finding}")
 
 
 def not_its_own(t: dict, check: dict | None) -> list[str]:
-    """The criteria a requirement's check fails for when none of them is a criterion of the specified leaf `t`
-    (each criterion of a feature is in exactly one leaf, domain/leaves.py); [] when one is its own, when the check
-    did not say which criteria fail, or for a ticket that is no specified leaf. The last leaf that serves a
-    requirement was held to all of its check: the recipe manager's TKT-42 (REQ-4.8, .10, .11, all passing, two
-    files) was refused for eight criteria of tickets long done, and so was the last leaf of every feature."""
+    """The criteria a requirement's check fails for, when at least one of them is not a criterion of the specified
+    leaf `t` (each criterion of a feature is in exactly one leaf, domain/leaves.py): the check is then not the
+    leaf's to make pass. [] when only its own fail, when the check did not say which criteria fail, or for a ticket
+    that is no specified leaf. The last leaf that serves a requirement was held to all of its check: the recipe
+    manager's TKT-42 (REQ-4.8, .10, .11, all passing, two files) was refused for eight criteria of tickets long
+    done, and TKT-23 (REQ-2.2, .6) through six runs for all eleven of REQ-2."""
     v = (check or {}).get("criteria") or {}
     if not t.get("files") or v.get("by") != "criteria":
         return []
     failing = [c for c, ok in (v.get("criteria") or {}).items() if ok is not True]
-    return [] if set(failing) & set(t.get("criteria") or []) else sorted(failing, key=_criterion_order)
+    return sorted(failing, key=_criterion_order) if set(failing) - set(t.get("criteria") or []) else []
+
+
+def not_held(t: dict, rid: str, cmd: str, failing: list[str]) -> str:
+    """The gate's line for a check that `not_its_own` takes off the leaf."""
+    own = [c for c in failing if c in (t.get("criteria") or [])]
+    return NOT_ITS_OWN.format(rid=rid, cmd=cmd, failing=", ".join(failing),
+                              theirs=", ".join(c for c in failing if c not in own),
+                              mine=", ".join(t.get("criteria") or []) or "it has none",
+                              own=OWN_TOO.format(mine=", ".join(own)) if own else "")
 
 
 def _criterion_order(cid: str) -> tuple[int, ...]:
@@ -83,13 +96,13 @@ def hand_on(pid: str, t: dict, rid: str, theirs: list[str], finding: str, label:
     """The criteria of `rid` that fail and are not `t`'s become a bug of the feature (one per requirement, sent back
     while it keeps failing): an open ticket that serves the requirement, so `t` no longer completes it, and the bug,
     which has no files of its own to stay in, is held to the whole check."""
-    text = HANDED_ON.format(rid=rid, theirs=", ".join(theirs), tid=t["id"], finding=finding.strip(),
+    text = HANDED_ON.format(rid=rid, failing=", ".join(theirs), tid=t["id"], finding=finding.strip(),
                             mine=", ".join(t.get("criteria") or []) or "none")
     store.mutate(pid, lambda p: tickets.file_bug(
         p, t["feature"], f"criteria:{rid}", f"{rid}: {', '.join(theirs)} are not met"[:120], text, [rid], label,
         config.TICKET_QA_MAX_FAILS, config.TICKET_MAX_FAILURES))
-    store.emit(pid, "info", f"{t['id']} is not held to {', '.join(theirs)} of {rid} (not its criteria): a bug of "
-                            f"the feature gets them")
+    store.emit(pid, "info", f"{t['id']} is not held to the check of {rid}, which fails for {', '.join(theirs)}, "
+                            f"not all of them its criteria: a bug of the feature gets it")
 
 
 def later_for(p: dict, t: dict) -> set[str]:

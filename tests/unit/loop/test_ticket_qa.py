@@ -198,17 +198,27 @@ def test_the_last_leaf_of_a_requirement_answers_for_its_own_criteria_only(projec
     assert len([t for t in tickets.for_feature(store.load(project), "F2") if t["type"] == "bug"]) == 1
 
 
+def test_a_leaf_whose_own_criteria_fail_among_others_hands_the_whole_check_on(project, monkeypatch):
+    """TKT-23 owned REQ-2.2 and .6 of eleven failing criteria: six runs, three of them to the step limit."""
+    specified(project, "TKT-2", ["REQ-2.2"])
+    check = by_criteria(["REQ-2.1", "REQ-2.2"], [])
+    monkeypatch.setattr(verify, "verify", lambda pid, stop_ev, scope=None, **k: (
+        [{"id": r, "passed": r != "REQ-2", "outcome": "PASS" if r != "REQ-2" else "FAIL",
+          "check": check if r == "REQ-2" else None, "verdict": None} for r in sorted(scope)], {}))
+    assert ticket_qa.check(project, threading.Event(), "TKT-2", ["ui.py"]) == (True, [])
+    (bug,) = [t for t in tickets.for_feature(store.load(project), "F2") if t["type"] == "bug"]
+    assert bug["title"] == "REQ-2: REQ-2.1, REQ-2.2 are not met" and "owns only REQ-2.2" in bug["description"]
+    line = ticket_qa.not_held(tickets.get(store.load(project), "TKT-2"), "REQ-2", "pytest", ["REQ-2.1", "REQ-2.2"])
+    assert "REQ-2.1 are not its criteria (REQ-2.2)" in line and "Of them, REQ-2.2 are this ticket's" in line
+
+
 @pytest.mark.parametrize("criteria, check", [
-    (["REQ-2.1"], by_criteria(["REQ-2.1", "REQ-2.2"], [])),  # one of the failing criteria is its own
-    (["REQ-2.3"], by_criteria(["REQ-2.1"], [])),  # its own criterion is not among the tests: not shown to pass
+    (["REQ-2.1", "REQ-2.2"], by_criteria(["REQ-2.1", "REQ-2.2"], ["REQ-2.3"])),  # all that fail are its own
     (["REQ-2.3"], {"command": "pytest", "exit": 2, "passed": False, "output": "ImportError",
                    "criteria": {"passed": False, "by": "exit", "criteria": {}, "later": []}}),  # no criterion named
 ])
-def test_a_leaf_is_still_held_to_a_check_that_fails_for_its_own_criteria(project, monkeypatch, criteria, check):
+def test_a_leaf_is_still_held_to_a_check_that_fails_only_for_its_own_criteria(project, monkeypatch, criteria, check):
     specified(project, "TKT-2", criteria)
-    check = {**check, "criteria": {**check["criteria"], "criteria": {
-        **check["criteria"]["criteria"], **({c: None for c in criteria if c not in check["criteria"]["criteria"]}
-                                            if check["criteria"]["by"] == "criteria" else {})}}}
     monkeypatch.setattr(verify, "verify", lambda pid, stop_ev, scope=None, **k: (
         [{"id": r, "passed": r != "REQ-2", "outcome": "PASS" if r != "REQ-2" else "FAIL",
           "check": check if r == "REQ-2" else None, "verdict": None} for r in sorted(scope)], {}))
