@@ -114,6 +114,18 @@ APP_SAID = ("What the app logged while the check ran (the requests it did not an
             "before an error, what it raised):")
 
 
+_NAMES_ERROR = re.compile(r"(?:Error|Exception)\b|\bERROR\b")
+
+
+def _reason(before: list[str]) -> list[str]:
+    """Of what the app logged before it answered with an error, the lines that say why: the last two, and the
+    latest line shortly before them that names an error. A message of several lines ends in its details: the vendor
+    bug's worker was shown the parameters of a statement and a link to SQLAlchemy's help, and not the line above
+    them, "(sqlite3.OperationalError) no such table: vendors"."""
+    named = next((x for x in reversed(before[-8:-2]) if _NAMES_ERROR.search(x)), None)
+    return [*([named] if named else []), *before[-2:]]
+
+
 def app_said(log: str, limit: int = 12) -> str:
     """What the app's log says about a failing check: each request it answered with a redirect or an error, counted,
     with what it logged right before the first such answer, and the errors it raised. '' when it logged neither. A
@@ -134,7 +146,7 @@ def app_said(log: str, limit: int = 12) -> str:
             key = f"{method} {_NUMBER.sub('/<id>', path)} -> {status}"
             seen[key] = seen.get(key, 0) + 1
             if status[0] == "5" and before:
-                why.setdefault(key, before[-2:])
+                why.setdefault(key, _reason(before))
         before = []
     shown = {x for lines in why.values() for x in lines}
     raised = [x for x in dict.fromkeys(m.group(0).strip()[:300] for m in _RAISED.finditer(log or ""))

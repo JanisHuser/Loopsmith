@@ -353,3 +353,23 @@ def test_a_failing_check_run_with_the_app_says_what_the_app_logged(tmp_path, mon
         "after_ready": f"PASSED t.py::test_REQ_1_1_adds\n1 passed\n{verify._CHECK_EXIT}0", "log": log})
     c = verify.run_check(tmp_path, req, None, {"run": {"start": "uvicorn app:app"}})
     assert c["passed"] and c["app"] == "" and "vendors" not in c["output"]  # a passing check needs no log
+
+
+def test_the_line_that_names_the_error_is_kept_when_details_follow_it():
+    """The vendor bug's worker read the parameters of an INSERT and a link to SQLAlchemy's help; the line that said
+    "no such table: vendors" was two lines further up."""
+    log = "\n".join([
+        'INFO:     Application startup complete.',
+        'INFO:     127.0.0.1:1 - "GET /health HTTP/1.1" 200 OK',
+        "Error creating vendor: (sqlite3.OperationalError) no such table: vendors",
+        "[SQL: INSERT INTO vendors (id, name) VALUES (?, ?)]",
+        "[parameters: ('9e80', 'Vendor A')]",
+        "(Background on this error at: https://sqlalche.me/e/20/e3q8)",
+        'INFO:     127.0.0.1:1 - "POST /api/v1/vendors/ HTTP/1.1" 500 Internal Server Error',
+    ])
+    said = verify.app_said(log).splitlines()
+    assert said[1] == "  POST /api/v1/vendors/ -> 500"
+    assert [x.strip() for x in said[2:5]] == [
+        "Error creating vendor: (sqlite3.OperationalError) no such table: vendors",
+        "[parameters: ('9e80', 'Vendor A')]", "(Background on this error at: https://sqlalche.me/e/20/e3q8)"]
+    assert verify._reason(["a", "b", "c"]) == ["b", "c"] and verify._reason(["ValueError: x"]) == ["ValueError: x"]
