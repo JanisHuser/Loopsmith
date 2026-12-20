@@ -18,7 +18,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          webui (an app of its own on SANDBOX_WEB_PORT: relays the web UI of the app in a sandbox)
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
-                         events, sessions; in_feature / in_leaf: which clone workspace() is), jsonl (reads the append-only logs, skipping damaged lines), llm, workers (the model servers a call
+                         events, sessions; in_feature / in_leaf: which clone workspace() is), jsonl (reads the append-only logs, skipping damaged lines), gitenv (git in the engine runs no hook and
+                         no fsmonitor of a workspace), llm, workers (the model servers a call
                          can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider; slots per model where the
                          server says (router --parallel); placed(): an agent run stays on one server, the default first,
                          only_default() keeps it off the slow ones), providers (one adapter per AI system:
@@ -42,7 +43,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          (dependency rules: what a ticket waits for, its ancestors' dependencies and its sub-tasks
                          included; a circle of waiting is refused where it would be set and opened in data that has
                          one), checkrules (what an acceptance check must be to count: it runs its tests (no echo,
-                         no grep over them) and their file is there, the project's test framework, a test per
+                         no grep over them) and their file is there, every test can fail (no swallowed or
+                         always-true assertion, no test under two criteria's names), the project's test framework, a test per
                          criterion, no start of the app, no skips), clarify,
                          headlines (the lines on a project's card), lifecycle, notes (docs/notes/*.md), mockups
                          (docs/mockups/*.html + .json markups), board,
@@ -142,7 +144,8 @@ docs/                  design specs
   load → change → save.
 - Settings are declared once in `config.FIELDS` (guidance ones in `guidance_defaults.GUIDANCE_FIELDS`); the
   Settings page renders them automatically. Types: str, int, float, secret, text, bool, select.
-- Everything an agent writes into a project goes through `ToolBox`; `.loopsmith/` stays locked for the builder.
+- Everything an agent writes into a project goes through `ToolBox`; `.loopsmith/` stays locked for the builder, and
+  `.git/` for every role (git would run what is written there, in the engine).
 - A new AI system is a module in `core/providers/` (complete, models, window; calls stay in the OpenAI chat shape)
   listed in `providers.ALL`; never call a model server with httpx outside `core/providers/`.
 - Keep the mock LLM (`tests/fakes/mock_llm.py`) in step with prompt changes: it matches on phrases in the

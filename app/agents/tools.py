@@ -457,6 +457,9 @@ class ToolBox:
         """Raises when this run may not write `full`. `restoring`: undo_changes puts back a version that was there,
         which the playbook rule (write_playbook checks a new one first) does not stop."""
         rel = self._rel(full).replace("\\", "/")
+        if ".git" in rel.split("/"):  # git runs what .git/config and .git/hooks name: in the engine (core/gitenv.py)
+            raise PermissionError(f"not allowed: {rel} is git's own data. Loopsmith commits your work itself: change "
+                                  f"the project's files, and put what git should ignore into .gitignore.")
         if self.writable is not None:
             if rel not in self.writable:
                 raise PermissionError(f"not allowed: {rel}. You may only write: {', '.join(sorted(self.writable))}")

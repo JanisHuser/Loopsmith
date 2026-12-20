@@ -24,10 +24,12 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TypeVar
 
-from . import config, jsonl
+from . import config, gitenv, jsonl
 from ..workspace import branches, github
 from ..project import feature_plan, stories, tickets
 from .config import PROJECTS_DIR
+
+gitenv.pin()  # before the engine's first git call: no hooks and no fsmonitor from a workspace's own .git/
 
 _lock = threading.RLock()
 repo_lock = _lock  # held by every commit; whoever rewrites a project's history holds it too

@@ -309,3 +309,19 @@ def test_the_sandboxes_path_of_the_workspace_is_the_workspace(tmp_path):
     assert "path escapes workspace: /etc/passwd" in out and "relative to the project's folder" in out
     assert "escapes workspace" in tb.execute("read_file", {"path": "/workspace/../etc/passwd"})[0]
     assert "escapes workspace" in tb.execute("read_file", {"path": "/workspaces/x.py"})[0]
+
+
+def test_gits_own_data_is_never_written_by_a_tool(tmp_path):
+    """A builder wrote .git/config (core.fsmonitor) and the engine's next commit ran its command (core/gitenv.py)."""
+    (tmp_path / ".git" / "hooks").mkdir(parents=True)
+    (tmp_path / ".git" / "config").write_text("[core]\n")
+    for mode in ("builder", "verifier"):
+        tb = box(tmp_path, mode)
+        for path in (".git/config", ".git/hooks/pre-commit", "vendor/lib/.git/config"):
+            out, _ = tb.execute("write_file", {"path": path, "content": "x"})
+            assert out.startswith("error") and "git's own data" in out and ".gitignore" in out, (mode, path)
+        out, _ = tb.execute("edit_file", {"path": ".git/config", "old": "[core]", "new": "[core]\n\tfsmonitor = x"})
+        assert out.startswith("error") and "git's own data" in out
+    assert (tmp_path / ".git" / "config").read_text() == "[core]\n"
+    out, _ = box(tmp_path).execute("write_file", {"path": ".gitignore", "content": "node_modules/\n"})
+    assert not out.startswith("error")
