@@ -25,9 +25,12 @@ import time
 
 from ..agents import supervisor
 from ..core import config, store, workers
+from ..domain import leaves
 from ..project import clarify, shared_failures, tickets
-from ..workspace import clones
-from . import environment, plan_repair, runner
+from ..workspace import branches, clones, deps
+from . import environment, finish_gate, plan_repair, runner
+
+_on_branch: dict[tuple[str, str, str, str], bool] = {}  # (project, feature, test, the branch's head) -> it fails there
 
 
 def _feature(p: dict, sid: str) -> dict:
@@ -53,7 +56,26 @@ def _on_the_branch(pid: str, sid: str, key: str) -> bool:
     if not path:
         return True
     ws = clones.path(pid, sid) if clones.exists(pid, sid) else store.main_workspace(pid)
-    return (ws / path).is_file()
+    if not (ws / path).is_file():
+        return False
+    return _fails_on_the_branch(pid, sid, ws, key) if leaves.is_test_file(path) else True
+
+
+def _fails_on_the_branch(pid: str, sid: str, ws, key: str) -> bool:
+    """Whether the test a failure names fails on the feature's branch as it is: only then is it the lane's. Two
+    leaves that each change the same module break its tests each in its own clone: the recipe manager's F6 halted on
+    three tests of tests/test_recipe_service.py that TKT-55 and TKT-72 both failed while all 116 tests of the branch
+    passed; the supervisor found nothing to repair, and failing on them once more would have ended both tickets.
+    Run once per head of the branch."""
+    memo = (pid, sid, key, branches.head(ws))
+    if memo not in _on_branch:
+        deps.install(ws)
+        ok, _ = finish_gate.done_when(ws, key, finish_gate._plan_test(store.load(pid)))
+        _on_branch[memo] = not ok
+        if ok:
+            store.emit(pid, "info", f"{sid}: {key} passes on the feature's branch: the tickets that fail on it each "
+                                    f"broke it in their own clone, the lane does not halt for it")
+    return _on_branch[memo]
 
 
 def _unsettled(p: dict, sid: str) -> dict | None:

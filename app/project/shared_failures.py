@@ -41,9 +41,8 @@ def shared(p: dict, sid: str, since: float = 0.0, at_least: int = 2,
     by_key: dict[str, set[str]] = {}
     for t in open_:
         for k in _keys(t, since):
-            if counts is not None and not counts(k):
-                continue
             by_key.setdefault(k, set()).add(t["id"])
-    hits = {k: ids for k, ids in by_key.items() if len(ids) >= max(2, at_least)}
+    hits = {k: ids for k, ids in by_key.items()  # counts() can cost a test run: asked only for what several share
+            if len(ids) >= max(2, at_least) and (counts is None or counts(k))}
     involved = set().union(*hits.values()) if hits else set()
     return sorted(hits), [t["id"] for t in sorted(open_, key=tickets._num) if t["id"] in involved]
