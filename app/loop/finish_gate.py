@@ -62,6 +62,10 @@ def check(pid: str, tid: str) -> dict:
                          f"held against this ticket. The Verifier writes it again; your done_when tests and the "
                          f"gates below decide.")
             continue
+        if own and not c["passed"] and (theirs := ticket_qa.not_its_own(t, c)):
+            lines.append(ticket_qa.NOT_ITS_OWN.format(rid=rid, theirs=", ".join(theirs), cmd=cmd,
+                                                      mine=", ".join(t.get("criteria") or []) or "it has none"))
+            continue
         whose = "" if c["passed"] else f" {OWN if own else builder.REGRESSION}"
         note = f" [{c['summary']}]" if c["summary"] else ""
         verdict = "PASS" if c["passed"] else f"FAIL (exit {c['exit']})"

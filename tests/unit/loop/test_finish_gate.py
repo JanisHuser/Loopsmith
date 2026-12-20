@@ -313,3 +313,26 @@ def test_a_check_that_cannot_pass_is_not_held_against_the_ticket(project):
     assert res["passed"] and "REQ-1 check: PASS" in res["text"]
     assert "REQ-2 check: NOT RUN (`python -m pytest -q .loopsmith/acceptance/test_req_2.py`)" in res["text"]
     assert "not held against this ticket" in res["text"]
+
+
+def test_a_leafs_finish_is_not_refused_for_criteria_of_other_tickets(project, monkeypatch):
+    """The recipe manager's TKT-42: its own three criteria passed, its done_when tests and the unit tests passed, and
+    its finish was refused for eight criteria of tickets that were done."""
+    store.mutate(project, lambda p: tickets.get(p, "TKT-1").update(files=["calc.py"], criteria=["REQ-2.3"]) or p)
+
+    def result(failing):
+        return {"exit": 1, "passed": False, "output": "FAILED test_REQ_2_1 - assert 500 == 200", "summary": "",
+                "criteria": {"passed": False, "by": "criteria", "later": [],
+                             "criteria": {**{c: False for c in failing}, "REQ-2.3": "REQ-2.3" not in failing}}}
+    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
+        result(["REQ-2.1", "REQ-2.2"]) if req["id"] == "REQ-2" else {"exit": 0, "passed": True, "output": "",
+                                                                    "summary": "", "criteria": {}}))
+    res = finish_gate.check(project, "TKT-1")
+    assert res["passed"], res["text"]
+    assert "REQ-2 check: FAIL for REQ-2.1, REQ-2.2" in res["text"] and "not held against it" in res["text"]
+    assert "(REQ-2.3)" in res["text"] and finish_gate.OWN not in res["text"]
+    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
+        result(["REQ-2.1", "REQ-2.3"]) if req["id"] == "REQ-2" else {"exit": 0, "passed": True, "output": "",
+                                                                    "summary": "", "criteria": {}}))
+    res = finish_gate.check(project, "TKT-1")  # one of them is its own: held, as before
+    assert not res["passed"] and "REQ-2 check: FAIL (exit 1)" in res["text"] and finish_gate.OWN in res["text"]

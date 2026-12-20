@@ -12,7 +12,7 @@ The verdict and the findings go back to app/loop/features.py, which merges the t
 backlog with priority A, QA's findings posted as comments (FAIL).
 """
 from ..agents.qa import TicketQA
-from ..core import guidance, store
+from ..core import config, guidance, store
 from ..project import exploits, feature_plan, tickets
 from ..project.feature_plan import FUNCTIONAL_GATES
 from ..workspace import phases
@@ -53,6 +53,43 @@ def scope_for(p: dict, t: dict) -> set[str]:
     earlier = feature_plan.scope(p["plan"], feature) if feature else {r["id"] for r in p["requirements"]}
     passed = {r["id"] for r in p["requirements"] if r["id"] in earlier and (r.get("result") or {}).get("passed")}
     return completes(p, t) | passed
+
+
+NOT_ITS_OWN = ("{rid} check: FAIL for {theirs} (`{cmd}`). None of them is a criterion of this ticket ({mine}): not "
+               "held against it, and not to be worked on here. QA files them as a ticket of their own.")
+HANDED_ON = ("The acceptance check of {rid} fails for {theirs}. {tid}, the last ticket of the feature that serves "
+             "{rid}, does not own these criteria (its own: {mine}), and the tickets that built them are done: this "
+             "ticket makes them pass.\n\n{finding}")
+
+
+def not_its_own(t: dict, check: dict | None) -> list[str]:
+    """The criteria a requirement's check fails for when none of them is a criterion of the specified leaf `t`
+    (each criterion of a feature is in exactly one leaf, domain/leaves.py); [] when one is its own, when the check
+    did not say which criteria fail, or for a ticket that is no specified leaf. The last leaf that serves a
+    requirement was held to all of its check: the recipe manager's TKT-42 (REQ-4.8, .10, .11, all passing, two
+    files) was refused for eight criteria of tickets long done, and so was the last leaf of every feature."""
+    v = (check or {}).get("criteria") or {}
+    if not t.get("files") or v.get("by") != "criteria":
+        return []
+    failing = [c for c, ok in (v.get("criteria") or {}).items() if ok is not True]
+    return [] if set(failing) & set(t.get("criteria") or []) else sorted(failing, key=_criterion_order)
+
+
+def _criterion_order(cid: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in cid.removeprefix("REQ-").split(".") if n.isdigit())
+
+
+def hand_on(pid: str, t: dict, rid: str, theirs: list[str], finding: str, label: str) -> None:
+    """The criteria of `rid` that fail and are not `t`'s become a bug of the feature (one per requirement, sent back
+    while it keeps failing): an open ticket that serves the requirement, so `t` no longer completes it, and the bug,
+    which has no files of its own to stay in, is held to the whole check."""
+    text = HANDED_ON.format(rid=rid, theirs=", ".join(theirs), tid=t["id"], finding=finding.strip(),
+                            mine=", ".join(t.get("criteria") or []) or "none")
+    store.mutate(pid, lambda p: tickets.file_bug(
+        p, t["feature"], f"criteria:{rid}", f"{rid}: {', '.join(theirs)} are not met"[:120], text, [rid], label,
+        config.TICKET_QA_MAX_FAILS, config.TICKET_MAX_FAILURES))
+    store.emit(pid, "info", f"{t['id']} is not held to {', '.join(theirs)} of {rid} (not its criteria): a bug of "
+                            f"the feature gets them")
 
 
 def later_for(p: dict, t: dict) -> set[str]:
@@ -114,6 +151,12 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
     if disputed:  # an invalid check is the Verifier's to fix, not the worker's
         acceptance.resolve_disputes(pid, stop_ev, disputed)
     skip = {d["req_id"] for d in disputed}
+    own = completes(p, t)
+    for r in results:  # a leaf answers for its own criteria; the others of its requirement get a ticket
+        theirs = not_its_own(t, r.get("check")) if r["id"] in own - skip and not r["passed"] else []
+        if theirs:
+            hand_on(pid, t, r["id"], theirs, fixing.fix_instruction(reqs[r["id"]], r, False), f"{tid} QA")
+            skip.add(r["id"])
     findings = [fixing.fix_instruction(reqs[r["id"]], r, False) for r in results
                 if not r["passed"] and r.get("outcome") != "NEEDS_REVIEW" and r["id"] not in skip]
     failing = [k for k in verify.failing_gates(gates, guidance.effective(p)) if k in FUNCTIONAL_GATES]

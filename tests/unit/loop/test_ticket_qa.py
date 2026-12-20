@@ -163,3 +163,63 @@ def test_a_missing_verdict_is_no_finding_for_the_worker(project, monkeypatch):
     monkeypatch.setattr(TicketQA, "verdict", lambda self: {"passed": False, "no_verdict": True, "missing": "is it?"})
     with pytest.raises(ticket_qa.NoVerdict, match="is it"):
         ticket_qa.check(project, threading.Event(), "TKT-2", [])
+
+
+def by_criteria(failing, passing):
+    """A check's result as verify.run_check gives it, judged by its criteria."""
+    return {"command": "pytest", "exit": 1, "passed": False, "output": "FAILED test_REQ_2_1 - assert 500 == 200",
+            "criteria": {"passed": False, "by": "criteria", "later": [],
+                         "criteria": {**{c: False for c in failing}, **{c: True for c in passing}}}}
+
+
+def specified(pid, tid, criteria):
+    store.mutate(pid, lambda p: tickets.get(p, tid).update(files=["ui.py"], criteria=criteria) or p)
+
+
+def test_the_last_leaf_of_a_requirement_answers_for_its_own_criteria_only(project, monkeypatch):
+    """The recipe manager's TKT-42 owned REQ-4.8, .10 and .11, which passed; its finish was refused, twice an hour,
+    for eight criteria of tickets that were done long before. So was the last leaf of the other two features."""
+    specified(project, "TKT-2", ["REQ-2.3"])
+    check = by_criteria(["REQ-2.1", "REQ-2.2"], ["REQ-2.3"])
+    monkeypatch.setattr(verify, "verify", lambda pid, stop_ev, scope=None, **k: (
+        [{"id": r, "passed": r != "REQ-2", "outcome": "PASS" if r != "REQ-2" else "FAIL",
+          "check": check if r == "REQ-2" else None, "verdict": None} for r in sorted(scope)], {}))
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: pytest.fail("a leaf is not reviewed"))
+    assert ticket_qa.check(project, threading.Event(), "TKT-2", ["ui.py"]) == (True, [])
+    p = store.load(project)
+    (bug,) = [t for t in tickets.for_feature(p, "F2") if t["type"] == "bug"]
+    assert bug["key"] == "criteria:REQ-2" and bug["requirements"] == ["REQ-2"] and bug["priority"] == "A"
+    assert bug["title"] == "REQ-2: REQ-2.1, REQ-2.2 are not met" and not bug.get("files")
+    assert "TKT-2" in bug["description"] and "assert 500 == 200" in bug["description"]
+    assert ticket_qa.completes(p, tickets.get(p, "TKT-2")) == set()  # the bug serves REQ-2 and is open
+    tickets.set_status(p, "TKT-2", "done", "qa")
+    assert ticket_qa.completes(p, bug) == {"REQ-2"}  # and is held to all of its check: it has no files to stay in
+    ticket_qa.check(project, threading.Event(), "TKT-2", ["ui.py"])  # the same finding again: the same bug
+    assert len([t for t in tickets.for_feature(store.load(project), "F2") if t["type"] == "bug"]) == 1
+
+
+@pytest.mark.parametrize("criteria, check", [
+    (["REQ-2.1"], by_criteria(["REQ-2.1", "REQ-2.2"], [])),  # one of the failing criteria is its own
+    (["REQ-2.3"], by_criteria(["REQ-2.1"], [])),  # its own criterion is not among the tests: not shown to pass
+    (["REQ-2.3"], {"command": "pytest", "exit": 2, "passed": False, "output": "ImportError",
+                   "criteria": {"passed": False, "by": "exit", "criteria": {}, "later": []}}),  # no criterion named
+])
+def test_a_leaf_is_still_held_to_a_check_that_fails_for_its_own_criteria(project, monkeypatch, criteria, check):
+    specified(project, "TKT-2", criteria)
+    check = {**check, "criteria": {**check["criteria"], "criteria": {
+        **check["criteria"]["criteria"], **({c: None for c in criteria if c not in check["criteria"]["criteria"]}
+                                            if check["criteria"]["by"] == "criteria" else {})}}}
+    monkeypatch.setattr(verify, "verify", lambda pid, stop_ev, scope=None, **k: (
+        [{"id": r, "passed": r != "REQ-2", "outcome": "PASS" if r != "REQ-2" else "FAIL",
+          "check": check if r == "REQ-2" else None, "verdict": None} for r in sorted(scope)], {}))
+    passed, findings = ticket_qa.check(project, threading.Event(), "TKT-2", ["ui.py"])
+    assert not passed and "Requirement REQ-2 FAILS verification" in findings[0]
+    assert not [t for t in tickets.for_feature(store.load(project), "F2") if t["type"] == "bug"]
+
+
+def test_a_ticket_that_is_no_specified_leaf_answers_for_the_whole_check(project):
+    p = store.load(project)
+    assert ticket_qa.not_its_own(tickets.get(p, "TKT-2"), by_criteria(["REQ-2.1"], [])) == []
+    assert ticket_qa.not_its_own({"files": ["a.py"], "criteria": ["REQ-2.10"]},
+                                 by_criteria(["REQ-2.11", "REQ-2.2"], ["REQ-2.10"])) == ["REQ-2.2", "REQ-2.11"]
+    assert ticket_qa.not_its_own({"files": ["a.py"], "criteria": ["REQ-2.1"]}, None) == []
