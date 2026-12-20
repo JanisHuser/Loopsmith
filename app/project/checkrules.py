@@ -66,7 +66,9 @@ def hollow(command: str, ws: Path | None = None) -> str:
         ran = ", ".join(dict.fromkeys(firsts)) or "nothing"
         return f"it runs {ran} and no test, so it passes whatever the code does"
     named = _ACCEPTANCE_PATH.findall(command)
-    about = [seg[0] for seg in segments if _ACCEPTANCE_PATH.search(" ".join(seg))]
+    # `cd .loopsmith/acceptance && python -m pytest -q test_req_1.py` runs its tests: where a command goes is not
+    # what it does there
+    about = [seg[0] for seg in segments if _ACCEPTANCE_PATH.search(" ".join(seg)) and seg[0] not in ("cd", "pushd")]
     if about and all(f in _LOOKS for f in about):
         return (f"it only reads the test files under {ACCEPTANCE} ({', '.join(dict.fromkeys(about))}) and never "
                 f"runs them, so it passes whatever the code does")
@@ -190,6 +192,10 @@ def _loose(test: ast.expr) -> str:
     code taken from a list or a range that a missing route is in."""
     if isinstance(test, ast.Constant):
         return f"`assert {test.value!r}`" if test.value else ""
+    if (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.GtE)
+            and isinstance(test.left, ast.Call) and _dotted(test.left.func) == "len"
+            and isinstance(test.comparators[0], ast.Constant) and test.comparators[0].value == 0):
+        return f"`assert {ast.unparse(test)}`"  # a length is never below 0
     if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):
         codes: set[int] = set()
         for v in test.values:

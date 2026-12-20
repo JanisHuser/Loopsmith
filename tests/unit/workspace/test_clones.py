@@ -214,3 +214,17 @@ def test_what_nobody_published_is_gone_with_the_next_sync(project):
     (main / clones.CHECKS / "req_2.sh").write_text("exit 1\n")
     clones.publish_checks(project, "acceptance checks")
     assert clones.sync_checks(project) is False and (main / clones.CHECKS / "req_2.sh").exists()
+
+
+def test_what_a_test_run_leaves_behind_is_no_check(tmp_path):
+    """The recipe manager's authoritative checks had __pycache__/ in them: published to every lane, and every run
+    of a check changed the mark that says whether the checks changed."""
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "__pycache__" / "test_req_1.cpython-312.pyc").write_bytes(b"\x00")
+    (tmp_path / ".pytest_cache" / "v").mkdir(parents=True)
+    (tmp_path / ".pytest_cache" / "v" / "lastfailed").write_text("{}")
+    (tmp_path / "stray.pyc").write_bytes(b"\x00")
+    (tmp_path / "test_req_1.py").write_text("def test_REQ_1_1(): assert f()\n")
+    (tmp_path / "helpers").mkdir()
+    (tmp_path / "helpers" / "data.json").write_text("{}")
+    assert sorted(clones._tree(tmp_path)) == ["helpers/data.json", "test_req_1.py"]

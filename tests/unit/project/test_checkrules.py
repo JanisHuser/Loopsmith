@@ -306,3 +306,20 @@ def test_REQ_3_2_only_skips():
     pytest.skip("later")
 ''')
     assert len(found) == 1 and found[0].startswith("test_REQ_3_1_x: the only assertion holds on an app")
+
+
+def test_a_check_that_goes_into_the_folder_and_runs_its_tests_there_is_no_reader(tmp_path):
+    acc = tmp_path / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True)
+    (acc / "test_req_1.py").write_text("def test_REQ_1_1_x():\n    assert f() == 1\n")
+    for cmd in ("cd .loopsmith/acceptance && python -m pytest -q test_req_1.py",
+                "pushd .loopsmith/acceptance; python -m pytest -q test_req_1.py"):
+        assert checkrules.hollow(cmd, tmp_path) == "", cmd
+    assert "never runs them" in checkrules.hollow("cd .loopsmith/acceptance && grep -c REQ-1 "
+                                                  ".loopsmith/acceptance/test_req_1.py", tmp_path)
+
+
+def test_a_length_of_at_least_nothing_cannot_fail():
+    found = weak("\ndef test_REQ_3_1_x():\n    items = client.get('/lists').json()\n    assert len(items) >= 0\n")
+    assert len(found) == 1 and "`assert len(items) >= 0`, which holds whatever the code does" in found[0]
+    assert weak("\ndef test_REQ_3_1_x():\n    assert len(client.get('/lists').json()) >= 1\n") == []

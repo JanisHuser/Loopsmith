@@ -594,18 +594,21 @@ def _open_work(pid: str, sid: str, label: str, rounds: int, last: bool) -> bool 
     return True
 
 
-def _judged(pid: str, p: dict, held: set[str]) -> str:
-    """What a QA round of the feature judges: the code in its workspace, the requirements it holds, their locked
-    checks and the plan's commands; '' when the code's state cannot be told. Two rounds on the same one differ by
-    nothing but the reviewer's mood."""
+def _judged(pid: str, p: dict, held: set[str], sid: str = "") -> str:
+    """What a QA round of the feature judges and what it does with a failure: the code in its workspace, the
+    requirements it holds, their locked checks and the plan's commands; whether a failing check is reviewed this
+    time (not on its first failure, verify._judge: only the review can say the check is wrong) and where the
+    feature's tickets stand (a failure goes back to its owners: once they are FAILED it becomes a bug).
+    '' when the code's state cannot be told. Two rounds on the same one differ by nothing but the reviewer's mood."""
     code = treeguard.code_state(store.workspace(pid))
     if not code:
         return ""
     plan = p.get("plan") or {}
-    reqs = [(r["id"], r.get("acceptance_criteria"), (r.get("check") or {}).get("command"))
-            for r in p["requirements"] if r["id"] in held]
+    reqs = [(r["id"], r.get("acceptance_criteria"), (r.get("check") or {}).get("command"),
+             bool(r.get("fail_streak"))) for r in p["requirements"] if r["id"] in held]
     commands = [plan.get("setup_command"), plan.get("test"), plan.get("run")]
-    told = json.dumps([code, reqs, commands, clones.checks_mark(pid)], sort_keys=True, default=str)
+    own = sorted((t["id"], t["status"]) for t in p.get("tickets") or [] if sid and t.get("feature") == sid)
+    told = json.dumps([code, reqs, commands, clones.checks_mark(pid), own], sort_keys=True, default=str)
     return hashlib.sha256(told.encode()).hexdigest()
 
 
@@ -668,7 +671,7 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
         p = store.load(pid)
         rounds = done_before + round_no
         held = accepted_scope(p, _feature(p, sid))
-        state = _judged(pid, p, held)
+        state = _judged(pid, p, held, sid)
         if seen and state == seen and not ran and not _building_elsewhere(pid, p, sid):
             idle = _idle(p, sid, [w for w in what if not w.startswith(("gate:", "exploit "))])
             store.emit(pid, "warn", f"{label}: QA round {round_no}/{budget} not run: no ticket was worked on and "

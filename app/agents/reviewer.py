@@ -41,8 +41,10 @@ class Reviewer(Judge):
         return (f"error: verdict not taken: a FAIL names the acceptance criterion that is not met (one of "
                 f"{ids[0]} to {ids[-1]}) and says what the code does instead of what that criterion asks. "
                 f"Structure, lint, type, coverage, duplication and security findings are gated separately: they are "
-                f"never a reason to fail a requirement and never part of your fix instructions. If every criterion "
-                f"holds, call submit_verdict with passed=true; if a criterion does not, name it.")
+                f"never a reason to fail a requirement and never part of your fix instructions. Call submit_verdict "
+                f"again: name each criterion that is not met (an app that does not start or import meets none of "
+                f"them: name the first one and quote the error). Only when you have seen every criterion hold is "
+                f"the verdict passed=true.")
 
     def built_by(self) -> str:
         """The finished tickets that built the requirement, for the verdict to name those that must change."""

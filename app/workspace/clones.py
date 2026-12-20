@@ -175,8 +175,15 @@ def _copy_dir(src: Path, dst: Path) -> None:
         dst.mkdir(parents=True)
 
 
+_CACHES = ("__pycache__", ".pytest_cache", "node_modules")  # what a run of the tests leaves behind: no check
+
+
 def _tree(d: Path) -> dict[str, bytes]:
-    return {str(f.relative_to(d)): f.read_bytes() for f in d.rglob("*") if f.is_file()} if d.exists() else {}
+    """The files of a checks folder, without what running them left there."""
+    if not d.exists():
+        return {}
+    return {str(f.relative_to(d)): f.read_bytes() for f in d.rglob("*")
+            if f.is_file() and f.suffix != ".pyc" and not set(f.relative_to(d).parts) & set(_CACHES)}
 
 
 def _marks(tree: dict[str, bytes]) -> dict[str, str]:

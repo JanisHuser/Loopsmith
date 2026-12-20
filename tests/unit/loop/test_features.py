@@ -1039,3 +1039,59 @@ def test_a_round_is_run_again_when_a_check_or_the_code_changed_or_another_lane_s
     calls.clear()
     features._rounds(project, threading.Event(), "F1", "Feature F1")
     assert len(calls) == 1
+
+
+def test_the_round_in_which_a_failing_check_is_first_reviewed_is_always_run(project, monkeypatch):
+    """A check fails for the first time: no review yet (verify._judge), and the failure sends its last owner to
+    FAILED. Nothing can be worked on and the code is the same, but the next round is not the same round: only in
+    it the reviewer is asked, and only the reviewer can say that the check is wrong."""
+    monkeypatch.setenv("FEATURE_MAX_ITERATIONS", "4")
+    scripted_workers(monkeypatch)
+    p = store.load(project)
+    leaf = tickets.add(p, "F1", "build REQ-2", "story", requirements=["REQ-2"])
+    leaf.update(status="done", qa_fails=3)  # one more QA failure and it is FAILED
+    store.save(p)
+    pipeline.to_development(project)
+    features._save_feature(project, "F1", status="active")
+    calls, disputes = [], []
+
+    def fake_verify(pid, stop_ev, scope=None, smoke_blocks=True, label="", later=None, review=True):
+        calls.append(label)
+        out = []
+        for rid in sorted(scope):
+            req = next(r for r in store.load(pid)["requirements"] if r["id"] == rid)
+            if rid != "REQ-2" or req["check"]["command"].endswith("# revised"):
+                out.append({"id": rid, "passed": True, "check": {"exit": 0, "passed": True, "output": "ok"},
+                            "verdict": None})
+                continue
+            streak = req.get("fail_streak", 0) + 1
+            acceptance.set_req(pid, rid, fail_streak=streak)
+            verdict = None if streak < 2 else {"passed": False, "check_is_wrong": True, "evidence": "check is wrong"}
+            out.append({"id": rid, "passed": False, "check": {"exit": 1, "passed": False, "output": "boom"},
+                        "verdict": verdict, "outcome": "FAIL"})
+        return out, {}
+
+    def fake_disputes(pid, stop_ev, ds):
+        disputes.append(ds)
+        for d in ds:
+            acceptance.set_req(pid, d["req_id"], check={"command": "bash REQ-2.sh # revised"}, fail_streak=0)
+
+    monkeypatch.setattr(verify, "verify", fake_verify)
+    monkeypatch.setattr(acceptance, "resolve_disputes", fake_disputes)
+    monkeypatch.setattr(features.attack, "check", lambda pid, ev: [])
+    features._rounds(project, threading.Event(), "F1", "Feature F1")
+    assert calls[:2] == ["F1 r1", "F1 r2"] and disputes
+
+
+def test_what_a_round_judges_includes_whether_it_reviews_and_where_the_tickets_stand(project):
+    p = store.load(project)
+    t = tickets.add(p, "F1", "build REQ-2", "story", requirements=["REQ-2"])
+    store.save(p)
+    first = features._judged(project, store.load(project), {"REQ-2"}, "F1")
+    assert first and first == features._judged(project, store.load(project), {"REQ-2"}, "F1")
+    acceptance.set_req(project, "REQ-2", fail_streak=1)
+    second = features._judged(project, store.load(project), {"REQ-2"}, "F1")
+    acceptance.set_req(project, "REQ-2", fail_streak=2)  # reviewed from the second failure on: the same round
+    assert second != first and second == features._judged(project, store.load(project), {"REQ-2"}, "F1")
+    store.mutate(project, lambda p: tickets.get(p, t["id"]).update(status="failed"))
+    assert features._judged(project, store.load(project), {"REQ-2"}, "F1") != second
