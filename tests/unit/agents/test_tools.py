@@ -386,7 +386,48 @@ LONG = "".join(f"def f{i}():\n    return {i}\n\n" for i in range(40))  # 120 lin
 
 def reading(tmp_path, text=LONG, name="m.py"):
     (tmp_path / name).write_text(text)
-    return ToolBox(tmp_path, "builder", ["read_file", "write_file", "edit_file", "allow_rewrite", "finish"])
+    return ToolBox(tmp_path, "builder", ["read_file", "write_file", "edit_file", "replace_lines", "allow_rewrite",
+                                         "finish"])
+
+
+def test_replacing_lines_is_a_tool_of_its_own_with_every_field_required(tmp_path):
+    """As two optional fields of edit_file, the 8B sent 9 of 14 edits of a run with neither `old` nor the numbers and
+    the whole file in `new`, three of them with read_file's line numbers in front of every line."""
+    from app.agents.tools import DEFS
+    assert DEFS["replace_lines"]["function"]["parameters"]["required"] == ["path", "start_line", "end_line", "new"]
+    assert DEFS["edit_file"]["function"]["parameters"]["required"] == ["path", "old", "new"]
+    assert "start_line" not in DEFS["edit_file"]["function"]["parameters"]["properties"]
+    tb = reading(tmp_path, "a = 1\nb = 2\nc = 3\n")
+    tb.execute("read_file", {"path": "m.py"})
+    out = tb.execute("replace_lines", {"path": "m.py", "start_line": 2, "end_line": 2, "new": "b = 20"})[0]
+    assert out.startswith("edited m.py: lines 2-2") and (tmp_path / "m.py").read_text() == "a = 1\nb = 20\nc = 3\n"
+    assert tb.changes == 1
+    out = tb.execute("replace_lines", {"path": "nope.py", "start_line": 1, "end_line": 1, "new": "x"})[0]
+    assert out == "error: nope.py does not exist: create it with write_file."
+    assert tb.execute("replace_lines", {"path": ".git/config", "start_line": 1, "end_line": 1, "new": "x"})[0] \
+        .startswith("error")
+    # the whole file in `new` and nothing else: what the 8B sent; the answer names the three calls that do it
+    out = tb.execute("edit_file", {"path": "m.py", "new": "    1| a = 1\n    2| b = 2\n"})[0]
+    assert out.startswith("error: nothing was replaced: edit_file needs `old`")
+    assert "replace_lines(path, start_line, end_line, new)" in out and "write_file(path, content)" in out
+    assert (tmp_path / "m.py").read_text() == "a = 1\nb = 20\nc = 3\n"
+
+
+def test_a_file_written_with_the_line_numbers_of_read_file_is_written_without_them(tmp_path):
+    tb = reading(tmp_path, "a = 1\n")
+    tb.execute("write_file", {"path": "n.py", "content": "    1| a = 1\n    2| \n    3| b = 2\n"})
+    assert (tmp_path / "n.py").read_text() == "a = 1\n\nb = 2\n"
+    tb.execute("write_file", {"path": "t.md", "content": "| a | b |\n| 1 | 2 |\n"})  # a table is not numbered lines
+    assert (tmp_path / "t.md").read_text() == "| a | b |\n| 1 | 2 |\n"
+
+
+def test_a_role_without_the_tool_is_not_sent_to_it(tmp_path):
+    (tmp_path / "m.py").write_text(LONG)
+    tb = ToolBox(tmp_path, "builder", ["read_file", "write_file", "edit_file", "finish"])
+    out = tb.execute("edit_file", {"path": "m.py", "old": "def f17():\n    return 71\n", "new": "x"})[0]
+    assert "   52| def f17():" in out and "replace_lines" not in out
+    (tmp_path / "x.py").write_text("x = 1\nx = 1\n")
+    assert "replace_lines" not in tb.execute("edit_file", {"path": "x.py", "old": "x = 1", "new": "x = 2"})[0]
 
 
 def test_an_edit_by_line_number_replaces_the_lines_read_file_showed(tmp_path):
@@ -430,8 +471,8 @@ def test_an_edit_that_missed_can_be_sent_again_with_the_numbers_it_was_shown(tmp
     tb = reading(tmp_path)
     out = tb.execute("edit_file", {"path": "m.py", "old": "def f17():\n    return 71\n", "new": "x"})[0]
     assert "   52| def f17():" in out and "   53|     return 17" in out
-    assert 'edit_file(path="m.py", start_line=N, end_line=M, new=...)' in out
-    out = tb.execute("edit_file", {"path": "m.py", "start_line": 53, "end_line": 53, "new": "    return 71"})[0]
+    assert 'replace_lines(path="m.py", start_line=N, end_line=M, new=...)' in out
+    out = tb.execute("replace_lines", {"path": "m.py", "start_line": 53, "end_line": 53, "new": "    return 71"})[0]
     assert out.startswith("edited m.py: lines 53-53")
     assert "def f17():\n    return 71\n" in (tmp_path / "m.py").read_text()
 
@@ -470,7 +511,7 @@ def test_an_edit_by_line_number_says_what_is_wrong_with_it(tmp_path):
     assert tb.execute("edit_file", {"path": "m.py", "start_line": 2, "new": "b = 3"})[0].startswith("edited m.py")
     assert (tmp_path / "m.py").read_text() == "a = 1\nb = 3\n"  # one number: that line
     out = tb.execute("edit_file", {"path": "m.py", "new": "b = 4"})[0]
-    assert out.startswith("error: nothing to replace: give `old`") and "start_line and end_line" in out
+    assert out.startswith("error: nothing was replaced: edit_file needs `old`") and "replace_lines(" in out
     out = tb.execute("edit_file", {"path": "nope.py", "start_line": 1, "end_line": 1, "new": "x"})[0]
     assert out == "error: nope.py does not exist: create it with write_file."
 
@@ -490,7 +531,7 @@ def test_an_edit_by_line_number_keeps_the_rules_of_every_write(tmp_path):
 def test_an_old_text_that_is_there_several_times_names_the_line_numbers(tmp_path):
     tb = reading(tmp_path, "x = 1\nx = 1\n")
     out = tb.execute("edit_file", {"path": "m.py", "old": "x = 1", "new": "x = 2"})[0]
-    assert out.startswith("error: `old` text occurs 2 times") and "start_line and end_line" in out
+    assert out.startswith("error: `old` text occurs 2 times") and "replace_lines(path, start_line" in out
 
 
 BROKEN = 'def test_x():\n    content = b"""\n    Title\n    assert run(content) == 1\n'

@@ -35,6 +35,7 @@ INVALID_HOW = {
                  "step.",
     "write_file": "Write the first part of the file with write_file, then add the rest with edit_file, one part per "
                   "step.",
+    "replace_lines": "Replace fewer lines in one call: one function or one block.",
 }
 # How the servers reject a reply whose tool call they cannot parse (HTTP 500): Ollama's and llama.cpp's wording.
 MALFORMED_ERRORS = ("XML syntax error", "Failed to parse tool call")
@@ -108,7 +109,7 @@ SAME_FAILURE = ("\n\nTHE SAME FAILURE AS BEFORE ({n}. time in this run, nothing 
                 "since did not touch its cause, so do not make that change again. Look at the lines above that start "
                 "with `E`: they give the error and the file and line it is in. A SyntaxError, ImportError or "
                 "NameError is in the file it names (often the test file itself): read that line with read_file and "
-                "correct it with edit_file(path, start_line, end_line, new).")
+                "correct it with replace_lines(path, start_line, end_line, new).")
 # No progress ends a worker's run as a failure (docs/build-loop-redesign.md §7): two refused finishes in a row with the
 # same failure keys, or IDLE_STEPS tool steps without a file change, a new test result or a new read.
 NO_PROGRESS_ROLES = ("builder", "leaf", "fixer")
@@ -267,7 +268,7 @@ def _compact_with_summary(pid: str, role: str, tag: dict, messages: list[dict], 
 BULKY_ARGS = ("content", "new", "old")  # write_file / edit_file payloads
 
 
-FILE_WRITES = ("write_file", "edit_file")
+FILE_WRITES = ("write_file", "edit_file", "replace_lines")
 
 
 def _calls_by_id(messages) -> dict[str, tuple[str, dict]]:

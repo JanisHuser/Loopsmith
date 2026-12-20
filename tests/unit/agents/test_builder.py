@@ -214,9 +214,10 @@ def test_a_worker_is_the_base_agent_with_skills(ticket, monkeypatch):
 
 def test_the_tools_of_a_worker_stay_small(ticket):
     """They are sent with every step, and local models often have a small context: say it shorter, or move it to the
-    skill that brings the tool, before raising this."""
+    skill that brings the tool, before raising this. Raised once, from 5600, for replace_lines: said shorter first, as
+    two optional fields of edit_file, the 8B sent 9 of 14 edits of a run with neither `old` nor the line numbers."""
     tb = box(ticket, dispute=lambda r, w: "")
-    assert len(json.dumps(tb.schemas)) < 5600
+    assert len(json.dumps(tb.schemas)) < 6000
 
 
 def test_a_worker_whose_finish_is_refused_too_often_gets_debugging_first_then_its_run_ends(ticket):

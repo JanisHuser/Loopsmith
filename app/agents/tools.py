@@ -63,10 +63,16 @@ DEFS = {
     "write_file": _fn("write_file", "Create a file. Change existing ones with edit_file; replacing most of one needs "
                       "allow_rewrite first.",
                       {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
-    "edit_file": _fn("edit_file", "Replace `old` (exact, unique text) or, without `old`, read_file's lines "
-                     "start_line-end_line with `new`.",
-                     {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"},
-                      "start_line": {"type": "integer"}, "end_line": {"type": "integer"}}, ["path", "new"]),
+    "edit_file": _fn("edit_file", "Replace an exact, unique snippet of a file you have read. To insert, repeat an "
+                     "anchor line in `new`. Keep edits small.",
+                     {"path": {"type": "string"}, "old": {"type": "string", "description": "exact text to replace"},
+                      "new": {"type": "string"}}, ["path", "old", "new"]),
+    # A tool of its own, every field required: as two optional fields of edit_file (one day on the office PC) the 8B
+    # sent 9 of 14 edits with neither `old` nor the numbers, the whole file in `new`.
+    "replace_lines": _fn("replace_lines", "Replace lines start_line-end_line (read_file's numbers) with `new`.",
+                         {"path": {"type": "string"}, "start_line": {"type": "integer"},
+                          "end_line": {"type": "integer"}, "new": {"type": "string"}},
+                         ["path", "start_line", "end_line", "new"]),
     "search": _fn("search", "Regex search in the workspace; returns file:line: text.",
                   {"pattern": {"type": "string"}, "path": {"type": "string"}}, ["pattern"]),
     "run_command": _fn("run_command",
@@ -715,6 +721,8 @@ class ToolBox:
         full.parent.mkdir(parents=True, exist_ok=True)
         new = not full.exists()
         now = None if new else full.read_text(errors="replace")
+        if (bare := edits.unnumbered(content)) is not None:  # copied out of read_file with its line numbers
+            content = bare
         if err := self._rewrite_error(self._rel(full), now, content):
             return err
         if now == content:
@@ -738,9 +746,10 @@ class ToolBox:
         if not at:
             return note + ". Correct that before you run anything."
         self.numbered[rel] = digest(text)
+        how = (f"replace_lines(path=\"{rel}\", start_line=N, end_line=M, new=...) with the numbers above"
+               if "replace_lines" in self.names else "edit_file with one of the lines above as `old`")
         return (f"{note}:\n{numbered(text, max(1, at - 2), at + 2)}\nNo test of it can pass like this. If the file "
-                f"is not finished, add the rest; else correct it now: edit_file(path=\"{rel}\", start_line=N, "
-                f"end_line=M, new=...) with the numbers above.")
+                f"is not finished, add the rest; else correct it now: {how}.")
 
     def _by_number(self, rel: str, text: str, told: str) -> str:
         """What an edit whose `old` missed is told besides: the same edit by line number. Where the answer shows the
@@ -748,8 +757,10 @@ class ToolBox:
         if "as it is now" not in told:  # no lines shown (or the edit is applied already): nothing to number
             return told
         self.numbered[rel] = digest(text)
-        return (f"{told}\nOr send the edit by line number, without `old`: edit_file(path=\"{rel}\", start_line=N, "
-                f"end_line=M, new=...) replaces lines N to M of those shown above.")
+        if "replace_lines" not in self.names:
+            return told
+        return (f"{told}\nOr change it by line number, without the old text: replace_lines(path=\"{rel}\", "
+                f"start_line=N, end_line=M, new=...) replaces lines N to M of those shown above.")
 
     def t_edit_file(self, path: str, new: str, old: str = "", start_line: int | None = None,
                     end_line: int | None = None):
@@ -764,8 +775,10 @@ class ToolBox:
         text = full.read_text()
         lines = start_line is not None or end_line is not None
         if not old and not lines:
-            return ("error: nothing to replace: give `old` (the exact text to replace) or start_line and end_line "
-                    "(the numbers read_file shows).")
+            return ("error: nothing was replaced: edit_file needs `old`, the exact lines to replace, copied from "
+                    "read_file without their line numbers, and `new`, what to put in their place. To replace lines "
+                    "by their numbers, call replace_lines(path, start_line, end_line, new). To write the whole file "
+                    "again, call write_file(path, content).")
         if old and old not in text and (bare := edits.unnumbered(old)) is not None:  # copied with the line numbers
             bare_new = edits.unnumbered(new)
             old, new = bare, new if bare_new is None else bare_new
@@ -775,8 +788,9 @@ class ToolBox:
         elif lines:  # no `old`, or one that does not say where: the numbers do
             return self._replace_lines(rel, full, text, start_line, end_line, new)
         elif n > 1:
-            return (f"error: `old` text occurs {n} times; include more surrounding lines to make it unique. Or "
-                    f"leave `old` out and give start_line and end_line, the numbers read_file shows.")
+            return (f"error: `old` text occurs {n} times; include more surrounding lines to make it unique"
+                    + (". Or name the lines: replace_lines(path, start_line, end_line, new) with the numbers "
+                       "read_file shows." if "replace_lines" in self.names else "."))
         else:  # not letter for letter: its lines apart from whitespace and one indentation (agents/edits.py)
             found = edits.locate(text, old, new)
             if isinstance(found, int):
@@ -792,11 +806,19 @@ class ToolBox:
         self._changed(rel, text, result)
         return f"edited {rel}{self._broken(rel, result)}"
 
+    def t_replace_lines(self, path: str, start_line: int, end_line: int, new: str):
+        full = self._path(path)
+        self._check_write(full)
+        rel = self._rel(full)
+        if not full.is_file():
+            return f"error: {rel} does not exist: create it with write_file."
+        return self._replace_lines(rel, full, full.read_text(), start_line, end_line, new)
+
     def _replace_lines(self, rel: str, full: Path, text: str, start_line: int | None, end_line: int | None,
                        new: str) -> str:
         if digest(text) not in (self.numbered.get(rel), self.known.get(rel)):  # known: shown in its bundle
             return (f"error: not replaced: {rel} is not as you last read it (or you have not read it), so its line "
-                    f"numbers may have moved. Call read_file(path=\"{rel}\") now, then send the edit with the "
+                    f"numbers may have moved. Call read_file(path=\"{rel}\") now, then replace_lines with the "
                     f"numbers it shows.")
         rows = text.split("\n")
         last = len(rows) - 1 if text.endswith("\n") else len(rows)

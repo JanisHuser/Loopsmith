@@ -23,7 +23,8 @@ from .briefs import all_reqs, commands, file_tree, req_brief, user_notes
 from .tools import PLAYBOOK_FILES, ToolBox, digest
 
 # What every worker has from the start. The rest comes with the skills it loads (Builder.grants).
-TOOLS = ("list_files", "read_file", "write_file", "edit_file", "search", "run_command", "run_tests", "run_app",
+TOOLS = ("list_files", "read_file", "write_file", "edit_file", "replace_lines", "search", "run_command", "run_tests",
+         "run_app",
          "allow_rewrite", "ask_clarification", "finish")
 DISPUTES = 2  # per requirement and run
 # How the finish gate (app/loop/finish_gate.py) marks a failing check of a requirement that passed before the ticket.
