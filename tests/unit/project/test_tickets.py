@@ -2,6 +2,7 @@ import json
 import re
 import pytest
 
+from app.domain import budgets
 from app.project import tickets
 
 
@@ -1176,3 +1177,22 @@ def test_migrate_opens_a_circle_of_tickets_that_wait_for_each_other(p):
     before = json.dumps(p["tickets"])
     tickets.migrate(p)
     assert json.dumps(p["tickets"]) == before
+
+
+def test_a_ticket_that_keeps_failing_lets_the_others_go_first(p):
+    """The recipe manager's F6 gave its three places to TKT-55, TKT-64 and TKT-72 (priority A, 14 failures between
+    them) for an afternoon, while 25 tickets that had never run stayed ready."""
+    stuck, once, _, bug = (tickets.add(p, "S1", x, files=[f"src/{x}.py"]) for x in ("stuck", "once", "fresh", "bug"))
+    bug["type"] = "bug"
+    for t, n in ((stuck, 3), (once, 1)):
+        t["priority"] = "A"
+        for _ in range(n):
+            tickets.record_failure(t, "run", "FAILED tests/test_x.py::test_x")
+    assert [t["title"] for t in tickets.ready(p, "S1")] == ["once", "bug", "fresh", "stuck"]
+    took = tickets.take_many(p, "S1", [], 3, "builder")
+    assert [t["title"] for t in took] == ["once", "bug", "fresh"]
+    budgets.grant(stuck, "user", "try again")  # a new budget: it counts as fresh, and its priority puts it first
+    assert [t["title"] for t in tickets.ready(p, "S1")] == ["stuck"]
+    tickets.record_failure(stuck, "run", "x")
+    tickets.record_failure(stuck, "run", "x")
+    assert budgets.since_grant(stuck, "failures") == tickets.KEEPS_FAILING

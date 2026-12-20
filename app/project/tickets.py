@@ -782,12 +782,20 @@ def inherited_deps(p: dict, t: dict) -> list[str]:
     return list(dict.fromkeys([*t.get("depends_on", []), *(d for a in ancestors(p, t["id"]) for d in a["depends_on"])]))
 
 
+KEEPS_FAILING = 2  # failures since its last budget from which a ticket lets the others of its feature go first
+
+
 def _rank(t: dict) -> tuple:
-    return PRIORITIES.index(t.get("priority") or DEFAULT_PRIORITY), t["type"] != "bug", _num(t)
+    """A ticket that keeps failing goes after the ones that have not: the recipe manager's F6 gave its three places
+    to TKT-55, TKT-64 and TKT-72 (priority A, 14 failures between them) for an afternoon while 25 tickets that had
+    never run stayed ready."""
+    return (budgets.since_grant(t, "failures") >= KEEPS_FAILING,
+            PRIORITIES.index(t.get("priority") or DEFAULT_PRIORITY), t["type"] != "bug", _num(t))
 
 
 def ready(p: dict, sid: str) -> list[dict]:
-    """READY leaves of a feature: priority A first (what QA sent back), then bugs, then in creation order."""
+    """READY leaves of a feature: priority A first (what QA sent back), then bugs, then in creation order; the ones
+    that keep failing (KEEPS_FAILING) after all of those, in the same order."""
     refresh(p, sid)
     out = [t for t in for_feature(p, sid) if t["status"] == "ready" and is_leaf(p, t)]
     return sorted(out, key=_rank)
