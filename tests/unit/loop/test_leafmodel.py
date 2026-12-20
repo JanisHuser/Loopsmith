@@ -63,3 +63,26 @@ def test_the_setting_or_one_model_for_both_switches_it_off(project, monkeypatch)
     monkeypatch.setenv("LEAF_SKIP_FAILING", "true")
     monkeypatch.setenv("MODEL_LEAF", "")
     assert not leafmodel.off(pid, NOW)  # the leaf steps run on the builder model anyway
+
+
+def test_a_try_with_a_finished_run_is_judged_by_its_own_runs(project):
+    """The recipe manager's 8B: 14 failed runs before a day of fixes, three hours without a run, then TKT-70 done in
+    two minutes. It was skipped again at once, for "2 of its last 16"."""
+    pid, t = project
+
+    def run(outcome, started, seconds=60.0):
+        with open(store.PROJECTS_DIR / pid / runs.FILE, "a") as f:
+            f.write(json.dumps({"group": "leaf", "outcome": outcome, "started": started,
+                                "ended": started + seconds}) + "\n")
+    before = NOW - leafmodel.WINDOW - 3600
+    for i, o in enumerate(["no_progress"] * 13 + ["finished"]):
+        run(o, before + i * 100)
+    assert leafmodel.record(pid, before + 2000) == (1, 14) and leafmodel.off(pid, before + 2000)
+    run("no_progress", NOW - 600)  # tried again, and the first run fails: the record stays
+    assert leafmodel.record(pid, NOW) == (1, 15) and leafmodel.off(pid, NOW)
+    run("finished", NOW - 400)
+    assert leafmodel.record(pid, NOW) == (1, 2) and not leafmodel.off(pid, NOW)
+    assert leafmodel.step(pid, t) == "leaf"
+    for i in range(6):
+        run("step_limit", NOW - 300 + i)
+    assert leafmodel.record(pid, NOW) == (1, 8) and leafmodel.off(pid, NOW)  # one of eight: the try is over

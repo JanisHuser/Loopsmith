@@ -9,7 +9,8 @@ runs in half an hour, in which no run on the builder model got the GPU at all.
 So the record decides (LEAF_SKIP_FAILING): while the leaf model finished at most MAX_SHARE of its last RECENT runs
 (at least MIN_RUNS), a ticket's leaf steps run on the builder model. WINDOW seconds after its last run it is tried
 again: another model, other tickets or a fix may have changed things. Its record stays, so a single failed run puts it
-back (after a night with the PC off the first version started from nothing: eight more failed runs).
+back (after a night with the PC off the first version started from nothing: eight more failed runs); a run of that
+try that finishes starts a record of its own.
 """
 import time
 
@@ -27,12 +28,26 @@ _said: dict[str, bool] = {}  # per project: what off() last found, so a change i
 
 def record(pid: str, now: float | None = None) -> tuple[int, int]:
     """(finished, all) of the leaf model's last RECENT runs in the project; (0, 0) while the latest of them ended
-    over WINDOW seconds ago: then it is tried again, and one more failed run puts it back."""
+    over WINDOW seconds ago: then it is tried again, and one more failed run puts it back. Once a run of that try
+    finishes, the try is judged by its own runs: what failed before the pause failed under other conditions."""
     rows = [r for r in runs.read(pid) if r.get("group") == "leaf" and r.get("outcome") in _COUNTED][-RECENT:]
     since = (now if now is not None else time.time()) - WINDOW
     if not rows or max(float(r.get("ended") or 0) for r in rows) < since:
         return 0, 0
+    try_ = _latest_try(rows)
+    if any(r["outcome"] == "finished" for r in try_):
+        rows = try_
     return sum(r["outcome"] == "finished" for r in rows), len(rows)
+
+
+def _latest_try(rows: list[dict]) -> list[dict]:
+    """The runs since the leaf model was last tried again (it had not run for WINDOW seconds); [] when there was no
+    such pause among them. The recipe manager's 8B finished a ticket in two minutes on its first run after a pause
+    of three hours and a day of fixes, and was skipped again at once for the 14 runs it had failed before them."""
+    for i in range(len(rows) - 1, 0, -1):
+        if float(rows[i].get("started") or 0) - float(rows[i - 1].get("ended") or 0) > WINDOW:
+            return rows[i:]
+    return []
 
 
 def off(pid: str, now: float | None = None) -> bool:
