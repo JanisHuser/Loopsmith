@@ -119,8 +119,11 @@ RESULT_TOOLS = ("run_tests", "run_checks", "run_command")
 READ_TOOLS = ("read_file", "list_files", "search")
 NEW_READS = 20
 # What differs between two runs of the same tests without saying anything new: durations and clock times (TKT-11's
-# leaf ran the same failing test 35 times; "in 0.11s" / "in 0.12s" made each look like a new result)
-_TIMING = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds)\b|\(\d+:\d\d:\d\d\)|\b\d\d:\d\d:\d\d(?:\.\d+)?\b")
+# leaf ran the same failing test 35 times; "in 0.11s" / "in 0.12s" made each look like a new result), and where
+# an object lies in memory (TKT-59's leaf: 20 runs of one failing test, 19 "new" results, each with another
+# "<UnitConverter object at 0x73674f4e4860>")
+_TIMING = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds)\b|\(\d+:\d\d:\d\d\)|\b\d\d:\d\d:\d\d(?:\.\d+)?\b"
+                     r"|(?<=\b0x)[0-9a-fA-F]{6,}\b")
 
 
 @dataclass

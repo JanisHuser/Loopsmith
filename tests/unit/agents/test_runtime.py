@@ -532,6 +532,18 @@ def test_the_same_test_result_with_another_duration_or_one_seen_before_is_no_pro
     assert not watch.after("run_checks", "tests: FAIL 3", tb) and watch.idle == 0  # another tool's result is
 
 
+def test_the_same_failure_with_an_object_at_another_address_is_no_new_result(tmp_path):
+    """TKT-59's leaf ran one failing test 20 times to the step limit: 19 of the results counted as new."""
+    tb = ToolBox(tmp_path, "builder", ["run_tests", "finish"])
+    watch = runtime.Progress()
+    out = "tests: FAIL\nself = <src.app.utils.conversion.UnitConverter object at 0x{}>\nE   assert 236.588 == 240"
+    assert not watch.after("run_tests", out.format("73674f4e4860"), tb) and watch.idle == 0
+    assert not watch.after("run_tests", out.format("7f1c2a9be510"), tb) and watch.idle == 1
+    assert "THE SAME FAILURE AS BEFORE" not in watch.same_result("run_tests", out.format("73674f4e4860"))
+    assert "THE SAME FAILURE AS BEFORE (2. time" in watch.same_result("run_tests", out.format("7f1c2a9be510"))
+    assert not watch.after("run_tests", out.format("7f1c2a9be510").replace("236.588", "0x10"), tb) and watch.idle == 0
+
+
 def test_only_workers_runs_are_held_to_the_no_progress_rule():
     assert runtime.watches_progress("leaf:TKT-1", "task", "finish")
     assert runtime.watches_progress("builder:TKT-1", "task", "finish")
