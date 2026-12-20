@@ -315,6 +315,7 @@ DEFS.update({
 })
 
 TERMINAL = {"finish", "submit_verdict", "submit_diagnosis", "ask_user"}
+ELIDED = re.compile(r"\s*\[\d+ lines elided\]\s*$")  # runtime._elide_payloads
 
 
 def _str_list(v) -> list[str]:
@@ -413,6 +414,7 @@ class ToolBox:
         self.guard = guard
         self.offered: dict[str, Skill] = {}  # the skills this run may load (base.ToolAgent)
         self.grants: set[str] = set()  # the tools those may bring along
+        self.withheld: dict[str, str] = {}  # tools this run is not offered, with what it does instead when it asks
         self.started: set[str] = set()  # the skills in its system prompt (start_with)
         self.loaded: dict[str, Skill] = {}  # the ones it loaded on the way
         self.rewrites: dict[str, str] = {}  # existing files it may rewrite or delete -> the reason (allow_rewrite)
@@ -435,6 +437,7 @@ class ToolBox:
         self.known: dict[str, str] = {}
         self.known_as = "bundle"
         self.changes = 0  # how often a tool changed files (a write, an edit, a command; runtime's no-progress rule)
+        self.versions: dict[str, set[int]] = {}  # the contents each file had in this run (hashes), see _changed
 
     @property
     def schemas(self):
@@ -570,8 +573,15 @@ class ToolBox:
             skill = next((s for s in self.offered.values() if name in s.tools), None)
             if skill is not None:
                 self._load(skill)
+        if name not in self.names and name in self.withheld:
+            return self.withheld[name], False
         if name not in self.names:
             return f"error: unknown tool {name}. Available: {', '.join(self.names)}", False
+        if cut := [k for k, v in args.items() if isinstance(v, str) and ELIDED.match(v)]:
+            # what runtime._elide_payloads leaves of an older call's text, sent back as if it were the text
+            return (f"error: `{cut[0]}` is not text: \"{args[cut[0]].strip()}\" only marks where the text of one of "
+                    f"your earlier calls was shortened to save space. Send the real text in full: read_file shows "
+                    f"the file as it is now."), False
         try:
             fn = getattr(self, f"t_{name}", None)
             if fn is None and name in self.hooks:
@@ -618,6 +628,12 @@ class ToolBox:
         if skill is None and key in self.started:  # a small model asked for `implement` four times in one run
             return (f"The skill {key!r} is loaded already: it is the instructions at the top of this conversation. "
                     "Go on with YOUR TASK: read the files it names, then write code with write_file or edit_file.")
+        if key in self.loaded:  # 221 of 374 use_skill calls of the recipe manager's runs loaded a skill a second time
+            return (f"The skill {key!r} is loaded already: its instructions are above in this conversation and its "
+                    f"tools are yours to call ({', '.join(self.loaded[key].tools) or 'it brings none'}). Loading it "
+                    f"again changes nothing: take the next step it describes.")
+        if skill is None and (told := next((v for k, v in self.withheld.items() if k.replace("_", "-") == key), "")):
+            return told
         if skill is None:
             return f"error: no skill {name!r}. Available: {', '.join(sorted(self.offered)) or '(none)'}"
         new = self._load(skill)
@@ -696,8 +712,11 @@ class ToolBox:
         now = None if new else full.read_text(errors="replace")
         if err := self._rewrite_error(self._rel(full), now, content):
             return err
+        if now == content:
+            return (f"unchanged: {self._rel(full)} has exactly this content already, nothing was written. Writing it "
+                    f"again changes no test result: read what the latest run reported and change what it names.")
         full.write_text(content)
-        self.changes += 1
+        self._changed(self._rel(full), now, content)
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""
         return f"wrote {self._rel(full)} ({len(content.splitlines())} lines){warn}"
 
@@ -718,9 +737,22 @@ class ToolBox:
             result = text[:start] + put + text[end:]
         if err := self._rewrite_error(self._rel(full), text, result):
             return err
+        if result == text:
+            return (f"error: nothing changed: `old` and `new` are the same text, {self._rel(full)} is as it was. "
+                    f"Put the lines as they should be into `new`; if the file is right already, the failure is "
+                    f"somewhere else: read what the latest test run names.")
         full.write_text(result)
-        self.changes += 1
+        self._changed(self._rel(full), text, result)
         return f"edited {self._rel(full)}"
+
+    def _changed(self, rel: str, before: str | None, after: str) -> None:
+        """Count a write as a change of the run (runtime's no-progress rule) when it leaves `rel` as it has not been
+        in this run: R-151 wrote the same two versions of one line of requirements.txt in turn for 80 steps, each
+        write "progress", each test run the same failure."""
+        seen = self.versions.setdefault(rel, {hash(before)})
+        if hash(after) not in seen:
+            seen.add(hash(after))
+            self.changes += 1
 
     def _rewrite_error(self, rel: str, now: str | None, result: str) -> str:
         """An error when this change leaves less than half of the code `rel` had when the run started, else "". What

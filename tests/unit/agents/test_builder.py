@@ -400,3 +400,14 @@ def test_run_app_tells_a_ticket_that_its_own_playbook_change_broke_the_sandbox(t
     assert "this ticket changed them: ansible/base.yml" in out and "undo_changes" in out
     assert out.startswith("FIRST: The sandbox's playbooks failed")  # above the playbooks' output, where it is read
     assert "changed them" not in builder.phase_tool_hooks(pid)["run_app"]()  # no ticket: nothing to name
+
+
+def test_a_run_on_the_leaf_model_is_not_offered_the_split(ticket):
+    """81 split_ticket calls of the recipe manager's leaf runs, 70 of them refused: a tool that is always refused
+    is not in the list, and asking for it says what the run does instead."""
+    pid, tid = ticket
+    leaf_run = builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid))
+    assert "split_ticket" not in leaf_run.grants() and "split-ticket" not in leaf_run.toolbox.offered
+    out = leaf_run.toolbox.execute("use_skill", {"name": "split-ticket"})[0]
+    assert out.startswith("error: this run cannot split") and "call finish" in out
+    assert "split_ticket" in builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid)).grants()

@@ -325,3 +325,57 @@ def test_gits_own_data_is_never_written_by_a_tool(tmp_path):
     assert (tmp_path / ".git" / "config").read_text() == "[core]\n"
     out, _ = box(tmp_path).execute("write_file", {"path": ".gitignore", "content": "node_modules/\n"})
     assert not out.startswith("error")
+
+
+def test_a_write_that_changes_nothing_is_no_change_of_the_run(tmp_path):
+    """R-151 rewrote one line of requirements.txt some fifteen times; every write counted as progress and the run
+    went on to its step limit on the same failing test."""
+    (tmp_path / "requirements.txt").write_text("httpx==0.28\nfastapi\n")
+    tb = box(tmp_path)
+    out, _ = tb.execute("edit_file", {"path": "requirements.txt", "old": "httpx==0.28", "new": "httpx==0.28"})
+    assert out.startswith("error: nothing changed") and "`old` and `new` are the same text" in out and tb.changes == 0
+    out, _ = tb.execute("write_file", {"path": "requirements.txt", "content": "httpx==0.28\nfastapi\n"})
+    assert out.startswith("unchanged: requirements.txt has exactly this content already") and tb.changes == 0
+    assert "edited" in tb.execute("edit_file", {"path": "requirements.txt", "old": "0.28", "new": "0.29"})[0]
+    assert tb.changes == 1
+    # back and forth between two versions: the file changes, the run gets nowhere
+    for old, new in (("0.29", "0.28"), ("0.28", "0.29"), ("0.29", "0.28")):
+        assert "edited" in tb.execute("edit_file", {"path": "requirements.txt", "old": old, "new": new})[0]
+    assert tb.changes == 1
+    assert "edited" in tb.execute("edit_file", {"path": "requirements.txt", "old": "0.28", "new": "0.27"})[0]
+    assert tb.changes == 2
+    tb.execute("write_file", {"path": "new.py", "content": "x = 1\n"})
+    assert tb.changes == 3
+
+
+def test_the_mark_of_a_shortened_call_is_not_taken_as_text(tmp_path):
+    """Old calls are shortened to "[115 lines elided]" in the conversation; 57 later calls sent that back as the
+    content to write, and write_file wrote it."""
+    (tmp_path / "mod.py").write_text("a = 1\n")
+    tb = box(tmp_path)
+    for name, args in (("write_file", {"path": "mod.py", "content": "[115 lines elided]"}),
+                       ("edit_file", {"path": "mod.py", "old": "a = 1", "new": " [3 lines elided]\n"})):
+        out, done = tb.execute(name, args)
+        assert out.startswith("error:") and "only marks where the text" in out and "read_file" in out and not done
+    assert (tmp_path / "mod.py").read_text() == "a = 1\n" and tb.changes == 0
+    out, _ = tb.execute("write_file", {"path": "notes.md", "content": "the log said [3 lines elided] twice\n"})
+    assert out.startswith("wrote")
+
+
+def test_a_tool_the_run_is_not_offered_answers_with_what_to_do_instead(tmp_path):
+    tb = box(tmp_path)
+    tb.withheld["split_ticket"] = "error: this run cannot split TKT-1: do one piece now"
+    assert tb.execute("split_ticket", {"keep": "a", "rest": "b"}) == (tb.withheld["split_ticket"], False)
+    tb.offer({}, set())
+    tb.names.append("use_skill")
+    assert tb.execute("use_skill", {"name": "split-ticket"})[0] == tb.withheld["split_ticket"]
+    assert tb.execute("nonsense", {})[0].startswith("error: unknown tool nonsense")
+
+
+def test_a_skill_loaded_on_the_way_is_not_sent_a_second_time(tmp_path):
+    tb = box(tmp_path)
+    tb.offer({"debugging": skill("debugging", body="Find the root cause. " * 40)}, set())
+    first, _ = tb.execute("use_skill", {"name": "debugging"})
+    again, _ = tb.execute("use_skill", {"name": "`debugging`"})
+    assert first.startswith("=== SKILL: debugging ===") and "Find the root cause" not in again
+    assert "loaded already" in again and "take the next step it describes" in again

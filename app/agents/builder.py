@@ -342,8 +342,8 @@ class Builder(ToolAgent):
         out = skill_tools(self.pid, self.role)
         if self.dispute is not None:
             out["dispute_check"] = self.dispute_check
-        if self.tid:
-            out["split_ticket"] = self.split_ticket
+        if self.tid and not self.role.startswith("leaf:"):  # a leaf's run cannot split: not offered, not refused
+            out["split_ticket"] = self.split_ticket            # 70 times (the next run on the ticket decides that)
         return out
 
     def make_toolbox(self, **limits) -> ToolBox:
@@ -354,6 +354,8 @@ class Builder(ToolAgent):
         tb.remind = self.clock.reminder(self.tid) if self.clock is not None else None
         tb.finish_gate = self.check_finish if self.finish_gate is not None else None
         tb.max_refusals = int(config.FINISH_MAX_REFUSALS)
+        if self.tid and self.role.startswith("leaf:"):
+            tb.withheld["split_ticket"] = SPLIT_NOT_HERE.format(tid=self.tid)
         return tb
 
     def build(self) -> tuple[dict, ToolBox]:
@@ -375,7 +377,7 @@ class Builder(ToolAgent):
 
     def split_ticket(self, keep, rest) -> str:
         t = tickets.get(store.load(self.pid), self.tid) or {}
-        if self.role.startswith("leaf:"):
+        if self.role.startswith("leaf:"):  # not offered to it (grants), and refused all the same
             return SPLIT_NOT_HERE.format(tid=self.tid)
         if not self.toolbox.changes and not (t.get("failures") or t.get("attempts") or t.get("reopens")):
             return SPLIT_TOO_EARLY.format(tid=self.tid)
