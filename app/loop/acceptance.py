@@ -5,7 +5,7 @@ import threading
 
 from ..agents.verifier import Verifier, dispute_note, flaw_note, hollow
 from ..core import store
-from ..project import checkrules, feature_plan
+from ..project import checkrules, feature_plan, tickets
 from ..workspace import clones, deps
 from ..workspace.shell import run_shell
 from . import runner
@@ -31,8 +31,51 @@ def run_setup(pid: str) -> None:
         store.emit(pid, "setup", f"setup exit {code}\n{out[-1500:]}")
 
 
+GREEN = ("error: not registered: `{cmd}` PASSES in full ({summary}), and {rid} is not built yet: {waiting} "
+         "not started. A test that passes before its code exists tests nothing of it. Make each test call what ITS "
+         "criterion describes (the route, the function, the command) and assert the result the criterion names, so "
+         "that it FAILS now and passes once those tickets are done; run it once and call register_check again. If "
+         "you find that all of {rid} is in the code already, call finish and say where: it is then judged by "
+         "review.")
+
+
+def unstarted(p: dict, rid: str) -> list[str]:
+    """The tickets that build the requirement and that nobody has started: while there is one, the requirement is
+    not built. A ticket in work or sent back by QA is left out (its code may be all there), and so is a bug."""
+    return [t["id"] for t in tickets.all_(p)
+            if rid in (t.get("requirements") or []) and t["status"] in ("backlog", "ready") and t.get("type") != "bug"
+            and not t.get("attempts") and not t.get("reopens") and tickets.is_leaf(p, t)]
+
+
+def passes_unbuilt(pid: str, req: dict, command: str) -> str:
+    """Why `command` is not registered as the requirement's check ('' when it may be): run as a QA round runs it,
+    it passes in full while tickets of the requirement are not started. Five of the six recipe manager checks that
+    passed on an app with nothing built were written by the Verifier with the code missing, and it reported "the
+    tests are passing". What cannot be told (the run fails by itself) is no reason to refuse."""
+    p = store.load(pid)
+    waiting = unstarted(p, req["id"])
+    if not waiting:
+        return ""
+    from . import verify  # verify imports this module
+    plan = p.get("plan") or {}
+    feature = next((f for f in plan.get("features") or [] if f["id"] == store.lane(pid)), None)
+    try:
+        result = verify.run_check(store.workspace(pid), {**req, "check": {"command": command}},
+                                  feature_plan.later_criteria(plan, feature), plan)
+    except Exception as e:  # whatever the run dies of: the check is judged in the QA round then
+        store.emit(pid, "warn", f"{req['id']}: the new check could not be tried before it was registered: {e}")
+        return ""
+    if not result.get("passed") or result.get("void"):
+        return ""
+    shown = ", ".join(waiting[:5]) + (f" and {len(waiting) - 5} more" if len(waiting) > 5 else "")
+    store.emit(pid, "warn", f"{req['id']}: the verifier's check `{command}` passes in full although {shown} "
+                            f"are not started: not registered")
+    return GREEN.format(cmd=command, summary=result.get("summary") or "exit 0", rid=req["id"], waiting=shown)
+
+
 def write_check(pid: str, stop_ev, req: dict, extra: str = "") -> dict | None:
-    chk = Verifier(pid, req, extra, should_stop=stop_ev.is_set, meter=runner.meter(store.load(pid))).write_check()
+    chk = Verifier(pid, req, extra, unbuilt=lambda cmd: passes_unbuilt(pid, req, cmd), should_stop=stop_ev.is_set,
+                   meter=runner.meter(store.load(pid))).write_check()
     runner.check(stop_ev)
     return chk
 
@@ -172,7 +215,7 @@ def settle_dispute(pid: str, stop_ev, req_id: str, reason: str) -> str:
         return f"error: {req_id} has no locked check to dispute"
     clones.sync_checks(pid)
     store.emit(pid, "dispute", f"{req_id}: check disputed: {reason}")
-    chk, said = Verifier(pid, req, should_stop=stop_ev.is_set,
+    chk, said = Verifier(pid, req, unbuilt=lambda cmd: passes_unbuilt(pid, req, cmd), should_stop=stop_ev.is_set,
                          meter=runner.meter(store.load(pid))).review_dispute(reason)
     runner.check(stop_ev)
     if chk is None:

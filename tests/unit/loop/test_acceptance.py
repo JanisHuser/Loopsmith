@@ -280,3 +280,61 @@ def test_a_check_whose_test_file_is_gone_is_written_again(pid, flawed, monkeypat
     assert len(told) == 1 and "does not exist" in told[0]
     again = "REQ-2: check written again: `python -m pytest -q .loopsmith/acceptance/test_req_2.py`"
     assert ("dispute", again) in flawed
+
+
+def unbuilt_project(pid, monkeypatch, passed=True):
+    """REQ-1 with one ticket nobody started; `ran`: the commands tried as a QA round runs them."""
+    from app.loop import verify
+    from app.project import tickets
+    p = store.load(pid)
+    t = tickets.add(p, "F1", "build it", "task", requirements=["REQ-1"])
+    store.save(p)
+    ran = []
+
+    def run_check(ws, req, later=None, plan=None):
+        ran.append(req["check"]["command"])
+        return {"exit": 0 if passed else 1, "passed": passed, "summary": "2/2 criteria passed", "output": ""}
+    monkeypatch.setattr(verify, "run_check", run_check)
+    return t["id"], ran
+
+
+def test_a_check_that_passes_before_its_code_exists_is_not_registered(pid, monkeypatch):
+    """The Verifier wrote REQ-3's check again with the feature missing, saw twelve tests pass and registered it."""
+    tid, ran = unbuilt_project(pid, monkeypatch)
+    said = []
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: said.append(text))
+    req = store.load(pid)["requirements"][0]
+    why = acceptance.passes_unbuilt(pid, req, "python -m pytest -q .loopsmith/acceptance/test_req_1.py")
+    assert why.startswith("error: not registered") and "PASSES in full (2/2 criteria passed)" in why
+    assert f"REQ-1 is not built yet: {tid} not started" in why and "call register_check again" in why
+    assert "call finish and say where" in why  # the way out when it IS built already
+    assert ran == ["python -m pytest -q .loopsmith/acceptance/test_req_1.py"]
+    assert any("passes in full although" in text for text in said)
+
+
+def test_a_check_that_fails_now_or_whose_tickets_are_in_work_is_taken(pid, monkeypatch):
+    from app.project import tickets
+    tid, ran = unbuilt_project(pid, monkeypatch, passed=False)
+    req = store.load(pid)["requirements"][0]
+    assert acceptance.passes_unbuilt(pid, req, "pytest x") == "" and ran == ["pytest x"]
+    tid, ran = unbuilt_project(pid, monkeypatch, passed=True)
+    # every ticket of it is in work, done, sent back by QA or a bug: the code may be all there, nothing is tried
+    for t in tickets.all_(store.load(pid)):
+        store.mutate(pid, lambda p, t=t: tickets.get(p, t["id"]).update(status="in_progress", attempts=1))
+    assert acceptance.unstarted(store.load(pid), "REQ-1") == []
+    assert acceptance.passes_unbuilt(pid, req, "pytest x") == "" and ran == []
+    store.mutate(pid, lambda p: tickets.get(p, tid).update(status="backlog", attempts=0, reopens=1))
+    assert acceptance.unstarted(store.load(pid), "REQ-1") == []
+
+
+def test_a_try_that_dies_is_no_refusal(pid, monkeypatch):
+    from app.loop import verify
+    unbuilt_project(pid, monkeypatch)
+    said = []
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: said.append(text))
+
+    def dies(ws, req, later=None, plan=None):
+        raise RuntimeError("no sandbox")
+    monkeypatch.setattr(verify, "run_check", dies)
+    assert acceptance.passes_unbuilt(pid, store.load(pid)["requirements"][0], "pytest x") == ""
+    assert any("could not be tried" in text for text in said)

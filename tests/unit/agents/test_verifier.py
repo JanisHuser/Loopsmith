@@ -115,3 +115,23 @@ def test_the_verifier_cannot_finish_on_a_check_that_cannot_count(pid):
     assert v._result() == v.registered  # the run is over: what it registered still counts
     (acc / "test_req_4.py").write_text("import pytest\n" + good.replace("assert False", "pytest.skip('later')"))
     assert v._result() is None  # a run that ended on refused finishes left the file like this: not taken
+
+
+def test_the_loops_probe_can_refuse_a_command_that_meets_the_rules(pid):
+    ws = store.workspace(pid)
+    (ws / "pyproject.toml").write_text("")
+    acc = ws / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True, exist_ok=True)
+    (acc / "test_req_4.py").write_text("def test_REQ_4_1_adds():\n    assert add('x') == 1\n"
+                                       "def test_REQ_4_2_lists():\n    assert vendors() == ['x']\n")
+    asked = []
+
+    def unbuilt(command):
+        asked.append(command)
+        return "error: not registered: it PASSES in full" if len(asked) == 1 else ""
+    v = Verifier(pid, {"id": "REQ-4", "title": "Vendors", "acceptance_criteria": ["adds", "lists"]}, unbuilt=unbuilt)
+    cmd = "python -m pytest -q -rA .loopsmith/acceptance/test_req_4.py"
+    assert v.register_check("REQ-4", cmd) == "error: not registered: it PASSES in full" and not v.registered
+    assert v.register_check("REQ-4", cmd).startswith("check registered") and asked == [cmd, cmd]
+    # a command that breaks a rule is refused for that, and not tried
+    assert v.register_check("REQ-4", "echo ok").startswith("error: not registered") and len(asked) == 2

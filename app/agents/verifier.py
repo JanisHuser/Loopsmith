@@ -3,6 +3,8 @@
 It writes only under .loopsmith/acceptance/ (ToolBox mode "verifier") and registers the check command; the builder
 can read these tests but never change them. It also reviews checks the builder disputes.
 """
+from collections.abc import Callable
+
 from ..core import store
 from ..project import checkrules, notes
 from ..workspace.shell import PROTECTED
@@ -50,10 +52,13 @@ class Verifier(ToolAgent):
     tools = ("list_files", "read_file", "write_file", "edit_file", "search", "run_command", "register_check", "finish")
     access = "verifier"
 
-    def __init__(self, pid: str, req: dict, extra: str = "", **kw):
+    def __init__(self, pid: str, req: dict, extra: str = "", unbuilt: Callable[[str], str] | None = None, **kw):
         super().__init__(pid, **kw)
         self.role = f"{self.name}:{req['id']}"
         self.req, self.extra = req, extra
+        # the loop's question to a command about to be registered: why it cannot be the check of a requirement
+        # that is not built yet ('' when it can; loop/acceptance.passes_unbuilt runs it)
+        self.unbuilt = unbuilt
         self.registered: dict = {}
 
     def hooks(self):
@@ -93,6 +98,8 @@ class Verifier(ToolAgent):
                                    self.project.get("plan") or {}, checkrules.stacks(self.toolbox.root), strict=True):
             return (f"error: not registered, the check cannot count as it is:\n{checkrules.note(bad)}\nCorrect the "
                     f"test file (write_file, edit_file), run it once, then call register_check again.")
+        if self.unbuilt is not None and (why := self.unbuilt(command)):
+            return why
         self.registered = {"command": command, "description": description}
         return f"check registered for {req_id}: {command}"
 
