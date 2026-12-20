@@ -6,7 +6,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
-from ..workspace import deps, leafclones, longrun, playbooks, sandbox, structure, syntax, ticketwork, treeguard
+from ..workspace import (deps, leafclones, longrun, phases, playbooks, sandbox, structure, syntax, ticketwork,
+                         treeguard)
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
 from ..project.stories import lines
@@ -393,6 +394,13 @@ def digest(text: str) -> str:
 KNOWN = "already in your context ({where}): {path} — read it again only after you changed it"
 
 
+# A shell command that runs tests. Of the 30B's runs that ended at the step limit, 89 test runs went through
+# run_command (the acceptance check is run that way): its answer began with a plugin's warning and was cut in the
+# middle, where the failing assertion is.
+TEST_RUN = re.compile(r"\bpytest\b|\bnode\s+--test\b|-m\s+unittest\b|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b"
+                      r"|\b(?:vitest|jest)\b")
+
+
 def _truncate(s: str, limit: int | None = None) -> str:
     limit = limit or config.TOOL_OUTPUT_LIMIT
     if len(s) <= limit:
@@ -422,6 +430,7 @@ class ToolBox:
         self.grants: set[str] = set()  # the tools those may bring along
         self.withheld: dict[str, str] = {}  # tools this run is not offered, with what it does instead when it asks
         self.locked: dict[str, str] = {}  # files this run does not write (relative), with what it does instead
+        self.after: Callable[[str, str], str] | None = None  # what the role adds to a tool's answer (name, answer)
         self.started: set[str] = set()  # the skills in its system prompt (start_with)
         self.loaded: dict[str, Skill] = {}  # the ones it loaded on the way
         self.rewrites: dict[str, str] = {}  # existing files it may rewrite or delete -> the reason (allow_rewrite)
@@ -594,11 +603,11 @@ class ToolBox:
                     f"the file as it is now."), False
         try:
             fn = getattr(self, f"t_{name}", None)
-            if fn is None and name in self.hooks:
-                out = self.hooks[name](**args)  # a hook that refuses (an "error: ..." reply) is not terminal
-                return out, name in TERMINAL and not str(out).startswith("error:")
-            out = fn(**args)
-            return out, name in TERMINAL and not str(out).startswith("error:")  # a refused finish is not terminal
+            # a hook that refuses (an "error: ..." reply) is not terminal, and neither is a refused finish
+            out = self.hooks[name](**args) if fn is None and name in self.hooks else fn(**args)
+            if self.after is not None and isinstance(out, str):
+                out += self.after(name, out)
+            return out, name in TERMINAL and not str(out).startswith("error:")
         except TypeError as e:
             return f"error: bad arguments for {name}: {e}", False
         except Exception as e:  # noqa: BLE001
@@ -914,7 +923,9 @@ class ToolBox:
             self.hand_installed += deps.pip_packages(command)
             if _env_agent_on():
                 note += INSTALLED_HERE
-        return f"exit code: {code}\n{_truncate(out)}{note}{self._undo_forbidden(before)}"
+        # a test run says what failed, as run_tests does, instead of its first and its last characters
+        shown = phases.digest(out, int(config.TOOL_OUTPUT_LIMIT)) if TEST_RUN.search(command) else _truncate(out)
+        return f"exit code: {code}\n{shown}{note}{self._undo_forbidden(before)}"
 
     def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,
                  open_issues=None):

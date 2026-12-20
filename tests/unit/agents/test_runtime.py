@@ -544,6 +544,27 @@ def test_the_same_failure_with_an_object_at_another_address_is_no_new_result(tmp
     assert not watch.after("run_tests", out.format("7f1c2a9be510").replace("236.588", "0x10"), tb) and watch.idle == 0
 
 
+def test_the_same_failure_with_a_mock_of_another_id_is_no_new_result(tmp_path):
+    """The 30B ran TKT-23's failing test for an hour: each result named a Mock with a new id."""
+    watch = runtime.Progress()
+    out = ("tests: FAIL\nresult = <Mock name='mock.query().filter().all()' id='{}'>\n"
+           "E   TypeError: object of type 'Mock' has no len()")
+    assert watch.same_result("run_tests", out.format("138462931")) == ""
+    assert "THE SAME FAILURE AS BEFORE (2. time" in watch.same_result("run_tests", out.format("130534983"))
+
+
+def test_a_test_run_through_the_shell_is_held_to_the_same_rule(tmp_path):
+    """89 test runs of the 30B's runs that ended at the step limit went through run_command."""
+    watch = runtime.Progress()
+    failed = "exit code: 1\nFAILED tests/test_a.py::test_x - assert 500 == 200\n1 failed, 3 passed in 0.31s"
+    assert watch.same_result("run_command", failed) == ""
+    assert "THE SAME FAILURE AS BEFORE (2. time" in watch.same_result("run_command", failed.replace("0.31s", "0.29s"))
+    passed = "exit code: 0\n4 passed in 0.30s"
+    assert watch.same_result("run_command", passed) == watch.same_result("run_command", passed) == ""
+    other = "exit code: 1\nls: cannot access 'x': No such file or directory"
+    assert watch.same_result("run_command", other) == watch.same_result("run_command", other) == ""
+
+
 def test_only_workers_runs_are_held_to_the_no_progress_rule():
     assert runtime.watches_progress("leaf:TKT-1", "task", "finish")
     assert runtime.watches_progress("builder:TKT-1", "task", "finish")

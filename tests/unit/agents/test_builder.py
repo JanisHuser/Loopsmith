@@ -85,7 +85,7 @@ def box(ticket, **kw):
 
 def test_a_worker_is_offered_only_skills_whose_tools_it_may_use(ticket, monkeypatch):
     monkeypatch.setattr(devops, "on", lambda: False)
-    assert set(box(ticket).offered) == {"debugging", "split-ticket", "run-commands", "quality"}
+    assert set(box(ticket).offered) == {"debugging", "mocks", "split-ticket", "run-commands", "quality"}
     monkeypatch.setattr(devops, "on", lambda: True)
     assert {"environment", "disputed-check"} <= set(box(ticket, dispute=lambda r, w: "").offered)
     assert "split-ticket" not in builder.Builder(ticket[0]).toolbox.offered  # no ticket to split
@@ -168,6 +168,31 @@ def test_a_worker_splits_its_ticket(ticket):
     assert "TKT-3, TKT-4" in out
     again = tb.execute("split_ticket", {"keep": "a", "rest": "b"})[0]
     assert again.startswith("error: TKT-1 was split already")
+
+
+@pytest.mark.parametrize("failure", [
+    "E           TypeError: object of type 'Mock' has no len()",
+    "E               AttributeError: Mock object has no attribute 'save'",
+    "E           AssertionError: Expected 'error' to have been called.",
+    "E        +  where False = <MagicMock name='logger.error' id='126907679868640'>.called",
+    "E           AssertionError: info('Searching recipes with query: test') call not found",
+])
+def test_a_test_that_fails_on_its_mock_brings_the_skill_on_mocks_once(ticket, failure):
+    """Four of the 30B's five latest runs that ended at the step limit were on a mock set up wrong."""
+    tb = box(ticket)
+    tb.hooks["run_tests"] = lambda target="": f"tests: FAIL (`pytest` exit 1)\n{failure}"
+    first, again = (tb.execute("run_tests", {})[0] for _ in range(2))
+    assert first.startswith("tests: FAIL") and "=== SKILL: mocks ===" in first
+    assert "Patch the name where the code under test looks it up" in first
+    assert "SKILL: mocks" not in again and again == f"tests: FAIL (`pytest` exit 1)\n{failure}"
+
+
+def test_a_failure_that_is_not_about_a_mock_brings_nothing(ticket):
+    tb = box(ticket)
+    tb.hooks["run_tests"] = lambda target="": "tests: FAIL (`pytest` exit 1)\nE       assert 500 == 200"
+    assert tb.execute("run_tests", {})[0] == "tests: FAIL (`pytest` exit 1)\nE       assert 500 == 200"
+    tb.execute("write_file", {"path": "notes.md", "content": "a <Mock name='x' id='1'> in a text"})
+    assert "mocks" not in tb.loaded  # only a test's result, never a file's text
 
 
 def test_a_repeated_refusal_brings_the_debugging_skill(ticket):

@@ -124,7 +124,8 @@ NEW_READS = 20
 # an object lies in memory (TKT-59's leaf: 20 runs of one failing test, 19 "new" results, each with another
 # "<UnitConverter object at 0x73674f4e4860>")
 _TIMING = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds)\b|\(\d+:\d\d:\d\d\)|\b\d\d:\d\d:\d\d(?:\.\d+)?\b"
-                     r"|(?<=\b0x)[0-9a-fA-F]{6,}\b")
+                     r"|(?<=\b0x)[0-9a-fA-F]{6,}\b|(?<=\bid=')\d+(?=')")  # a Mock's repr: <Mock name='m' id='139…'>
+_TESTS_FAILED = re.compile(r"^(?:FAILED|ERROR) \S|\b\d+ (?:failed|errors?)\b|^not ok \d|^# fail [1-9]", re.MULTILINE)
 
 
 @dataclass
@@ -169,7 +170,10 @@ class Progress:
         """What a failing test result is given besides when the run has seen exactly this result before: of 335
         test runs of the recipe manager's 8B leaf runs 206 returned a result the run already had, mostly right
         after an edit that could not have changed it. "" for a new result or one that passed."""
-        if name not in ("run_tests", "run_checks") or "FAIL" not in out[:400]:
+        if name == "run_command":  # a test run by hand (the acceptance check is run that way)
+            if out.startswith("exit code: 0") or not _TESTS_FAILED.search(out):
+                return ""
+        elif name not in ("run_tests", "run_checks") or "FAIL" not in out[:400]:
             return ""
         key = hash((name, _TIMING.sub("", out)))
         n = self.failed.get(key, 0) + 1

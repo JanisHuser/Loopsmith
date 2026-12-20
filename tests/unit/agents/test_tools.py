@@ -1,3 +1,6 @@
+import pytest
+
+from app.agents import tools
 from app.agents.tools import REWRITE_MIN_LINES, REWRITE_SHARE, ToolBox, digest
 from app.project.skills import Skill
 
@@ -570,3 +573,48 @@ def test_a_file_locked_for_the_run_is_not_written_but_can_be_put_back(tmp_path):
     assert (tmp_path / "requirements.txt").read_text() == "a==1\n"
     tb._check_write(tmp_path / "requirements.txt", restoring=True)  # undo_changes puts a version back
     assert tb.execute("write_file", {"path": "other.txt", "content": "x\n"})[0].startswith("wrote other.txt")
+
+
+NOISY = ("/usr/local/lib/python3.12/site-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The "
+         "configuration option \"asyncio_default_fixture_loop_scope\" is unset.\n" + "The event loop scope. " * 30 +
+         "\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n"
+         "============================= test session starts ==============================\n"
+         "platform linux -- Python 3.12.8, pytest-8.3.4\ncollected 12 items\n\n" + "tests/test_a.py ....\n" * 400 +
+         "=================================== FAILURES ===================================\n"
+         "_________________________________ test_search __________________________________\n\n"
+         "    def test_search():\n>       assert search('x') == [1]\nE       assert [] == [1]\n\n"
+         "tests/test_a.py:9: AssertionError\n"
+         "=========================== short test summary info ============================\n"
+         "FAILED tests/test_a.py::test_search - assert [] == [1]\n"
+         "========================= 1 failed, 11 passed in 0.52s =========================\n")
+
+
+@pytest.mark.parametrize("command", [
+    "cd /workspace && python3 -m pytest -q -rA .loopsmith/acceptance/test_req_2.py",
+    "python -m pytest tests/test_a.py::test_search -v --tb=short",
+    "node --test tests/",
+    "npm test",
+])
+def test_a_test_run_through_the_shell_says_what_failed_as_run_tests_does(tmp_path, monkeypatch, command):
+    """The acceptance check is run with run_command: its answer began with a plugin's warning and was cut in the
+    middle, where the failing assertion was."""
+    monkeypatch.setattr(tools, "run_shell", lambda cmd, root, limit: (1, NOISY))
+    monkeypatch.setattr(tools.config, "TOOL_OUTPUT_LIMIT", 1500, raising=False)
+    out = ToolBox(tmp_path, "builder", ["run_command", "finish"]).execute("run_command", {"command": command})[0]
+    assert out.startswith("exit code: 1\n") and "PytestDeprecationWarning" not in out
+    assert "E       assert [] == [1]" in out and "1 failed, 11 passed" in out and len(out) < 1700
+
+
+def test_another_shell_command_keeps_its_start_and_its_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "run_shell", lambda cmd, root, limit: (0, "first\n" + "x" * 5000 + "\nlast"))
+    monkeypatch.setattr(tools.config, "TOOL_OUTPUT_LIMIT", 1500, raising=False)
+    out = ToolBox(tmp_path, "builder", ["run_command", "finish"]).execute("run_command", {"command": "cat big.txt"})[0]
+    assert out.startswith("exit code: 0\nfirst") and out.endswith("last") and "chars truncated" in out
+
+
+def test_what_a_role_adds_to_a_tools_answer_is_part_of_it(tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    tb = ToolBox(tmp_path, "builder", ["read_file", "finish"])
+    tb.after = lambda name, out: f"\n[{name}]"
+    assert tb.execute("read_file", {"path": "a.py"})[0].endswith("x = 1\n[read_file]")
+    assert tb.execute("finish", {"summary": "done"}) == ("done\n[finish]", True)

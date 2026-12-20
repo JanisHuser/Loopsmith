@@ -382,6 +382,7 @@ class Builder(ToolAgent):
         tb.remind = self.clock.reminder(self.tid) if self.clock is not None else None
         tb.finish_gate = self.check_finish if self.finish_gate is not None else None
         tb.max_refusals = int(config.FINISH_MAX_REFUSALS)
+        tb.after = self.after_result
         if self.tid and self.role.startswith("leaf:"):
             tb.withheld["split_ticket"] = SPLIT_NOT_HERE.format(tid=self.tid)
         if self.role.startswith("leaf:"):
@@ -466,6 +467,16 @@ class Builder(ToolAgent):
                         else "use the skill `disputed-check` you loaded")
         return CONTRADICTION.format(reqs=reqs, how=how)
 
+    def after_result(self, name: str, out: str) -> str:
+        """What a tool's answer is given besides: the skill `mocks`, the first time a test of the run fails on a
+        mock."""
+        tb = self.toolbox
+        if name not in ("run_tests", "run_checks", "run_command") or not MOCK_FAILURE.search(out):
+            return ""
+        if "mocks" not in tb.offered.keys() - tb.started - tb.loaded.keys():
+            return ""
+        return MOCKS + tb.t_use_skill("mocks")
+
     def check_finish(self) -> tuple[bool, str]:
         """The finish gate. A refusal that repeats a regression names the way out of a contradiction; one that
         repeats the last one's reason otherwise brings the skill `debugging`: small models rarely notice by
@@ -484,6 +495,16 @@ class Builder(ToolAgent):
             text += (f"\n\nThis is the same failure as last time ({', '.join(sorted(again))}). Follow this now:\n"
                      + tb.t_use_skill("debugging"))
         return passed, text
+
+
+# A failing test whose failure is the test's own mock. Four of the 30B's five latest runs that ended at the step
+# limit were on one: a session mock whose chain was not the code's, a patch on the module that defines a function
+# instead of the one that uses it, up to 17 `python -c` scripts with mocks of their own in one run.
+MOCK_FAILURE = re.compile(r"Mock object has no attribute|object of type '(?:Magic|Async)?Mock'|<(?:Magic|Async)?Mock "
+                          r"|Expected '\w+' to (?:have been|be) (?:called|awaited)|call not found"
+                          r"|Expected: (?:not )?(?:called|mock\()|'(?:Magic|Async)?Mock' object (?:is not|has no)")
+MOCKS = ("\n\nThis failure is in a Mock or a patch of the test, which is more often set up wrong than the code is. "
+         "Follow this now:\n")
 
 
 CONTRADICTED = "it is a contradiction: do not edit around it"  # in CONTRADICTION, which check_finish adds
