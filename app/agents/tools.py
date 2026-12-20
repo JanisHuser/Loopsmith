@@ -1,5 +1,4 @@
 """Sandboxed file/shell tools the agents use. Everything is confined to the project workspace."""
-import difflib
 import hashlib
 import json
 import re
@@ -11,7 +10,11 @@ from ..workspace import deps, leafclones, longrun, playbooks, sandbox, structure
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
 from ..project.stories import lines
+from . import edits
 
+
+
+MOUNT = "/workspace"  # where a sandbox has the workspace: agents read that path in command output and tracebacks
 
 
 # List parameters are plain text on purpose: local models (qwen3-coder via Ollama) often emit broken XML for
@@ -348,45 +351,6 @@ def _read_only_error(command: str, guarded: bool) -> str:
     return ""
 
 
-def _loose_match(text: str, old: str) -> str:
-    """The file's text that `old` matches when trailing whitespace is ignored on every line; '' unless exactly one."""
-    want = [ln.rstrip() for ln in old.strip("\n").splitlines()]
-    if not want:
-        return ""
-    have = text.splitlines()
-    hits = [i for i in range(len(have) - len(want) + 1)
-            if [ln.rstrip() for ln in have[i:i + len(want)]] == want]
-    return "\n".join(have[hits[0]:hits[0] + len(want)]) if len(hits) == 1 else ""
-
-
-CLOSEST_LINES = 40
-
-
-def _closest(text: str, old: str) -> str:
-    """The part of the file most like `old`, numbered, so the agent can copy the snippet without reading the file
-    again."""
-    want = [ln.strip() for ln in old.strip("\n").splitlines()]
-    have = text.splitlines()
-    first = next((ln for ln in want if ln), "")
-    if not first or not have:
-        return " Re-read the file and copy the snippet exactly."
-    stripped = [ln.strip() for ln in have]
-    near = set(difflib.get_close_matches(first, stripped, n=5, cutoff=0.5))
-    starts = [i for i, ln in enumerate(stripped) if ln in near][:20]
-    if not starts:
-        return " Re-read the file and copy the snippet exactly."
-    target = "\n".join(want)
-
-    def score(i: int) -> float:
-        return difflib.SequenceMatcher(None, target, "\n".join(stripped[i:i + len(want)])).ratio()
-    best = max(starts, key=score)
-    lo = max(0, best - 2)
-    hi = min(len(have), best + len(want) + 2, lo + CLOSEST_LINES)
-    snippet = "\n".join(f"{i + 1:5}| {have[i]}" for i in range(lo, hi))
-    return (f" The closest part of the file is lines {lo + 1}-{hi} (as it is now):\n{snippet}\n"
-            f"Copy `old` from these lines exactly (without the line numbers).")
-
-
 def numbered(text: str, start: int | None = None, end: int | None = None) -> str:
     """The text with line numbers, as read_file shows it ('' for an empty one)."""
     rows = text.splitlines()
@@ -476,9 +440,13 @@ class ToolBox:
         return [DEFS[n] for n in self.names]
 
     def _path(self, p: str) -> Path:
-        full = (self.root / (p or ".")).resolve()
+        p = str(p or ".")
+        if p == MOUNT or p.startswith(MOUNT + "/"):  # as the sandbox's commands print it: the workspace itself
+            p = p[len(MOUNT):].lstrip("/") or "."
+        full = (self.root / p).resolve()
         if full != self.root and self.root not in full.parents:
-            raise PermissionError(f"path escapes workspace: {p}")
+            raise PermissionError(f"path escapes workspace: {p}. Paths are relative to the project's folder "
+                                  f"(src/app/main.py, not an absolute path); list_files shows what is there.")
         return full
 
     def _rel(self, full: Path) -> str:
@@ -734,13 +702,16 @@ class ToolBox:
         self._check_write(full)
         text = full.read_text()
         n = text.count(old)
-        if n == 0 and (loose := _loose_match(text, old)):
-            old, n = loose, 1  # differs only in trailing whitespace: the file's own text
-        if n == 0:
-            return "error: `old` text not found." + _closest(text, old)
         if n > 1:
             return f"error: `old` text occurs {n} times; include more surrounding lines to make it unique."
-        result = text.replace(old, new, 1)
+        if n == 1:
+            result = text.replace(old, new, 1)
+        else:  # not letter for letter: its lines apart from whitespace and one indentation (agents/edits.py)
+            found = edits.locate(text, old, new)
+            if isinstance(found, int):
+                return edits.miss(text, old, new, found)
+            start, end, put = found
+            result = text[:start] + put + text[end:]
         if err := self._rewrite_error(self._rel(full), text, result):
             return err
         full.write_text(result)

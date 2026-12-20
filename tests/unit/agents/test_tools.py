@@ -100,6 +100,50 @@ def test_an_edit_that_does_not_match_shows_the_closest_lines(tmp_path):
     assert out == "error: `old` text not found. Re-read the file and copy the snippet exactly."
 
 
+def test_an_edit_that_differs_only_in_its_indentation_is_applied_where_the_code_is(tmp_path):
+    """A quarter of the recipe manager's missed edits: a method body written as if it stood at the top level."""
+    code = ("class Repo:\n    def get(self, key):\n        row = self.db.get(key)\n        return row\n\n"
+            "    def all(self):\n        return []\n")
+    (tmp_path / "m.py").write_text(code)
+    edit = {"path": "m.py", "old": "def get(self, key):\n    row = self.db.get(key)\n    return row\n",
+            "new": "def get(self, key):\n    row = self.db.get(key)\n    if row is None:\n        raise KeyError(key)\n"
+                   "    return row\n"}
+    assert box(tmp_path).execute("edit_file", edit)[0] == "edited m.py"
+    assert (tmp_path / "m.py").read_text() == (
+        "class Repo:\n    def get(self, key):\n        row = self.db.get(key)\n        if row is None:\n"
+        "            raise KeyError(key)\n        return row\n\n    def all(self):\n        return []\n")
+    deeper = {"path": "m.py", "old": "            def all(self):\n                return []",
+              "new": "            def all(self):\n                return list(self.db)"}
+    assert box(tmp_path).execute("edit_file", deeper)[0] == "edited m.py"  # written deeper than it is: taken back
+    assert (tmp_path / "m.py").read_text().endswith("    def all(self):\n        return list(self.db)\n")
+
+
+def test_an_edit_whose_place_is_not_clear_is_not_guessed(tmp_path):
+    (tmp_path / "m.py").write_text("def a():\n    return 1\n\n\nclass B:\n    def a():\n        return 1\n"
+                                   "    x = 'return 10'\n")
+    twice = box(tmp_path).execute("edit_file", {"path": "m.py", "old": "return 1  \n", "new": "return 2\n"})[0]
+    assert twice.startswith("error: `old` text not found as written") and "matches 2 places" in twice
+    uneven = {"path": "m.py", "old": "class B:\ndef a():\n    return 1\n", "new": "class B:\n    pass\n"}
+    out = box(tmp_path).execute("edit_file", uneven)[0]  # the lines differ by more than one indentation
+    assert out.startswith("error: `old` text not found. The whole file as it is now (8 lines):")
+    assert "    5| class B:" in out and (tmp_path / "m.py").read_text().count("return 1") == 3
+    one = {"path": "m.py", "old": "x = 'return 10'", "new": "x = 'return 11'"}  # exact, inside a longer line
+    assert box(tmp_path).execute("edit_file", one)[0] == "edited m.py"
+    assert (tmp_path / "m.py").read_text().endswith("    x = 'return 11'\n")
+
+
+def test_an_edit_that_is_applied_already_says_so(tmp_path):
+    """The model sends an edit again after a later step failed: `old` is gone because `new` is there."""
+    (tmp_path / "m.py").write_text("def f():\n    value = load()\n    return value\n")
+    edit = {"path": "m.py", "old": "def f():\n    return load()\n",
+            "new": "def f():\n    value = load()\n    return value\n"}
+    out = box(tmp_path).execute("edit_file", edit)[0]
+    assert out == ("error: `old` text not found: the file has `new` already (lines 1-3), so this edit is applied. "
+                   "Do not send it again; go on with your next step.")
+    short = box(tmp_path).execute("edit_file", {"path": "m.py", "old": "return None", "new": "return value"})[0]
+    assert short.startswith("error: `old` text not found. The whole file as it is now (3 lines):")  # too little to tell
+
+
 def test_a_refused_finish_is_not_terminal_and_a_passed_one_reports_what_was_verified(tmp_path):
     tb = ToolBox(tmp_path, "builder", ["finish"])
     answers = [(False, "error: finish refused: REQ-2 check: FAIL"), (True, "REQ-2 check: PASS")]
@@ -249,3 +293,19 @@ def test_a_short_slice_of_a_file_is_widened(tmp_path):
     assert "[" not in tb.t_read_file("big.py", 100, 300) and "[" not in tb.t_read_file("big.py")
     last = tb.t_read_file("big.py", 500, 520)
     assert "  400| b400" in last and "  321| b321" in last and "only 400 lines" in last
+
+
+def test_the_sandboxes_path_of_the_workspace_is_the_workspace(tmp_path):
+    """Commands run in /workspace and print that path; 17 file calls of the recipe manager's agents used it and got
+    "path escapes workspace"."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("x = 1\n")
+    tb = ToolBox(tmp_path, "builder", ["read_file", "write_file", "edit_file", "list_files"])
+    assert "x = 1" in tb.execute("read_file", {"path": "/workspace/src/main.py"})[0]
+    assert tb.execute("edit_file", {"path": "/workspace/src/main.py", "old": "x = 1", "new": "x = 2"})[0] == (
+        "edited src/main.py")
+    assert "src" in tb.execute("list_files", {"path": "/workspace"})[0]
+    out = tb.execute("read_file", {"path": "/etc/passwd"})[0]
+    assert "path escapes workspace: /etc/passwd" in out and "relative to the project's folder" in out
+    assert "escapes workspace" in tb.execute("read_file", {"path": "/workspace/../etc/passwd"})[0]
+    assert "escapes workspace" in tb.execute("read_file", {"path": "/workspaces/x.py"})[0]

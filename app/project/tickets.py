@@ -95,7 +95,6 @@ def migrate(p: dict) -> None:
             t["depends_on"] = [d for d in t["depends_on"] if d in known]
             t.setdefault("history", []).append({"t": _now(), "status": t["status"], "by": "scrum-master",
                                                 "note": f"dropped dependencies on missing tickets {', '.join(gone)}"})
-    _open_circles(p)
     for t in all_(p):
         t.setdefault("parent", "")
         t.setdefault("links", [])
@@ -107,6 +106,7 @@ def migrate(p: dict) -> None:
         _legacy_to_comments(t)
     _tidy_splits(p)
     _scope_splits(p)
+    _open_circles(p)  # last: whatever the repairs above left
 
 
 def _open_circles(p: dict) -> None:
