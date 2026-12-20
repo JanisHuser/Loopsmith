@@ -632,3 +632,19 @@ def test_a_second_module_of_an_existing_name_is_refused_once(tmp_path):
     assert tb.t_write_file("src/models/vendor.py", "class Vendor:\n    x = 1\n").startswith("wrote ")  # no new file
     assert tb.t_write_file("src/app/models/__init__.py", "").startswith("wrote ")
     assert tb.t_write_file("src/app/models/discount.py", "x = 1\n").startswith("wrote ")
+
+
+def test_an_acceptance_check_run_by_hand_is_run_as_the_gate_runs_it(tmp_path, monkeypatch):
+    """The recipe manager's TKT-132 ran `pytest .loopsmith/acceptance/test_req_4.py` 13 times in two runs, against a
+    server left running in its sandbox: 500 each time, whatever it had changed."""
+    ran = []
+    monkeypatch.setattr(tools, "run_shell", lambda cmd, ws, limit: (ran.append(cmd), (0, "1 passed"))[1])
+    monkeypatch.setattr(tools.deps, "command", lambda root: "")
+    tb = ToolBox(tmp_path, "builder", ["run_command", "run_checks", "finish"],
+                 hooks={"run_checks": lambda: "REQ-4 check: FAIL\nPOST /api/v1/vendors/ -> 500"})
+    out = tb.t_run_command("cd /workspace && python -m pytest .loopsmith/acceptance/test_req_4.py -v")
+    assert out.startswith(tools.CHECK_BY_HAND) and out.endswith("POST /api/v1/vendors/ -> 500") and not ran
+    assert tb.t_run_command("python -m pytest tests/test_vendors.py").startswith("exit code: 0") and len(ran) == 1
+    assert tb.t_run_command("cat .loopsmith/acceptance/test_req_4.py").startswith("exit code: 0")  # reading it is fine
+    plain = ToolBox(tmp_path, "builder", ["run_command", "finish"])  # no gate to run (not a ticket's run)
+    assert plain.t_run_command("python -m pytest .loopsmith/acceptance/test_req_4.py").startswith("exit code: 0")
