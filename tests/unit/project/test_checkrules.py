@@ -124,3 +124,185 @@ def test_a_check_that_only_reads_its_test_files_checks_nothing(tmp_path):
                  "grep -q usage README.md",  # a check of the project's own files, not of the test
                  "bash .loopsmith/acceptance/req_4.sh"):
         assert checkrules.hollow(real, tmp_path) == "", real
+
+
+# --------------------------------------------------------------------------- tests that cannot fail
+REQ3 = {"id": "REQ-3", "acceptance_criteria": ["lists are generated", "items are added"],
+        "criteria": [{"id": "REQ-3.1", "text": "lists are generated"}, {"id": "REQ-3.2", "text": "items are added"}]}
+HEAD = ("import pytest\nfrom fastapi.testclient import TestClient\nfrom src.app.main import app\n"
+        "client = TestClient(app)\n")
+
+
+def weak(body: str) -> list[str]:
+    return checkrules.cannot_fail({".loopsmith/acceptance/test_req_3.py": HEAD + body})
+
+
+def test_assertions_caught_by_their_own_try_cannot_fail():
+    """The recipe manager's REQ-3, written again on 2026-12-20: twelve tests of this shape, "the tests are passing"
+    for a feature nobody had built."""
+    found = weak('''
+def test_req_3_1_generates():
+    try:
+        response = client.post("/api/v1/shopping-lists/generate", json={})
+        assert response.status_code in [200, 400, 404, 500]
+    except Exception:
+        pass
+''')
+    assert len(found) == 1 and "test_req_3_1_generates" in found[0]
+    assert "inside a try/except that catches it" in found[0] and "Take the try/except out" in found[0]
+
+
+def test_a_try_whose_except_fails_the_test_is_no_flaw():
+    assert weak('''
+def test_req_3_1_generates():
+    try:
+        response = client.post("/api/v1/shopping-lists/generate", json={})
+        assert response.status_code == 200
+    except ConnectionError as e:
+        pytest.fail(f"no answer: {e}")
+''') == []
+    assert weak('''
+def test_req_3_1_generates():
+    try:
+        assert client.get("/x").status_code == 200
+    except Exception:
+        raise
+''') == []
+
+
+def test_a_status_taken_from_a_list_with_a_missing_route_in_it_cannot_fail():
+    for loose in ("response.status_code in [200, 404, 405]", "response.status_code in (400, 404, 500)",
+                  "response.status_code < 500", "response.status_code != 500", "response.status_code >= 200",
+                  "response.status_code == 200 or response.status_code == 404"):
+        found = weak(f"\ndef test_REQ_3_1_x():\n    response = client.get('/lists')\n    assert {loose}\n")
+        assert len(found) == 1 and "a route nobody wrote answers 404" in found[0], loose
+    for honest in ("response.status_code in [200, 201]", "response.status_code == 404",
+                   "response.status_code in (400, 422)", "response.status_code < 300", "response.status_code != 404"):
+        body = f"\ndef test_REQ_3_1_x():\n    response = client.get('/lists')\n    assert {honest}\n"
+        assert weak(body) == [], honest
+
+
+def test_one_real_assertion_beside_a_loose_one_is_enough():
+    assert weak('''
+def test_REQ_3_1_x():
+    response = client.get("/lists")
+    assert response.status_code in [200, 404]
+    assert response.json()["items"] == []
+''') == []
+
+
+def test_assertions_only_under_an_if_or_a_loop_cannot_fail_while_the_code_is_missing():
+    found = weak('''
+def test_REQ_3_1_x():
+    response = client.get("/lists")
+    if response.status_code == 200:
+        assert "items" in response.json()
+
+def test_REQ_3_2_y():
+    for item in client.get("/lists").json():
+        assert "purchased" in item
+''')
+    assert len(found) == 1 and "test_REQ_3_1_x, test_REQ_3_2_y" in found[0]
+    assert "assert only inside an `if` or a loop" in found[0] and "Assert the condition itself first" in found[0]
+
+
+def test_an_if_that_fails_the_test_or_asserts_on_both_sides_is_an_assertion():
+    """REQ-4's honest tests: `if response.status_code == 404: pytest.fail(...)`."""
+    assert weak('''
+def test_REQ_3_1_x():
+    response = client.post("/vendors", json={})
+    if response.status_code == 404:
+        pytest.fail("Vendor creation endpoint not implemented yet")
+    else:
+        assert response.status_code in [200, 201]
+
+def test_REQ_3_2_y():
+    response = client.get("/lists/1")
+    if response.status_code == 200:
+        assert response.json()["id"] == 1
+    else:
+        assert response.status_code == 422
+
+def test_REQ_3_2_cases():
+    for a, b in [(1, 2), (3, 4)]:
+        assert a < b
+''') == []
+
+
+def test_a_test_without_an_assertion_and_a_constant_one_cannot_fail():
+    found = weak('''
+def test_REQ_3_1_x():
+    client.get("/lists")
+
+def test_REQ_3_2_y():
+    assert True  # placeholder
+''')
+    assert any("test_REQ_3_1_x: no assertion at all" in x for x in found)
+    assert any("test_REQ_3_2_y: the only assertion is `assert True`" in x for x in found)
+
+
+def test_what_fails_by_itself_counts_as_an_assertion():
+    assert weak('''
+def helper(response):
+    assert response.status_code == 200
+
+def test_REQ_3_1_helper():
+    helper(client.get("/lists"))
+
+def test_REQ_3_1_raises():
+    with pytest.raises(ValueError):
+        int("x")
+
+def test_REQ_3_2_status():
+    client.get("/lists").raise_for_status()
+
+class TestLists:
+    def test_REQ_3_2_unittest_style(self):
+        self.assertEqual(client.get("/lists").json(), [])
+''') == []
+
+
+def test_one_test_under_the_names_of_several_criteria_tests_one_thing():
+    """REQ-10's check: four of its six tests were `GET /health`."""
+    same = '\n    response = client.get("/health")\n    assert response.status_code == 200\n'
+    found = weak(f'\ndef test_REQ_3_1_family_view():\n    """REQ-3.1"""{same}\n'
+                 f"def test_REQ_3_2_engineering_view():{same}")
+    assert len(found) == 1 and "one and the same test under 2 names" in found[0]
+    # two tests of ONE criterion may be alike
+    assert weak(f"\ndef test_REQ_3_1_a():{same}\ndef test_REQ_3_1_b():{same}") == []
+
+
+def test_a_check_with_a_test_that_cannot_fail_cannot_count_registered_or_in_use():
+    text = HEAD + '''
+def test_REQ_3_1_x():
+    assert client.get("/lists").status_code in [200, 404]
+
+def test_REQ_3_2_y():
+    assert client.get("/lists").json() == []
+'''
+    cmd = "python -m pytest -q .loopsmith/acceptance/test_req_3.py"
+    for strict in (True, False):
+        found = checkrules.flaws(REQ3, cmd, {".loopsmith/acceptance/test_req_3.py": text}, {}, strict=strict)
+        assert len(found) == 1 and "test_REQ_3_1_x" in found[0]
+
+
+def test_other_languages_and_files_that_do_not_parse_are_not_judged():
+    js = "test('REQ-3.1 x', () => { try { assert(false) } catch {} })"
+    assert checkrules.cannot_fail({"req_3.test.mjs": js}) == []
+    assert checkrules.cannot_fail({"test_req_3.py": "def test_x(:\n  pass"}) == []
+
+
+def test_a_skip_beside_assertions_does_not_excuse_them():
+    """REQ-1's tests skipped in their except and accepted any status in their try."""
+    found = weak('''
+def test_REQ_3_1_x():
+    try:
+        response = client.get("/lists")
+        assert response.status_code in [200, 404]
+    except ConnectionError:
+        pytest.skip("API not running")
+
+def test_REQ_3_2_only_skips():
+    pytest.skip("later")
+''')
+    assert len(found) == 1 and found[0].startswith("test_REQ_3_1_x: the only assertion holds on an app")

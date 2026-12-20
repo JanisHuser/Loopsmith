@@ -45,12 +45,13 @@ def _missing(req: dict) -> bool:
 
 
 FLAW_TRIES = 2  # so often in a row the Verifier is asked to write a check again that cannot pass
-ASIDE = "no automated check: `{cmd}` could not pass whatever the code does and the Verifier wrote no other ({why})"
+ASIDE = "no automated check: `{cmd}` said nothing about the code and the Verifier wrote no other ({why})"
 
 
 def flaws(pid: str, p: dict, req: dict, chk: dict | None = None) -> list[str]:
     """Why the requirement's check (or `chk` in its place) says nothing about the code: it cannot pass whatever the
-    code does, or the test file it names is not there (project/checkrules.py); [] when it counts or there is none.
+    code does, tests of it cannot fail, or the test file it names is not there (project/checkrules.py); [] when it
+    counts or there is none.
     In a feature's lane the check is not held to the criteria another unfinished feature delivers: a test they lack
     is missing only once that feature runs."""
     cmd = (chk or req.get("check") or {}).get("command") or ""
@@ -77,11 +78,12 @@ def _one_at_a_time(pid: str, rid: str) -> threading.Lock:
 
 
 def _rewrite(pid: str, stop_ev, req: dict, found: list[str]) -> None:
-    """The Verifier writes a check again that cannot pass. One it does not get right in FLAW_TRIES runs is put
-    aside: the requirement is judged by review from then on, like one that never had a check. A check that cannot
-    pass is never left in place: every round on it fails, and the tickets it sends back cannot fix that."""
+    """The Verifier writes a check again that cannot pass or cannot fail. One it does not get right in FLAW_TRIES
+    runs is put aside: the requirement is judged by review from then on, like one that never had a check. A check
+    that cannot pass is never left in place: every round on it fails, and the tickets it sends back cannot fix that;
+    one that cannot fail would pass a requirement nobody built."""
     cmd = req["check"]["command"]
-    store.emit(pid, "dispute", f"{req['id']}: its check cannot pass whatever the code does, the verifier writes it "
+    store.emit(pid, "dispute", f"{req['id']}: its check says nothing about the code as it is, the verifier writes it "
                                f"again:\n{checkrules.note(found)}")
     for attempt in range(1, FLAW_TRIES + 1):
         runner.step(pid, "write_tests", f"QA: writing the acceptance test for {req['id']} again")
@@ -92,12 +94,13 @@ def _rewrite(pid: str, stop_ev, req: dict, found: list[str]) -> None:
             store.emit(pid, "dispute", f"{req['id']}: check written again: `{chk['command']}`")
             return
         found = left
-        store.emit(pid, "warn", f"{req['id']}: the check still cannot pass after the verifier's run (attempt "
+        store.emit(pid, "warn", f"{req['id']}: the check still says nothing about the code after the verifier's "
+                                f"run (attempt "
                                 f"{attempt}/{FLAW_TRIES}):\n{checkrules.note(left)}")
     set_req(pid, req["id"], check={"command": "", "description": ASIDE.format(cmd=cmd, why="; ".join(found)[:400])},
             fail_streak=0, passed_review=False)
     store.emit(pid, "warn", f"{req['id']}: its check is put aside, the requirement is judged by review from now on "
-                            f"(the verifier wrote no check that can pass in {FLAW_TRIES} runs)")
+                            f"(the verifier wrote no check that counts in {FLAW_TRIES} runs)")
 
 
 def _publish(pid: str) -> None:
@@ -109,7 +112,8 @@ def _publish(pid: str) -> None:
 
 
 def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
-    """Write the missing acceptance checks, and again those that cannot pass whatever the code does (only for the
+    """Write the missing acceptance checks, and again those that cannot pass or cannot fail whatever the code does
+    (only for the
     requirements in `only`, when given)."""
     p = store.load(pid)
     mine = [r for r in p["requirements"] if r["verification"] == "automated" and (only is None or r["id"] in only)]
@@ -126,7 +130,7 @@ def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
         runner.step(pid, "write_tests", f"QA: writing the acceptance test for {req['id']}")
         chk = write_check(pid, stop_ev, req)
         if chk and (found := flaws(pid, store.load(pid), req, chk)):  # what register_check refuses, once more
-            store.emit(pid, "warn", f"{req['id']}: the new check cannot pass whatever the code does and is not "
+            store.emit(pid, "warn", f"{req['id']}: the new check says nothing about the code and is not "
                                     f"taken:\n{checkrules.note(found)}")
             chk = None
         set_req(pid, req["id"], check=chk or {"command": "", "description": "no automated check"})

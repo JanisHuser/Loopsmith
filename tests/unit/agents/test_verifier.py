@@ -64,8 +64,8 @@ def test_a_check_that_cannot_pass_is_not_registered(pid):
                                        "def test_REQ_4_2_lists():\n    assert False\n")
     out = v.register_check("REQ-4", "python -m pytest -q -rA .loopsmith/acceptance/test_req_4.py")
     assert "- it skips tests" in out and out.count("\n- ") == 1 and not v.registered
-    (acc / "test_req_4.py").write_text("def test_REQ_4_1_adds():\n    assert False\n"
-                                       "def test_REQ_4_2_lists():\n    assert False\n")
+    (acc / "test_req_4.py").write_text("def test_REQ_4_1_adds():\n    assert add('x') == 1\n"
+                                       "def test_REQ_4_2_lists():\n    assert vendors() == ['x']\n")
     assert v.register_check("REQ-4", "python -m pytest -q -rA .loopsmith/acceptance/test_req_4.py").startswith(
         "check registered")
 
@@ -78,7 +78,8 @@ def test_the_verifier_is_told_what_the_check_printed_and_why_it_cannot_pass():
     assert "No module named 'src'" in note
     assert "What the check printed" not in verifier.dispute_note({"id": "REQ-4", "check": {"command": "x"}}, "why")
     note = verifier.flaw_note(req, ["it starts the app itself", "no test is named with REQ-4.9"])
-    assert "CANNOT PASS" in note and "- it starts the app itself\n- no test is named with REQ-4.9" in note
+    assert "SAYS NOTHING ABOUT THE CODE" in note
+    assert "- it starts the app itself\n- no test is named with REQ-4.9" in note
     assert "No module named 'src'" in note and "register the new check" in note
 
 

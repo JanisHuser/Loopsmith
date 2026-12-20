@@ -33,12 +33,14 @@ def dispute_note(req: dict, reason: str) -> str:
 
 def flaw_note(req: dict, found: list[str]) -> str:
     """What the verifier is told when the requirement's check breaks the rules of a check (project/checkrules.py): it
-    cannot pass whatever the code does."""
-    return (f"\n\nTHE EXISTING CHECK ({(req.get('check') or {}).get('command')}) CANNOT PASS, whatever the code "
-            f"does:\n{checkrules.note(found)}{_last_output(req)}\n\nWrite the check again so that none of this "
-            f"holds, keeping what it tests (every acceptance criterion). The code may exist by now: read it to see "
-            f"how it is called, never to copy what it does into the expectations. Run the test once and register "
-            f"the new check.")
+    cannot pass, or tests of it cannot fail, whatever the code does."""
+    return (f"\n\nTHE EXISTING CHECK ({(req.get('check') or {}).get('command')}) SAYS NOTHING ABOUT THE CODE as it "
+            f"is (it cannot pass, or tests of it cannot fail, whatever the code does):\n{checkrules.note(found)}"
+            f"{_last_output(req)}\n\nWrite the check again so that none of this holds, keeping what it tests "
+            f"(every acceptance criterion). The code may exist by now: read it to see how it is called, never to "
+            f"copy what it does into the expectations. Run the test once: where the code for a criterion is still "
+            f"missing its test must FAIL, and that is right. Never loosen an assertion to make the run pass. Then "
+            f"register the new check.")
 
 
 class Verifier(ToolAgent):

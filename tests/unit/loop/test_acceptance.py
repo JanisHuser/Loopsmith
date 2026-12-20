@@ -114,10 +114,10 @@ def test_a_check_that_cannot_pass_is_written_again_before_it_is_run(pid, flawed,
     monkeypatch.setattr(acceptance, "write_check", write_check)
     acceptance.ensure_checks(pid, threading.Event())
     assert [rid for rid, _ in asked] == ["REQ-1"]  # the sound one stays
-    assert "CANNOT PASS" in asked[0][1] and "it starts the app itself" in asked[0][1]
+    assert "SAYS NOTHING ABOUT THE CODE" in asked[0][1] and "it starts the app itself" in asked[0][1]
     r = store.load(pid)["requirements"][0]
     assert r["check"]["command"].endswith("test_req_1_again.py") and r["fail_streak"] == 0 and not r["passed_review"]
-    assert any(kind == "dispute" and "cannot pass whatever the code does" in text for kind, text in flawed)
+    assert any(kind == "dispute" and "says nothing about the code as it is" in text for kind, text in flawed)
     assert any("check written again" in text for _, text in flawed)
 
 
@@ -129,9 +129,9 @@ def test_a_check_the_verifier_cannot_get_right_is_put_aside(pid, flawed, monkeyp
         acceptance.ensure_checks(pid, threading.Event())
     assert asked == ["REQ-1"] * acceptance.FLAW_TRIES  # in a row, then never again
     r = store.load(pid)["requirements"][0]
-    assert r["check"]["command"] == "" and "test_req_1.py` could not pass" in r["check"]["description"]
+    assert r["check"]["command"] == "" and "test_req_1.py` said nothing about the code" in r["check"]["description"]
     assert "it starts the app itself" in r["check"]["description"] and r["fail_streak"] == 0
-    assert sum("still cannot pass after the verifier's run" in text for _, text in flawed) == 2
+    assert sum("still says nothing about the code after the verifier's run" in text for _, text in flawed) == 2
     assert any("put aside, the requirement is judged by review" in text for _, text in flawed)
     assert store.load(pid)["requirements"][1]["check"]["command"].endswith("test_req_2.py")
 
@@ -165,7 +165,8 @@ def test_a_new_check_that_cannot_pass_is_not_taken(pid, flawed, monkeypatch):
     acceptance.ensure_checks(pid, threading.Event(), only={"REQ-2"})
     r = store.load(pid)["requirements"][1]
     assert r["check"] == {"command": "", "description": "no automated check"}
-    assert any("REQ-2: the new check cannot pass" in text and "it starts the app itself" in text for _, text in flawed)
+    assert any("REQ-2: the new check says nothing about the code" in text and "it starts the app itself" in text
+               for _, text in flawed)
 
 
 def test_requirements_outside_the_scope_keep_their_checks(pid, flawed, monkeypatch):
