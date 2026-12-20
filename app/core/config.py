@@ -2,6 +2,7 @@
 (stored in <data>/settings.json). Access values as attributes, e.g. `config.LLM_MODEL` — always current."""
 import json
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -288,13 +289,42 @@ def value(key: str):
     return OLD_VALUES.get(key, {}).get(v, v)
 
 
+HIDDEN = "********"
+_WORKER_KEY = re.compile(r"(?<![\w-])key=(\S+)")
+
+
+def hide_keys(text: str) -> str:
+    """LLM_WORKERS as the UI gets it: each server's `key=` hidden. The setting is text, so its keys were returned
+    to everyone who can reach GET /api/settings."""
+    return _WORKER_KEY.sub(f"key={HIDDEN}", text or "")
+
+
+def restore_keys(text: str, stored: str) -> str:
+    """LLM_WORKERS as it is saved: a line that comes back with its key hidden keeps the key stored for its URL.
+    ValueError when there is none (a new server, or its URL was changed): the key has to be typed."""
+    keys = {}
+    for line in (stored or "").splitlines():
+        if (m := _WORKER_KEY.search(line)) and line.split():
+            keys[line.split()[0].rstrip("/")] = m.group(1)
+    out = []
+    for line in (text or "").splitlines():
+        m = _WORKER_KEY.search(line)
+        if m and m.group(1) == HIDDEN:
+            url = line.split()[0].rstrip("/")
+            if url not in keys:
+                raise ValueError(f"LLM_WORKERS: no key is stored for {url}: type its key instead of {HIDDEN}")
+            line = line[:m.start(1)] + keys[url] + line[m.end(1):]
+        out.append(line)
+    return "\n".join(out)
+
+
 def public() -> list[dict]:
-    """For the UI: secrets are reported as set / not set, never returned."""
+    """For the UI: secrets are reported as set / not set, never returned; the keys in LLM_WORKERS are hidden."""
     out = []
     for k in sorted(FIELDS, key=_display_order):
         spec = FIELDS[k]
         group, label, kind, default, help_ = spec[:5]
-        v = value(k)
+        v = hide_keys(value(k)) if k == "LLM_WORKERS" else value(k)
         old = RENAMED.get(k, "")
         source = "settings" if k in _overrides() or old in _overrides() else (
             "env" if k in os.environ or old in os.environ else "default")
@@ -310,6 +340,7 @@ def public() -> list[dict]:
 
 def update(changes: dict) -> None:
     """None or a missing key leaves a value alone; '' on a non-secret resets it to the env/default."""
+    workers_now = str(value("LLM_WORKERS")) if changes.get("LLM_WORKERS") else ""  # value() takes the lock itself
     with _lock:
         data = json.loads(SETTINGS_FILE.read_text() or "{}") if SETTINGS_FILE.exists() else {}
         for k, v in changes.items():
@@ -320,6 +351,8 @@ def update(changes: dict) -> None:
             if v == "" and kind not in ("secret", "text"):
                 data.pop(k, None)
                 continue
+            if k == "LLM_WORKERS":
+                v = restore_keys(str(v), workers_now)
             check_value(k, v)
             data[k] = _cast(kind, v) if kind != "secret" else str(v)
         SETTINGS_FILE.write_text(json.dumps(data, indent=2))
