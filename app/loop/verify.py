@@ -107,16 +107,38 @@ NO_APP = ("(the check talks to the app over HTTP, but the app did not start with
           "The check ran without it.)")
 
 
-def _with_app(ws: Path, cmd: str, plan: dict) -> tuple[int, str] | str:
-    """The check `cmd` run while the plan's app is up (started and ready): (exit, output); why not, when the app
-    did not get ready. The smoke command is left out: it is the run gate's."""
+_REQUEST = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE) (/\S*?)(?:\?\S*)?(?: HTTP/[\d.]+)?\"? (\d{3})\b")
+_NUMBER = re.compile(r"/\d+(?=/|$)")
+_RAISED = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception)\b.*$", re.MULTILINE)
+APP_SAID = "What the app logged while the check ran (the requests it did not answer with success, what it raised):"
+
+
+def app_said(log: str, limit: int = 12) -> str:
+    """What the app's log says about a failing check: each request it answered with a redirect or an error, counted,
+    and the errors it raised. '' when it logged neither. A check from outside says "expected 201, got 500": the
+    recipe manager's worker on the bug for seven such criteria ended without a change, and the one route behind
+    all seven (POST /api/v1/vendors/) was in the app's log the whole time."""
+    seen: dict[str, int] = {}
+    for method, path, status in _REQUEST.findall(log or ""):
+        if status[0] in "345":
+            key = f"{method} {_NUMBER.sub('/<id>', path)} -> {status}"
+            seen[key] = seen.get(key, 0) + 1
+    raised = list(dict.fromkeys(m.group(0).strip()[:300] for m in _RAISED.finditer(log or "")))
+    rows = [f"  {k}" + (f" ({n} times)" if n > 1 else "") for k, n in sorted(seen.items(), key=lambda kv: -kv[1])]
+    rows = rows[:limit] + [f"  raised: {x}" for x in raised[-5:]]
+    return "\n".join([APP_SAID, *rows]) if rows else ""
+
+
+def _with_app(ws: Path, cmd: str, plan: dict) -> tuple[int, str, str] | str:
+    """The check `cmd` run while the plan's app is up (started and ready): (exit, output, the app's log); why not,
+    when the app did not get ready. The smoke command is left out: it is the run gate's."""
     r = phases.run_app(ws, {**(plan.get("run") or {}), "smoke": ""}, smoke_timeout=config.COMMAND_TIMEOUT,
                        after_ready=f"( {cmd} ) 2>&1; echo {_CHECK_EXIT}$?", setup=plan.get("setup_command") or "")
     out = str(r.get("after_ready") or "")
     if _CHECK_EXIT not in out:
         return str(r.get("detail") or "it did not get ready")
     body, _, code = out.rpartition(_CHECK_EXIT)
-    return int(code.strip()) if code.strip().lstrip("-").isdigit() else 1, body
+    return int(code.strip()) if code.strip().lstrip("-").isdigit() else 1, body, str(r.get("log") or "")
 
 
 def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | None = None) -> dict:
@@ -135,20 +157,21 @@ def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | N
                 "criteria": {"passed": False, "by": "exit", "criteria": {}, "later": []},
                 "summary": "not run: the check says nothing about the code as it is"}
     can_start = bool(((plan.get("run") or {}).get("start") or "").strip())
-    served: tuple[int, str] | str | None = None
+    served: tuple[int, str, str] | str | None = None
     if can_start and checkrules.needs_app(checkrules.sources(ws, cmd), plan):
         served = _with_app(ws, cmd, plan)
     if not isinstance(served, tuple):
         code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
         if served is None and code != 0 and can_start and _NO_APP.search(out):
             served = _with_app(ws, cmd, plan)
-    note = NO_APP.format(why=served) if isinstance(served, str) else ""
+    note, app = NO_APP.format(why=served) if isinstance(served, str) else "", ""
     if isinstance(served, tuple):
-        (code, out), note = served, WITH_APP
+        (code, out, log), note = served, WITH_APP
+        app = app_said(log) if code != 0 else ""
     ids = criteria.ids(req)
     v = criteria_checks.verdict(out, code, ids, set(ids) - later if later and set(ids) & later else None)
-    return {"exit": code, "passed": v["passed"], "output": "\n".join(x for x in (note, phases.digest(out, 4000)) if x),
-            "criteria": v, "summary": criteria_checks.summary(v)}
+    return {"exit": code, "passed": v["passed"], "criteria": v, "summary": criteria_checks.summary(v), "app": app,
+            "output": "\n".join(x for x in (note, phases.digest(out, 4000), app) if x)}
 
 
 def _static(pid: str, p: dict, tests: dict) -> dict:

@@ -191,6 +191,7 @@ def test_the_last_leaf_of_a_requirement_answers_for_its_own_criteria_only(projec
     assert bug["key"] == "criteria:REQ-2" and bug["requirements"] == ["REQ-2"] and bug["priority"] == "A"
     assert bug["title"] == "REQ-2: REQ-2.1, REQ-2.2 are not met" and not bug.get("files")
     assert "TKT-2" in bug["description"] and "assert 500 == 200" in bug["description"]
+    assert "its own: REQ-2.3" in bug["description"]
     assert ticket_qa.completes(p, tickets.get(p, "TKT-2")) == set()  # the bug serves REQ-2 and is open
     tickets.set_status(p, "TKT-2", "done", "qa")
     assert ticket_qa.completes(p, bug) == {"REQ-2"}  # and is held to all of its check: it has no files to stay in
@@ -198,27 +199,26 @@ def test_the_last_leaf_of_a_requirement_answers_for_its_own_criteria_only(projec
     assert len([t for t in tickets.for_feature(store.load(project), "F2") if t["type"] == "bug"]) == 1
 
 
-def test_a_leaf_whose_own_criteria_fail_among_others_hands_the_whole_check_on(project, monkeypatch):
-    """TKT-23 owned REQ-2.2 and .6 of eleven failing criteria: six runs, three of them to the step limit."""
+def test_the_last_leaf_answers_for_its_own_failing_criteria_and_hands_the_others_on(project, monkeypatch):
+    """TKT-23 owned REQ-2.2 and .6 of eleven failing criteria and was held to all eleven: six runs, three of them to
+    the step limit."""
     specified(project, "TKT-2", ["REQ-2.2"])
     check = by_criteria(["REQ-2.1", "REQ-2.2"], [])
+    check["output"] = "FAILED t.py::test_REQ_2_1_a - assert 500 == 200\nFAILED t.py::test_REQ_2_2_b - got 422\n1 passed"
     monkeypatch.setattr(verify, "verify", lambda pid, stop_ev, scope=None, **k: (
         [{"id": r, "passed": r != "REQ-2", "outcome": "PASS" if r != "REQ-2" else "FAIL",
           "check": check if r == "REQ-2" else None, "verdict": None} for r in sorted(scope)], {}))
-    assert ticket_qa.check(project, threading.Event(), "TKT-2", ["ui.py"]) == (True, [])
+    passed, (finding,) = ticket_qa.check(project, threading.Event(), "TKT-2", ["ui.py"])
+    assert not passed and finding.startswith("REQ-2: this ticket's criteria REQ-2.2 FAIL the acceptance check")
+    assert "got 422" in finding and "assert 500" not in finding  # what the check says about its own, not the others
     (bug,) = [t for t in tickets.for_feature(store.load(project), "F2") if t["type"] == "bug"]
-    assert bug["title"] == "REQ-2: REQ-2.1, REQ-2.2 are not met" and "owns only REQ-2.2" in bug["description"]
-    line = ticket_qa.not_held(tickets.get(store.load(project), "TKT-2"), "REQ-2", "pytest", ["REQ-2.1", "REQ-2.2"])
-    assert "REQ-2.1 are not its criteria (REQ-2.2)" in line and "Of them, REQ-2.2 are this ticket's" in line
+    assert bug["title"] == "REQ-2: REQ-2.1 are not met" and "its own: REQ-2.2" in bug["description"]
 
 
-@pytest.mark.parametrize("criteria, check", [
-    (["REQ-2.1", "REQ-2.2"], by_criteria(["REQ-2.1", "REQ-2.2"], ["REQ-2.3"])),  # all that fail are its own
-    (["REQ-2.3"], {"command": "pytest", "exit": 2, "passed": False, "output": "ImportError",
-                   "criteria": {"passed": False, "by": "exit", "criteria": {}, "later": []}}),  # no criterion named
-])
-def test_a_leaf_is_still_held_to_a_check_that_fails_only_for_its_own_criteria(project, monkeypatch, criteria, check):
-    specified(project, "TKT-2", criteria)
+def test_a_leaf_is_held_to_the_whole_check_when_it_does_not_say_which_criteria_fail(project, monkeypatch):
+    specified(project, "TKT-2", ["REQ-2.3"])
+    check = {"command": "pytest", "exit": 2, "passed": False, "output": "ImportError",
+             "criteria": {"passed": False, "by": "exit", "criteria": {}, "later": []}}
     monkeypatch.setattr(verify, "verify", lambda pid, stop_ev, scope=None, **k: (
         [{"id": r, "passed": r != "REQ-2", "outcome": "PASS" if r != "REQ-2" else "FAIL",
           "check": check if r == "REQ-2" else None, "verdict": None} for r in sorted(scope)], {}))
@@ -227,9 +227,17 @@ def test_a_leaf_is_still_held_to_a_check_that_fails_only_for_its_own_criteria(pr
     assert not [t for t in tickets.for_feature(store.load(project), "F2") if t["type"] == "bug"]
 
 
-def test_a_ticket_that_is_no_specified_leaf_answers_for_the_whole_check(project):
+def test_what_a_leaf_answers_for(project):
     p = store.load(project)
-    assert ticket_qa.not_its_own(tickets.get(p, "TKT-2"), by_criteria(["REQ-2.1"], [])) == []
-    assert ticket_qa.not_its_own({"files": ["a.py"], "criteria": ["REQ-2.10"]},
-                                 by_criteria(["REQ-2.11", "REQ-2.2"], ["REQ-2.10"])) == ["REQ-2.2", "REQ-2.11"]
-    assert ticket_qa.not_its_own({"files": ["a.py"], "criteria": ["REQ-2.1"]}, None) == []
+    assert ticket_qa.split(tickets.get(p, "TKT-2"), by_criteria(["REQ-2.1"], [])) is None  # no specified leaf
+    leaf = {"id": "TKT-9", "feature": "F2", "files": ["a.py"], "criteria": ["REQ-2.10", "REQ-2.2", "REQ-3.1"]}
+    assert ticket_qa.split(leaf, by_criteria(["REQ-2.11", "REQ-2.2"], ["REQ-2.10"])) == (["REQ-2.2"], ["REQ-2.11"])
+    assert ticket_qa.split(leaf, None) is None
+    untested = by_criteria(["REQ-2.1"], [])
+    untested["criteria"]["criteria"]["REQ-2.2"] = None  # the check has no test for it: not the leaf's to make pass
+    assert ticket_qa.split(leaf, untested) == ([], ["REQ-2.1", "REQ-2.2"])
+    p["requirements"][2]["acceptance_criteria"] = ["a"]
+    assert ticket_qa.own_criteria(p, leaf) == {"REQ-2": ["REQ-2.10", "REQ-2.2"], "REQ-3": ["REQ-3.1"]}
+    assert ticket_qa.own_criteria(p, tickets.get(p, "TKT-2")) == {}
+    tickets.set_status(p, "TKT-1", "backlog", "qa")
+    assert ticket_qa.still_open(p, tickets.get(p, "TKT-2"), "REQ-2") == "TKT-1 is"

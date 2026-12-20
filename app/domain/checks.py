@@ -83,3 +83,21 @@ def summary(v: dict) -> str:
     if v["later"]:
         parts.append(f"delivered by a later feature, not held now: {', '.join(v['later'])}")
     return "; ".join(parts)
+
+
+_TALLY = re.compile(r"\s*\d+ (?:passed|failed|errors?|skipped)\b")  # pytest -q ends without a ruler
+
+
+def about(output: str, cids: list[str]) -> str:
+    """The lines of a check's output that are about the criteria `cids`: each line that names one of them, with the
+    lines under it up to the next line that names another criterion or starts a section. '' when none is named."""
+    want, keep, out = set(cids), False, []
+    for line in (output or "").splitlines():
+        ids = named(line)
+        if ids:
+            keep = bool(ids & want)
+        elif line.startswith(("=", "_")) or _status(line) is not None or _TALLY.match(line):
+            keep = False
+        if keep:
+            out.append(line)
+    return "\n".join(out).strip()

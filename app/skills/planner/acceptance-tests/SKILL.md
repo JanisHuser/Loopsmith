@@ -31,7 +31,9 @@ Rules:
 - EVERY TEST MUST BE ABLE TO FAIL. A check with a test that cannot fail is not registered:
   never wrap an assertion in `try: ... except Exception: pass`; never accept the status from a list that a missing
   or broken route is in (`status_code in [200, 404, 500]`): assert the one status the criterion describes
-  (`== 200`, `== 201`, `== 404` for an item that is not there) and then the content of the answer; never assert only
+  (`== 200`, `== 201`, `== 404` for an item that is not there) with the answer as its message
+  (`assert r.status_code == 201, r.text[:300]`: "got 422" alone does not say which field the app misses) and then
+  the content of the answer; a client that does not follow redirects by itself gets `follow_redirects=True`; never assert only
   inside `if response.status_code == 200:` or a loop: assert the status (or that the list is not empty) first; never
   `assert True`; never the same test under the names of several criteria. When your run shows the tests PASSING
   although the feature is not built, they test nothing: tighten them, do not register them. register_check tries

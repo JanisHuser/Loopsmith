@@ -13,6 +13,8 @@ backlog with priority A, QA's findings posted as comments (FAIL).
 """
 from ..agents.qa import TicketQA
 from ..core import config, guidance, store
+from ..domain import checks as criteria_checks
+from ..domain import criteria
 from ..project import exploits, feature_plan, tickets
 from ..project.feature_plan import FUNCTIONAL_GATES
 from ..workspace import phases
@@ -55,54 +57,84 @@ def scope_for(p: dict, t: dict) -> set[str]:
     return completes(p, t) | passed
 
 
-NOT_ITS_OWN = ("{rid} check: FAIL for {failing} (`{cmd}`). Not held against this ticket: {theirs} are not its "
-               "criteria ({mine}), and it cannot make the check pass in its files. QA files the failing criteria as "
-               "a ticket of their own, which is held to the whole check.{own}")
-OWN_TOO = (" Of them, {mine} are this ticket's: correct them now if the cause is in its files, and call finish "
-           "either way.")
+NOT_ITS_OWN = ("{rid} check: FAIL for {theirs} (`{cmd}`). They are not criteria of this ticket ({mine}): not held "
+               "against it, and not to be worked on here. A ticket of their own has them.")
+OWN_CRITERIA = "(this ticket's own criteria: yours to make pass)"
+OWN_FAIL = ("{rid}: this ticket's criteria {mine} FAIL the acceptance check `{cmd}`:\n{output}\n\nMake them pass. The "
+            "check calls the app from outside, as a user does: the cause can be in a file the ticket does not list "
+            "(a route, the wiring, a model), and is yours to correct there. Unit tests that pass on mocks say "
+            "nothing about it.")
+ASKED_ONCE = ("\nIf they cannot pass before another ticket of {rid} has built its part ({open} still open), call "
+              "finish again: the criteria then wait for it, and the last ticket of {rid} answers for them.")
+WAITING = ("{rid} check: {mine} of this ticket still FAIL (`{cmd}`). Not held against this finish: {open} of {rid} "
+           "still open, and the last ticket of {rid} answers for what fails then.")
 HANDED_ON = ("The acceptance check of {rid} fails for {failing}. {tid}, the last ticket of the feature that serves "
-             "{rid}, owns only {mine} of its criteria, and the tickets that built the others are done: this ticket "
-             "makes the whole check pass.\n\n{finding}")
+             "{rid}, does not own them (its own: {mine}), and the tickets that built them are done: this ticket makes "
+             "the whole check pass.\n\n{finding}")
+OUTPUT_SHOWN = 2500
 
 
-def not_its_own(t: dict, check: dict | None) -> list[str]:
-    """The criteria a requirement's check fails for, when at least one of them is not a criterion of the specified
-    leaf `t` (each criterion of a feature is in exactly one leaf, domain/leaves.py): the check is then not the
-    leaf's to make pass. [] when only its own fail, when the check did not say which criteria fail, or for a ticket
-    that is no specified leaf. The last leaf that serves a requirement was held to all of its check: the recipe
-    manager's TKT-42 (REQ-4.8, .10, .11, all passing, two files) was refused for eight criteria of tickets long
-    done, and TKT-23 (REQ-2.2, .6) through six runs for all eleven of REQ-2."""
+def own_criteria(p: dict, t: dict) -> dict[str, list[str]]:
+    """What a specified leaf answers for from its first finish on: its criteria, by requirement, where the
+    requirement has a check and no later feature delivers the criterion. Leaves were held to their done_when tests
+    alone until the last one of a requirement: of the 25 criteria of the recipe manager's REQ-2 and REQ-4, 19 failed
+    their check, 17 of them the criteria of tickets that were done, on unit tests that mocked the database."""
+    if not t.get("files"):
+        return {}
+    later = later_for(p, t)
+    have = {r["id"] for r in p["requirements"] if (r.get("check") or {}).get("command")}
+    out: dict[str, list[str]] = {}
+    for c in t.get("criteria") or []:
+        if criteria.requirement(c) in have and c not in later:
+            out.setdefault(criteria.requirement(c), []).append(c)
+    return out
+
+
+def split(t: dict, check: dict | None) -> tuple[list[str], list[str]] | None:
+    """(the criteria of the specified leaf `t` a requirement's check fails for, the other criteria it fails for).
+    None when the check did not say which criteria fail, or for a ticket that is no specified leaf: it is then held
+    to the check as a whole, when it completes the requirement. Each criterion of a feature is in exactly one leaf
+    (domain/leaves.py): the recipe manager's TKT-42 (REQ-4.8, .10, .11, all passing, two files) was refused for
+    eight criteria of tickets long done, and TKT-23 (REQ-2.2, .6) through six runs for all eleven of REQ-2."""
     v = (check or {}).get("criteria") or {}
     if not t.get("files") or v.get("by") != "criteria":
-        return []
-    failing = [c for c, ok in (v.get("criteria") or {}).items() if ok is not True]
-    return sorted(failing, key=_criterion_order) if set(failing) - set(t.get("criteria") or []) else []
-
-
-def not_held(t: dict, rid: str, cmd: str, failing: list[str]) -> str:
-    """The gate's line for a check that `not_its_own` takes off the leaf."""
-    own = [c for c in failing if c in (t.get("criteria") or [])]
-    return NOT_ITS_OWN.format(rid=rid, cmd=cmd, failing=", ".join(failing),
-                              theirs=", ".join(c for c in failing if c not in own),
-                              mine=", ".join(t.get("criteria") or []) or "it has none",
-                              own=OWN_TOO.format(mine=", ".join(own)) if own else "")
+        return None
+    said = v.get("criteria") or {}
+    failing = sorted((c for c, ok in said.items() if ok is not True), key=_criterion_order)
+    own = {c for c in t.get("criteria") or [] if said.get(c) is False}  # one without a test is not its to make pass
+    return [c for c in failing if c in own], [c for c in failing if c not in own]
 
 
 def _criterion_order(cid: str) -> tuple[int, ...]:
     return tuple(int(n) for n in cid.removeprefix("REQ-").split(".") if n.isdigit())
 
 
-def hand_on(pid: str, t: dict, rid: str, theirs: list[str], finding: str, label: str) -> None:
-    """The criteria of `rid` that fail and are not `t`'s become a bug of the feature (one per requirement, sent back
-    while it keeps failing): an open ticket that serves the requirement, so `t` no longer completes it, and the bug,
-    which has no files of its own to stay in, is held to the whole check."""
-    text = HANDED_ON.format(rid=rid, failing=", ".join(theirs), tid=t["id"], finding=finding.strip(),
-                            mine=", ".join(t.get("criteria") or []) or "none")
+def own_failure(req: dict, check: dict, mine: list[str]) -> str:
+    """The finding (and the gate's refusal) for a leaf's own criteria that fail: what the check says about them."""
+    said = criteria_checks.about(check.get("output", ""), mine)[:OUTPUT_SHOWN]  # the output ends with the app's log
+    said = f"{said}\n{check.get('app') or ''}".strip() if said else phases.digest(check.get("output", ""), OUTPUT_SHOWN)
+    return OWN_FAIL.format(rid=req["id"], mine=", ".join(mine), cmd=req["check"]["command"], output=said)
+
+
+def still_open(p: dict, t: dict, rid: str) -> str:
+    """The other tickets of the feature that serve `rid` and are not done, as the worker reads them."""
+    ids = [x["id"] for x in tickets.owners(p, t["feature"], rid) if x["id"] != t["id"] and x["status"] != "done"]
+    return f"{', '.join(ids[:6])}{' and others' if len(ids) > 6 else ''} {'is' if len(ids) == 1 else 'are'}"
+
+
+def hand_on(pid: str, t: dict, req: dict, theirs: list[str], check: dict, label: str) -> None:
+    """The criteria of the requirement that fail and are not `t`'s become a bug of the feature (one per requirement,
+    sent back while it keeps failing): an open ticket that serves the requirement, so `t` no longer completes it,
+    and the bug, which has no files of its own to stay in, is held to the whole check."""
+    rid = req["id"]
+    text = HANDED_ON.format(rid=rid, failing=", ".join(theirs), tid=t["id"],
+                            mine=", ".join(t.get("criteria") or []) or "none",
+                            finding=fixing.fix_instruction(req, {"check": check}, False).strip())
     store.mutate(pid, lambda p: tickets.file_bug(
         p, t["feature"], f"criteria:{rid}", f"{rid}: {', '.join(theirs)} are not met"[:120], text, [rid], label,
         config.TICKET_QA_MAX_FAILS, config.TICKET_MAX_FAILURES))
-    store.emit(pid, "info", f"{t['id']} is not held to the check of {rid}, which fails for {', '.join(theirs)}, "
-                            f"not all of them its criteria: a bug of the feature gets it")
+    store.emit(pid, "info", f"{t['id']} is not held to {', '.join(theirs)} of {rid} (not its criteria): a bug of "
+                            f"the feature has them")
 
 
 def later_for(p: dict, t: dict) -> set[str]:
@@ -164,14 +196,19 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
     if disputed:  # an invalid check is the Verifier's to fix, not the worker's
         acceptance.resolve_disputes(pid, stop_ev, disputed)
     skip = {d["req_id"] for d in disputed}
-    own = completes(p, t)
-    for r in results:  # a leaf answers for its own criteria; the others of its requirement get a ticket
-        theirs = not_its_own(t, r.get("check")) if r["id"] in own - skip and not r["passed"] else []
-        if theirs:
-            hand_on(pid, t, r["id"], theirs, fixing.fix_instruction(reqs[r["id"]], r, False), f"{tid} QA")
-            skip.add(r["id"])
+    mine: list[str] = []  # a leaf answers for its own criteria; the others of its requirement get a ticket
+    for r in results:
+        parts = split(t, r.get("check")) if r["id"] in completes(p, t) - skip and not r["passed"] else None
+        if parts is None:
+            continue  # passed, a regression, or no word per criterion: judged as a whole, below
+        skip.add(r["id"])
+        if parts[1]:
+            hand_on(pid, t, reqs[r["id"]], parts[1], r["check"], f"{tid} QA")
+        if parts[0]:
+            mine.append(own_failure(reqs[r["id"]], r["check"], parts[0]))
     findings = [fixing.fix_instruction(reqs[r["id"]], r, False) for r in results
                 if not r["passed"] and r.get("outcome") != "NEEDS_REVIEW" and r["id"] not in skip]
+    findings += mine
     failing = [k for k in verify.failing_gates(gates, guidance.effective(p)) if k in FUNCTIONAL_GATES]
     owed = owed_gates(t)
     blocked = [k for k in failing if k in owed]

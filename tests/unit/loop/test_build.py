@@ -69,7 +69,7 @@ def test_only_a_ticket_run_gets_the_finish_gate(project, monkeypatch):
     assert callable(gates[0]) and gates[2] is None and gates[3] == (None, "")
     run_checks, listing = gates[1]
     assert "backup copies" in listing  # what the finish will check, for the worker's task
-    monkeypatch.setattr(build.finish_gate, "check", lambda p, t: {"passed": False, "text": t})
+    monkeypatch.setattr(build.finish_gate, "check", lambda p, t, asked: {"passed": False, "text": t})
     passed, text = gates[0]()
     assert not passed and text.startswith("error: finish refused") and tid in text
     assert run_checks() == (False, tid)  # the same checks, without the refusal

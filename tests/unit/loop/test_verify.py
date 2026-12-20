@@ -294,3 +294,37 @@ def test_a_check_that_cannot_pass_is_not_run(project, monkeypatch, tmp_path):
     lost = {**req, "check": {"command": "python -m pytest -q .loopsmith/acceptance/test_req_9.py"}}
     r = verify.run_check(tmp_path, lost, plan=plan)  # its file is gone: pytest would only say "not found"
     assert r["void"] and "test_req_9.py does not exist" in r["void"][0] and ran == ["bash check.sh"]
+
+
+def test_what_the_app_logged_while_a_check_failed():
+    """The recipe manager's REQ-4: seven criteria failed with "expected 201, got 500", all on one route."""
+    log = "\n".join(['INFO: 127.0.0.1:1 - "POST /api/v1/vendors HTTP/1.1" 307 Temporary Redirect',
+                     'INFO: 127.0.0.1:1 - "POST /api/v1/vendors/ HTTP/1.1" 500 Internal Server Error'] * 3
+                    + ['INFO: 127.0.0.1:1 - "GET /health HTTP/1.1" 200 OK',
+                       'INFO: 127.0.0.1:1 - "GET /api/v1/vendors/7/notes?x=1 HTTP/1.1" 404 Not Found',
+                       "Traceback (most recent call last):", '  File "/workspace/src/app/api/vendors.py", line 3',
+                       "sqlalchemy.exc.OperationalError: no such table: vendors"])
+    said = verify.app_said(log).splitlines()
+    assert said[0] == verify.APP_SAID and "  POST /api/v1/vendors/ -> 500 (3 times)" in said
+    assert "  POST /api/v1/vendors -> 307 (3 times)" in said and "  GET /api/v1/vendors/<id>/notes -> 404" in said
+    assert said[-1] == "  raised: sqlalchemy.exc.OperationalError: no such table: vendors"
+    assert not any("/health" in x for x in said)
+    assert verify.app_said('INFO: "GET /health HTTP/1.1" 200 OK') == "" and verify.app_said("") == ""
+
+
+def test_a_failing_check_run_with_the_app_says_what_the_app_logged(tmp_path, monkeypatch):
+    req = {"id": "REQ-1", "acceptance_criteria": ["a"], "check": {"command": "pytest t.py"}}
+    monkeypatch.setattr(verify.checkrules, "hollow", lambda cmd, ws: "")
+    monkeypatch.setattr(verify.checkrules, "flaws", lambda *a, **k: [])
+    monkeypatch.setattr(verify.checkrules, "needs_app", lambda sources, plan: True)
+    log = 'INFO: "POST /api/v1/vendors/ HTTP/1.1" 500 Internal Server Error'
+    out = "FAILED t.py::test_REQ_1_1_adds - assert 500 == 201\n1 failed"
+    monkeypatch.setattr(verify.phases, "run_app", lambda ws, run, **k: {
+        "after_ready": f"{out}\n{verify._CHECK_EXIT}1", "log": log})
+    c = verify.run_check(tmp_path, req, None, {"run": {"start": "uvicorn app:app"}})
+    assert not c["passed"] and c["app"].endswith("  POST /api/v1/vendors/ -> 500")
+    assert c["output"].startswith(verify.WITH_APP) and c["output"].endswith(c["app"])
+    monkeypatch.setattr(verify.phases, "run_app", lambda ws, run, **k: {
+        "after_ready": f"PASSED t.py::test_REQ_1_1_adds\n1 passed\n{verify._CHECK_EXIT}0", "log": log})
+    c = verify.run_check(tmp_path, req, None, {"run": {"start": "uvicorn app:app"}})
+    assert c["passed"] and c["app"] == "" and "vendors" not in c["output"]  # a passing check needs no log

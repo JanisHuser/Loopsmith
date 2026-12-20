@@ -70,3 +70,22 @@ def test_an_output_without_criterion_names_is_decided_by_its_exit_code():
     ("node --test .loopsmith/acceptance/req_3.test.mjs", "node --test .loopsmith/acceptance/req_3.test.mjs")])
 def test_pytest_is_asked_to_name_its_passes(cmd, run):
     assert checks.command(cmd) == run
+
+
+def test_the_part_of_a_checks_output_that_is_about_some_criteria():
+    out = """============ FAILURES ============
+____ test_REQ_2_1_generates ____
+>       assert r.status_code == 201
+E       assert 422 == 201
+____ test_REQ_2_2_filters ____
+>       assert r.status_code == 200, r.text
+E       AssertionError: {"detail": "no such column"}
+======== short test summary info ========
+PASSED t.py::test_REQ_2_3_details
+FAILED t.py::test_REQ_2_1_generates - assert 422 == 201
+FAILED t.py::test_REQ_2_2_filters - AssertionError: {"detail": "no such column"}
+2 failed, 1 passed in 0.2s"""
+    said = checks.about(out, ["REQ-2.2"])
+    assert said.splitlines()[0] == "____ test_REQ_2_2_filters ____" and "no such column" in said
+    assert said.splitlines()[-1].startswith("FAILED t.py::test_REQ_2_2_filters") and "422" not in said
+    assert checks.about(out, ["REQ-9.1"]) == "" and checks.about("", ["REQ-2.2"]) == ""

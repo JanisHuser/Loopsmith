@@ -48,8 +48,10 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
 
 def _finish_gate(pid: str, tid: str):
     """The worker's finish on ticket `tid` runs QA's deterministic checks first (app/loop/finish_gate.py)."""
+    asked: set[str] = set()  # a leaf's own criteria refuse one finish of this run while others are open
+
     def gate() -> tuple[bool, str]:
-        res = finish_gate.check(pid, tid)
+        res = finish_gate.check(pid, tid, asked)
         return (True, res["text"]) if res["passed"] else (False, finish_gate.refusal(res["text"]))
     return gate
 
@@ -57,7 +59,7 @@ def _finish_gate(pid: str, tid: str):
 def _run_checks(pid: str, tid: str):
     """The worker's run_checks on ticket `tid`: the finish gate's checks, without finishing."""
     def run() -> tuple[bool, str]:
-        res = finish_gate.check(pid, tid)
+        res = finish_gate.check(pid, tid, set())  # held every time: it is asked for, not a finish
         return res["passed"], res["text"]
     return run
 

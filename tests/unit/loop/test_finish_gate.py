@@ -315,29 +315,56 @@ def test_a_check_that_cannot_pass_is_not_held_against_the_ticket(project):
     assert "not held against this ticket" in res["text"]
 
 
-def test_a_leafs_finish_is_not_refused_for_criteria_of_other_tickets(project, monkeypatch):
+def criteria_result(failing, passing=()):
+    out = "\n".join(f"FAILED t.py::test_{c.replace('-', '_').replace('.', '_')}_x - got 500 for {c}" for c in failing)
+    return {"exit": 1, "passed": False, "output": out, "summary": "",
+            "criteria": {"passed": False, "by": "criteria", "later": [],
+                         "criteria": {**{c: False for c in failing}, **{c: True for c in passing}}}}
+
+
+GREEN = {"exit": 0, "passed": True, "output": "", "summary": "", "criteria": {}}
+
+
+def own_leaf(project, monkeypatch, criteria, failing):
+    store.mutate(project, lambda p: tickets.get(p, "TKT-1").update(files=["calc.py"], criteria=criteria) or p)
+    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
+        criteria_result(failing.get(req["id"]), ["REQ-9.9"]) if failing.get(req["id"]) else GREEN))
+
+
+def test_the_last_leaf_of_a_requirement_is_held_to_its_own_criteria_and_no_others(project, monkeypatch):
     """The recipe manager's TKT-42: its own three criteria passed, its done_when tests and the unit tests passed, and
     its finish was refused for eight criteria of tickets that were done."""
-    store.mutate(project, lambda p: tickets.get(p, "TKT-1").update(files=["calc.py"], criteria=["REQ-2.3"]) or p)
-
-    def result(failing):
-        return {"exit": 1, "passed": False, "output": "FAILED test_REQ_2_1 - assert 500 == 200", "summary": "",
-                "criteria": {"passed": False, "by": "criteria", "later": [],
-                             "criteria": {**{c: False for c in failing}, "REQ-2.3": "REQ-2.3" not in failing}}}
-    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
-        result(["REQ-2.1", "REQ-2.2"]) if req["id"] == "REQ-2" else {"exit": 0, "passed": True, "output": "",
-                                                                    "summary": "", "criteria": {}}))
-    res = finish_gate.check(project, "TKT-1")
+    own_leaf(project, monkeypatch, ["REQ-2.3"], {"REQ-2": ["REQ-2.1", "REQ-2.2"]})
+    res = finish_gate.check(project, "TKT-1", set())
     assert res["passed"], res["text"]
-    assert "REQ-2 check: FAIL for REQ-2.1, REQ-2.2" in res["text"] and "Not held against this ticket" in res["text"]
-    assert "(REQ-2.3)" in res["text"] and finish_gate.OWN not in res["text"] and "Of them" not in res["text"]
-    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
-        result(["REQ-2.1", "REQ-2.3"]) if req["id"] == "REQ-2" else {"exit": 0, "passed": True, "output": "",
-                                                                    "summary": "", "criteria": {}}))
-    res = finish_gate.check(project, "TKT-1")  # one of them is its own: said, and the check is still not its to pass
-    assert res["passed"] and "Of them, REQ-2.3 are this ticket's" in res["text"]
-    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
-        result(["REQ-2.3"]) if req["id"] == "REQ-2" else {"exit": 0, "passed": True, "output": "", "summary": "",
-                                                          "criteria": {}}))
-    res = finish_gate.check(project, "TKT-1")  # only its own fails: held, as before
-    assert not res["passed"] and "REQ-2 check: FAIL (exit 1)" in res["text"] and finish_gate.OWN in res["text"]
+    assert "REQ-2 check: PASS for this ticket's criteria" in res["text"]
+    assert "REQ-2 check: FAIL for REQ-2.1, REQ-2.2" in res["text"] and "not held against it" in res["text"]
+    assert not [t for t in tickets.for_feature(store.load(project), "F2") if t["type"] == "bug"]  # QA files it
+    own_leaf(project, monkeypatch, ["REQ-2.3"], {"REQ-2": ["REQ-2.1", "REQ-2.3"]})
+    for asked in (set(), {"REQ-2"}, None):  # it completes REQ-2: its own criterion is held every time
+        res = finish_gate.check(project, "TKT-1", asked)
+        assert not res["passed"] and "REQ-2 check: FAIL for REQ-2.3 (this ticket's own criteria" in res["text"]
+        assert "got 500 for REQ-2.3" in res["text"] and "got 500 for REQ-2.1" not in res["text"]
+        assert "FAIL for REQ-2.1 (`bash REQ-2.sh`). They are not criteria of this ticket" in res["text"]
+        assert "call finish again" not in res["text"]
+
+
+def test_a_leaf_is_asked_once_a_run_for_its_own_criteria_while_other_tickets_are_open(project, monkeypatch):
+    """Of the 25 criteria of the recipe manager's REQ-2 and REQ-4, 19 failed the check, 17 of them criteria of
+    tickets that were done on unit tests with a mocked database: one route that answered 500 took seven with it."""
+    store.mutate(project, lambda p: tickets.add(p, "F2", "more", requirements=["REQ-2"]) and p)
+    own_leaf(project, monkeypatch, ["REQ-2.3"], {"REQ-2": ["REQ-2.1", "REQ-2.3"]})
+    assert "REQ-2 check, for REQ-2.3: `bash REQ-2.sh`" in finish_gate.listing(project, "TKT-1")
+    asked: set[str] = set()
+    res = finish_gate.check(project, "TKT-1", asked)
+    assert not res["passed"] and "REQ-2 check: FAIL for REQ-2.3 (this ticket's own criteria" in res["text"]
+    assert "(TKT-3 is still open), call finish again" in res["text"] and "REQ-2.1" not in res["text"].split("`:")[0]
+    assert asked == {"REQ-2"}
+    res = finish_gate.check(project, "TKT-1", asked)  # the same run's next finish
+    assert res["passed"] and "REQ-2.3 of this ticket still FAIL" in res["text"] and "TKT-3 is" in res["text"]
+    assert finish_gate.check(project, "TKT-1")["passed"]  # after the merge: said, not held
+    assert not finish_gate.check(project, "TKT-1", set())["passed"]  # run_checks, and the next run
+    own_leaf(project, monkeypatch, ["REQ-2.3"], {"REQ-2": ["REQ-2.1"]})  # the others' fail, its own passes
+    res = finish_gate.check(project, "TKT-1", set())
+    assert res["passed"] and "REQ-2 check: PASS for this ticket's criteria" in res["text"]
+    assert "REQ-2.1" not in res["text"]

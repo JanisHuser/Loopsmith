@@ -42,8 +42,11 @@ CHANGED_SHOWN = 30
 BACKUP = re.compile(r"(\.(bak|backup|orig|old|fixed|rej|swp|tmp)|~)$", re.IGNORECASE)
 
 
-def check(pid: str, tid: str) -> dict:
-    """{passed, text}: text lists every check and gate that ran, with the output of the failing ones."""
+def check(pid: str, tid: str, asked: set[str] | None = None) -> dict:
+    """{passed, text}: text lists every check and gate that ran, with the output of the failing ones. asked: the
+    requirements whose criteria this run's worker was already asked for (a leaf's own criteria, while other tickets
+    of the requirement are open, refuse one finish of a run: _own_criteria); None: they are said, not held (after
+    the merge)."""
     p = store.load(pid)
     t = tickets.get(p, tid)
     if t is None or t.get("waiting_on"):
@@ -55,15 +58,22 @@ def check(pid: str, tid: str) -> dict:
     failed = False
     reqs = {r["id"]: r for r in p["requirements"]}
     later = ticket_qa.later_for(p, t)
-    for rid, (own, cmd) in checks(p, t).items():
+    scope, mine = checks(p, t), ticket_qa.own_criteria(p, t)
+    for rid in (r["id"] for r in p["requirements"] if r["id"] in scope or r["id"] in mine):
+        own, cmd = scope.get(rid) or (False, reqs[rid]["check"]["command"])
         c = verify.run_check(ws, reqs[rid], later, p.get("plan"))
+        parts = None if c.get("void") or c["passed"] else ticket_qa.split(t, c)
+        if rid not in scope and parts is None:
+            continue  # not complete with this ticket, and no word on its criteria: nothing to hold it to
+        if parts is not None and (own or rid not in scope):  # a specified leaf: its own criteria, no others
+            said, held = _own_criteria(p, t, reqs[rid], c, parts, own, asked)
+            lines += said
+            failed = failed or held
+            continue
         if c.get("void"):  # not the worker's to fix, and nothing its code could pass
             lines.append(f"{rid} check: NOT RUN (`{cmd}`): it says nothing about the code as it is, so it is not "
                          f"held against this ticket. The Verifier writes it again; your done_when tests and the "
                          f"gates below decide.")
-            continue
-        if own and not c["passed"] and (theirs := ticket_qa.not_its_own(t, c)):
-            lines.append(ticket_qa.not_held(t, rid, cmd, theirs))
             continue
         whose = "" if c["passed"] else f" {OWN if own else builder.REGRESSION}"
         note = f" [{c['summary']}]" if c["summary"] else ""
@@ -110,6 +120,31 @@ LEAF_OWN = "(this leaf's own test: yours to write and make pass)"
 DONE_WHEN_TIMEOUT = 300
 _JS_SPECIAL = re.compile(r"[.*+?^${}()|[\]\\/]")  # special in a JavaScript regex (--test-name-pattern)
 _NO_TESTS = re.compile(r"^\S*\s*tests 0\s*$", re.MULTILINE)  # node --test whose name pattern matched nothing
+
+
+def _own_criteria(p: dict, t: dict, req: dict, c: dict, parts: tuple[list[str], list[str]], completes: bool,
+                  asked: set[str] | None) -> tuple[list[str], bool]:
+    """(the gate's lines, whether the finish is refused) for a requirement's check that fails, for a specified leaf:
+    its own criteria are held, the others are not its to make pass (ticket_qa.split). While other tickets of the
+    requirement are open its own are held once per run: a test from outside can need what another ticket builds."""
+    rid, cmd, (mine, theirs) = req["id"], req["check"]["command"], parts
+    lines, held = [], False
+    if mine and (completes or (asked is not None and rid not in asked)):
+        held = True
+        once = "" if completes else ticket_qa.ASKED_ONCE.format(rid=rid, open=ticket_qa.still_open(p, t, rid))
+        lines.append(f"{rid} check: FAIL for {', '.join(mine)} {ticket_qa.OWN_CRITERIA}\n"
+                     + ticket_qa.own_failure(req, c, mine) + once)
+        if asked is not None:
+            asked.add(rid)
+    elif mine:
+        lines.append(ticket_qa.WAITING.format(rid=rid, mine=", ".join(mine), cmd=cmd,
+                                              open=ticket_qa.still_open(p, t, rid)))
+    else:
+        lines.append(f"{rid} check: PASS for this ticket's criteria (`{cmd}`)")
+    if theirs and completes:
+        lines.append(ticket_qa.NOT_ITS_OWN.format(rid=rid, theirs=", ".join(theirs), cmd=cmd,
+                                                  mine=", ".join(t.get("criteria") or []) or "it has none"))
+    return lines, held
 
 
 def _plan_test(p: dict) -> str:
@@ -246,9 +281,13 @@ def listing(pid: str, tid: str) -> str:
     t = tickets.get(p, tid)
     if t is None:
         return ""
+    reqs = {r["id"]: r for r in p["requirements"]}
     out = [f"- {rid} check: `{cmd}` "
            + ("(this ticket completes it)" if own else "(passed before this ticket: must keep passing)")
            for rid, (own, cmd) in checks(p, t).items()]
+    out += [f"- {rid} check, for {', '.join(cs)}: `{reqs[rid]['check']['command']}` (this ticket's own criteria: "
+            "they must pass; the check calls the app from outside)"
+            for rid, cs in ticket_qa.own_criteria(p, t).items() if rid not in checks(p, t)]
     if owed_tests(t):
         out += [f"- done_when {x.strip()}: `{done_when_command(x, _plan_test(p))}` "
                 "(this leaf's own test: write it first)"
