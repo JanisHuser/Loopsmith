@@ -449,3 +449,21 @@ def test_a_run_on_the_builder_model_changes_the_environment_as_before(ticket, mo
     assert "write_playbook" in run.grants() and "environment" in run.toolbox.offered and not run.toolbox.locked
     edit = {"path": "requirements.txt", "old": "fastapi==0.115.0", "new": "fastapi==0.115.0\nhttpx==0.28.0"}
     assert run.toolbox.execute("edit_file", edit)[0] == "edited requirements.txt"
+
+
+def test_a_leafs_task_says_where_its_tests_stand_and_goes_on_without_when_that_cannot_be_run(leaf, monkeypatch):
+    pid, tid = leaf
+    stands = "=== WHERE YOUR TESTS STAND ===\ndone_when tests/test_calc.py::test_add: FAIL (missing)"
+    task = builder.Builder(pid, f"leaf:{tid}", "do it", ref=("ticket", tid), standing=lambda: stands).task()
+    assert stands in task and task.index("ITS FILES") < task.index(stands) < task.index("=== YOUR TASK ===")
+    assert "WHERE YOUR TESTS STAND" not in builder.Builder(pid, f"leaf:{tid}", "do it", ref=("ticket", tid)).task()
+    said = []
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: said.append((kind, text)))
+
+    def broken():
+        raise RuntimeError("no sandbox")
+    task = builder.Builder(pid, f"leaf:{tid}", "do it", ref=("ticket", tid), standing=broken).task()
+    assert "WHERE YOUR TESTS STAND" not in task and "=== YOUR TASK ===\ndo it" in task
+    assert said and said[0][0] == "warn" and "no sandbox" in said[0][1]
+    empty = builder.Builder(pid, f"leaf:{tid}", "do it", ref=("ticket", tid), standing=lambda: "").task()
+    assert "\n\n\n\n=== YOUR TASK" not in empty

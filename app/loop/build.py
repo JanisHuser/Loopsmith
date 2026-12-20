@@ -29,7 +29,8 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
                       meter=runner.meter(store.load(pid)), finish_gate=gate,
                       dispute=partial(acceptance.settle_dispute, pid, stop_ev),
                       run_checks=_run_checks(pid, tid) if tid else None,
-                      checks=finish_gate.listing(pid, tid) if tid else "").build()
+                      checks=finish_gate.listing(pid, tid) if tid else "",
+                      standing=partial(finish_gate.standing, pid, tid) if tid else None).build()
     runner.check(stop_ev)
     store.emit(pid, "summary", res["result"][:3000], role=role)
     if fixer if squash is None else squash:  # exactly one commit for this piece of work

@@ -302,8 +302,10 @@ class Builder(ToolAgent):
     def __init__(self, pid: str, role: str = "builder", instruction: str = "", focus: list[str] | None = None,
                  ref: tuple[str, str] | None = None, *, finish_gate: Callable[[], tuple[bool, str]] | None = None,
                  dispute: Callable[[str, str], str] | None = None,
-                 run_checks: Callable[[], tuple[bool, str]] | None = None, checks: str = "", **kw):
+                 run_checks: Callable[[], tuple[bool, str]] | None = None, checks: str = "",
+                 standing: Callable[[], str] | None = None, **kw):
         super().__init__(pid, **kw)
+        self.standing = standing  # where a leaf's own tests stand before its first step (loop/finish_gate.standing)
         self.role, self.instruction, self.focus, self.ref = role, instruction, focus, ref
         self.tid = ref[1] if ref is not None and ref[0] == "ticket" else ""
         self.clock = task_tools.StatusClock(config.WORKER_STATUS_MINUTES) if self.tid else None
@@ -331,8 +333,21 @@ class Builder(ToolAgent):
             text, shown = leaf_context(p, t, self.workspace(), later)
             self.toolbox.known = self.known(shown)
             self.toolbox.known_as = f"{t['id']} bundle"
-            return f"{text}{gate}\n\n=== YOUR TASK ===\n{self.instruction}"
+            return f"{text}{gate}{self.stands()}\n\n=== YOUR TASK ===\n{self.instruction}"
         return f"{context(p, self.focus, later)}{gate}\n\n=== YOUR TASK ===\n{self.instruction}"
+
+    def stands(self) -> str:
+        """The section of a leaf's task that says where its own tests stand now; '' when the loop gave no way to
+        run them, or running them failed (the worker then runs them itself, as before)."""
+        if self.standing is None:
+            return ""
+        try:
+            said = self.standing()
+        except Exception as e:  # a sandbox that is not there yet, a command that cannot run: no reason not to build
+            store.emit(self.pid, "warn", f"{self.tid}: its tests could not be run before the worker's first step "
+                                         f"({str(e)[:200]})", role=self.role)
+            return ""
+        return f"\n\n{said}" if said else ""
 
     def known(self, files: set[str]) -> dict[str, str]:
         """The files its bundle gave in full, by digest: read_file says so instead of repeating one unchanged."""

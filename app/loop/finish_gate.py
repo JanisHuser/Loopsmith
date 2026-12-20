@@ -33,7 +33,7 @@ from ..agents import context as leaf
 from ..core import guidance, store
 from ..domain import leaves
 from ..project import tickets
-from ..workspace import clones, phases, sandbox, ticketwork
+from ..workspace import clones, deps, phases, sandbox, ticketwork
 from ..workspace.shell import IGNORE_DIRS, run_shell
 from . import acceptance, ticket_qa, verify
 
@@ -201,6 +201,31 @@ def done_when(ws: Path, test: str, plan_test: str = "") -> tuple[bool, str]:
     if code == 0:
         return True, f"{label}: PASS (`{cmd}`)"
     return False, f"{label}: FAIL (exit {code}) (`{cmd}`) {LEAF_OWN}\n{phases.digest(out, OUTPUT_TAIL)}"
+
+
+STANDS = "=== WHERE YOUR TESTS STAND (run just now, before your first step) ==="
+STANDS_GREEN = ("They pass on the code as it is: do not write it again. Call run_checks, change code only where one "
+                "of its checks fails, then call finish.")
+STANDS_RED = ("Start with the first one that fails. A missing test: write it with write_file, then the code it needs. "
+              "A failing one: the lines that start with `E` give the error, the file and the line; your next call is "
+              "the edit_file that corrects it, then run_tests with that test.")
+
+
+def standing(pid: str, tid: str) -> str:
+    """Where the leaf's own done_when tests stand right now, for the top of its worker's task; '' for a ticket
+    that owes none. A run on the leaf model waited 17 minutes for its turn, then read the same three ranges of its
+    files 19 times in 26 seconds and ended without having run a test: what a worker would have to find out with
+    its first steps is there before the first one."""
+    p = store.load(pid)
+    t = tickets.get(p, tid)
+    tests = owed_tests(t) if t is not None else []
+    if not tests:
+        return ""
+    ws = store.workspace(pid)
+    deps.install(ws)  # as the worker's run_tests does: the result it would get with its first call
+    rows = [done_when(ws, test, _plan_test(p)) for test in tests]
+    said = "\n".join(line.replace(f" {LEAF_OWN}", "") for _, line in rows)
+    return f"{STANDS}\n{said}\n{STANDS_GREEN if all(ok for ok, _ in rows) else STANDS_RED}"
 
 
 def checks(p: dict, t: dict) -> dict[str, tuple[bool, str]]:

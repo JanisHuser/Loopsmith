@@ -188,6 +188,33 @@ def test_a_leaf_owes_its_done_when_tests(project, monkeypatch):
         in listing
 
 
+def test_a_leafs_worker_is_told_where_its_tests_stand_before_its_first_step(project, monkeypatch):
+    """A run on the 8B waited 17 minutes for the GPU, then read the same lines 19 times in 26 seconds and ended
+    without having run a test."""
+    ran = []
+    monkeypatch.setattr(finish_gate.deps, "install", lambda ws: ran.append("deps") or None)
+    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: ran.append(cmd) or (
+        (0, "PASSED") if "test_ok" in cmd else (1, "E   assert add(2, 3) == 5\ntests/test_calc.py:4: AssertionError")))
+    ws = store.workspace(project)
+    (ws / "tests").mkdir()
+    (ws / "tests/test_calc.py").write_text("def test_ok(): pass\n")
+    leaf(project, ["tests/test_calc.py::test_ok", "tests/test_calc.py::test_bad", "tests/test_div.py::test_div"])
+    said = finish_gate.standing(project, "TKT-1")
+    assert said.startswith(finish_gate.STANDS + "\ndone_when tests/test_calc.py::test_ok: PASS")
+    assert "done_when tests/test_calc.py::test_bad: FAIL (exit 1)" in said and "E   assert add(2, 3) == 5" in said
+    assert "done_when tests/test_div.py::test_div: FAIL (missing)" in said and "write this test first" in said
+    assert said.endswith(finish_gate.STANDS_RED) and "edit_file" in said
+    assert ran[0] == "deps" and len(ran) == 3  # the dependencies first, as run_tests does; a missing file is not run
+    leaf(project, ["tests/test_calc.py::test_ok"])
+    said = finish_gate.standing(project, "TKT-1")
+    assert said.endswith(finish_gate.STANDS_GREEN) and "do not write it again" in said and "FAIL" not in said
+
+
+def test_a_ticket_without_tests_of_its_own_is_told_nothing_about_them(project, monkeypatch):
+    monkeypatch.setattr(finish_gate, "run_shell", lambda *a, **k: pytest.fail("nothing to run"))
+    assert finish_gate.standing(project, "TKT-1") == "" and finish_gate.standing(project, "TKT-404") == ""
+
+
 def test_a_node_test_name_that_matches_nothing_fails(project, monkeypatch):
     monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: (0, "ℹ tests 0\nℹ pass 0\n"))
     (store.workspace(project) / "calc.test.js").write_text("")
