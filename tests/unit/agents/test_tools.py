@@ -648,3 +648,18 @@ def test_an_acceptance_check_run_by_hand_is_run_as_the_gate_runs_it(tmp_path, mo
     assert tb.t_run_command("cat .loopsmith/acceptance/test_req_4.py").startswith("exit code: 0")  # reading it is fine
     plain = ToolBox(tmp_path, "builder", ["run_command", "finish"])  # no gate to run (not a ticket's run)
     assert plain.t_run_command("python -m pytest .loopsmith/acceptance/test_req_4.py").startswith("exit code: 0")
+
+
+def test_new_code_outside_the_source_tree_is_refused_once(tmp_path):
+    """The recipe manager's leaves were given recipes/import_service.py while the app is in src/app/."""
+    for d in ("api", "db"):
+        (tmp_path / "src/app" / d).mkdir(parents=True)
+        for n in ("a", "b"):
+            (tmp_path / "src/app" / d / f"{n}.py").write_text("x = 1\n")
+    tb = box(tmp_path)
+    out = tb.t_write_file("recipes/import_service.py", "x = 1\n")
+    assert out.startswith("error: not written. recipes/import_service.py would start `recipes/`") and "src/app/" in out
+    assert "call write_file for recipes/import_service.py again" in out and not (tmp_path / "recipes").exists()
+    assert tb.t_write_file("src/app/services/import_service.py", "x = 1\n").startswith("wrote ")
+    assert tb.t_write_file("recipes/import_service.py", "x = 1\n").startswith("wrote ")  # it is meant
+    assert tb.t_write_file("static/js/view.js", "x = 1\n").startswith("wrote ")  # no tree of that language yet

@@ -211,6 +211,46 @@ def twins(files: list[str], path: str) -> list[str]:
     return [f for f in files if f != p and Path(f).stem == name and Path(f).suffix == ext and not is_test_file(f)]
 
 
+STRAY = ("{path} would start `{top}/`, a directory the project has no code in. Its code lives under {roots}: put the "
+         "file there, in the package that fits, and extend a module that exists before you create one.")
+
+
+def _code(files: list[str]) -> list[str]:
+    return [f for f in files if "/" in f and Path(f).suffix in SOURCE_EXT and not is_test_file(f)
+            and not set(f.split("/")[:-1]) & SKIP_DIRS]
+
+
+def stray(files: list[str], path: str) -> list[str]:
+    """Where the project's code lives, when the new source file `path` would start a top-level directory that has
+    none (less than a tenth of it counts as none: one stray file does not make a home); [] otherwise, also for a
+    project with hardly any code, a test, a file at the top, or a language the project has no file of yet. The recipe
+    manager's app is in src/app/; 25 open leaves of one feature named recipes/, sync/, db/, auth/ and user/ at the
+    top, and 20 of two others app/."""
+    p = path.replace("\\", "/").lstrip("./")
+    code = _code(files)
+    if len(code) < 3 or p not in _code([p]) or Path(p).suffix not in {Path(f).suffix for f in code}:
+        return []
+    if sum(1 for f in code if f.split("/")[0] == p.split("/")[0]) * 10 >= len(code):
+        return []
+    roots: dict[str, int] = {}
+    for f in code:
+        parts = f.split("/")
+        root = "/".join(parts[:2]) if parts[0] in ("src", "lib", "pkg") and len(parts) > 2 else parts[0]
+        roots[root] = roots.get(root, 0) + 1
+    return [f"{r}/" for r, _ in sorted(roots.items(), key=lambda kv: (-kv[1], kv[0]))[:3]]
+
+
+def misplaced(files: list[str], path: str) -> str:
+    """Why the new source file `path` does not belong where it is named ('' when it does): it would be a second
+    module of an existing name (twins), or start a directory outside the project's code (stray)."""
+    p = path.replace("\\", "/").lstrip("./")
+    if found := twins(files, p):
+        return TWIN.format(path=p, twins=", ".join(dict.fromkeys(found[:4])))
+    if roots := stray(files, p):
+        return STRAY.format(path=p, top=p.split("/")[0], roots=", ".join(roots))
+    return ""
+
+
 def check_path(path: str, rules: Rules) -> list[dict]:
     """Rules one new file can break on its own (forbid, test location, naming, depth). For write-time warnings."""
     single = Rules(forbid=rules.forbid, tests=rules.tests, naming=rules.naming,

@@ -732,7 +732,6 @@ class ToolBox:
     def t_write_file(self, path: str, content: str):
         full = self._path(path)
         self._check_write(full)
-        full.parent.mkdir(parents=True, exist_ok=True)
         new = not full.exists()
         now = None if new else full.read_text(errors="replace")
         if (bare := edits.unnumbered(content)) is not None:  # copied out of read_file with its line numbers
@@ -741,6 +740,7 @@ class ToolBox:
             return err
         if new and (err := self._twin(self._rel(full))):
             return err
+        full.parent.mkdir(parents=True, exist_ok=True)  # after the refusals: a refused write leaves no directory
         if now == content:
             return (f"unchanged: {self._rel(full)} has exactly this content already, nothing was written. Writing it "
                     f"again changes no test result: read what the latest run reported and change what it names.")
@@ -751,14 +751,13 @@ class ToolBox:
         return f"wrote {rel} ({len(content.splitlines())} lines){warn}{self._broken(rel, content)}"
 
     def _twin(self, rel: str) -> str:
-        """A new source file with the name of an existing module is refused once in a run (structure.twins); written
-        again, it is meant."""
-        if rel in self.twins_told or not (found := structure.twins(structure.list_files(self.root), rel)):
+        """A new source file with the name of an existing module, or in a top-level directory the project has no
+        code in, is refused once in a run (structure.misplaced); written again, it is meant."""
+        if rel in self.twins_told or not (why := structure.misplaced(structure.list_files(self.root), rel)):
             return ""
         self.twins_told.add(rel)
-        return ("error: not written. " + structure.TWIN.format(path=rel, twins=", ".join(found[:4]))
-                + f" If a second module of this name is really meant here, call write_file for {rel} again: it is "
-                  "then written.")
+        return (f"error: not written. {why} If {rel} is really meant here, call write_file for {rel} again: it is "
+                f"then written.")
 
     def _broken(self, rel: str, text: str) -> str:
         """What a write is told besides when the file does not parse as it is now (Python, JSON): the line, and

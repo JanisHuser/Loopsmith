@@ -316,3 +316,27 @@ def test_a_leaf_that_would_create_a_second_module_of_a_name_is_refused_once(proj
     assert outs[1] == "created TKT-1" and outs[2] == "created TKT-2"  # meant; and the existing file is no twin
     assert outs[3].startswith("error: lib/recipe.py would be a second module named like")
     assert "src/app/models/recipe.py" in outs[3]  # the one another ticket of the feature creates
+
+
+def test_a_leaf_with_code_outside_the_source_tree_is_refused_once(project, monkeypatch):
+    """The recipe manager's F6 was planned into recipes/, sync/, db/ and auth/ beside the app in src/app/."""
+    ws = store.workspace(project)
+    for d in ("api", "db"):
+        (ws / "src" / "app" / d).mkdir(parents=True)
+        for n in ("a", "b"):
+            (ws / "src" / "app" / d / f"{n}.py").write_text("x = 1\n")
+    outs = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        stray = leaf("Import a page", ["REQ-1.1"], files=["recipes/import_service.py"])
+        for args in (stray, leaf("Import a page", ["REQ-1.1"], files=["src/app/services/import_service.py"]),
+                     leaf("Sync", ["REQ-1.2"], files=["sync/cloud.py"]),
+                     leaf("Sync", ["REQ-1.2"], files=["sync/cloud.py"])):
+            outs.append(tb.execute("create_ticket", args)[0])
+        return {"result": "planned"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    ScrumMaster(project, two_criteria(project)).plan()
+    assert outs[0].startswith("error: recipes/import_service.py would start `recipes/`") and "src/app/" in outs[0]
+    assert "create the ticket again as it is" in outs[0] and outs[1] == "created TKT-1"
+    assert outs[2].startswith("error: sync/cloud.py would start `sync/`") and outs[3] == "created TKT-2"  # meant

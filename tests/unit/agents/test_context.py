@@ -63,3 +63,19 @@ def test_the_contract_of_a_leaf_is_its_interface():
     text = context.contract(LEAF)
     assert text.startswith("def parse(path) -> Recipe") and "CONTRACT.md" in text
     assert "(no interface of its own)" in context.contract({**LEAF, "interface": ""})
+
+
+def test_a_leaf_that_names_new_code_outside_the_source_tree_says_where_it_goes(tmp_path):
+    """The recipe manager's F6: 25 leaves specified before the rule name recipes/, sync/ and db/ at the top, while the
+    app is in src/app/. Their worker is told where the code goes, and a leaf in the tree is told nothing."""
+    for d in ("api", "db", "services"):
+        (tmp_path / "src/app" / d).mkdir(parents=True)
+        for n in ("a", "b"):
+            (tmp_path / "src/app" / d / f"{n}.py").write_text("x = 1\n")
+    stray = {**LEAF, "files": ["recipes/import_service.py", "src/app/db/a.py"]}
+    text, _ = context.bundle(P, stray, tmp_path, set())
+    assert "=== WHERE THIS CODE GOES ===" in text and context.MISPLACED in text
+    assert "- recipes/import_service.py would start `recipes/`" in text and "src/app/" in text.split("WHERE THIS")[1]
+    assert text.count("would start") == 1  # the file that exists is where it is
+    inside, _ = context.bundle(P, {**LEAF, "files": ["src/app/services/importer.py"]}, tmp_path, set())
+    assert "WHERE THIS CODE GOES" not in inside

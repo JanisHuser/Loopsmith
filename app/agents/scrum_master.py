@@ -188,18 +188,21 @@ class ScrumMaster(ToolAgent):
         return self._twins(p, spec)
 
     def _twins(self, p: dict, spec: dict) -> str:
-        """A leaf that would create a module with the name of one that exists, or that another ticket of the feature
-        creates, is refused once (structure.twins): the recipe manager's TKT-23 was given src/app/models/recipe.py
-        and src/app/repositories/recipe_repository.py beside src/models/recipe.py and src/repositories/."""
+        """A leaf that would create a module with the name of one that exists (or that another ticket of the feature
+        creates), or code in a top-level directory the project has none in, is refused once (structure.misplaced):
+        the recipe manager's TKT-23 was given src/app/models/recipe.py and src/app/repositories/recipe_repository.py
+        beside src/models/recipe.py and src/repositories/, and 25 leaves of F6 recipes/, sync/, db/ and auth/."""
         have = structure.list_files(store.workspace(self.pid))
         planned = [f for t in tickets.for_feature(p, self.sid) for f in t.get("files") or []]
         for f in spec["files"]:
-            found = [] if f in have or f in self.twins_told else structure.twins([*have, *planned], f)
-            if found:
+            if f in have or f in self.twins_told:
+                continue
+            found = structure.twins([*have, *planned], f)  # also what another ticket of the feature creates
+            why = (structure.TWIN.format(path=f, twins=", ".join(dict.fromkeys(found[:4])))
+                   + " Name that file in `files` instead." if found else structure.misplaced(have, f))
+            if why:
                 self.twins_told.add(f)
-                return ("error: " + structure.TWIN.format(path=f, twins=", ".join(dict.fromkeys(found[:4])))
-                        + " Name that file in `files` instead. If a second module of this name is really meant, "
-                          "create the ticket again as it is: it is then created.")
+                return f"error: {why} If {f} is really meant, create the ticket again as it is: it is then created."
         return ""
 
     def list_tickets(self) -> str:

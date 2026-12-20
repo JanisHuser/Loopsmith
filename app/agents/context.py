@@ -9,6 +9,7 @@ tokens: what does not fit is named, to be read with read_file.
 from pathlib import Path
 
 from ..domain import criteria, leaves
+from ..workspace import structure
 from ..workspace.shell import IGNORE_DIRS
 from .briefs import LATER
 from .tools import numbered
@@ -17,6 +18,9 @@ LEAF_STEPS = leaves.STEP_BUDGET  # a worker's steps on a leaf; a leaf that needs
 BUDGET = 8000  # tokens the bundle aims at
 NOT_SHOWN = "(not shown: read it with read_file)"
 NEW_FILE = "(new file)"
+MISPLACED = ("The ticket was specified without a look at the project's files. Do not create the files below as they "
+             "are named: put the code where the note says, and name the files you used in your finish report. The "
+             "done_when tests stay as they are named.")
 
 
 def tokens(text: str) -> int:
@@ -110,4 +114,16 @@ def bundle(p: dict, t: dict, ws: Path, later: set[str], budget: int = BUDGET) ->
             left -= tokens(text)
             rows.append(text)
         parts.append(f"=== {title} ===\n" + "\n\n".join(rows))
+    if note := _misplaced(ws, files):
+        parts.append(note)
     return "\n\n".join([head, *parts, tail]), shown
+
+
+def _misplaced(ws: Path, files: list[str]) -> str:
+    """What the worker is told when the leaf names new files where they do not belong (structure.misplaced): tickets
+    specified before that rule keep their files, and the worker puts the code where the project's code is."""
+    have = structure.list_files(ws)
+    why = [w for f in files if f not in have and (w := structure.misplaced(have, f))]
+    if not why:
+        return ""
+    return (f"=== WHERE THIS CODE GOES ===\n{MISPLACED}\n" + "\n".join(f"- {w}" for w in why))
