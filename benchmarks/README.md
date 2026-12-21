@@ -22,7 +22,14 @@ Each is a suspect for a low acceptance rate; change one at a time against the ba
 |---|---|---|
 | `--brief` | `short`, `loopsmith` | a brief of a few lines, or the system prompt and task frame a Loopsmith leaf gets (`prompts/loopsmith-system.md`, `prompts/loopsmith-task.md`) |
 | `--tools` | `min`, `loopsmith` | the six tools the task needs, or the 18 a Loopsmith leaf gets (`prompts/loopsmith-tools.json`) |
-| `--edit` | `old_new`, `lines`, `whole` | how a file is changed (with `--tools min`): exact old text, line numbers, the whole file |
+| `--edit` | `old_new`, `lines`, `whole`, `symbol`, `fenced` | how a file is changed (with `--tools min`): exact old text, line numbers, the whole file, a function by its name, code as plain text in a fenced block instead of inside the tool call's JSON |
+| `--edit body` | | no worker at all: the leaf builder of `docs/requirements` (one call per stub, no tools). The case's `stubs/` are its files with empty bodies, `stubs.json` names each stub and its tests; the answer is the body, code puts it into the file and runs the stub's tests |
+| `--tries` | 2, 3, … | `--edit body`: calls a stub gets |
+| `--retry` | `same`, `diagnose`, `fresh`, `advice`, `ladder` | `--edit body`, after a failed body: ask again; ask for the reason first; show the failed body in a new conversation; ask for one sentence of advice and start a new call with it and without the old body; `diagnose` first and `advice` from the second failure or a repeated body |
+| `--plan` | `tests`, `rules` | `--edit body`: before the code the first call lists what the tests expect (`tests`), and the docstring's rules too (`rules`) |
+| `--full` | | `--edit body`: the gate's output with both sides of a failed comparison whole |
+| `--focus` | | `--edit body`: the stub's signature and docstring once more at the end of the prompt |
+| `--samples`, `--retry-temperature` | | `--edit body`: bodies asked for per call after the first, and their temperature |
 | `--think` | `off`, `on` | the model's reasoning before each step |
 | `--gate` | `on`, `off` | finish is refused while the visible tests fail, as Loopsmith's finish gate does |
 
