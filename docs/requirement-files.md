@@ -6,7 +6,7 @@ A requirement is one markdown file. People and agents read and write the same fi
 
 ## The file
 
-`requirements/cook-for-more-people/scale-a-recipe.md`
+`docs/requirements/cook-for-more-people/scale-a-recipe.md`
 
 ```markdown
 ---
@@ -65,6 +65,7 @@ A path that is the identity must not break its references. Moving a requirement 
   from them.
 - The locked test has one case per example line. Code refuses a test that skips one.
 - Signatures are not in the file. They live in the code, as stubs.
+- A requirement names no system and no technology. Architecture has its own files, see `architecture-files.md`.
 - The designer names, for each entry point (endpoint, command, public function), the requirements it serves. What
   an entry point calls serves the same requirements; code derives that.
 - A requirement without an entry point, and a stub no entry point reaches, are both refused.
@@ -73,5 +74,4 @@ A path that is the identity must not break its references. Moving a requirement 
 
 ## Open
 
-- The files for systems. (Stories: see `story-files.md`.)
 - A requirement whose result cannot be written as `given → result` (a look, a feeling of speed).

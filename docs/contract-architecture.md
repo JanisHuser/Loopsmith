@@ -12,8 +12,8 @@ the builder, after it has already struggled.
 
 Design moves up to the big model. The small model only fills function bodies.
 
-1. **System architect** (only when a project has more than one system): which systems exist and how they talk to
-   each other.
+1. **System architect**: which systems exist, their stack and layers, and how they talk to each other. It writes
+   one file per system, see `architecture-files.md`.
 2. **Designer** (one run per system): writes the contract as real code: files, classes, signatures, types,
    docstrings, bodies left empty. The stubs must import and typecheck before any ticket exists.
 3. **Tickets come from the stubs.** One ticket is one unfilled stub, ordered by the dependency graph. Code does

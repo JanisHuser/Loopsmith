@@ -6,7 +6,7 @@ A story is a folder of requirements and one file that says who it is for.
 
 ## The file
 
-`requirements/cook-for-more-people/story.md`
+`docs/requirements/cook-for-more-people/story.md`
 
 ```markdown
 ---

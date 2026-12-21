@@ -14,7 +14,7 @@ happens when it fails.
 | Run | Model | Kind | May write |
 |---|---|---|---|
 | Requirements agent | big | chat | requirement and story files |
-| System architect | big | one call | the systems and how they talk |
+| System architect | big | chat | system files (`docs/architecture/`) |
 | Designer | big | tools | stubs: files, signatures, types |
 | Verifier | big | tools | locked tests |
 | Leaf builder | small | one call | one body |
@@ -72,5 +72,4 @@ A harness change is kept only if these get better against a baseline.
 ## Open
 
 - Whether step 2 and step 3 are in the right order: the big model once, or the small model with tools.
-- What the system architect writes, and where (the files for systems).
 - Whether the Verifier needs the big model.
