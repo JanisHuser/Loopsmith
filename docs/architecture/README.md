@@ -54,8 +54,12 @@ A system file holds what the code cannot show. Everything below that is the stub
 - The file is named after its system. The path is the identity: `recipe-api`.
 - The header holds the title and the status (`draft` or `agreed`).
 - The body starts with one sentence: what the system is responsible for.
-- `Stack`: one line. `Talks to`: one line per other system, `name: how`. `Layers`: top to bottom; a layer imports
-  only from layers below it.
+- `Stack`: one line.
+- `Talks to`: one line per other system, `name: how`. A system the project does not build (a hosted API, a model
+  server) has no file and is marked: `name (external): how`. Left out when the system calls nobody.
+- `Layers`: top to bottom; a layer imports only from layers below it. Packages that import each other are one
+  layer, on one line: `- workspace, project, core`. Left out when the system has one module or no code of its own
+  (an image, a configuration).
 - No signatures, no class lists, no other sections.
 
 | Level | Written by | Lives in | Agreed by |
@@ -81,16 +85,21 @@ The signature belongs to the designer, the body to the builder. Code checks the 
 Decided:
 
 - Python and TypeScript only at first: Loopsmith has to generate and read stubs reliably.
-- Only for projects Loopsmith starts itself. Code that existed before has no contracts.
+- Only for projects Loopsmith starts itself. Code that existed before has no contracts: a cloned or forked
+  project keeps today's loop, with its Scrum Master, Ticket QA, Merger and Analyst. Two loops live side by side
+  until existing code can be given stubs; what they share (sandboxes, gates, the attack, delivery) stays one.
 - Not Rattle: a research preview from December 2026, unmaintained, and small models have never seen it. Proofs are
   harder to write than the code they prove.
 - Not a Loopsmith runtime library: every built project would depend on it.
-- Stories run mostly one after another, because a ticket waits for the stubs it calls. That is accepted, as long as
-  the leaf builder gets faster.
+- Stories run one after another, in the order they were agreed. A stub that several stories reach is filled by
+  the first of them. That is accepted, as long as the leaf builder gets faster.
+- The designer does not design the whole project once: it runs again for each story that becomes agreed and adds
+  to the stubs that exist.
 - A body the leaf cannot write in one reply should have been two stubs: that is a rule for the designer.
 
 Contracts show that code does what its signature promises. Whether the requirement is met, whether the app runs
-and whether it can be attacked are still judged as today.
+and whether it can be attacked are still judged as today. The leaf builder sees its tests, so a passed gate does
+not show that a body is honest: the Reviewer reads the bodies of a requirement before it is done.
 
 ## Runs
 
@@ -129,9 +138,10 @@ thinking for small stubs.
 unfilled → filled        the gate passed
 unfilled → blocked       it calls a stub that is not filled yet; it waits
 blocked  → unfilled      every stub it calls is filled
-unfilled → disputed      the builder says the signature is wrong; the designer decides
-disputed → unfilled      the designer decided: a changed signature, or the old one with a reason
-filled   → unfilled      its signature or one it calls changed, or its gate fails later
+unfilled → disputed      the builder says the signature or a test is wrong
+disputed → unfilled      the designer (signature) or the Verifier (test) decided: changed, or kept with a reason
+filled   → unfilled      its signature, one it calls or its test changed; its gate fails later; the Reviewer
+                         rejects its body
 ```
 
 One table in code. What a failing stub goes through is the ladder in `stop-repeating-a-failure/`; its six steps
@@ -139,7 +149,7 @@ are stated there and nowhere else.
 
 ## Agents
 
-| Agent | Change |
+| Agent | Change, in projects Loopsmith starts itself |
 |---|---|
 | Scrum Master (ticket planning) | removed: tickets are derived from the stubs |
 | Ticket QA | removed for code tickets; stays for UI tickets |
@@ -169,7 +179,8 @@ budgets that never reset.
 Stubs filled per minute is the headline between two harness changes. It rises when stubs get smaller, and today's
 loop has no stubs: against today's loop, and whenever the designer changes, the headline is requirements done per
 hour, with the tokens per requirement. A harness change is kept only if the numbers get better against a baseline.
-First measurement: the recipe manager, with the designer and the derived tickets only.
+The time of a story is shown per kind of run, so that design and test writing are not hidden behind a fast
+leaf. First measurement: the recipe manager, with the designer and the derived tickets only.
 
 Story: `see-whether-a-change-helped`.
 
@@ -181,6 +192,11 @@ Story: `see-whether-a-change-helped`.
 - Each step of the ladder runs once. The earlier text also said a step counts as progress only if the gate's
   failures changed; with single steps that rule changes nothing. Drop it, or let a step repeat while it progresses?
 - Whether the Verifier needs the big model.
+- Loopsmith's own file states `agents` below `loop` and `chat`, but two modules import upwards inside a tool
+  (`agents/chat.py`, `agents/honeypot.py`: tools that start loop work). Loopsmith is existing code, so no check
+  runs on it; either these tools move, or the rule allows an import inside a function.
+- Two loops side by side is the expensive part of this change. If cloned and forked projects are rare enough,
+  dropping them is cheaper than keeping today's loop alive.
 - Decisions and their reasons (why SQLite, why three layers) have no place yet in a system file. A file per
   decision is the first thing that would grow long.
 - How precise `Talks to` must be: "HTTP, JSON" or the endpoints themselves. The endpoints are stubs already.

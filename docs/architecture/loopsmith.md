@@ -10,12 +10,13 @@ Python, FastAPI, vanilla JavaScript without a build step
 ## Talks to
 - model-host: HTTP, JSON
 - sandbox: Docker, shell commands
+- model servers (external): HTTP, the OpenAI chat shape
+- anthropic (external): HTTPS, JSON
+- github (external): HTTPS, git
 
 ## Layers
 - api
 - chat
 - loop
 - agents
-- workspace
-- project
-- core
+- workspace, project, core
