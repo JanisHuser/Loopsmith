@@ -332,7 +332,8 @@ def test_what_the_app_logged_while_a_check_failed():
     assert said[2] == "      Error creating vendor: 'contact_email' is an invalid keyword argument for Vendor"
     assert not any("unrelated" in x for x in said)  # logged before a request that was answered
     assert "  POST /api/v1/vendors -> 307 (3 times)" in said and "  GET /api/v1/vendors/<id>/notes -> 404" in said
-    assert said[-1] == "  raised: sqlalchemy.exc.OperationalError: no such table: vendors"
+    assert said[-2] == "  raised: sqlalchemy.exc.OperationalError: no such table: vendors"
+    assert said[-1].startswith("  -> The app has no table `vendors`.")  # what that means on a fresh database
     assert not any("/health" in x for x in said)
     assert verify.app_said('INFO: "GET /health HTTP/1.1" 200 OK') == "" and verify.app_said("") == ""
 
@@ -373,3 +374,13 @@ def test_the_line_that_names_the_error_is_kept_when_details_follow_it():
         "Error creating vendor: (sqlite3.OperationalError) no such table: vendors",
         "[parameters: ('9e80', 'Vendor A')]", "(Background on this error at: https://sqlalche.me/e/20/e3q8)"]
     assert verify._reason(["a", "b", "c"]) == ["b", "c"] and verify._reason(["ValueError: x"]) == ["ValueError: x"]
+    # ... and what a missing table means where a check starts from a fresh database, said once, last
+    assert said[-1].startswith("  -> The app has no table `vendors`.") and "base class" in said[-1]
+    assert len([x for x in said if "The app has no table" in x]) == 1
+
+
+def test_a_missing_table_is_named_for_the_databases_an_app_may_use():
+    assert "`vendors`" in verify.no_table('psycopg2.errors.UndefinedTable: relation "vendors" does not exist')
+    assert "`shop.vendors`" in verify.no_table("(1146, \"Table 'shop.vendors' doesn't exist\")")
+    assert verify.no_table("sqlite3.IntegrityError: UNIQUE constraint failed: vendors.name") == ""
+    assert verify.no_table("") == "" and "The app has no table" not in verify.app_said("no such table: vendors")

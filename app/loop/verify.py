@@ -115,6 +115,24 @@ APP_SAID = ("What the app logged while the check ran (the requests it did not an
 
 
 _NAMES_ERROR = re.compile(r"(?:Error|Exception)\b|\bERROR\b")
+_NO_TABLE = re.compile(r"no such table:? ?[`'\"]?([\w.]+)|relation \"([\w.]+)\" does not exist"
+                       r"|Table '([\w.]+)' doesn't exist")
+NO_TABLE = ("  -> The app has no table `{table}`. A check starts the app on the database a fresh checkout has (the "
+            "database files git ignores are removed first), so only what the app itself does when it starts counts: "
+            "a table your tests, a script or a command of yours created is not there. Read the code that creates "
+            "the tables when the app starts and make it create `{table}`. With an ORM: compare the base class whose "
+            "tables that code creates with the base class the model of `{table}` is defined on (two bases of the "
+            "same name in two modules are two sets of tables), and see that the model's module is imported before. "
+            "Then run the check again.")
+
+
+def no_table(log: str) -> str:
+    """What a worker is told when the app answered without a table of its database: '' when the log names none.
+    The recipe manager's builder model read "no such table: vendors", found that create_all made no table on the
+    base the app's start imports and made them on the models' base, and went on to change the model's id column:
+    in its clone the table had always been there, left by its own tests."""
+    m = _NO_TABLE.search(log or "")
+    return NO_TABLE.format(table=next(g for g in m.groups() if g)) if m else ""
 
 
 def _reason(before: list[str]) -> list[str]:
@@ -155,6 +173,8 @@ def app_said(log: str, limit: int = 12) -> str:
     for key, n in sorted(seen.items(), key=lambda kv: -kv[1])[:limit]:
         rows += [f"  {key}" + (f" ({n} times)" if n > 1 else ""), *(f"      {x}" for x in why.get(key, []))]
     rows += [f"  raised: {x}" for x in raised[-5:]]
+    if rows and (hint := no_table(log)):
+        rows.append(hint)
     return "\n".join([APP_SAID, *rows]) if rows else ""
 
 
