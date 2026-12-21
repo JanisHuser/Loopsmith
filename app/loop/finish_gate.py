@@ -31,6 +31,7 @@ from pathlib import Path
 from ..agents import builder
 from ..agents import context as leaf
 from ..core import guidance, store
+from ..domain import checks as criteria_checks
 from ..domain import leaves
 from ..project import tickets
 from ..workspace import clones, deps, phases, sandbox, ticketwork
@@ -58,10 +59,14 @@ def check(pid: str, tid: str, asked: set[str] | None = None) -> dict:
     failed = False
     reqs = {r["id"]: r for r in p["requirements"]}
     later = ticket_qa.later_for(p, t)
-    scope, mine = checks(p, t), ticket_qa.own_criteria(p, t)
-    for rid in (r["id"] for r in p["requirements"] if r["id"] in scope or r["id"] in mine):
+    scope, mine, repaired = checks(p, t), ticket_qa.own_criteria(p, t), repairs(p, t)
+    for rid in (r["id"] for r in p["requirements"] if r["id"] in scope or r["id"] in mine or r["id"] in repaired):
         own, cmd = scope.get(rid) or (False, reqs[rid]["check"]["command"])
         c = verify.run_check(ws, reqs[rid], later, p.get("plan"))
+        if fix := _repair_line(rid, cmd, c, repaired.get(rid), rid not in scope and rid not in mine):
+            lines.append(fix[0])
+            failed = failed or fix[1]
+            continue
         parts = None if c.get("void") or c["passed"] else ticket_qa.split(t, c)
         if rid not in scope and parts is None:
             continue  # not complete with this ticket, and no word on its criteria: nothing to hold it to
@@ -88,13 +93,7 @@ def check(pid: str, tid: str, asked: set[str] | None = None) -> dict:
     owed = ticket_qa.owed_gates(t)
     plan = p.get("plan") or {}
     if "tests" in owed:
-        tests = phases.run_tests(ws, plan, timeout=900)
-        lines.append(phases.summary("tests", tests))
-        if missing := builder.missing_hint(tests.get("output", ""), ws):  # first: below the output it went unread
-            lines.insert(0, f"FIRST: {missing.strip()}\n")  # (TKT-18: two refusals, never added httpx)
-        if tests["passed"] is False:
-            failed = True
-            lines.append(broken_by(pid, t))
+        failed = _unit_tests(pid, t, ws, plan, lines) or failed
     g = guidance.effective(p)
     if "run" in owed and g["RUN_IN_VERIFY"]:
         run = run_gate(ws, p)
@@ -113,6 +112,58 @@ def check(pid: str, tid: str, asked: set[str] | None = None) -> dict:
 
 
 OWN = "(this ticket's requirement: yours to make pass)"
+REPAIR_FAILS = ("{rid} check: FAIL for {still} (`{cmd}`). The lane halted on exactly this, and this ticket is the "
+                "repair: it is done when these pass, whatever the diagnosis in its description names as the cause. "
+                "Go by what the check and the app say below.\n{output}")
+
+
+def repairs(p: dict, t: dict) -> dict[str, list[str]]:
+    """What a lane halt's repair ticket is held to (lanehalt._repair_ticket: its `repairs`, the tests the lane's
+    tickets failed on together): {requirement: the criteria of its check those tests are for}; [] for tests that
+    name no criterion (the whole check then). The recipe manager's vendor lane halted on six tests of REQ-4's check
+    ("no such table: vendors"); its repair ticket changed a column's default, passed its finish gate, which held it
+    to no check, and the lane's tickets went on to fail on the same six tests."""
+    out: dict[str, list[str]] = {}
+    for key in t.get("repairs") or []:
+        files = set(ACCEPTANCE_FILE.findall(key))
+        for r in p["requirements"] if files else []:
+            if files & set(ACCEPTANCE_FILE.findall((r.get("check") or {}).get("command") or "")):
+                ids = sorted(criteria_checks.named(key), key=ticket_qa.criterion_order)
+                out[r["id"]] = sorted({*out.get(r["id"], []), *ids}, key=ticket_qa.criterion_order)
+    return out
+
+
+def _repair_line(rid: str, cmd: str, c: dict, cids: list[str] | None, only: bool) -> tuple[str, bool] | None:
+    """(the gate's line, whether the finish is refused) for a failing check a repair is for (cids: repairs()' entry,
+    None when the ticket repairs nothing of it). None too when what the repair is for passes and the ticket is held
+    to the check for another reason as well (not `only`): that rule then speaks."""
+    if cids is None or c.get("void") or c["passed"]:
+        return None
+    if still := _still_failing(c, cids):
+        return REPAIR_FAILS.format(rid=rid, cmd=cmd, still=", ".join(still), output=failing_output(c)), True
+    return (f"{rid} check: PASS for what this repair is for (`{cmd}`)", False) if only else None
+
+
+def _unit_tests(pid: str, t: dict, ws: Path, plan: dict, lines: list[str]) -> bool:
+    """The test gate of a ticket that owes it: its lines are added, and whether it fails."""
+    tests = phases.run_tests(ws, plan, timeout=900)
+    lines.append(phases.summary("tests", tests))
+    if missing := builder.missing_hint(tests.get("output", ""), ws):  # first: below the output it went unread
+        lines.insert(0, f"FIRST: {missing.strip()}\n")  # (TKT-18: two refusals, never added httpx)
+    if tests["passed"] is not False:
+        return False
+    lines.append(broken_by(pid, t))
+    return True
+
+
+def _still_failing(c: dict, cids: list[str]) -> list[str]:
+    """Of the criteria a repair is for, those a failing check still fails for: all of them, as "the check", when it
+    does not say which criteria fail or the halt's tests named none."""
+    v = c.get("criteria") or {}
+    said = v.get("criteria") or {}
+    if not cids or v.get("by") != "criteria":
+        return ["the check"]
+    return [cid for cid in cids if said.get(cid) is False]
 LEAF_OWN = "(this leaf's own test: yours to write and make pass)"
 DONE_WHEN_TIMEOUT = 300
 _JS_SPECIAL = re.compile(r"[.*+?^${}()|[\]\\/]")  # special in a JavaScript regex (--test-name-pattern)
@@ -340,6 +391,9 @@ def listing(pid: str, tid: str) -> str:
     out += [f"- {rid} check, for {', '.join(cs)}: `{reqs[rid]['check']['command']}` (this ticket's own criteria: "
             "they must pass; the check calls the app from outside)"
             for rid, cs in ticket_qa.own_criteria(p, t).items() if rid not in checks(p, t)]
+    out += [f"- {rid} check" + (f", for {', '.join(cs)}" if cs else "") + f": `{reqs[rid]['check']['command']}` "
+            "(what the lane halted on: this repair is done when it passes; the check calls the app from outside)"
+            for rid, cs in repairs(p, t).items()]
     if owed_tests(t):
         out += [f"- done_when {x.strip()}: `{done_when_command(x, _plan_test(p))}` "
                 "(this leaf's own test: write it first)"

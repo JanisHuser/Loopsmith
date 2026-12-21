@@ -100,12 +100,12 @@ def split(t: dict, check: dict | None) -> tuple[list[str], list[str]] | None:
     if not t.get("files") or v.get("by") != "criteria":
         return None
     said = v.get("criteria") or {}
-    failing = sorted((c for c, ok in said.items() if ok is not True), key=_criterion_order)
+    failing = sorted((c for c, ok in said.items() if ok is not True), key=criterion_order)
     own = {c for c in t.get("criteria") or [] if said.get(c) is False}  # one without a test is not its to make pass
     return [c for c in failing if c in own], [c for c in failing if c not in own]
 
 
-def _criterion_order(cid: str) -> tuple[int, ...]:
+def criterion_order(cid: str) -> tuple[int, ...]:
     return tuple(int(n) for n in cid.removeprefix("REQ-").split(".") if n.isdigit())
 
 

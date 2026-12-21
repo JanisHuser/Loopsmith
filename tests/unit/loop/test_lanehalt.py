@@ -94,6 +94,7 @@ def test_what_devops_cannot_fix_becomes_a_repair_ticket_on_the_builder_model(pro
         assert fix["id"] in tickets.get(p, tid)["depends_on"]  # they wait for the repair
     assert fix["id"] not in tickets.get(p, ids[2])["depends_on"]
     assert fix["status"] == "ready"
+    assert fix["repairs"] == tickets.get(p, ids[0])["failures"][-1]["keys"] != []  # what its finish is held to
 
 
 def test_a_plan_cause_is_repaired_and_falls_back_to_a_ticket(project, monkeypatch):

@@ -225,12 +225,14 @@ def _fix(pid: str, stop_ev, sid: str, label: str, d: dict, note: str, tids: list
             store.emit(pid, "info", f"{label}: the plan's commands were corrected ({done}); the lane goes on")
             return "plan"
         note += "\n\nLoopsmith found no correction of the plan's commands that gets further."
-    return _repair_ticket(pid, sid, label, d, note, tids)
+    return _repair_ticket(pid, sid, label, d, note, tids, keys or [])
 
 
-def _repair_ticket(pid: str, sid: str, label: str, d: dict, note: str, tids: list[str]) -> str:
+def _repair_ticket(pid: str, sid: str, label: str, d: dict, note: str, tids: list[str], keys: list[str]) -> str:
     """A priority-A ticket for a worker on the builder model (it names no files, so it is on no leaf ladder) that
-    brings the project back to a working state; the tickets that share the failure wait for it."""
+    brings the project back to a working state; the tickets that share the failure wait for it. `repairs`: what the
+    lane halted on, which the ticket's finish is held to (finish_gate.repairs): the diagnosis may name another
+    defect than the one the tickets fail on."""
     question = d.get("question") if d.get("category") == "needs_user" else ""
 
     def change(p: dict) -> dict:
@@ -239,6 +241,7 @@ def _repair_ticket(pid: str, sid: str, label: str, d: dict, note: str, tids: lis
                                      f"{', '.join(tids)}: fix the shared cause, or put back the change that broke "
                                      f"it (undo_changes). Those tickets wait for this one."),
                         by="supervisor", priority="A")
+        t["repairs"] = list(keys)
         for tid in tids:
             other = tickets.get(p, tid)
             if other is None:

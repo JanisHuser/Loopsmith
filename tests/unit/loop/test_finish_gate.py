@@ -370,6 +370,41 @@ def test_a_leaf_is_asked_once_a_run_for_its_own_criteria_while_other_tickets_are
     assert "REQ-2.1" not in res["text"]
 
 
+def test_a_lane_halts_repair_is_held_to_what_the_lane_halted_on(project, monkeypatch):
+    """The recipe manager's vendor lane halted on six tests of REQ-4's check ("no such table: vendors"). Its repair
+    ticket followed a diagnosis that named another defect, changed a column's default and passed its finish gate,
+    which held a ticket without a requirement to no check."""
+    acc = ".loopsmith/acceptance/test_req_3.py"
+
+    def change(p):
+        p["requirements"][2]["check"] = {"command": f"python -m pytest -q {acc}"}
+        fix = tickets.add(p, "F2", "Repair: the id has no default", kind="bug", by="supervisor", priority="A")
+        fix["repairs"] = [f"{acc}::test_REQ_3_1_adds", f"{acc}::test_REQ_3_4_lists", "tests/test_api.py::test_x"]
+        return fix["id"]
+    tid = store.mutate(project, change)
+    assert finish_gate.repairs(store.load(project), tickets.get(store.load(project), tid)) == {
+        "REQ-3": ["REQ-3.1", "REQ-3.4"]}
+    assert finish_gate.repairs(store.load(project), tickets.get(store.load(project), "TKT-1")) == {}
+    assert (f"- REQ-3 check, for REQ-3.1, REQ-3.4: `python -m pytest -q {acc}` (what the lane halted on"
+            in finish_gate.listing(project, tid))
+    now = {"REQ-3": ["REQ-3.1", "REQ-3.2"]}
+    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
+        criteria_result(now.get(req["id"]), ["REQ-3.4"]) if now.get(req["id"]) else GREEN))
+    res = finish_gate.check(project, tid)
+    assert not res["passed"] and "REQ-3 check: FAIL for REQ-3.1 (`" in res["text"], res["text"]
+    assert "this ticket is the repair" in res["text"] and "got 500 for REQ-3.1" in res["text"]
+    now["REQ-3"] = ["REQ-3.2"]  # what the lane halted on passes; the criterion that still fails is another ticket's
+    res = finish_gate.check(project, tid)
+    assert res["passed"] and "REQ-3 check: PASS for what this repair is for" in res["text"], res["text"]
+    now["REQ-3"] = []
+    assert finish_gate.check(project, tid)["passed"]
+    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
+        {"exit": 1, "passed": False, "output": "boom", "summary": "", "criteria": {"passed": False, "by": "exit"}}
+        if req["id"] == "REQ-3" else GREEN))  # a check that does not say which criteria fail: all of it
+    res = finish_gate.check(project, tid)
+    assert not res["passed"] and "REQ-3 check: FAIL for the check (`" in res["text"]
+
+
 def test_an_acceptance_check_named_in_the_shell_is_run_as_qa_runs_it(project, monkeypatch):
     """The recipe manager's TKT-134 repaired what failed REQ-2's check and had no requirement of its own: it asked
     for REQ-2's test and was answered with its own gate, "All of it passes"."""

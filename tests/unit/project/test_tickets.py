@@ -1279,3 +1279,21 @@ def test_migrate_grants_tickets_reopened_before_the_rule_and_takes_back_the_ladd
     before = [len(t["budget"]["grants"]) for t in (a, b, c)]
     tickets.migrate(p)
     assert [len(t["budget"]["grants"]) for t in (a, b, c)] == before
+
+
+def test_an_open_repair_ticket_of_a_lane_halt_is_told_what_it_repairs_when_the_project_loads():
+    """The recipe manager's TKT-135 was made before a repair recorded what the lane halted on."""
+    p = {"plan": {"features": [{"id": "S1", "halts": []}]}, "tickets": []}
+    a, b = tickets.add(p, "S1", "api"), tickets.add(p, "S1", "import")
+    keys = [".loopsmith/acceptance/test_req_4.py::test_REQ_4_1_adds"]
+    p["plan"]["features"][0]["halts"] = [{"keys": ["tests/test_x.py"], "tickets": [a["id"]], "settled": True},
+                                         {"keys": keys, "tickets": [a["id"], b["id"]], "settled": True}]
+    fix = tickets.add(p, "S1", "Repair: the id has no default", kind="bug", by="supervisor", priority="A")
+    other = tickets.add(p, "S1", "Repair: something of its own", kind="bug", by="supervisor")
+    for tid in (a["id"], b["id"]):
+        tickets.link(p, fix["id"], "relates_to", tid)
+    tickets.migrate(p)
+    assert fix["repairs"] == keys and "repairs" not in other and "repairs" not in a
+    fix["repairs"] = ["kept"]
+    tickets.migrate(p)
+    assert fix["repairs"] == ["kept"]

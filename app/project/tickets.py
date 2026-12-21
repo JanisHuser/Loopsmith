@@ -107,7 +107,22 @@ def migrate(p: dict) -> None:
     _tidy_splits(p)
     _scope_splits(p)
     _grant_reopened(p)
+    _name_repairs(p)
     _open_circles(p)  # last: whatever the repairs above left
+
+
+def _name_repairs(p: dict) -> None:
+    """A lane halt's repair ticket that is still open and does not say what it repairs (made before `repairs` was
+    recorded, loop/lanehalt._repair_ticket) gets it from the halt it was made for: the tests the halt's tickets
+    failed on, which its finish is held to (loop/finish_gate.repairs)."""
+    for s in (p.get("plan") or {}).get("features") or []:
+        for h in s.get("halts") or []:
+            for t in for_feature(p, s["id"]):
+                made_for = {x.get("ticket") for x in t.get("links") or [] if x.get("type") == "relates_to"}
+                if (t.get("created_by") == "supervisor" and t["title"].startswith("Repair:") and "repairs" not in t
+                        and t["status"] not in ("done", "cancelled") and h.get("keys")
+                        and made_for == set(h.get("tickets") or [])):
+                    t["repairs"] = list(h["keys"])
 
 
 REOPENED = "reopened after it was done"
