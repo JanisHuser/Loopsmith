@@ -61,6 +61,15 @@ def test_shared_files_by_default_and_from_the_setting(monkeypatch):
     assert not leaves.shared(leaf(files=["pyproject.toml"])) and not leaves.shared(leaf(files=["main.py"]))
 
 
+def test_a_leafs_tests_by_the_file_they_are_in():
+    t = {"files": ["calc.py"], "done_when": ["./tests/test_calc.py::test_add", "tests/test_calc.py::test_sub",
+                                             "tests/test_ui.py::test_shown", "::nameless"]}
+    assert leaves.tests_by_file(t) == {"tests/test_calc.py": ["./tests/test_calc.py::test_add",
+                                                               "tests/test_calc.py::test_sub"],
+                                        "tests/test_ui.py": ["tests/test_ui.py::test_shown"]}
+    assert leaves.tests_by_file({"title": "old"}) == {}
+
+
 def test_leaves_run_beside_each_other_only_with_disjoint_footprints():
     a = leaf(id="TKT-1", files=["a.py"], done_when=["tests/test_a.py::test_a"])
     b = leaf(id="TKT-2", files=["b.py"], done_when=["tests/test_b.py::test_b"])

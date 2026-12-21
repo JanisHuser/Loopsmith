@@ -515,6 +515,17 @@ def test_a_leaf_models_run_is_given_its_leafs_own_files_for_rewrites(leaf, ticke
     assert builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid)).toolbox.own is None
 
 
+def test_every_run_on_a_specified_leaf_knows_where_its_own_tests_are(leaf, ticket):
+    """Whatever model it runs on: the recipe manager's TKT-66 lost its test file to a run on the builder model."""
+    pid, tid = leaf
+    for role in (f"leaf:{tid}", f"builder:{tid}"):
+        assert builder.Builder(pid, role, ref=("ticket", tid)).toolbox.done_by == {
+            "tests/test_calc.py": ["tests/test_calc.py::test_add"]}, role
+    store.mutate(pid, lambda p: tickets.get(p, tid).update(files=[]))
+    assert builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid)).toolbox.done_by == {}
+    assert builder.Builder(pid, "builder").toolbox.done_by == {}  # no ticket
+
+
 def test_a_run_on_the_leaf_model_is_not_given_the_projects_quality_checks(ticket):
     """162 of the recipe manager's 176 run_quality calls were a leaf model's: one run called it 13 times in three
     minutes, each time answered with the whole project's findings, and changed nothing of its ticket."""

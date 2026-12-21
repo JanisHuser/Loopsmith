@@ -351,6 +351,15 @@ TWIN_NOT_HERE = ("error: not written. {path} would be a second module named like
                  "nothing would use the new one. This run does not create it. Read {twin} and add what your ticket "
                  "needs to it with edit_file (a function, a method, an import; to add after its last line, replace "
                  "that line with itself plus the new lines), and import it from there in your test.")
+# The recipe manager's TKT-66 is done by recipes/test_import_service.py::test_partial_import_failure. Its worker moved
+# that file to tests/unit/ ("the correct location for unit tests", allowed with a reason) and worked 80 minutes on the
+# copy: every finish was refused, "recipes/test_import_service.py does not exist", and the ticket was FAILED for the
+# user.
+TEST_STAYS = ("error: undone: {files} stays where it is. This ticket is done by {tests}, and QA runs it at that "
+              "path: a test of that name in another file does not count. Change what is in the file with edit_file; "
+              "a test file of your own elsewhere is fine beside it.")
+STAYS_NOTE = (" {files} stays at its path whatever is in it: this ticket is done by {tests}, QA runs it there (a "
+              "command that moves or deletes the file is undone).")
 NOT_YOUR_FILE = ("error: not allowed. {files}: not a file of this ticket (its files: {own}), so it is not this "
                  "ticket's to rewrite or delete. Other tickets' code is in it. Keep it as it is and add only what "
                  "your ticket needs there with edit_file (an import, a route, a line of wiring): a small edit needs "
@@ -456,6 +465,7 @@ class ToolBox:
         self.loaded: dict[str, Skill] = {}  # the ones it loaded on the way
         self.rewrites: dict[str, str] = {}  # existing files it may rewrite or delete -> the reason (allow_rewrite)
         self.own: set[str] | None = None  # a leaf model's run: its leaf's files, the only ones it may rewrite
+        self.done_by: dict[str, list[str]] = {}  # a leaf's own tests by their file: it is never moved or deleted
         self.on_rewrite: Callable[[list[str], str], None] | None = None
         self.ticket = ""  # builder on a ticket: its id, and the commit it started from (ticketwork.start)
         self.ticket_start = ""
@@ -563,6 +573,7 @@ class ToolBox:
         rewrite code that was there when the run started, unless it said why (allow_rewrite)."""
         touched = touched | {self._moved[p] for p in touched if p in self._moved}
         bad: dict[str, str] = {}
+        stays: list[str] = []
         undo: set[str] = set()
         whole = treeguard.changes(self.root, self._start or "", after)
         added = {c.path: treeguard.read(self.root, after, c.path) or "" for c in whole
@@ -570,6 +581,10 @@ class ToolBox:
             if any(c.kind == "D" for c in whole) else {}
         for c in whole:
             rel = c.old or c.path
+            if c.kind in ("D", "R") and c.paths & touched and rel in self.done_by:
+                stays.append(rel)
+                undo |= c.paths
+                continue
             if c.kind == "A" or not c.paths & touched or Path(rel).suffix not in structure.SOURCE_EXT:
                 continue
             original = treeguard.read(self.root, self._start or "", rel) or ""
@@ -591,12 +606,21 @@ class ToolBox:
             else:
                 continue
             undo |= c.paths | {p for p in touched if self._moved.get(p) == rel}
-        if not bad:
+        if not bad and not stays:
             return ""
         treeguard.restore(self.root, before, undo)
-        return ("\nerror: undone, this command may not do that to existing code: "
-                + ", ".join(f"{rel} ({what})" for rel, what in bad.items())
-                + f". {REWRITE_HINT}{UNDO_HINT if self.ticket_start else ''}")
+        out = "\n" + self._stays(TEST_STAYS, stays) if stays else ""
+        if bad:
+            out += ("\nerror: undone, this command may not do that to existing code: "
+                    + ", ".join(f"{rel} ({what})" for rel, what in bad.items())
+                    + f". {REWRITE_HINT}{UNDO_HINT if self.ticket_start else ''}")
+        return out
+
+    def _stays(self, text: str, rels: list[str]) -> str:
+        """`text` for the files of this ticket's own tests among `rels`, '' when none is."""
+        mine = [r for r in rels if r in self.done_by]
+        tests = ", ".join(t for r in mine for t in self.done_by[r])
+        return text.format(files=", ".join(mine), tests=tests) if mine else ""
 
     def _rewrites(self, rel: str, original: str, now: str, result: str) -> bool:
         """Whether a change from `now` to `result` leaves too little of `original`, the text when the run started.
@@ -699,7 +723,7 @@ class ToolBox:
         self.rewrites.update(dict.fromkeys(rels, str(reason).strip()))
         if self.on_rewrite is not None:
             self.on_rewrite(rels, str(reason).strip())
-        return f"noted for QA: you may now rewrite or delete {', '.join(rels)}"
+        return f"noted for QA: you may now rewrite or delete {', '.join(rels)}{self._stays(STAYS_NOTE, rels)}"
 
     def t_undo_changes(self, paths):
         rels = []
@@ -740,6 +764,8 @@ class ToolBox:
 
     def t_read_file(self, path: str, start_line: int | None = None, end_line: int | None = None):
         full = self._path(path)
+        if not full.is_file():
+            return self._no_file(path, full)
         text = full.read_text(errors="replace")
         rel = self._rel(full)
         self.numbered[rel] = digest(text)  # shown now, or in the bundle with the same numbers
@@ -748,6 +774,16 @@ class ToolBox:
         start_line, end_line, note = _whole_read(text, start_line, end_line)
         return _truncate((numbered(text, start_line, end_line) or "(empty file)") + note,
                          config.TOOL_OUTPUT_LIMIT * 2)
+
+    def _no_file(self, path: str, full: Path) -> str:
+        """What read_file answers where there is no file to read, with what to do next."""
+        if full.is_dir():
+            return f"error: {path} is a directory. list_files(path=\"{path}\") shows what is in it."
+        rel = self._rel(full)
+        if rel in self.done_by:
+            return (f"error: {rel} does not exist. It is where this ticket's own test goes "
+                    f"({', '.join(self.done_by[rel])}): write it there with write_file.")
+        return f"error: {path} does not exist. list_files shows what does; search without path looks everywhere."
 
     def t_write_file(self, path: str, content: str):
         full = self._path(path)

@@ -91,6 +91,16 @@ def _norm(path: str) -> str:
     return p.strip("/")
 
 
+def tests_by_file(t: dict) -> dict[str, list[str]]:
+    """The leaf's done_when tests by the file they are in: {"tests/test_calc.py": ["tests/test_calc.py::test_add"]}.
+    QA runs each one at that path."""
+    out: dict[str, list[str]] = {}
+    for d in t.get("done_when") or []:
+        if path := _norm(str(d).split("::", 1)[0]):
+            out.setdefault(path, []).append(str(d).strip())
+    return out
+
+
 def footprint(t: dict) -> set[str]:
     """The files a leaf touches: its `files` and the files of its done_when tests ("path::name" -> path)."""
     out = {_norm(f) for f in t.get("files") or [] if _norm(str(f))}

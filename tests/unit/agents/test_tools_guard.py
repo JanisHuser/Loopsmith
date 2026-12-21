@@ -70,6 +70,46 @@ def test_with_a_reason_a_command_may_delete_existing_code(ws):
     assert "undone" not in run(tb, "rm mod.py") and not (ws / "mod.py").exists()
 
 
+def test_the_file_of_a_tickets_own_test_is_never_moved_or_deleted(ws):
+    """The recipe manager's TKT-66 is done by recipes/test_import_service.py::test_partial_import_failure. Its worker
+    moved the file to tests/unit/, with a reason, and worked 80 minutes on the copy: every finish was refused for a
+    test that "does not exist", and the ticket was FAILED for the user."""
+    commit(ws, {"recipes/test_imp.py": CODE, "recipes/test_small.py": "def test_b():\n    assert True\n"}, "tests")
+    tb = box(ws)
+    tb.done_by = {"recipes/test_imp.py": ["recipes/test_imp.py::test_a"],
+                  "recipes/test_small.py": ["recipes/test_small.py::test_b"]}
+    out = tb.execute("allow_rewrite", {"paths": "recipes/test_imp.py", "reason": "moving it to tests/unit"})[0]
+    assert "you may now rewrite or delete recipes/test_imp.py" in out
+    assert "stays at its path" in out and "recipes/test_imp.py::test_a" in out  # said before it is tried
+    for command in ("mkdir -p tests/unit && mv recipes/test_imp.py tests/unit/test_imp.py", "rm recipes/test_imp.py",
+                    "git rm -q recipes/test_small.py",  # a short file too
+                    "git mv recipes/test_imp.py tests_imp.py && echo 'x = 1' > tests_imp.py"):
+        out = run(tb, command)
+        assert "error: undone: recipes/test_" in out and "QA runs it at that path" in out, command
+        assert "edit_file" in out and "allow_rewrite" not in out  # the way on, and not the one that does not help
+        assert (ws / "recipes/test_imp.py").read_text() == CODE and (ws / "recipes/test_small.py").exists()
+        assert not (ws / "tests/unit/test_imp.py").exists()  # the move is undone; a changed copy is a file of its own
+    assert "undone" not in run(tb, "echo 'def test_a(): assert 1' > recipes/test_imp.py")  # its content may change
+    assert "undone" not in run(tb, "cp recipes/test_imp.py tests/test_more.py")  # and a copy elsewhere is its own
+    out = run(tb, "rm recipes/test_imp.py; rm mod.py")  # both rules in one command, each with its own way on
+    assert "error: undone: recipes/test_imp.py stays" in out and "mod.py (deleted)" in out and "allow_rewrite" in out
+    assert (ws / "mod.py").read_text() == CODE and (ws / "recipes/test_imp.py").exists()
+
+
+def test_a_file_that_is_not_there_is_answered_with_what_to_do_next(ws):
+    """TKT-66's worker read the test file it had moved away three times: "[Errno 2] No such file or directory:
+    '/data/projects/…'"."""
+    tb = ToolBox(ws, "builder", ["read_file", "write_file"], guard=True)
+    tb.done_by = {"tests/test_calc.py": ["tests/test_calc.py::test_add"]}
+    out = tb.execute("read_file", {"path": "nope/calc.py"})[0]
+    assert out.startswith("error: nope/calc.py does not exist. list_files shows what does; search without path")
+    out = tb.execute("read_file", {"path": "tests/test_calc.py"})[0]
+    assert "does not exist. It is where this ticket's own test goes (tests/test_calc.py::test_add)" in out
+    assert "write_file" in out and "Errno" not in out
+    (ws / "pkg").mkdir()
+    assert "is a directory. list_files" in tb.execute("read_file", {"path": "pkg"})[0]
+
+
 def test_a_builder_may_rework_its_own_new_file_as_often_as_it_needs(ws):
     tb = box(ws)
     tb.execute("write_file", {"path": "new.py", "content": CODE})

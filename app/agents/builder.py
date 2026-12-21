@@ -396,8 +396,9 @@ class Builder(ToolAgent):
         tb.after = self.after_result
         if self.tid and self.role.startswith("leaf:"):
             tb.withheld["split_ticket"] = SPLIT_NOT_HERE.format(tid=self.tid)
+        t = (tickets.get(store.load(self.pid), self.tid) or {}) if self.tid else {}
+        tb.done_by = leaves.tests_by_file(t) if leaves.is_spec(t) else {}  # where QA runs them: they stay there
         if self.tid and self.role.startswith("leaf:"):
-            t = tickets.get(store.load(self.pid), self.tid) or {}
             tb.own = leaves.footprint(t) if leaves.is_spec(t) else None  # the rest it edits, it does not rewrite
         if self.role.startswith("leaf:"):
             tb.withheld["write_playbook"] = tb.withheld["environment"] = ENV_NOT_HERE.format(what="the environment")
