@@ -10,6 +10,7 @@ from ..workspace import longrun, structure, ticketwork, treeguard
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
 from ..project.stories import lines
+from . import access
 
 
 
@@ -169,7 +170,7 @@ DEFS = {
                           ["passed", "evidence"]),
 }
 
-# The mockup agent's tools (handlers in designer.tool_hooks: they write only under docs/mockups/).
+# The mockup agent's tools (handlers in ui_designer.tool_hooks: they write only under docs/mockups/).
 DEFS.update({
     "show_honeypot": _fn("show_honeypot", "Show what the honeypot is now: its commands, the attack methods, whether "
                          "the repository has code and sandboxes are on.", {}, []),
@@ -283,6 +284,26 @@ DEFS.update({
                            "content": {"type": "string", "description": "markdown"}}, ["name", "content"]),
 })
 
+# The tools of the runs that design and fill stubs (handlers in designer.py and stubs.py).
+DEFS.update({
+    "link_entry_point": _fn("link_entry_point",
+                            "Say which requirements an entry point serves (an endpoint, a command, a public function "
+                            "the user reaches). The link is kept by Loopsmith, never written into the code.",
+                            {"entry": {"type": "string", "description": "file and name, e.g. api/recipes.py:scale"},
+                             "requirements": _lines("the requirements it serves, as <story>/<name>")},
+                            ["entry", "requirements"]),
+    "dispute_signature": _fn("dispute_signature",
+                             "ONLY when your stub cannot be filled because of its signature or types. The designer "
+                             "answers right away: changed, or kept with the reason.",
+                             {"reason": {"type": "string", "description": "what a correct body needs that the "
+                                                                          "signature does not give"}}, ["reason"]),
+    "dispute_test": _fn("dispute_test",
+                        "ONLY when a test of your stub cannot pass for a correct body. The Verifier answers right "
+                        "away: changed, or kept with the reason.",
+                        {"reason": {"type": "string", "description": "the test's line, and what it contradicts"}},
+                        ["reason"]),
+})
+
 TERMINAL = {"finish", "submit_verdict", "submit_diagnosis", "ask_user"}
 
 
@@ -295,8 +316,6 @@ def _str_list(v) -> list[str]:
 # refused until the agent says why (allow_rewrite). The same rule for write_file, edit_file and shell commands; small
 # files and the run's own new ones are free.
 REWRITE_MIN_LINES = 10
-PLAN_HINT = (" If a command of the plan is wrong (setup, test, start, ready, smoke), load the skill `run-commands` and "
-             "correct it with set_run_commands.")
 INTACT_SHARE = 0.1  # with no more than this gone, a file still has what it had before the ticket
 REWRITE_SHARE = 0.5  # the most of an existing file's words that may go without a reason
 REWRITE_HINT = ("If the code really has to go, call allow_rewrite with the path and the reason, then do it again. "
@@ -368,7 +387,7 @@ def _truncate(s: str, limit: int | None = None) -> str:
 
 
 class ToolBox:
-    """mode: 'builder' (cannot touch .loopsmith), 'verifier' (writes only in .loopsmith), 'reviewer' (read-only).
+    """mode: what the run may write, a key of access.RULES ('builder', 'verifier', 'reviewer' (read-only), ...).
     guard: the agent has the workspace to itself, so what its shell commands change is checked and put back where it
     may not change it (app/workspace/treeguard.py): everything for a reviewer, rewritten or deleted code for a builder.
     writable: when given, the only files (workspace-relative) it may write, whatever the mode (the merge agent)."""
@@ -377,6 +396,7 @@ class ToolBox:
                  writable: set[str] | None = None, guard: bool = False):
         self.root = root.resolve()
         self.writable = writable
+        self.outside = ""  # what a refused write outside `writable` is told besides (access.STUB_HINT)
         self.mode = mode
         self.names = names
         self.hooks = hooks or {}
@@ -419,20 +439,11 @@ class ToolBox:
         rel = self._rel(full).replace("\\", "/")
         if self.writable is not None:
             if rel not in self.writable:
-                raise PermissionError(f"not allowed: {rel}. You may only write: {', '.join(sorted(self.writable))}")
+                raise PermissionError(f"not allowed: {rel}. You may only write: {', '.join(sorted(self.writable))}."
+                                      f"{self.outside}")
             return
-        in_protected = rel == PROTECTED or rel.startswith(PROTECTED + "/")
-        if self.mode == "builder" and in_protected:
-            if rel.startswith(PROTECTED + "/acceptance"):
-                raise PermissionError(f"{rel} is a locked acceptance file. If a check is wrong, use dispute_check.")
-            raise PermissionError(f"{rel} is only Loopsmith's copy: changing it changes nothing.{PLAN_HINT}")
-        if self.mode == "verifier" and not rel.startswith(PROTECTED + "/acceptance/"):
-            raise PermissionError(
-                f"not allowed: {rel}. You write ONLY acceptance tests, never implementation code. The implementation "
-                f"is SUPPOSED to be missing now; the builder creates it later to make your tests pass. Write your "
-                f"test under {PROTECTED}/acceptance/, run it once (failing is expected), then call register_check.")
-        if self.mode == "reviewer":
-            raise PermissionError("reviewer is read-only")
+        if why := access.refusal(self.mode, rel):
+            raise PermissionError(why)
 
     def _snapshot(self) -> str:
         """The workspace now ('' without guard). A builder's first one is the start of its run."""
@@ -699,7 +710,7 @@ class ToolBox:
         note = longrun.probe_note(command, limit) if server and code == 124 else ""
         if own and (undone := treeguard.tidy_own_folder(self.root, own, command)):
             note += (f"\n[undone in {PROTECTED}/: {', '.join(undone)}. These files only show Loopsmith's state; "
-                     f"changing or copying them changes nothing.{PLAN_HINT if self.mode == 'builder' else ''}]")
+                     f"changing or copying them changes nothing.{access.PLAN_HINT if self.mode == 'builder' else ''}]")
         return f"exit code: {code}\n{_truncate(out)}{note}{self._undo_forbidden(before)}"
 
     def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,

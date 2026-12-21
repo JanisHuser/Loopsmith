@@ -1,5 +1,5 @@
 """The chat agents: the Thinker (requirements), the Realist (critical review of stories and requirements), the
-analyst (read-only questions), an interactive builder, the UI designer (app/agents/designer.py), the honeypot's
+analyst (read-only questions), an interactive builder, the UI designer (app/agents/ui_designer.py), the honeypot's
 setup (app/agents/honeypot.py) and the progress reporter of a running build. The user talks to them in one chat
 and addresses one with @name; each is a ChatAgent class with its mode, skills and tools (CHATS).
 app/chat/sessions.py runs the turns.
@@ -12,7 +12,7 @@ from ..core import guidance, store
 from ..project import lifecycle, mockups, notes, stories
 from ..project.concept import CONCEPT_KEYS, concept_text, normalize_concept
 from ..project.requirements import normalize_criteria, set_requirements, set_stories
-from . import builder, designer, honeypot
+from . import builder, honeypot, ui_designer
 from .base import ToolAgent
 from .briefs import all_reqs, all_stories, file_tree, user_notes
 from .tools import ToolBox
@@ -354,7 +354,7 @@ class DesignerChat(ChatAgent):
     def hooks(self) -> dict[str, Callable[..., str]]:
         def bind(name: str) -> None:  # a new mockup chat belongs to the first mockup it saves (sessions._turn)
             self.turn.setdefault("mockup", name)
-        return {**super().hooks(), **designer.tool_hooks(self.pid, on_save=bind),
+        return {**super().hooks(), **ui_designer.tool_hooks(self.pid, on_save=bind),
                 "list_requirements": _story_hooks(self.pid)["list_requirements"]}
 
 

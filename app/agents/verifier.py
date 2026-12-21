@@ -63,3 +63,20 @@ class Verifier(ToolAgent):
         self.extra = dispute_note(self.req, reason)
         said = str(self.run()["result"] or "")
         return self.registered or None, said
+
+
+class ContractVerifier(Verifier):
+    """The author of the locked tests of `target`, written against stubs before their bodies exist: a requirement
+    (subject: its file) or a stub (subject: its source). signatures: those of the system; check: the one it registered
+    before, when it is disputed."""
+    skills = ("contract-tests",)
+
+    def __init__(self, pid: str, target: str, subject: str, signatures: str, check: dict | None = None, **kw):
+        super().__init__(pid, {"id": target, "check": check}, **kw)
+        self.subject, self.signatures = subject, signatures
+
+    def task(self) -> str:
+        return (f"Project: {self.project['name']}\n\nSIGNATURES:\n{self.signatures}\n\nWrite the locked tests of "
+                f"{self.req['id']}:\n\n{self.subject}{self.extra}{notes.context(self.pid)}\n\n"
+                f"REMINDER: write ONLY tests under {PROTECTED}/acceptance/, run them once, register_check for "
+                f"{self.req['id']}, then finish.")

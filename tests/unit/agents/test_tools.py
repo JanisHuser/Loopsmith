@@ -82,6 +82,8 @@ def test_writable_limits_writes_to_the_listed_files_in_any_mode(tmp_path):
     assert tb.execute("edit_file", {"path": "a.py", "old": "1", "new": "2"})[0] == "edited a.py"
     out, _ = tb.execute("write_file", {"path": "b.py", "content": "y\n"})
     assert out.startswith("error: not allowed: b.py") and "a.py" in out and not (tmp_path / "b.py").exists()
+    tb.outside = " Dispute it."  # what the run can do instead (a worker on one stub)
+    assert tb.execute("write_file", {"path": "b.py", "content": "y\n"})[0].endswith("a.py. Dispute it.")
 
 
 def test_an_edit_that_differs_only_in_trailing_whitespace_is_applied(tmp_path):

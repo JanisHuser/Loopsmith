@@ -46,11 +46,15 @@ app/                   FastAPI backend, one package per layer, one module per co
                          answer); a role is a subclass that declares its skills, tools, permissions and task; judge.py
                          is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
+                         access (what each kind of run may write: one table, ToolBox asks it),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
+                         the stub-based loop's roles, not called by the loop yet: authors (the chats that write
+                         requirement and system files), designer (the contract as stubs), stubs (LeafBuilder: one
+                         body in one call; StubWorker: tools on one stub's file), ContractVerifier, BodyReviewer,
                          exploiter (attacks the app in the arena and proves what it finds; ExploitJudge decides
                          whether that is a defect),
                          supervisor (why a ticket keeps failing),
-                         designer, chat (the agents a chat addresses with @name, sticky until another is named; ask_user
+                         ui_designer (mockups), chat (the agents a chat addresses with @name, sticky until another is named; ask_user
                          puts questions to the user as a card)
   loop/                  orchestration only: workqueue (one queue for chat turns and loop tasks, workers, chats
                          first; a feature's job runs in its own lane), runner (jobs as queue tasks, stop, status,
@@ -88,6 +92,7 @@ docs/                  design specs
   (class attributes for what differs, `task()`, its tools as methods named in `hooks()`); it returns its result. The
   loop decides when it runs, what is saved, and raises `runner.Stopped`. Prompt text lives in skills, not in Python.
 - A skill gives knowledge and tools; the run gives permission (`access`, `guard` and `grants()` of its class).
+  A new kind of write permission is a rule in `agents/access.py`, never a branch in `ToolBox`.
   Checking stays a run of its own: the agent that wrote the code never judges it, whatever skill it loads.
 - No dead ends: every refusal a worker gets names what it can do next in the same run (a tool or a skill). Whatever a
   gate can fail on, someone must be able to correct without the user: the code, the tests, the environment, a check,

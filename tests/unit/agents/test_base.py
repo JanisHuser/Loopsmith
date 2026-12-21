@@ -1,7 +1,7 @@
 import pytest
 
-from app.agents import (analyst, architect, base, chat, devops, judge, merger, qa, realist, reviewer, scrum_master,
-                        supervisor, thinker, verifier)
+from app.agents import (analyst, architect, authors, base, chat, designer, devops, judge, merger, qa, realist,
+                        reviewer, scrum_master, stubs, supervisor, thinker, verifier)
 from app.core import store
 from app.project import skills
 
@@ -17,7 +17,8 @@ def pid(monkeypatch, tmp_path):
 
 
 # their classes are found through base.Agent (roles)
-MODULES = (analyst, architect, devops, merger, qa, realist, reviewer, scrum_master, supervisor, thinker, verifier)
+MODULES = (analyst, architect, authors, designer, devops, merger, qa, realist, reviewer, scrum_master, stubs,
+           supervisor, thinker, verifier)
 
 
 class Reader(base.ToolAgent):
