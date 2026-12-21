@@ -12,6 +12,9 @@ The variants are the suspects for a low acceptance rate, changed one at a time:
                                   numbers, the whole file, a function / method / class by its name (no old text to
                                   copy), or the same written as plain text with the code in a fenced block (no code
                                   inside the JSON of a tool call)
+  --edit   body                   no agent at all, the leaf builder of docs/requirements/harness.md: for every stub of
+                                  the case one call without tools, the answer is the body, code splices it into
+                                  the file and runs the stub's tests; a second call gets the gate's output
   --think  off | on               the model's reasoning before each step (Qwen3: enable_thinking)
   --gate   on | off               finish is refused while the visible tests fail, as Loopsmith's finish gate does
 
@@ -102,6 +105,20 @@ HEAD = re.compile(r"^[ `*#]*(FILE|REPLACE|INSERT AFTER|INSERT BEFORE):?[ `*]+(.+
 BLOCK = re.compile(r"^(?P<before>[^\n]*)\n+```[\w+-]*\n(?P<code>.*?)\n```", re.M | re.S)
 NO_HEAD = ("error: nothing was changed: a code block needs a line that says where it goes, right above it: "
            "`FILE: path`, `REPLACE name IN path`, `INSERT AFTER name IN path` or `INSERT BEFORE name IN path`.")
+EDIT_TOOLS["body"] = []
+BODY_SKILL = """You write the body of ONE Python function. You get the file it is in, the function to write and its tests.
+Other functions of the file may still raise NotImplementedError: others write them, call them as their signatures and
+docstrings say.
+
+Answer with the body only, in one fenced code block: the lines that go below the signature and the docstring. No
+signature, no docstring, no other function, no explanation."""
+BODY_TRIES = 2  # the ladder's first two steps: one call, then one more with the gate's output
+AGAIN = {  # what a failed body is answered with
+    "same": "Answer with the corrected body only, in one fenced code block.",
+    "diagnose": ("Do not send that body again. First say in one or two sentences why it gives this result for this "
+                 "input. Then write a body that is different where it went wrong, in one fenced code block."),
+}
+FENCE = re.compile(r"```[\w+-]*\n(.*?)\n?```", re.S)
 # Tools of a Loopsmith leaf that a small task in a library never needs: a call to one is counted as off the task.
 OFF_TASK = {
     "run_app": "error: this project is a library, it has no app to run. run_tests is how you check it.",
@@ -111,6 +128,66 @@ OFF_TASK = {
     "write_comment": "noted",
     "use_skill": "Loaded. Read the failing test and the code it calls, change one thing, run the test again.",
 }
+
+
+# ---------------------------------------------------------------- a stub and its body
+
+def find_def(text: str, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    """The function a dotted name stands for (Class.method), or None."""
+    try:
+        node: ast.AST = ast.parse(text)
+    except SyntaxError:
+        return None
+    for part in name.split("."):
+        node = next((c for c in getattr(node, "body", []) if getattr(c, "name", None) == part), ast.Pass())
+    return node if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) else None
+
+
+def _after_docstring(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
+    """The line (from 1) after which the body proper starts: the end of its docstring, or of its signature."""
+    first = node.body[0]
+    has_doc = isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str)
+    return int(first.end_lineno or first.lineno) if has_doc else first.lineno - 1
+
+
+def body_of(text: str, name: str) -> str:
+    """The body of a function as it stands in a file, without its docstring, not indented."""
+    node = find_def(text, name)
+    if node is None:
+        raise ValueError(f"no function {name}")
+    return textwrap.dedent("\n".join(text.split("\n")[_after_docstring(node):node.end_lineno]))
+
+
+def body_from(answer: str, name: str) -> str:
+    """The body an answer gives for the stub `name`. ValueError says why an answer is refused."""
+    blocks = FENCE.findall(answer)  # the last one: an answer may reason first, or show the old body
+    code = textwrap.dedent((blocks[-1] if blocks else answer).strip("\n"))
+    short = name.split(".")[-1]
+    own = find_def(code, short)
+    if own is not None:  # it sent the signature too: only its body is taken, and nothing may stand beside it
+        if any(isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and n.name != short
+               for n in ast.parse(code).body):
+            raise ValueError(f"the answer holds another function or class beside {short}: send the body of {short} only")
+        if len(own.body) == 1 and _after_docstring(own) == (own.body[0].end_lineno or 0):
+            raise ValueError("the answer holds a docstring and no body")
+        code = body_of(code, short)
+    if not code.strip():
+        raise ValueError("the answer holds no code")
+    try:
+        ast.parse("def _():\n" + textwrap.indent(code, "    "))
+    except SyntaxError as e:
+        raise ValueError(f"the body does not parse (its line {(e.lineno or 1) - 1}: {e.msg})") from e
+    return code
+
+
+def splice(text: str, name: str, body: str) -> str:
+    """The file with this body in place of the stub's: its signature and docstring stay as they are."""
+    node = find_def(text, name)
+    if node is None:
+        raise ValueError(f"no function {name}")
+    rows = text.split("\n")
+    rows[_after_docstring(node):node.end_lineno] = textwrap.indent(body, " " * (node.col_offset + 4)).split("\n")
+    return "\n".join(rows)
 
 
 # ---------------------------------------------------------------- the workspace of one trial
@@ -131,10 +208,15 @@ def run_pytest(root: Path, target: str) -> tuple[int, str]:
 class Workspace:
     """A copy of a case's files, and the tools that work on it. Every tool returns its answer and an error kind."""
 
-    def __init__(self, case: Path, root: Path):
+    def __init__(self, case: Path, root: Path, stubs: bool = False):
+        """stubs: the repository as a designer and the Verifier leave it, signatures with empty bodies and the
+        locked tests, instead of the one a worker with tools starts from."""
         self.case, self.root = case, root
         self.task = (case / "task.md").read_text() if (case / "task.md").is_file() else ""
         shutil.copytree(case / "files", root, dirs_exist_ok=True)
+        if stubs:
+            shutil.copytree(case / "stubs", root, dirs_exist_ok=True)
+            shutil.copytree(case / "check", root / "tests", dirs_exist_ok=True)
 
     def _path(self, path: object) -> Path | None:
         p = (self.root / str(path or "").strip().lstrip("/")).resolve()
@@ -357,8 +439,8 @@ class Workspace:
 
 def chat(base_url: str, model: str, messages: list, tools: list, think: bool, temperature: float,
          timeout: int = 900) -> dict:
-    body = {"model": model, "messages": messages, "tools": tools, "temperature": temperature, "max_tokens": 4096,
-            "chat_template_kwargs": {"enable_thinking": think}}
+    body = {"model": model, "messages": messages, "temperature": temperature, "max_tokens": 4096,
+            "chat_template_kwargs": {"enable_thinking": think}, **({"tools": tools} if tools else {})}
     if not think:
         body["reasoning_effort"] = "none"
     req = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", data=json.dumps(body).encode(),
@@ -476,6 +558,72 @@ def trial(case: Path, ask: Callable[[list, list], dict], edit: str = "old_new", 
     return rec
 
 
+def fill(case: Path, ask: Callable[[list, list], dict], keep: bool = False, retry: str = "same",
+         tries: int = BODY_TRIES, again: Callable[[list, list], dict] | None = None) -> dict:
+    """The leaf builder without an agent: every stub of a case is one call (and more with the gate's output),
+    the answer is its body, code puts it into the file and runs the stub's tests. again: who answers after a
+    failed body (the same model at a higher temperature, say); default the same as the first call."""
+    stubs = json.loads((case / "stubs.json").read_text())
+    errors: Counter[str] = Counter()
+    rec: dict[str, Any] = {"case": case.name, "edit": "body", "brief": f"stub, {tries} calls, retry {retry}",
+                           "tools": "none", "gate": True,
+                           "steps": 0, "calls": 0, "tool_calls": 0, "prompt": 0, "first_prompt": 0, "completion": 0,
+                           "refused": 0, "stubs": len(stubs), "filled": 0, "filled_first": 0, "per_stub": []}
+    llm, started, kept = 0.0, time.time(), []
+    with tempfile.TemporaryDirectory() as tmp:
+        ws = Workspace(case, Path(tmp) / "repo", stubs=True)
+        for stub in stubs:
+            path = ws.root / stub["file"]
+            tests = sorted({t.split("::")[0] for t in stub["tests"].split()})
+            shown = "\n\n".join(f"{t}:\n```python\n{(ws.root / t).read_text()}```" for t in tests) or "(none of its own)"
+            messages = [{"role": "system", "content": BODY_SKILL},
+                        {"role": "user", "content": f"THE FILE {stub['file']}:\n```python\n{path.read_text()}```\n\n"
+                                                    f"ITS TESTS:\n{shown}\n\nWrite the body of `{stub['name']}`."}]
+            filled_at, t_stub = 0, time.time()
+            for step in range(1, tries + 1):
+                t0 = time.time()
+                try:
+                    answer = (ask if step == 1 or again is None else again)(messages, [])
+                    content = str(answer["choices"][0]["message"].get("content") or "")
+                except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError) as e:
+                    rec["end"] = f"model error: {str(e)[:160]}"
+                    break
+                llm += time.time() - t0
+                rec["calls"] += 1
+                usage = answer.get("usage") or {}
+                rec["prompt"] += int(usage.get("prompt_tokens") or 0)
+                rec["first_prompt"] = rec["first_prompt"] or int(usage.get("prompt_tokens") or 0)
+                rec["completion"] += int(usage.get("completion_tokens") or 0)
+                before = path.read_text()
+                try:
+                    path.write_text(splice(before, stub["name"], body_from(content, stub["name"])))
+                    code, out = run_pytest(ws.root, stub["tests"]) if stub["tests"] else (0, "")
+                    kind = "gate" if code else ""
+                except ValueError as e:
+                    code, out, kind = 1, f"refused: {e}", "refused"
+                messages += [{"role": "assistant", "content": content}]
+                if not code:
+                    filled_at = step
+                    break
+                errors[kind] += 1
+                path.write_text(before)
+                messages += [{"role": "user", "content": f"That body did not pass:\n{out[-1500:]}\n\n{AGAIN[retry]}"}]
+            rec["filled"] += bool(filled_at)
+            rec["filled_first"] += filled_at == 1
+            rec["per_stub"].append({"name": stub["name"], "filled_at": filled_at,
+                                    "seconds": round(time.time() - t_stub, 1)})
+            kept.append(messages)
+        rec["accepted"], rec["check"] = ws.accepted()
+    rec["steps"] = rec["calls"]
+    rec["finished"] = rec["filled"] == rec["stubs"]
+    rec.setdefault("end", "filled" if rec["finished"] else "not filled")
+    if keep:
+        rec["messages"] = kept
+    rec.update(seconds=round(time.time() - started, 1), llm_seconds=round(llm, 1), errors=dict(errors), used={},
+               trace=[f"{s['name']}@{s['filled_at']}" for s in rec["per_stub"]], failed=[], off_task=0)
+    return rec
+
+
 def execute(ws: Workspace, name: str, raw: object, known: set[str], gate: bool) -> Said:
     try:
         args = json.loads(raw) if isinstance(raw, str) and raw.strip() else (raw or {})
@@ -510,9 +658,12 @@ def cases(names: str) -> list[Path]:
 def cmd_run(a: argparse.Namespace) -> int:
     def ask(messages: list, tools: list) -> dict:
         return chat(a.base_url, a.model, messages, tools, a.think == "on", a.temperature)
+    def hot(messages: list, tools: list) -> dict:
+        return chat(a.base_url, a.model, messages, tools, a.think == "on", a.retry_temperature)
     for n in range(a.trials):
         for case in cases(a.cases):
-            rec = trial(case, ask, a.edit, a.brief, a.tools, a.gate == "on", a.max_steps, a.messages)
+            rec = (fill(case, ask, a.messages, a.retry, a.tries, hot) if a.edit == "body" else
+                   trial(case, ask, a.edit, a.brief, a.tools, a.gate == "on", a.max_steps, a.messages))
             rec.update(model=a.model, think=a.think, temperature=a.temperature, trial=n, t=round(time.time()))
             print(json.dumps(rec), flush=True)
             print(f"{a.model} brief={a.brief} tools={a.tools} edit={rec['edit']} think={a.think} {case.name} #{n}: "
@@ -550,14 +701,26 @@ def summarize(rows: list[dict]) -> list[dict]:
                     "top_errors": dict(errs.most_common(4)),
                     "first_prompt_tokens": sorted(int(r.get("first_prompt") or 0) for r in rs)[n // 2],
                     "tokens_per_second": round(sum(int(r.get("completion") or 0) for r in rs) / llm, 1) if llm else 0,
+                    **stub_numbers(rs, minutes),
                     "by_case": by_case})
     return out
+
+
+def stub_numbers(rs: list[dict], minutes: float) -> dict:
+    """What only the body builder has: stubs filled, how many at the first call, and stubs filled per minute."""
+    n = sum(int(r.get("stubs") or 0) for r in rs)
+    if not n:
+        return {"stubs_filled": "-", "first_call": "-", "stubs_per_minute": "-"}
+    filled = sum(int(r.get("filled") or 0) for r in rs)
+    return {"stubs_filled": f"{filled}/{n}", "first_call": f"{sum(int(r.get('filled_first') or 0) for r in rs)}/{n}",
+            "stubs_per_minute": round(filled / minutes, 2) if minutes else 0.0}
 
 
 def cmd_summary(a: argparse.Namespace) -> int:
     rows = [json.loads(line) for f in a.files for line in Path(f).read_text().splitlines() if line.startswith("{")]
     head = (*KEYS, "trials", "acceptance", "accepted_per_minute", "minutes_per_accepted", "steps_median",
-            "errors_per_100_calls", "off_task_per_100_calls", "first_prompt_tokens", "tokens_per_second")
+            "errors_per_100_calls", "off_task_per_100_calls", "first_prompt_tokens", "tokens_per_second",
+            "stubs_filled", "first_call", "stubs_per_minute")
     print("| " + " | ".join(head) + " | by case | top errors |\n|" + "---|" * (len(head) + 2))
     for s in summarize(rows):
         print("| " + " | ".join(str(s[h]) for h in head) + " | "
@@ -576,11 +739,19 @@ def cmd_selftest(_: argparse.Namespace) -> int:
             shutil.copytree(case / "solution", ws.root, dirs_exist_ok=True)
             visible, shown = run_pytest(ws.root, "tests")
             after, said = ws.accepted()
-        ok = not before and after and visible == 0
+            empty, _ = Workspace(case, Path(tmp) / "c", stubs=True).accepted()
+            stubbed = Workspace(case, Path(tmp) / "d", stubs=True)
+            for stub in json.loads((case / "stubs.json").read_text()):  # the solution's bodies, put in as a leaf's are
+                path = stubbed.root / stub["file"]
+                path.write_text(splice(path.read_text(), stub["name"],
+                                       body_of((case / "solution" / stub["file"]).read_text(), stub["name"])))
+            spliced, how = stubbed.accepted()
+        ok = not before and after and visible == 0 and not empty and spliced
         bad += not ok
         print(f"{case.name}: {'ok' if ok else 'BROKEN'} (as it is: {'accepted' if before else 'not accepted'}; with "
-              f"its solution: visible tests exit {visible}, {'accepted' if after else 'not accepted'})"
-              + ("" if ok else f"\n{shown[-400:]}\n{said}"))
+              f"its solution: visible tests exit {visible}, {'accepted' if after else 'not accepted'}; its stubs "
+              f"empty: {'accepted' if empty else 'not accepted'}, with the solution's bodies spliced in: "
+              f"{'accepted' if spliced else 'not accepted'})" + ("" if ok else f"\n{shown[-400:]}\n{said}\n{how}"))
     return 1 if bad else 0
 
 
@@ -599,6 +770,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--gate", choices=["on", "off"], default="on")
     r.add_argument("--temperature", type=float, default=0.2)
     r.add_argument("--max-steps", type=int, default=40)
+    r.add_argument("--retry", choices=sorted(AGAIN), default="same", help="--edit body: what a failed body is told")
+    r.add_argument("--tries", type=int, default=BODY_TRIES, help="--edit body: calls per stub")
+    r.add_argument("--retry-temperature", type=float, default=0.2, help="--edit body: temperature after the first call")
     r.add_argument("--messages", action="store_true", help="keep every message of a trial in its record")
     r.set_defaults(fn=cmd_run)
     s = sub.add_parser("summary")

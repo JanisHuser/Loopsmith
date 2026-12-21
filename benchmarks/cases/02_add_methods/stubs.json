@@ -1,0 +1,12 @@
+[
+ {
+  "file": "inventory.py",
+  "name": "Inventory.total_value",
+  "tests": "tests/test_inventory.py::test_total_value"
+ },
+ {
+  "file": "inventory.py",
+  "name": "Inventory.low_stock",
+  "tests": "tests/test_inventory.py::test_low_stock"
+ }
+]

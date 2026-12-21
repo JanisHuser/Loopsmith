@@ -1,0 +1,17 @@
+[
+ {
+  "file": "converter.py",
+  "name": "grams_to_ounces",
+  "tests": ""
+ },
+ {
+  "file": "converter.py",
+  "name": "ounces_to_grams",
+  "tests": ""
+ },
+ {
+  "file": "converter.py",
+  "name": "convert",
+  "tests": "tests/test_converter.py"
+ }
+]

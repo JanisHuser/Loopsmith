@@ -100,7 +100,8 @@ def tablespoons_to_milliliters(value: float) -> float | None:
 
 
 def convert(value: float, source: str, target: str) -> float | None:
-    """The value in another unit; the same unit gives the value back."""
+    """The value in another unit; the same unit gives the value back. A pair of units that _TABLE does not
+    have raises ValueError(f"cannot convert {source} to {target}")."""
     if source == target:
         return value
     function = _TABLE.get((source, target))
@@ -208,14 +209,14 @@ def kilometers_per_hour_to_knots(value: float) -> float | None:
 
 
 def grams_to_ounces(value: float) -> float | None:
-    """Grams to ounces."""
+    """Grams to ounces: value * 0.03527396, rounded to 6 decimals; None gives None."""
     if value is None:
         return None
     return round(value * 0.03527396, 6)
 
 
 def ounces_to_grams(value: float) -> float | None:
-    """Ounces to grams."""
+    """Ounces to grams: value * 28.349523, rounded to 6 decimals; None gives None."""
     if value is None:
         return None
     return round(value * 28.349523, 6)

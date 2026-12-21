@@ -13,7 +13,7 @@ def format_minutes(minutes: int) -> str:
 
 
 def parse_duration(text: str) -> int:
-    """'1 h 30 min' -> 90, '45 min' -> 45, '2 h' -> 120."""
+    """The minutes in '1 h 30 min' (90), '45 min' (45) or '2 h' (120); any other text raises ValueError."""
     match = re.fullmatch(r"(?:(\d+) h)?\s*(?:(\d+) min)?", text.strip())
     if not match or not text.strip():
         raise ValueError(f"not a duration: {text!r}")

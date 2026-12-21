@@ -21,4 +21,5 @@ class RecipeService:
         return [r for r in self._recipes if text.lower() in r.title.lower()]
 
     def search_by_tag(self, tag: str) -> list[Recipe]:
+        """The recipes that have this tag, whatever its case, in the order they were added."""
         return [r for r in self._recipes if tag.lower() in (t.lower() for t in r.tags)]

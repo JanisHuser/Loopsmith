@@ -1,0 +1,7 @@
+[
+ {
+  "file": "textutil.py",
+  "name": "slugify",
+  "tests": "tests/test_textutil.py"
+ }
+]

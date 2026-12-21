@@ -38,7 +38,9 @@ class Inventory:
         return self._items.get(name)
 
     def total_value(self) -> float:
+        """The sum of quantity * price over all items, rounded to 2 decimals."""
         return round(sum(item.quantity * item.price for item in self._items.values()), 2)
 
     def low_stock(self, threshold: int) -> list[str]:
+        """The names of the items whose quantity is below the threshold, in alphabetical order."""
         return sorted(item.name for item in self._items.values() if item.quantity < threshold)

@@ -157,3 +157,87 @@ def test_changes_of_an_answer_are_made_before_its_tool_calls_run():
     rec = bench.trial(CASE, ask, edit="fenced", keep=True)
     assert rec["accepted"] and rec["trace"] == ["FILE", "run_tests", "finish"]
     assert rec["messages"][3]["content"].startswith("exit code: 0") and rec["messages"][4]["content"].startswith("wrote")
+
+
+# ---------------------------------------------------------------- the leaf builder without an agent
+
+def answers(*texts: str):
+    """A model that gives these answers in turn, as plain text, and what it was asked."""
+    left, seen = list(texts), []
+
+    def ask(messages: list, tools: list) -> dict:
+        seen.append((list(messages), tools))
+        return {"choices": [{"message": {"content": left.pop(0)}}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 5}}
+    return ask, seen
+
+
+GOOD = '```python\ntext = re.sub(r"[^a-z0-9]+", "-", text.lower())\nreturn text.strip("-")\n```'
+
+
+def test_a_stub_is_filled_in_one_call_without_tools():
+    ask, seen = answers(GOOD)
+    rec = bench.fill(CASE, ask)
+    assert rec["accepted"] and (rec["stubs"], rec["filled"], rec["filled_first"], rec["calls"]) == (1, 1, 1, 1)
+    assert rec["trace"] == ["slugify@1"] and rec["end"] == "filled" and rec["edit"] == "body"
+    assert rec["brief"] == "stub, 2 calls, retry same"
+    messages, tools = seen[0]
+    assert tools == [] and messages[0]["content"] == bench.BODY_SKILL
+    assert "raise NotImplementedError" in messages[1]["content"] and "def test_slugify_edges" in messages[1]["content"]
+    assert messages[1]["content"].endswith("Write the body of `slugify`.")
+
+
+def test_a_body_that_fails_its_tests_gets_one_more_call_with_the_gates_output():
+    ask, seen = answers('```python\nreturn text.lower()\n```', GOOD)
+    rec = bench.fill(CASE, ask, keep=True)
+    assert rec["accepted"] and rec["filled_first"] == 0 and rec["trace"] == ["slugify@2"] and rec["errors"] == {"gate": 1}
+    again = seen[1][0][-1]["content"]
+    assert again.startswith("That body did not pass:") and "test_slugify" in again
+    assert len(rec["messages"][0]) == 5
+
+
+def test_a_stub_is_left_empty_after_two_failed_calls():
+    rec = bench.fill(CASE, answers("```python\nreturn text\n```", "I am not sure.\n```python\nreturn (\n```")[0])
+    assert not rec["accepted"] and rec["filled"] == 0 and rec["end"] == "not filled"
+    assert rec["errors"] == {"gate": 1, "refused": 1} and rec["calls"] == 2
+
+
+def test_an_answer_with_its_signature_gives_its_body_and_a_second_function_is_refused():
+    with_signature = ('def slugify(text: str) -> str:\n    """Doc."""\n    def clean(t):\n        return t.strip("-")\n'
+                      '    return clean(text)\n')
+    assert bench.body_from(with_signature, "slugify") == 'def clean(t):\n    return t.strip("-")\nreturn clean(text)'
+    assert bench.body_from("    return 1\n", "Inventory.total_value") == "return 1"
+    for bad, why in (("def slugify(text):\n    return text\n\ndef helper():\n    return 1\n", "another function"),
+                     ('def slugify(text):\n    """Only this."""\n', "no body"), ("```python\n\n```", "no code"),
+                     ("return (", "does not parse (its line 1")):
+        try:
+            bench.body_from(bad, "slugify")
+        except ValueError as e:
+            assert why in str(e)
+        else:
+            raise AssertionError(bad)
+
+
+def test_a_body_goes_in_below_the_docstring_at_the_methods_indentation():
+    stub = (bench.CASES / "02_add_methods" / "stubs" / "inventory.py").read_text()
+    out = bench.splice(stub, "Inventory.total_value", "total = 0.0\nreturn total")
+    assert ('        """The sum of quantity * price over all items, rounded to 2 decimals."""\n        total = 0.0\n'
+            "        return total\n\n    def low_stock") in out
+    assert out.count("raise NotImplementedError") == 1 and bench.body_of(out, "Inventory.total_value") == (
+        "total = 0.0\nreturn total")
+
+
+def test_the_summary_counts_stubs_filled_per_minute():
+    rows = [bench.fill(CASE, answers(GOOD)[0]) | {"model": "m", "think": "off", "seconds": 30.0} for _ in range(2)]
+    (s,) = bench.summarize(rows)
+    assert (s["stubs_filled"], s["first_call"], s["stubs_per_minute"], s["acceptance"]) == ("2/2", "2/2", 2.0, 1.0)
+
+
+def test_a_retry_can_ask_for_the_reason_first_and_go_to_another_caller():
+    first, seen = answers("```python\nreturn text\n```")
+    second, seen_again = answers("```python\nreturn text\n```", f"It never strips the dashes.\n```python\nreturn text\n```\n"
+                                 f"A body that does:\n{GOOD}")
+    rec = bench.fill(CASE, first, retry="diagnose", tries=3, again=second)
+    assert rec["accepted"] and rec["trace"] == ["slugify@3"] and rec["brief"] == "stub, 3 calls, retry diagnose"
+    assert len(seen) == 1 and len(seen_again) == 2
+    assert seen_again[0][0][-1]["content"].endswith(bench.AGAIN["diagnose"])

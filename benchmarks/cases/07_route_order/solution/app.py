@@ -42,6 +42,7 @@ def list_items() -> tuple[int, object]:
 
 @app.get("/items/export")
 def export_items() -> tuple[int, object]:
+    """200 and the items as CSV text: a first line `id,name,grams`, then one line per item by id, joined by newlines."""
     rows = [f"{item['id']},{item['name']},{item['grams']}" for _, item in sorted(ITEMS.items())]
     return 200, "\n".join(["id,name,grams", *rows])
 
