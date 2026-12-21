@@ -120,3 +120,17 @@ def test_resetting_the_usage_statistics(client, monkeypatch, tmp_path):
     r = c.post(f"/api/projects/{pid}/usage/reset")
     assert r.status_code == 200 and r.json()["total"]["calls"] == 0
     assert c.post("/api/projects/missing/usage/reset").status_code == 404
+
+
+def test_the_metrics_of_a_stretch_of_time(client, monkeypatch):
+    """Whether a harness change helped: the stretch before it against the one after (docs/harness-measurements.md)."""
+    c, _ = client
+    pid = store.create_project("measured", "test")["id"]
+    monkeypatch.setattr(api.runs, "read", lambda p: [
+        {"group": "builder", "ended": 150.0, "outcome": "finished", "seconds": 60.0, "llm_ms": 30000.0},
+        {"group": "builder", "ended": 950.0, "outcome": "no_progress", "seconds": 60.0}])
+    whole = c.get(f"/api/projects/{pid}/metrics").json()
+    assert set(whole) == {"total", "by_group", "by_ticket"} and whole["total"]["runs"] == 2  # as before
+    part = c.get(f"/api/projects/{pid}/metrics", params={"since": 100, "until": 200}).json()
+    assert (part["runs"], part["finished_share"], part["model_minutes"], part["done"]) == (1, 1.0, 0.5, 0)
+    assert c.get(f"/api/projects/{pid}/metrics", params={"since": 900}).json()["runs"] == 1  # until now

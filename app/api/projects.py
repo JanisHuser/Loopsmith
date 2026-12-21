@@ -1,4 +1,5 @@
 """Projects: requirements, stories, concept, changes, tickets, clarifications, approvals and the loop."""
+import time
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
@@ -6,7 +7,7 @@ from pydantic import BaseModel
 
 from ..chat import implementation, sessions
 from ..core import store, usage
-from ..domain import metrics
+from ..domain import metrics, runs
 from ..loop import actions, analysis, audit, changes, pipeline, runner
 from ..project import board, concept, exploits, headlines, requirements
 from ..workspace import sandbox, screenshots
@@ -380,9 +381,14 @@ def get_usage(pid: str):
 
 
 @router.get("/api/projects/{pid}/metrics")
-def get_metrics(pid: str):
-    """Runs per role group and per ticket: calls, tokens, time, outcomes, refused finishes (app/domain/metrics.py)."""
-    return metrics.summary(guard(store.load, pid))
+def get_metrics(pid: str, since: float | None = None, until: float | None = None):
+    """Runs per role group and per ticket: calls, tokens, time, outcomes, refused finishes (app/domain/metrics.py).
+    With since and/or until (epoch seconds): that stretch of time alone, with what came of the tickets in it
+    (metrics.window), to set the stretch before a harness change against the one after."""
+    p = guard(store.load, pid)
+    if since is None and until is None:
+        return metrics.summary(p)
+    return metrics.window(p, runs.read(pid), since or 0.0, until if until is not None else time.time())
 
 
 @router.post("/api/projects/{pid}/usage/reset")
