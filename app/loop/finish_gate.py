@@ -34,7 +34,7 @@ from ..core import guidance, store
 from ..domain import checks as criteria_checks
 from ..domain import leaves
 from ..project import tickets
-from ..workspace import clones, deps, phases, sandbox, ticketwork
+from ..workspace import clones, deps, phases, routes, sandbox, structure, ticketwork
 from ..workspace.shell import IGNORE_DIRS, run_shell
 from . import acceptance, ticket_qa, verify
 
@@ -107,6 +107,8 @@ def check(pid: str, tid: str, asked: set[str] | None = None) -> dict:
     if spare := leftovers(ws, t["id"]):
         failed = True
         lines.append(spare)
+    if failed and (never := unreached(ws, t, "\n".join(lines))):
+        lines.insert(0, f"FIRST: {never}\n")  # the cause, before the outputs it explains
     store.emit(pid, "check", f"{tid} finish gate: {'FAIL' if failed else 'PASS'}", passed=not failed)
     return {"passed": not failed, "text": "\n".join(x for x in lines if x) or "nothing to check for this ticket"}
 
@@ -420,6 +422,25 @@ def broken_by(pid: str, t: dict) -> str:
     return ("These failures are NOT old: all unit tests passed before this ticket started. Something it changed since, "
             "in this run or an earlier one, causes them:\n" + "\n".join(files[:CHANGED_SHOWN]) + "\n"
             "undo_changes puts a file of this list back when the ticket does not need its change.")
+
+
+def unreached(ws: Path, t: dict, said: str) -> str:
+    """Said first in a refusal: the routes that are never reached (workspace/routes.py) among those the ticket is
+    about: named in its interface, in its done_when tests or in what the checks just said (`said`). '' when none.
+    Four leaves of the recipe manager were to serve GET /api/v1/recipes/import, declared below
+    /api/v1/recipes/{recipe_id}: their tests got that route's 500, and none of their workers found out why."""
+    about = [str(t.get("interface") or ""), said]
+    for test in leaves.tests_by_file(t):
+        try:
+            about.append((ws / test).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+    text = "\n".join(about)
+    found = [routes.note(f, s) for f, s in routes.in_files(ws, structure.list_files(ws)) if s.path in text]
+    if not found:
+        return ""
+    return ("a route this ticket's checks call is never reached, whatever its function does:\n"
+            + "\n".join(f"- {x}" for x in found[:5]))
 
 
 def leftovers(ws, tid: str) -> str:

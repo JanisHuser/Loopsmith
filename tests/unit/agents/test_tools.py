@@ -728,3 +728,21 @@ def test_new_code_outside_the_source_tree_is_refused_once(tmp_path):
     assert tb.t_write_file("src/app/services/import_service.py", "x = 1\n").startswith("wrote ")
     assert tb.t_write_file("recipes/import_service.py", "x = 1\n").startswith("wrote ")  # it is meant
     assert tb.t_write_file("static/js/view.js", "x = 1\n").startswith("wrote ")  # no tree of that language yet
+
+
+def test_a_write_is_told_of_the_route_it_added_that_is_never_reached(tmp_path):
+    """The recipe manager's leaves added GET /api/v1/recipes/import below /api/v1/recipes/{recipe_id}: their tests
+    got that route's 500 and none of their workers found out why."""
+    main = ('@app.get("/recipes/{recipe_id}")\ndef read(recipe_id): ...\n\n\n'
+            '@app.get("/recipes/search")\ndef search(): ...\n')
+    (tmp_path / "main.py").write_text(main)
+    tb = box(tmp_path)
+    page = '\n\n@app.get("/recipes/import")\ndef page(): ...\n'
+    out = tb.execute("edit_file", {"path": "main.py", "old": "def search(): ...\n",
+                                   "new": "def search(): ...\n" + page})[0]
+    assert out.startswith("edited main.py\nBUT main.py:9: GET /recipes/import is never reached.")
+    assert "above line 1" in out and "/recipes/search is never" not in out  # its own, not what was there before
+    out = tb.execute("edit_file", {"path": "main.py", "old": "def page(): ...", "new": "def page(): return 1"})[0]
+    assert out == "edited main.py"  # said once a run
+    out = tb.execute("write_file", {"path": "other.py", "content": main})[0]
+    assert "BUT other.py:5: GET /recipes/search is never reached" in out  # a new file: all of it is the run's

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
-from ..workspace import (deps, leafclones, longrun, phases, playbooks, sandbox, structure, syntax, ticketwork,
+from ..workspace import (deps, leafclones, longrun, phases, playbooks, routes, sandbox, structure, syntax, ticketwork,
                          treeguard)
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
@@ -485,6 +485,7 @@ class ToolBox:
         self.known: dict[str, str] = {}
         self.numbered: dict[str, str] = {}  # the files whose line numbers the run has seen, as they were then
         self.twins_told: set[str] = set()  # new files refused once for the name of an existing module
+        self.routes_told: set[tuple[str, str, str]] = set()  # routes never reached that a write was told of
         self.known_as = "bundle"
         self.changes = 0  # how often a tool changed files (a write, an edit, a command; runtime's no-progress rule)
         self.versions: dict[str, set[int]] = {}  # the contents each file had in this run (hashes), see _changed
@@ -825,7 +826,7 @@ class ToolBox:
         after its own frames. The write stands: a long file is written in parts."""
         why, at = syntax.problem(text, rel)
         if not why:
-            return ""
+            return self._unreached(rel, text)
         note = f"\nBUT {rel} DOES NOT PARSE as it is now ({why})"
         if not at:
             return note + ". Correct that before you run anything."
@@ -834,6 +835,16 @@ class ToolBox:
                if "replace_lines" in self.names else "edit_file with one of the lines above as `old`")
         return (f"{note}:\n{numbered(text, max(1, at - 2), at + 2)}\nNo test of it can pass like this. If the file "
                 f"is not finished, add the rest; else correct it now: {how}.")
+
+    def _unreached(self, rel: str, text: str) -> str:
+        """What a write is told besides when it left a route that is never reached (workspace/routes.py): said once
+        a run for each, and only for those the run added, not for what was in the file before it."""
+        if not rel.endswith(".py"):
+            return ""
+        new = [s for s in routes.added(self._originals.get(rel) or "", text)
+               if (rel, s.method, s.path) not in self.routes_told]
+        self.routes_told.update((rel, s.method, s.path) for s in new)
+        return "".join(f"\nBUT {routes.note(rel, s)}" for s in new)
 
     def _by_number(self, rel: str, text: str, told: str) -> str:
         """What an edit whose `old` missed is told besides: the same edit by line number. Where the answer shows the

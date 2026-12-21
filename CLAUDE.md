@@ -71,7 +71,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
                          locked configs, baseline), screenshots, longrun,
                          treeguard (what an agent's shell command changed, and undoing it), syntax (whether files an agent
-                         wrote still parse: a merge's, and said in the answer of every write and edit),
+                         wrote still parse: a merge's, and said in the answer of every write and edit), routes (a web
+                         route that is never reached, declared below one that matches its URL: said at the write that
+                         adds it and first in a refused finish),
                          ticketwork (what a ticket changed over all its runs, and undoing it), appstate (the
                          database files git ignores in a clone: cleared before a leaf's next run and before a merge
                          is tested, so a check runs on what a fresh checkout has)

@@ -188,6 +188,31 @@ def test_a_leaf_owes_its_done_when_tests(project, monkeypatch):
         in listing
 
 
+def test_a_refusal_names_first_the_route_the_tickets_test_never_reaches(project, monkeypatch):
+    """Four leaves of the recipe manager were to serve GET /api/v1/recipes/import, declared below
+    /api/v1/recipes/{recipe_id}: each test got that route's 500, three were FAILED for the user, and the supervisor
+    called the database error unrelated."""
+    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: (1, "E   assert 500 == 200"))
+    ws = store.workspace(project)
+    (ws / "tests").mkdir()
+    (ws / "tests/test_view.py").write_text('def test_page(client):\n    assert client.get("/recipes/import")\n')
+    main = ('@app.get("/recipes/{recipe_id}")\ndef read(recipe_id): ...\n\n\n'
+            '@app.get("/recipes/search")\ndef search(): ...\n\n\n@app.get("/recipes/import")\ndef page(): ...\n')
+    (ws / "main.py").write_text(main)
+    leaf(project, ["tests/test_view.py::test_page"])
+    res = finish_gate.check(project, "TKT-1")
+    assert not res["passed"]
+    assert res["text"].startswith("FIRST: a route this ticket's checks call is never reached")
+    assert "- main.py:9: GET /recipes/import is never reached." in res["text"] and "above line 1" in res["text"]
+    assert "/recipes/search is never" not in res["text"]  # not what this ticket is about
+    (ws / "main.py").write_text(main.replace("@app.get(\"/recipes/import\")\ndef page(): ...\n", ""))
+    assert "never reached" not in finish_gate.check(project, "TKT-1")["text"]  # nothing to say: only the failure
+    (ws / "main.py").write_text(main)
+    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: (0, "PASSED"))
+    res = finish_gate.check(project, "TKT-1")
+    assert res["passed"] and "never reached" not in res["text"]  # said with a refusal, never a reason for one
+
+
 def test_a_leafs_worker_is_told_where_its_tests_stand_before_its_first_step(project, monkeypatch):
     """A run on the 8B waited 17 minutes for the GPU, then read the same lines 19 times in 26 seconds and ended
     without having run a test."""
