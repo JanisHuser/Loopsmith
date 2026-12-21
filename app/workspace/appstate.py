@@ -5,7 +5,8 @@ no commit and no merge, and it stays from one run to the next: two clones of the
 The recipe manager's vendor bug passed its gate and QA in its own clone, whose database still had the tables an
 earlier run had made, and failed three times on the feature branch, whose database was empty: the app never created
 its tables. Its worker could not see that in its clone. So a check is run on the state a fresh checkout has:
-clear() removes those files before a leaf's next run and before a merge is tested.
+clear() removes those files before a leaf's next run, before a merge is tested and before every run of the
+checks (loop/acceptance.run_setup): a worker's own unit tests make such a file during its run as well.
 """
 import subprocess
 from pathlib import Path

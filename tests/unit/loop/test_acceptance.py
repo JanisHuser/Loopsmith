@@ -6,6 +6,7 @@ from app.agents.verifier import Verifier
 from app.core import store
 from app.loop import acceptance
 from app.workspace import clones
+from tests.unit import gitrepo
 
 
 @pytest.fixture
@@ -353,3 +354,21 @@ def test_a_ticket_for_what_a_later_feature_delivers_does_not_make_the_check_too_
     assert acceptance.unstarted(p, "REQ-1") == [named["id"], plain["id"], own["id"]]  # all of it is held
     assert acceptance.unstarted(p, "REQ-1", {"REQ-1.2"}, "F1") == [own["id"]]
     assert acceptance.unstarted(p, "REQ-1", {"REQ-1.3"}, "F1") == [named["id"], own["id"]]
+
+
+def test_the_checks_run_on_the_database_a_fresh_checkout_has(pid, monkeypatch):
+    """The recipe manager's vendor bug passed its gate in its own clone on the tables its unit tests had left in
+    recipes.db; the app itself never created them, and every merge failed."""
+    said = []
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: said.append(text))
+    monkeypatch.setattr(acceptance.deps, "install", lambda ws: None)
+    ws = store.workspace(pid)
+    gitrepo.init(ws)
+    gitrepo.commit(ws, {".gitignore": "*.db\n", "seed.sqlite": "committed"}, "start")
+    (ws / "recipes.db").write_text("tables of an earlier run")
+    setup = "test ! -e recipes.db && touch made_by_setup.db"
+    store.mutate(pid, lambda p: p.update(plan={"setup_command": setup, "contract": ""}))
+    acceptance.run_setup(pid)
+    assert not (ws / "recipes.db").exists() and (ws / "seed.sqlite").exists()
+    assert (ws / "made_by_setup.db").exists()  # the setup runs after it: what it makes is there for the checks
+    assert any("recipes.db removed before the checks run" in t for t in said)

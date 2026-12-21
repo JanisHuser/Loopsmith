@@ -6,7 +6,7 @@ import threading
 from ..agents.verifier import Verifier, dispute_note, flaw_note, hollow
 from ..core import store
 from ..project import checkrules, feature_plan, tickets
-from ..workspace import clones, deps
+from ..workspace import appstate, clones, deps
 from ..workspace.shell import run_shell
 from . import runner
 
@@ -21,7 +21,13 @@ def set_req(pid: str, rid: str, **fields) -> None:
 
 def run_setup(pid: str) -> None:
     """The project's declared dependencies (workspace/deps.py) and the plan's setup command (idempotent), before
-    checks are written or run."""
+    checks are written or run. First the database files git ignores go (workspace/appstate.py): a check is run on
+    what a fresh checkout has after its setup, whoever runs it. The recipe manager's vendor bug passed its finish
+    gate five times in its own clone, on the tables its worker's unit tests had left in recipes.db, and failed each
+    merge on the feature's branch, where the app (which never creates its tables) had none."""
+    if gone := appstate.clear(store.workspace(pid)):
+        store.emit(pid, "info", f"{', '.join(gone[:4])} removed before the checks run: git ignores it, so no "
+                                f"checkout has it, and a check is run on what a fresh checkout has after its setup")
     if (done := deps.install(store.workspace(pid))) is not None:
         store.emit(pid, "setup", f"dependencies exit {done[1]}\n{done[2][-1500:]}")
     setup = (store.load(pid).get("plan") or {}).get("setup_command")
