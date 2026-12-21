@@ -654,6 +654,25 @@ def test_a_second_module_of_an_existing_name_is_refused_once(tmp_path):
     assert tb.t_write_file("src/app/models/discount.py", "x = 1\n").startswith("wrote ")
 
 
+def test_a_leaf_models_run_never_creates_a_second_module_of_an_existing_name(tmp_path):
+    """The recipe manager's TKT-83: its ticket named recipes/import_service.py, the app's is
+    src/app/services/import_service.py. Refused once, the leaf model wrote the second one: 15 lines nothing imports.
+    Its own test passed on them, QA passed it, and the ticket was done."""
+    (tmp_path / "src" / "app" / "services").mkdir(parents=True)
+    (tmp_path / "src" / "app" / "services" / "import_service.py").write_text(BIG)
+    tb = box(tmp_path)
+    tb.own = {"recipes/import_service.py", "tests/test_units.py"}
+    for _ in range(3):  # however often it asks
+        out = tb.t_write_file("recipes/import_service.py", "class ImportService: ...\n")
+        assert out.startswith("error: not written. recipes/import_service.py would be a second module named like "
+                              "src/app/services/import_service.py")
+        assert "edit_file" in out and "again" not in out and not (tmp_path / "recipes").exists()
+    assert tb.t_write_file("tests/test_units.py", "def test_x(): assert True\n").startswith("wrote ")
+    assert tb.t_write_file("src/app/services/unit_service.py", "x = 1\n").startswith("wrote ")  # a new name is free
+    assert tb.execute("edit_file", {"path": "src/app/services/import_service.py", "old": BIG[:20],
+                                    "new": "import units\n" + BIG[:20]})[0].startswith("edited")
+
+
 def test_an_acceptance_check_run_by_hand_is_run_as_the_gate_runs_it(tmp_path, monkeypatch):
     """The recipe manager's TKT-132 ran `pytest .loopsmith/acceptance/test_req_4.py` 13 times in two runs, against a
     server left running in its sandbox: 500 each time, whatever it had changed."""

@@ -344,6 +344,13 @@ UNDO_HINT = " To take back all your ticket changed in it, call undo_changes."
 # The recipe manager's leaf model replaced the app's main.py (543 lines) with 21 of its own, three tickets in two
 # days, each with a reason ("requires adding the get_preferences function"): the app no longer started in its clone,
 # and two of the tickets ended FAILED for the user.
+# The recipe manager's TKT-83 on the leaf model: its ticket named recipes/import_service.py, the app's is
+# src/app/services/import_service.py (335 lines). Refused once, it wrote the second one: 15 lines that nothing
+# imports, with a name it never defined. Its own test passed on them, QA passed it, the ticket was done.
+TWIN_NOT_HERE = ("error: not written. {path} would be a second module named like {twin}: the app imports {twin}, so "
+                 "nothing would use the new one. This run does not create it. Read {twin} and add what your ticket "
+                 "needs to it with edit_file (a function, a method, an import; to add after its last line, replace "
+                 "that line with itself plus the new lines), and import it from there in your test.")
 NOT_YOUR_FILE = ("error: not allowed. {files}: not a file of this ticket (its files: {own}), so it is not this "
                  "ticket's to rewrite or delete. Other tickets' code is in it. Keep it as it is and add only what "
                  "your ticket needs there with edit_file (an import, a route, a line of wiring): a small edit needs "
@@ -765,7 +772,10 @@ class ToolBox:
 
     def _twin(self, rel: str) -> str:
         """A new source file with the name of an existing module, or in a top-level directory the project has no
-        code in, is refused once in a run (structure.misplaced); written again, it is meant."""
+        code in, is refused once in a run (structure.misplaced); written again, it is meant. A leaf model's run
+        does not write a second module at all (TWIN_NOT_HERE)."""
+        if self.own is not None and (found := structure.twins(structure.list_files(self.root), rel)):
+            return TWIN_NOT_HERE.format(path=rel, twin=found[0])
         if rel in self.twins_told or not (why := structure.misplaced(structure.list_files(self.root), rel)):
             return ""
         self.twins_told.add(rel)
