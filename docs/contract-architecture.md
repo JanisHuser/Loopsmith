@@ -38,6 +38,41 @@ Not Rattle: a research preview from December 2026, unmaintained, and small model
 harder to write than the code they prove. Not a Loopsmith runtime library either: every built project would depend
 on it.
 
+## Keeping contracts
+
+The signature belongs to the designer, the body to the builder. Code checks the boundary.
+
+- After every builder run, each stub's signature and types are compared with the stub plan. A change is undone and
+  the builder is told to dispute it instead.
+- Contract tests are locked like the acceptance tests: readable, not writable. Pre- and postconditions live there,
+  not in the body.
+- The strict typecheck runs over the whole project, so callers and callees agree.
+
+An unfilled stub must not break other work:
+
+- Stubs land on main before any feature starts, so every clone has every signature.
+- A ticket starts only when the stubs it calls are filled. The dependency graph spans features.
+- An unfilled stub raises its own error. A test that reaches one is "blocked on X", not a failure.
+- A feature's gates (acceptance, Run, attack) start once every stub it reaches is filled.
+
+Features therefore run mostly one after another. That is accepted, as long as the leaf builder gets faster.
+
+## A faster leaf builder
+
+The leaf stops being an agent. In order of expected gain:
+
+1. **One call, no tool loop.** The prompt holds the stub, the signatures it calls and its tests. The model returns
+   the body, code splices it in, the gate runs. On a failure: the gate's output and one more try, then a `ToolAgent`
+   run, the bigger model or a dispute.
+2. **Parallel leaves inside a feature.** Stubs that do not depend on each other are filled at the same time. Code
+   inserts the bodies, so two leaves in one file do not conflict.
+3. **A cheap gate per ticket.** Only that stub's tests and the typecheck. The full suite, Run and acceptance run
+   once per feature.
+4. **Tuning, each measured against a baseline:** more request slots on the model server, a fixed prompt prefix the
+   server can cache, no thinking for small stubs.
+
+A body the leaf cannot write in one reply should have been two stubs: that is a rule for the designer.
+
 ## Agents
 
 | Agent | Change |
