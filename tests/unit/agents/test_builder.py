@@ -513,3 +513,17 @@ def test_a_leaf_models_run_is_given_its_leafs_own_files_for_rewrites(leaf, ticke
     assert builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid)).toolbox.own is None
     store.mutate(pid, lambda p: tickets.get(p, tid).update(files=[]))
     assert builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid)).toolbox.own is None
+
+
+def test_a_run_on_the_leaf_model_is_not_given_the_projects_quality_checks(ticket):
+    """162 of the recipe manager's 176 run_quality calls were a leaf model's: one run called it 13 times in three
+    minutes, each time answered with the whole project's findings, and changed nothing of its ticket."""
+    pid, tid = ticket
+    leaf_run = builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid))
+    tb = leaf_run.toolbox
+    assert "run_quality" not in leaf_run.grants() and "quality" not in tb.offered
+    for out in (tb.execute("run_quality", {})[0], tb.execute("use_skill", {"name": "quality"})[0]):
+        assert out.startswith("error: not for this run: the quality and structure checks")
+        assert "run_tests" in out and "call finish" in out  # the way on, in the same run
+    other = builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid))
+    assert "run_quality" in other.grants() and "quality" in other.toolbox.offered

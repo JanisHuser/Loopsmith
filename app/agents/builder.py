@@ -283,6 +283,13 @@ ENV_NOT_HERE = ("error: not for this run: {what} is the project's packages and s
                 "project (src..., app...) means that file is missing or misspelled: create it with write_file or "
                 "correct the import. Only when a package from outside the project is missing: say which one in one "
                 "sentence with write_comment, then call finish. The next run on this ticket installs it")
+# Of the 176 run_quality calls of the recipe manager's runs, 162 were a leaf model's: one run called it 13 times in
+# three minutes, each answered with the whole project's findings (1116 lint errors, a file the layout wants and the
+# project never had), and ended without a change to its ticket's files.
+QUALITY_NOT_HERE = ("error: not for this run: the quality and structure checks cover the whole project and are "
+                    "judged for the feature, not for this ticket. Nothing in them refuses your finish. What your "
+                    "finish is held to is listed in your task: make your \"Done when\" tests pass (edit_file, then "
+                    "run_tests), then call finish.")
 SPLIT_NOT_HERE = ("error: this run cannot split {tid}: whether a ticket is too big is decided by the next run on it, "
                   "on the stronger model. Do one piece now: make one of its \"Done when\" tests pass with small "
                   "edits (edit_file, then run_tests). When you get no further, call finish and say in the summary "
@@ -369,8 +376,9 @@ class Builder(ToolAgent):
 
     def grants(self) -> dict[str, Callable[..., str]]:
         out = skill_tools(self.pid, self.role)
-        if self.role.startswith("leaf:"):  # the environment is not a leaf model's to change (ENV_NOT_HERE)
-            out.pop("write_playbook", None)
+        if self.role.startswith("leaf:"):  # the environment is not a leaf model's to change (ENV_NOT_HERE), and
+            out.pop("write_playbook", None)  # the project's quality not its to judge (QUALITY_NOT_HERE)
+            out.pop("run_quality", None)
         if self.dispute is not None:
             out["dispute_check"] = self.dispute_check
         if self.tid and not self.role.startswith("leaf:"):  # a leaf's run cannot split: not offered, not refused
@@ -393,6 +401,7 @@ class Builder(ToolAgent):
             tb.own = leaves.footprint(t) if leaves.is_spec(t) else None  # the rest it edits, it does not rewrite
         if self.role.startswith("leaf:"):
             tb.withheld["write_playbook"] = tb.withheld["environment"] = ENV_NOT_HERE.format(what="the environment")
+            tb.withheld["run_quality"] = tb.withheld["quality"] = QUALITY_NOT_HERE
             tb.locked = {f: ENV_NOT_HERE.format(what=f) for f in sorted(devops.DEP_FILES | PLAYBOOK_FILES)}
         return tb
 
