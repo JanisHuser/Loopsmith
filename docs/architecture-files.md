@@ -7,7 +7,7 @@ system is for, its stack, who it talks to and its layers. Everything below that 
 
 ## The file
 
-`docs/architecture/recipe-api/system.md`
+`docs/architecture/recipe-api.md`
 
 ```markdown
 ---
@@ -30,7 +30,8 @@ Python, FastAPI, SQLite
 
 ## Rules
 
-- The folder is the identity: `recipe-api`. Folder name and title are the same name.
+- The file is named after its system. The path is the identity: `recipe-api`. File name and title are the same
+  name.
 - The header holds the title and the status (`draft` or `agreed`), nothing else.
 - The body starts with one sentence: what the system is responsible for.
 - `Stack`: one line.
@@ -45,7 +46,7 @@ Code checks every save and refuses a file that breaks a rule, as for requirement
 
 | Level | Written by | Lives in | Agreed by |
 |---|---|---|---|
-| Systems, stack, layers | system architect | `docs/architecture/<system>/system.md` | the user |
+| Systems, stack, layers | system architect | `docs/architecture/<system>.md` | the user |
 | Files, classes, signatures | designer | the code, as stubs | nobody: code checks them against the file |
 
 - The system architect runs for every project. Even one system needs its stack and its layers.
