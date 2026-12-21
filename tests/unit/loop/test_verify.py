@@ -356,6 +356,24 @@ def test_a_failing_check_run_with_the_app_says_what_the_app_logged(tmp_path, mon
     assert c["passed"] and c["app"] == "" and "vendors" not in c["output"]  # a passing check needs no log
 
 
+def test_a_check_that_imports_the_app_says_what_a_missing_table_means(tmp_path, monkeypatch):
+    """The recipe manager's REQ-10 check calls the app through a test client: no app is started, so there is no log,
+    and "no such table: recipes" stood in a traceback of the check. TKT-64 (a view) failed on it six times."""
+    req = {"id": "REQ-1", "acceptance_criteria": ["a"], "check": {"command": "pytest t.py"}}
+    monkeypatch.setattr(verify.checkrules, "hollow", lambda cmd, ws: "")
+    monkeypatch.setattr(verify.checkrules, "flaws", lambda *a, **k: [])
+    out = ("E   sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) no such table: recipes\n"
+           "FAILED t.py::test_REQ_1_1_lists - sqlalchemy.exc.OperationalError\n1 failed")
+    monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, limit: (1, out))
+    c = verify.run_check(tmp_path, req, None, {"run": {}})
+    assert c["app"].startswith("What the check's output says about the app:\n  -> The app has no table `recipes`")
+    assert c["output"].endswith(c["app"])  # the gate keeps it whole when it shortens the rest (failing_output)
+    monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, limit: (1, "FAILED t.py::test_REQ_1_1_lists\n1 failed"))
+    assert verify.run_check(tmp_path, req, None, {"run": {}})["app"] == ""
+    monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, limit: (0, "no such table: x\n1 passed"))
+    assert verify.run_check(tmp_path, req, None, {"run": {}})["app"] == ""  # a passing check needs no hint
+
+
 def test_the_line_that_names_the_error_is_kept_when_details_follow_it():
     """The vendor bug's worker read the parameters of an INSERT and a link to SQLAlchemy's help; the line that said
     "no such table: vendors" was two lines further up."""

@@ -217,6 +217,11 @@ def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | N
     if isinstance(served, tuple):
         (code, out, log), note = served, WITH_APP
         app = app_said(log) if code != 0 else ""
+    if code != 0 and "has no table" not in app and (hint := no_table(out)):
+        # A check that imports the app (a test client) has the app's errors in its own output, and no log: the
+        # recipe manager's REQ-10 check failed on "no such table: recipes" for a ticket whose file was a view; its
+        # workers and the supervisor went after the status code of another route, six runs long.
+        app = "\n".join(x for x in (app, f"What the check's output says about the app:\n{hint}") if x)
     ids = criteria.ids(req)
     v = criteria_checks.verdict(out, code, ids, set(ids) - later if later and set(ids) & later else None)
     return {"exit": code, "passed": v["passed"], "criteria": v, "summary": criteria_checks.summary(v), "app": app,
