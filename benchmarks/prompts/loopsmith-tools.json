@@ -1,0 +1,380 @@
+[
+ {
+  "type": "function",
+  "function": {
+   "name": "list_files",
+   "description": "List the workspace's files as a tree.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "default '.'"
+     },
+     "depth": {
+      "type": "integer",
+      "description": "default 3"
+     }
+    },
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "read_file",
+   "description": "Read a text file with line numbers.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "start_line": {
+      "type": "integer"
+     },
+     "end_line": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "path"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "write_file",
+   "description": "Create a file. Change existing ones with edit_file; replacing most of one needs allow_rewrite first.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "content": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "content"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "edit_file",
+   "description": "Replace an exact, unique snippet of a file you have read. To insert, repeat an anchor line in `new`. Keep edits small.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "old": {
+      "type": "string",
+      "description": "exact text to replace"
+     },
+     "new": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "old",
+     "new"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "replace_lines",
+   "description": "Replace lines start_line-end_line (read_file's numbers) with `new`.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "start_line": {
+      "type": "integer"
+     },
+     "end_line": {
+      "type": "integer"
+     },
+     "new": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "start_line",
+     "end_line",
+     "new"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "search",
+   "description": "Regex search in the workspace; returns file:line: text.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "pattern": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "pattern"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "run_command",
+   "description": "Run a bash command in the workspace root. A server in the foreground is stopped after a few seconds: use run_app, or `timeout 30 bash -c '<server> & sleep 3; curl -s localhost:PORT/'`. GUI apps show on the user's virtual desktop; `browser <url>` opens a page there.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string"
+     },
+     "timeout": {
+      "type": "integer",
+      "description": "seconds, default 300"
+     }
+    },
+    "required": [
+     "command"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "run_tests",
+   "description": "Run the project's unit/integration tests; returns the failures. Does not start the app.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "type": "string",
+      "description": "only this test file or filter"
+     }
+    },
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "run_app",
+   "description": "Run the app as the run gate does, in its sandbox (base + prod playbooks, not yours): setup, start, wait until ready, smoke command, stop. Returns the step that failed and the app log. Not a test.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "allow_rewrite",
+   "description": "Call before you delete an existing file or replace most of it, by any tool. Not needed for new files, moves and small edits. QA reads the reason. Never to drop a failing test.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "paths": {
+      "type": "string",
+      "description": "files (one per line)"
+     },
+     "reason": {
+      "type": "string",
+      "description": "why the code cannot stay"
+     }
+    },
+    "required": [
+     "paths",
+     "reason"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "ask_clarification",
+   "description": "Report missing information instead of guessing. With an assumption you go on; without one your ticket waits for the user (then call finish).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "question": {
+      "type": "string"
+     },
+     "assumption": {
+      "type": "string",
+      "description": "omit when you cannot go on"
+     }
+    },
+    "required": [
+     "question"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "undo_changes",
+   "description": "Put files back as they were before your ticket's first run.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "paths": {
+      "type": "string",
+      "description": "files (one per line)"
+     }
+    },
+    "required": [
+     "paths"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "read_task",
+   "description": "Read a ticket: description, done-when criteria, user stories, parent and sub-tasks.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "ticket": {
+      "type": "string",
+      "description": "TKT-n, default yours"
+     }
+    },
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "read_comments",
+   "description": "Read a ticket's comments: remarks from the user and teammates, earlier workers' reports, QA findings.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "ticket": {
+      "type": "string",
+      "description": "TKT-n, default yours"
+     }
+    },
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "write_comment",
+   "description": "Comment on your ticket: answer a remark, or leave a note for whoever works on it next.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "run_checks",
+   "description": "Run what finish checks (listed in your task) without finishing.",
+   "parameters": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "use_skill",
+   "description": "Load one of MORE SKILLS: its instructions and tools.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "finish",
+   "description": "End the run: the task is complete, or you are blocked. Workers fill in every field.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "summary": {
+      "type": "string",
+      "description": "what changed and how it works"
+     },
+     "tests_run": {
+      "type": "string",
+      "description": "commands (one per line)"
+     },
+     "test_results": {
+      "type": "string",
+      "description": "pass/fail counts"
+     },
+     "known_limitations": {
+      "type": "string",
+      "description": "(one per line)"
+     },
+     "open_issues": {
+      "type": "string",
+      "description": "(one per line)"
+     }
+    },
+    "required": [
+     "summary"
+    ]
+   }
+  }
+ }
+]
