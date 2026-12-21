@@ -24,6 +24,7 @@ resolving() (the loop's merge agent, app/loop/merging.py). With no resolver, or 
 merge is aborted.
 """
 import ast
+import hashlib
 import json
 import re
 import subprocess
@@ -104,6 +105,17 @@ def current_branch(ws: Path) -> str:
 def head(ws: Path) -> str:
     r = _git(ws, "rev-parse", "-q", "--verify", "HEAD")
     return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def code(ws: Path) -> str:
+    """What HEAD holds besides Loopsmith's own records (REGENERATED, the chats), as one value: a commit that only
+    saves those, as before every leaf's start and merge, leaves it as it was. '' without a commit."""
+    r = _git(ws, "ls-tree", "-r", "HEAD")
+    if r.returncode != 0:
+        return ""
+    rows = [row for row in r.stdout.splitlines()
+            if (path := row.partition("\t")[2]) not in REGENERATED and not path.startswith(SESSIONS)]
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
 def exists(ws: Path, branch: str) -> bool:

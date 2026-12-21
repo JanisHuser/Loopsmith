@@ -244,7 +244,7 @@ def test_a_test_that_passes_on_the_features_branch_halts_nothing(project, monkey
     assert lanehalt.found(pid, "F0") == ([], [])
     assert lanehalt.found(pid, "F0") == ([], []) and ran == ["tests/test_recipe_service.py::test_import_logging"]
     assert any("passes on the feature's branch" in text for _, text in events)
-    lanehalt._on_branch.clear()  # the branch moved on (a new head), and there the test fails
+    lanehalt._on_branch.clear()  # the branch moved on (other code), and there the test fails
     monkeypatch.setattr(lanehalt.finish_gate, "done_when", lambda ws, test, plan_test="": (False, "1 failed"))
     assert lanehalt.found(pid, "F0") == (["tests/test_recipe_service.py::test_import_logging"], ids[:2])
     fail(pid, ids[2:3], "FAILED tests/test_other.py::test_only_one_ticket")  # what one ticket fails on is not run
@@ -262,7 +262,7 @@ def test_a_run_gate_that_passes_on_the_features_branch_halts_nothing(project, mo
     lanehalt._on_branch.clear()
     monkeypatch.setattr(lanehalt.finish_gate, "run_gate", lambda ws, p: (ran.append(ws), {"passed": True})[1])
     assert lanehalt.found(pid, "F0") == ([], [])
-    assert lanehalt.found(pid, "F0") == ([], []) and len(ran) == 1  # once per head of the branch
+    assert lanehalt.found(pid, "F0") == ([], []) and len(ran) == 1  # once for the code the branch has
     assert any("the app runs on the feature's branch" in text for _, text in events)
     lanehalt._on_branch.clear()  # a new head, where the app does not start: the lane's
     monkeypatch.setattr(lanehalt.finish_gate, "run_gate", lambda ws, p: {"passed": False})

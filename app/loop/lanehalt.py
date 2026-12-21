@@ -31,7 +31,10 @@ from ..workspace import branches, clones, deps
 from . import environment, finish_gate, plan_repair, runner
 
 RUN_GATE = "gate:run"
-_on_branch: dict[tuple[str, str, str, str], bool] = {}  # (project, feature, test, the branch's head) -> it fails there
+# (project, feature, test, the code the branch has) -> it fails there. Not the branch's head: that moves with every
+# "save before leaf/..." commit of tickets.json, and the recipe manager's F6 ran its six tests and started its app
+# four times in three minutes, each time for the same code.
+_on_branch: dict[tuple[str, str, str, str], bool] = {}
 
 
 def _feature(p: dict, sid: str) -> dict:
@@ -69,8 +72,8 @@ def _fails_on_the_branch(pid: str, sid: str, ws, key: str) -> bool:
     leaves that each change the same module break its tests each in its own clone: the recipe manager's F6 halted on
     three tests of tests/test_recipe_service.py that TKT-55 and TKT-72 both failed while all 116 tests of the branch
     passed; the supervisor found nothing to repair, and failing on them once more would have ended both tickets.
-    Run once per head of the branch."""
-    memo = (pid, sid, key, branches.head(ws))
+    Run once for the code the branch has."""
+    memo = (pid, sid, key, branches.code(ws))
     if memo not in _on_branch:
         deps.install(ws)
         ok, _ = finish_gate.done_when(ws, key, finish_gate._plan_test(store.load(pid)))
@@ -85,9 +88,9 @@ def _run_fails_on_the_branch(pid: str, sid: str, ws) -> bool:
     """Whether the app of the feature's branch fails to run: only then is "the run gate fails" the lane's. The recipe
     manager's F6: TKT-68 and TKT-74 each rewrote src/app/main.py in its own clone on the leaf model and the app
     started in neither; the lane halted on gate:run, and when both failed on it once more they were FAILED for the
-    user, while the branch's app started all along. Run once per head of the branch; a gate that cannot be run
+    user, while the branch's app started all along. Run once for the code the branch has; a gate that cannot be run
     (no start command) leaves the failure the lane's, as before."""
-    memo = (pid, sid, RUN_GATE, branches.head(ws))
+    memo = (pid, sid, RUN_GATE, branches.code(ws))
     if memo not in _on_branch:
         p = store.load(pid)
         runs = bool((((p.get("plan") or {}).get("run") or {}).get("start") or "").strip())

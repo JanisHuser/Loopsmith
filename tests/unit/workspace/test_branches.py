@@ -323,3 +323,16 @@ def test_an_empty_directory_gets_a_gitkeep_so_other_clones_have_it(ws):
     assert (ws / "docs" / ".gitkeep").exists() and not (ws / "build" / ".gitkeep").exists()
     assert not (ws / "src" / ".gitkeep").exists()  # it holds a file
     assert branches.keep_empty_dirs(ws) == []  # once
+
+
+def test_the_code_of_a_branch_stays_the_same_over_a_commit_of_loopsmiths_own_records(ws, tmp_path_factory):
+    """The recipe manager's F6: every "save before leaf/..." commit of tickets.json moved the branch's head, and what
+    is run once per state of the branch (lanehalt) ran four times in three minutes for the same code."""
+    was, head = branches.code(ws), branches.head(ws)
+    commit(ws, {".loopsmith/tickets.json": "[]", ".loopsmith/sessions/a.json": "{}"}, "save before leaf/TKT-1")
+    assert branches.code(ws) == was and branches.head(ws) != head
+    commit(ws, {".loopsmith/acceptance/test_req_1.py": "def test_x(): assert True\n"}, "a check")
+    assert (checked := branches.code(ws)) != was  # a check is not bookkeeping: what runs is another thing now
+    commit(ws, {"app.py": "x = 2\n"}, "code")
+    assert branches.code(ws) not in (was, checked)
+    assert branches.code(init(tmp_path_factory.mktemp("empty"))) == ""  # no commit yet
