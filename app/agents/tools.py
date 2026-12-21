@@ -921,17 +921,31 @@ class ToolBox:
                 continue
         return "\n".join(hits) or "no matches"
 
+    def _check_instead(self, named: str) -> str:
+        """An acceptance check asked for by hand (a shell command, a target of run_tests), run as the gate runs it:
+        '' when this run has no gate to ask."""
+        if CHECK_NAMED in self.hooks and (said := self.hooks[CHECK_NAMED](named)):
+            return CHECK_BY_HAND.replace(AS_RUN_CHECKS, AS_NAMED) + str(said)
+        if "run_checks" in self.hooks:
+            return CHECK_BY_HAND + str(self.hooks["run_checks"]())
+        return ""
+
+    def t_run_tests(self, target: str = ""):
+        """The supervisor on the recipe manager's vendor lane asked run_tests for the REQ-4 check: it ran without
+        the app, said "connection refused", and the diagnosis never saw what the app answers ("no such table")."""
+        if f"{PROTECTED}/acceptance/" in target and (said := self._check_instead(target)):
+            return said
+        return self.hooks["run_tests"](**({"target": target} if target else {}))
+
     def t_run_command(self, command: str, timeout: int | None = None):
         before = self._snapshot()
         if self.mode == "reviewer" and (err := _read_only_error(command, guarded=bool(before))):
             return err
-        if TEST_RUN.search(command) and f"{PROTECTED}/acceptance/" in command:
-            # the recipe manager's worker on the vendor bug ran the acceptance test by hand 13 times in two runs:
-            # each time a server left running in its sandbox answered 500 with the code it was started with
-            if CHECK_NAMED in self.hooks and (said := self.hooks[CHECK_NAMED](command)):
-                return CHECK_BY_HAND.replace(AS_RUN_CHECKS, AS_NAMED) + str(said)
-            if "run_checks" in self.hooks:
-                return CHECK_BY_HAND + str(self.hooks["run_checks"]())
+        # the recipe manager's worker on the vendor bug ran the acceptance test by hand 13 times in two runs: each
+        # time a server left running in its sandbox answered 500 with the code it was started with
+        by_hand = TEST_RUN.search(command) and f"{PROTECTED}/acceptance/" in command
+        if by_hand and (said := self._check_instead(command)):
+            return said
         limit = min(timeout or config.COMMAND_TIMEOUT, 1800)
         server = longrun.looks_like_server(command)
         if server:

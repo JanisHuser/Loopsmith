@@ -648,6 +648,22 @@ def test_an_acceptance_check_run_by_hand_is_run_as_the_gate_runs_it(tmp_path, mo
     assert tb.t_run_command("cat .loopsmith/acceptance/test_req_4.py").startswith("exit code: 0")  # reading it is fine
     plain = ToolBox(tmp_path, "builder", ["run_command", "finish"])  # no gate to run (not a ticket's run)
     assert plain.t_run_command("python -m pytest .loopsmith/acceptance/test_req_4.py").startswith("exit code: 0")
+
+
+def test_an_acceptance_check_asked_of_run_tests_is_run_as_the_gate_runs_it(tmp_path):
+    """The supervisor on the recipe manager's vendor lane called run_tests with the REQ-4 check as its target: run
+    without the app it said "connection refused", and the diagnosis named another cause than the app's own log."""
+    asked, ran = [], []
+    hooks = {"run_tests": lambda target="": (ran.append(target), "tests: PASS")[1],
+             tools.CHECK_NAMED: lambda named: (asked.append(named), "REQ-4 check: FAIL\nno such table: vendors")[1]}
+    tb = ToolBox(tmp_path, "reviewer", ["run_tests"], hooks=hooks)
+    out, _ = tb.execute("run_tests", {"target": ".loopsmith/acceptance/test_req_4.py"})
+    assert out.startswith("(Not run as typed.") and tools.AS_NAMED in out and out.endswith("no such table: vendors")
+    assert asked == [".loopsmith/acceptance/test_req_4.py"] and not ran
+    assert tb.execute("run_tests", {"target": "tests/test_vendors.py"})[0] == "tests: PASS"
+    assert tb.execute("run_tests", {})[0] == "tests: PASS" and ran == ["tests/test_vendors.py", ""]
+    plain = ToolBox(tmp_path, "reviewer", ["run_tests"], hooks={"run_tests": hooks["run_tests"]})  # no gate to ask
+    assert plain.execute("run_tests", {"target": ".loopsmith/acceptance/test_req_4.py"})[0] == "tests: PASS"
     # the check it names is run, not the ticket's own gate: a repair ticket's gate does not hold that check at all
     asked = []
     named = ToolBox(tmp_path, "builder", ["run_command", "run_checks", "finish"], hooks={
