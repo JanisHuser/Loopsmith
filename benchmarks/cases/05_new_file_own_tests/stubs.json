@@ -1,0 +1,7 @@
+[
+ {
+  "file": "recipes/scaling.py",
+  "name": "scale",
+  "tests": "tests/test_check_scaling.py tests/test_scaling.py"
+ }
+]

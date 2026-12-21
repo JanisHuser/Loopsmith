@@ -1,0 +1,7 @@
+[
+ {
+  "file": "recipes/service.py",
+  "name": "RecipeService.search_by_tag",
+  "tests": "tests/test_service.py"
+ }
+]
