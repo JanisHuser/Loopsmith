@@ -72,5 +72,5 @@ A path that is the identity must not break its references. Moving a requirement 
 
 ## Open
 
-- What a story is beyond its folder (a file of its own?), and the files for systems.
+- The files for systems. (Stories: see `story-files.md`.)
 - A requirement whose result cannot be written as `given → result` (a look, a feeling of speed).
