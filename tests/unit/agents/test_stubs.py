@@ -23,11 +23,15 @@ def test_the_leaf_builder_returns_the_body_in_one_call(recipes, monkeypatch):
     system, user = messages[0]["content"], messages[1]["content"]
     assert system.endswith(f"SIGNATURES OF THE SYSTEM:\n{STUB.signatures}") and "one fenced code block" in system
     assert "YOUR STUB (recipes/scale.py:scale)" in user and "test_scale" in user and "LAST TRY" not in user
+    assert user.index("ITS TESTS:") < user.index("YOUR STUB") and user.endswith("Write the body of `scale`.")
+    assert "one for every assertion of the tests" in system and "LAST fenced" in system
     assert model is None and meter == {"pid": recipes, "role": "leaf:recipes/scale.py:scale"}
     other = stubs.Stub("recipes/scale.py:round", "recipes/scale.py", "def round(): ...", STUB.signatures, "t")
     leaf.fill(other, failure="AssertionError: 299", big=True)
     assert calls[1][0][0]["content"] == system  # the same prefix for every stub of the system
-    assert "THE GATE'S OUTPUT OF THE LAST TRY:\nAssertionError: 299" in calls[1][0][1]["content"]
+    again = calls[1][0][1]["content"]
+    assert "THE GATE'S OUTPUT OF THE LAST TRY:\nAssertionError: 299" in again
+    assert again.index("ITS TESTS:") < again.index("LAST TRY") < again.index("YOUR STUB")  # the stub stands last
     assert calls[1][1] == config.model_for("designer")
     monkeypatch.setattr(llm, "chat", lambda *a, **kw: {"content": "I cannot do that."})
     with pytest.raises(ValueError, match="does not parse"):  # no retry here: the ladder's next step is the retry

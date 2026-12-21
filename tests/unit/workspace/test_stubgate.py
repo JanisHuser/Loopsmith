@@ -55,3 +55,13 @@ def test_only_type_errors_in_its_own_body_count(ws):
 def test_the_typecheck_runs_on_the_file_of_the_stub(ws):
     res = stubgate.run(ws, "mod.py:quad", CHECK, "echo '{file}:11: error: in quad'; exit 1")
     assert not res.passed and "mod.py:11: error: in quad" in res.output
+
+
+def test_a_failed_comparison_is_shown_whole_even_when_the_check_says_quiet(ws):
+    """The 8B's CSV export ended on a newline the test did not want; pytest's default showed 'id,name,gram...20' for
+    both sides, and the difference was in the part it left out."""
+    rows = "id,name,grams\\n1,flour,500\\n2,sugar,250\\n3,salt,20"
+    (ws / "mod.py").write_text(f'def export() -> str:\n    """The items as CSV."""\n    return "{rows}\\n"\n')
+    (ws / "test_mod.py").write_text(f'import mod\n\n\ndef test_export():\n    assert mod.export() == "{rows}"\n')
+    out = stubgate.run(ws, "mod.py:export", "python -m pytest -q test_mod.py").output
+    assert "2,sugar,250\\n3,salt,20\\n' == 'id,name,grams\\n1,flour,500\\n2,sugar,250\\n3,salt,20'" in out

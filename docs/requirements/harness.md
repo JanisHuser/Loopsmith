@@ -26,15 +26,17 @@ Stories: `choose-the-model-for-each-run`, `check-every-requirement`.
 
 The leaf stops being an agent: one call, no tools. Code builds the prompt, takes the answer and does the rest.
 
-1. Prompt: the skill, the system's signatures, then the stub and its tests. The first two never change within a
-   system, so the model server can reuse them.
-2. Answer: the body, nothing else, in one fenced code block. Code reads the body from it; an answer that is
-   no body is a failed try.
+1. Prompt: the skill, the system's signatures, then the stub's tests and the stub. The first two never change
+   within a system, so the model server can reuse them.
+2. Answer: one line per rule of the docstring and per assertion of the tests, then the body in one fenced code
+   block. Code reads the body from the last block; an answer that is no body is a failed try.
 3. Code splices the body into the file and runs the gate. Code inserts the bodies, so two leaves in one file do not
    conflict.
 
 Tuning, each measured against a baseline: more request slots on the model server, the fixed prompt prefix, no
-thinking for small stubs.
+thinking for small stubs. Measured on 2026-12-21 (`benchmarks/results/README.md`): the lines before the body, the
+stub last in the prompt, the gate's output with whole comparisons, and a retry that asks for the reason first took the
+small model from 70 % to 96 % of the tasks.
 
 ## A stub's states
 

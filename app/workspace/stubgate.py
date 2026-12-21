@@ -11,7 +11,9 @@ from . import stubs
 from .shell import run_shell
 
 # A body is replaced within the same second and may have the same length: Python would run the old one from its cache.
-FRESH = "export PYTHONDONTWRITEBYTECODE=1; "
+# pytest abbreviates both sides of a failed comparison ('id,name,gram...20'), and the part it leaves out is often the
+# fault: -vvv shows them whole even where the check itself says -q, --tb=short keeps the traceback to the failing line.
+FRESH = 'export PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS="-vvv --tb=short"; '
 _AT = re.compile(r"^(?:\./)?(.+?\.py):(\d+):", re.M)  # mypy and pyright: file:line: ...
 
 

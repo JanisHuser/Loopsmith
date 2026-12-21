@@ -23,8 +23,10 @@ class Stub:
     tests: str  # its locked tests and the command that runs them
 
     def brief(self, failure: str = "") -> str:
-        last = f"\n\nTHE GATE'S OUTPUT OF THE LAST TRY:\n{failure}" if failure else ""
-        return f"YOUR STUB ({self.name}):\n{self.source}\n\nITS TESTS:\n{self.tests}{last}"
+        """The tests, the last try, then the stub: what is written stands last (measured: benchmarks/results)."""
+        last = f"THE GATE'S OUTPUT OF THE LAST TRY:\n{failure}\n\n" if failure else ""
+        return (f"ITS TESTS:\n{self.tests}\n\n{last}YOUR STUB ({self.name}):\n{self.source}\n\n"
+                f"Write the body of `{self.name.split(':')[-1]}`.")
 
 
 class LeafBuilder(OneShot):
