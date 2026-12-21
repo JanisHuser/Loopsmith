@@ -180,3 +180,68 @@ def test_a_body_the_reviewer_rejects_is_a_stub_again_with_the_finding(pid, monke
     assert "without computing it" in s[QUAD]["failure"]
     assert f'"stub: {QUAD}"' in (store.workspace(pid) / "mod.py").read_text()
     assert stubfill.step(pid, QUAD) == "filled" and plan(pid)["stubs"][QUAD]["filled_step"] == 2
+
+
+def filled(pid, monkeypatch):
+    plan(pid)
+    answers(monkeypatch, "return x * 2", "return double(double(x))")
+    for name in ("mod.py:double", "mod.py:quad"):
+        assert stubfill.fill(pid, name) == "filled"
+    return store.workspace(pid) / "mod.py"
+
+
+def test_a_ticket_worker_that_keeps_the_design_passes(pid, monkeypatch):
+    path = filled(pid, monkeypatch)
+    assert stubfill.designed(store.load(pid)) and stubfill.kept(pid, ["mod.py"]) == []
+    path.write_text(path.read_text().replace("return x * 2", "return x + x"))  # another body that is right
+    assert stubfill.kept(pid, ["mod.py"]) == []
+
+
+def test_a_changed_signature_a_missing_stub_and_a_broken_body_each_name_the_way_on(pid, monkeypatch):
+    path = filled(pid, monkeypatch)
+    text = path.read_text()
+    path.write_text(text.replace("return x * 2", "return x * 3"))
+    broken = stubfill.kept(pid, ["mod.py"])
+    assert "mod.py:double fails its own tests" in broken[0] and "dispute_test" in broken[0]
+    assert len(broken) == 2 and broken[1].startswith("mod.py:quad fails")  # it calls double
+    assert stubfill.kept(pid, ["other.py"]) == []  # only the stubs of the files the ticket changed are run
+    path.write_text(text.replace("def double(x: int) -> int:", "def double(x: int, y: int = 0) -> int:"))
+    broken = stubfill.kept(pid, [])
+    assert "the signature of mod.py:double changed" in broken[0] and "dispute_signature" in broken[0]
+    path.write_text(text[text.index("def quad"):])
+    assert "mod.py:double is gone" in stubfill.kept(pid, [])[0] and "undo_changes" in stubfill.kept(pid, [])[0]
+
+
+def test_a_ticket_worker_disputes_a_signature_and_the_plan_follows_the_designer(pid, monkeypatch):
+    path = filled(pid, monkeypatch)
+    ask = stubfill.worker_disputes(pid)["dispute_signature"]
+    assert ask("mod.py:nothing", "why").startswith("error: 'mod.py:nothing' is no stub of the design")
+    text = path.read_text()
+    path.write_text(text.replace("def double(x: int) -> int:", "def double(x: float) -> float:"))
+    assert ask("mod.py:double", "needs floats").startswith("error: mod.py:double is not as it was designed")
+    path.write_text(text)
+
+    def designer(pid, role, system, task, tb, **kw):
+        assert "disputes its signature" in task and "needs floats" in task
+        path.write_text(text.replace("def double(x: int) -> int:", "def double(x: float) -> float:"))
+        return {"ok": True, "result": "floats it is"}
+    monkeypatch.setattr(base, "run_agent", designer)
+    said = ask("mod.py:double", "needs floats")
+    assert said.startswith("floats it is") and "The signature changed" in said and "mod.py:quad" in said
+    found = store.load(pid)["stub_plan"]["stubs"]
+    assert found["mod.py:double"]["signature"].startswith("def double(x: float)")
+    assert (found["mod.py:double"]["state"], found["mod.py:quad"]["state"]) != ("filled", "filled")
+
+
+def test_a_ticket_worker_disputes_a_test_and_the_verifier_answers(pid, monkeypatch):
+    filled(pid, monkeypatch)
+    ask = stubfill.worker_disputes(pid)["dispute_test"]
+
+    def verifier(pid, role, system, task, tb, **kw):
+        tb.execute("register_check", {"req_id": "mod.py:double", "command": "python3 -c 'import mod'"})
+        return {"ok": True, "result": "the test was wrong"}
+    monkeypatch.setattr(base, "run_agent", verifier)
+    assert "The test changed" in ask("mod.py:double", "line 1 contradicts the docstring")
+    assert store.load(pid)["stub_plan"]["stubs"]["mod.py:double"]["check"] == "python3 -c 'import mod'"
+    monkeypatch.setattr(base, "run_agent", lambda *a, **kw: {"ok": True, "result": "it is right"})
+    assert "The test stays" in ask("mod.py:double", "again")

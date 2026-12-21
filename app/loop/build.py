@@ -6,7 +6,7 @@ from ..core import store
 from ..project import tickets
 from ..workspace import branches, commits
 from ..workspace.shell import PROTECTED
-from . import acceptance, finish_gate, runner
+from . import acceptance, finish_gate, runner, stubfill
 
 
 def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str] | None = None,
@@ -25,8 +25,10 @@ def run_builder(pid: str, stop_ev, role: str, instruction: str, focus: list[str]
     base = branches.head(ws)
     tid = ref[1] if ref is not None and ref[0] == "ticket" else ""
     gate = _finish_gate(pid, tid) if tid else None
+    p = store.load(pid)
+    design = stubfill.worker_disputes(pid, stop_ev.is_set) if stubfill.designed(p) else None  # it keeps the design
     res, tb = Builder(pid, role, instruction, focus, ref, should_stop=stop_ev.is_set,
-                      meter=runner.meter(store.load(pid)), finish_gate=gate,
+                      meter=runner.meter(p), finish_gate=gate, design=design,
                       dispute=partial(acceptance.settle_dispute, pid, stop_ev),
                       run_checks=_run_checks(pid, tid) if tid else None,
                       by_hand=partial(finish_gate.by_hand, pid, tid, told=finish_gate.HELD_TO) if tid else None,

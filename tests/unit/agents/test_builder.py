@@ -538,3 +538,24 @@ def test_a_run_on_the_leaf_model_is_not_given_the_projects_quality_checks(ticket
         assert "run_tests" in out and "call finish" in out  # the way on, in the same run
     other = builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid))
     assert "run_quality" in other.grants() and "quality" in other.toolbox.offered
+
+
+def test_in_a_designed_project_a_worker_keeps_the_design_disputes_a_stub_and_does_not_split(ticket):
+    pid, tid = ticket
+    stub = {"file": "m.py", "state": "filled", "signature": "def a(x: int) -> int"}
+    store.mutate(pid, lambda p: p.update(stub_plan={"stubs": {"m.py:a": stub}}))
+    asked = []
+    design = {"dispute_signature": lambda stub, why: asked.append((stub, why)) or "kept: it is right",
+              "dispute_test": lambda stub, why: "kept"}
+    worker = builder.Builder(pid, f"builder:{tid}", "do it", ref=("ticket", tid), design=design)
+    tb = worker.toolbox
+    assert "split-ticket" not in tb.offered and "designed-code" in tb.offered
+    assert worker.first_skills()[:2] == ["implement", "designed-code"]
+    assert "THE DESIGN" in worker.designed() and "# m.py:a (filled)\ndef a(x: int) -> int" in worker.designed()
+    assert tb.execute("dispute_signature", {"reason": "why"})[0].startswith("error: name the stub")
+    for _ in range(builder.DISPUTES):
+        assert tb.execute("dispute_signature", {"stub": "m.py:a", "reason": "why"})[0] == "kept: it is right"
+    again = tb.execute("dispute_signature", {"stub": "m.py:a", "reason": "why"})[0]
+    assert again.startswith("error: m.py:a was reviewed")
+    assert asked == [("m.py:a", "why")] * builder.DISPUTES
+    assert builder.Builder(pid, f"builder:{tid}", "do it", ref=("ticket", tid)).designed() == ""

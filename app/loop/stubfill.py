@@ -8,6 +8,8 @@ their states are kept by project/stub_plan.py.
                 stub, no try counted) or "user" (every step is used up)
   fill          steps until the stub is filled or cannot go on by itself
   reviewed      the Reviewer's verdict on the bodies of a requirement
+  kept          what a ticket worker's changes did to the design (the finish gate asks)
+  worker_disputes  the designer's and the Verifier's answers for a worker on a ticket
 
 stub_plan.ready(plan) names the stubs that may be filled side by side; who runs them, and in which lane, is the
 loop's. Two bodies for one file never collide: code puts each into the file as it is then, under the file's lock.
@@ -17,6 +19,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from ..agents.briefs import req_brief
 from ..agents.designer import Designer
 from ..agents.stubs import LeafBuilder, Stub, StubWorker
 from ..agents.verifier import ContractVerifier
@@ -38,6 +41,36 @@ def _lock(ws: Path, file: str) -> threading.Lock:
 def _plan(p: dict) -> dict:
     plan: dict = p.setdefault("stub_plan", stub_plan.new())
     return plan
+
+
+def designed(p: dict) -> bool:
+    """Whether the project has a design: workers keep it, and its stubs are the pieces of the work."""
+    return bool((p.get("stub_plan") or {}).get("stubs"))
+
+
+def design_brief(p: dict, feature: dict) -> str:
+    """What the designer designs from, while requirements are not files: the plan as the system, the story's
+    requirements in full."""
+    plan = p["plan"]
+    reqs = [r for r in p["requirements"] if r["id"] in feature["requirements"]]
+    layout = ", ".join((plan.get("structure") or {}).get("layout") or []) or "-"
+    return (f"THE SYSTEM:\nStack: {plan.get('stack', '')}\nLayout: {layout}\n"
+            f"CONTRACT:\n{plan.get('contract', '')}\n\n"
+            f"THE STORY ({feature['id']}): {feature.get('goal', '')}\n\nITS REQUIREMENTS (link entry points to these "
+            f"ids):\n" + "\n\n".join(req_brief(r) for r in reqs)
+            + "\n\nThe skeleton of the system exists. A function this story needs that only says 'not implemented "
+              "yet' is yours: make it a stub (typed, a docstring, `raise NotImplementedError`). Leave the "
+              "placeholders of other features as they are.")
+
+
+def _designer(pid: str, s: dict, **kw) -> Designer:
+    """The designer of a stub's story, with the story's requirements when they are the project's (project.json)."""
+    p = store.load(pid)
+    feature = next((f for f in (p.get("plan") or {}).get("features") or [] if f["id"] == s["story"]), None)
+    if feature is None:
+        return Designer(pid, s["system"], s["story"], **kw)
+    return Designer(pid, s["system"], s["story"], brief=design_brief(p, feature),
+                    known=set(feature["requirements"]), **kw)
 
 
 def take_design(pid: str, system: str, story: str, links: dict[str, list[str]], typecheck: str = "") -> list[str]:
@@ -127,7 +160,7 @@ def _disputes(pid: str, ws: Path, stub: Stub, before: list[str]) -> dict[str, Ca
         s, said = open_("signature"), "the designer did not answer"
         path.write_text(before[0])
         try:
-            said = Designer(pid, s["system"], s["story"]).review_dispute(name, reason)
+            said = _designer(pid, s).review_dispute(name, reason)
         finally:
             changed = close(stubs.read(ws), s)
             stubs.mark(ws, set(store.load(pid)["stub_plan"]["stubs"]))
@@ -208,3 +241,90 @@ def reviewed(pid: str, requirement: str, verdict: dict) -> list[str]:
             stub_plan.reject(_plan(p), n, finding)
     store.mutate(pid, change)
     return back
+
+
+OUTPUT_TAIL = 1500
+
+
+def kept(pid: str, changed: list[str]) -> list[str]:
+    """What a ticket worker's changes did to the design, one line per broken stub, each with what to do about it: a
+    stub that is gone, a signature that changed, a filled stub in a file of `changed` that fails its own gate. []
+    when the design is kept."""
+    ws = store.workspace(pid)
+    plan = store.load(pid).get("stub_plan") or stub_plan.new()
+    found = {f.name: f for f in stubs.read(ws)}
+    out = []
+    for name, s in sorted(plan["stubs"].items()):
+        now = found.get(name)
+        if now is None:
+            out.append(f"{name} is gone. It is a stub of the design: put it back with edit_file, or the whole file "
+                       f"with undo_changes.")
+        elif now.signature != s["signature"]:
+            out.append(f"the signature of {name} changed. The design says:\n{s['signature']}\nPut it back. If "
+                       f"the designed signature is wrong, dispute it afterwards: dispute_signature (skill "
+                       f"`designed-code`).")
+        elif s["state"] == stub_plan.FILLED and s["file"] in changed:
+            res = stubgate.run(ws, name, s["check"], plan["typecheck"])
+            if not res.passed:
+                out.append(f"{name} fails its own tests (`{s['check']}`):\n{res.output[-OUTPUT_TAIL:]}\nFix its "
+                           f"body. If the test is wrong, dispute it: dispute_test (skill `designed-code`).")
+    return out
+
+
+def worker_disputes(pid: str,
+                    should_stop: Callable[[], bool] = lambda: False) -> dict[str, Callable[[str, str], str]]:
+    """dispute_signature and dispute_test for a worker on a ticket, each (stub, reason) -> the answer. The designer
+    changes a signature in the worker's workspace; the plan follows the code, and a filled stub whose signature (or one
+    it calls) changed is unfilled again: the story fills it after the tickets."""
+    def record(name: str) -> tuple[dict | None, str]:
+        found = (store.load(pid).get("stub_plan") or {}).get("stubs") or {}
+        if name in found:
+            return found[name], ""
+        return None, f"error: {name!r} is no stub of the design. Its stubs: {', '.join(sorted(found)) or '(none)'}"
+
+    def signature(name: str, reason: str) -> str:
+        ws = store.workspace(pid)
+        s, err = record(name)
+        if s is None:
+            return err
+        now = next((f for f in stubs.read(ws) if f.name == name), None)
+        if now is None or now.signature != s["signature"]:
+            return (f"error: {name} is not as it was designed. Put it back first (edit_file, or undo_changes for the "
+                    f"whole file), then dispute it again: the designer changes a signature, not you. The design "
+                    f"says:\n{s['signature']}")
+        said, system, story = "the designer did not answer", s["system"], s["story"]
+        try:
+            said = _designer(pid, s, should_stop=should_stop).review_dispute(name, reason)
+        finally:
+            found = stubs.read(ws)
+            reopened = store.mutate(pid, lambda p: stub_plan.sync(_plan(p), found, system, story, only_linked=True))
+            stubs.mark(ws, set(store.load(pid)["stub_plan"]["stubs"]))
+        after, _ = record(name)
+        changed = after is None or after["signature"] != s["signature"]
+        store.emit(pid, "dispute", f"{name}: signature disputed by a ticket's worker: "
+                   + ("changed" if changed else "kept"), stub=name)
+        return (f"{said}\n\n" + ("The signature changed: read the file again." if changed
+                                  else "The signature stays as it is.")
+                + (f" Unfilled again, and filled after your ticket: {', '.join(reopened)}." if reopened else ""))
+
+    def test(name: str, reason: str) -> str:
+        ws = store.workspace(pid)
+        s, err = record(name)
+        if s is None:
+            return err
+        file, symbol = name.split(":")
+        try:
+            source = stubs.source((ws / file).read_text(errors="replace"), symbol)
+        except (OSError, ValueError):
+            return f"error: {name} is not in {file} any more. Put it back first (undo_changes), then dispute its test."
+        clones.sync_checks(pid)
+        check, said = ContractVerifier(pid, name, source, stubs.signatures(stubs.read(ws)),
+                                       check={"command": s["check"]}, should_stop=should_stop).review_dispute(reason)
+        if check and check.get("command"):
+            tested(pid, name, check["command"])
+            clones.publish_checks(pid, f"{name}: test revised after a dispute")
+        store.emit(pid, "dispute", f"{name}: test disputed by a ticket's worker: "
+                   + ("revised" if check else "kept"), stub=name)
+        return f"{said}\n\n" + ("The test changed: run it again." if check else "The test stays as it is.")
+
+    return {"dispute_signature": signature, "dispute_test": test}

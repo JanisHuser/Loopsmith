@@ -463,3 +463,18 @@ def test_what_the_app_logged_is_kept_when_a_failing_check_is_shortened():
     short = "FAILED t.py::test_x - boom"
     assert finish_gate.failing_output({"output": short, "app": ""}) == short
     assert finish_gate.failing_output({"output": short}) == short
+
+
+def test_a_ticket_that_breaks_the_design_is_refused_with_the_way_on(project, monkeypatch):
+    from app.loop import stubfill
+    ws = store.workspace(project)
+    (ws / "calc.py").write_text('def add(a: int, b: int) -> int:\n    """Return a + b."""\n    return a + b\n')
+    from app.workspace import stubs
+    stub = {"file": "calc.py", "state": "filled", "signature": stubs.read(ws)[0].signature, "check": "true",
+            "system": "s", "story": "F2", "calls": []}
+    store.mutate(project, lambda p: p.update(stub_plan={"stubs": {"calc.py:add": stub}, "links": {}, "calls": {},
+                                                        "typecheck": ""}))
+    assert finish_gate.check(project, "TKT-1")["passed"]
+    monkeypatch.setattr(stubfill, "kept", lambda pid, changed: ["calc.py:add is gone. Put it back."])
+    res = finish_gate.check(project, "TKT-1")
+    assert not res["passed"] and "design: FAIL" in res["text"] and "- calc.py:add is gone" in res["text"]

@@ -306,3 +306,19 @@ def test_what_a_leaf_answers_for(project):
     assert ticket_qa.own_criteria(p, tickets.get(p, "TKT-2")) == {}
     tickets.set_status(p, "TKT-1", "backlog", "qa")
     assert ticket_qa.still_open(p, tickets.get(p, "TKT-2"), "REQ-2") == "TKT-1 is"
+
+
+def test_in_a_designed_project_only_a_ticket_that_changed_more_than_code_keeps_the_qa_judge():
+    p = {"stub_plan": {"stubs": {"m.py:a": {}}}}
+    assert ticket_qa.judged({}, ["m.py"]) and ticket_qa.judged({"stub_plan": {"stubs": {}}}, ["m.py"])
+    assert not ticket_qa.judged(p, ["m.py", "tests/test_m.py"]) and ticket_qa.judged(p, ["m.py", "static/App.TSX"])
+    assert ticket_qa.judged(p, ["README.md"]) and ticket_qa.judged(p, [])
+
+
+def test_a_code_ticket_of_a_designed_project_passes_on_its_checks_alone(project, monkeypatch):
+    fake_verify(monkeypatch)
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: pytest.fail("no judge for a code ticket"))
+    store.mutate(project, lambda p: p.update(stub_plan={"stubs": {"calc.py:add": {}}}))
+    assert ticket_qa.check(project, threading.Event(), "TKT-3", ["calc.py"]) == (True, [])
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: {"passed": True})
+    assert ticket_qa.check(project, threading.Event(), "TKT-3", ["calc.py", "static/app.js"]) == (True, [])

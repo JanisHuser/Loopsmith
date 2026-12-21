@@ -6,7 +6,8 @@
      (see owed_gates): a gate that already failed before the ticket started is the feature's to fix (one bug
      ticket per gate, filed by the feature's QA round), not every ticket's;
   2. a bug about an exploit: the exploit is fired again (app/loop/attack.py);
-  3. when all of that passes, the ticket QA agent (app/agents/qa.py) judges the ticket itself ("Done when").
+  3. when all of that passes, the ticket QA agent (app/agents/qa.py) judges the ticket itself ("Done when"); in a
+     project designed as stubs only a ticket that changed more than code is judged (judged).
 
 The verdict and the findings go back to app/loop/features.py, which merges the ticket (PASS) or sends it back to the
 backlog with priority A, QA's findings posted as comments (FAIL).
@@ -18,7 +19,7 @@ from ..domain import criteria
 from ..project import exploits, feature_plan, tickets
 from ..project.feature_plan import FUNCTIONAL_GATES
 from ..workspace import clones, phases
-from . import acceptance, attack, fixing, runner, verify
+from . import acceptance, attack, fixing, runner, stubfill, verify
 
 
 class NoVerdict(Exception):
@@ -208,6 +209,13 @@ def judged_out(t: dict) -> bool:
     return rounds > 0 and int(t.get("judge_fails") or 0) >= rounds
 
 
+def judged(p: dict, changed: list[str]) -> bool:
+    """Whether the ticket QA agent judges the ticket. In a project designed as stubs a ticket that changed only code
+    (Python, the language of the stubs) is held to its checks, its gates and the tests of its stubs; one that changed
+    anything else (a page, a style, a document) keeps the judge, and so does one that changed nothing."""
+    return not stubfill.designed(p) or not changed or any(not f.lower().endswith(".py") for f in changed)
+
+
 def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[str]]:
     """QA of ticket `tid` on the checked-out branch. Returns (passed, findings): one finding per failing
     requirement or gate, or the QA agent's evidence and fix instructions. Raises NoVerdict. A specified leaf (it has
@@ -254,6 +262,9 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
         if still:
             return False, [still]
     if leaf:
+        return True, []
+    if not judged(p, changed):
+        store.emit(pid, "info", f"{tid}: a code ticket of a designed project: its checks and gates decide, no QA judge")
         return True, []
     if judged_out(t):
         n = int(t.get("judge_fails") or 0)

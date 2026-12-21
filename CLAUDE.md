@@ -90,8 +90,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
                          the stub-based loop's roles (loop/stubstory.py calls the designer, the leaf builder, the
                          stub worker and the ContractVerifier; the others are not called yet): authors (the chats
-                         that write requirement and system files), designer (the contract as stubs), stubs (LeafBuilder: one
-                         body in one call; StubWorker: tools on one stub's file), ContractVerifier, BodyReviewer,
+                         that write requirement and system files), designer (the contract as stubs), stubs
+                         (LeafBuilder: one body in one call; StubWorker: tools on one stub's file),
+                         ContractVerifier, BodyReviewer,
                          exploiter (attacks the app in the arena and proves what it finds; ExploitJudge decides
                          whether that is a defect),
                          supervisor (why a ticket keeps failing),
@@ -143,6 +144,10 @@ docs/                  design specs
 - A skill gives knowledge and tools; the run gives permission (`access`, `guard` and `grants()` of its class).
   A new kind of write permission is a rule in `agents/access.py`, never a branch in `ToolBox`.
   Checking stays a run of its own: the agent that wrote the code never judges it, whatever skill it loads.
+- Once a project has stubs (`stubfill.designed`), every worker on a ticket keeps the design: its stubs come with the
+  task (skill `designed-code`), a signature or a stub's test is disputed, never changed, the ticket is not split, and
+  the finish gate checks the design (`stubfill.kept`). The ticket QA judge is asked only when a ticket changed more
+  than Python code.
 - No dead ends: every refusal a worker gets names what it can do next in the same run (a tool or a skill). Whatever a
   gate can fail on, someone must be able to correct without the user: the code, the tests, the environment, a check,
   or the plan itself (plan_repair).

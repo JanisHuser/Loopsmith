@@ -20,6 +20,9 @@ user's answer is not checked: the worker stops there.
 A spec'd leaf (app/agents/context.py) also owes its done_when tests: the unit tests it names, each run on its own; one
 whose file is missing fails with the instruction to write it first.
 
+In a project designed as stubs (app/loop/stubfill.py) the design is checked too: no stub gone, no signature changed,
+and every filled stub in a file the ticket changed still passes its own tests.
+
 Backup copies the ticket added (recipe.py.backup, plan.json.bak, ...) refuse it too: workers kept them "to be safe"
 and they were committed with the product.
 """
@@ -36,7 +39,7 @@ from ..domain import leaves
 from ..project import tickets
 from ..workspace import clones, deps, phases, routes, sandbox, structure, ticketwork
 from ..workspace.shell import IGNORE_DIRS, run_shell
-from . import acceptance, ticket_qa, verify
+from . import acceptance, stubfill, ticket_qa, verify
 
 OUTPUT_TAIL = 1500
 CHANGED_SHOWN = 30
@@ -107,6 +110,9 @@ def check(pid: str, tid: str, asked: set[str] | None = None) -> dict:
     if spare := leftovers(ws, t["id"]):
         failed = True
         lines.append(spare)
+    if stubfill.designed(p) and (broken := stubfill.kept(pid, changed_files(ws, t["id"]))):
+        failed = True
+        lines.append("design: FAIL. Your ticket changed stubs of the design:\n" + "\n".join(f"- {b}" for b in broken))
     if failed and (never := unreached(ws, t, "\n".join(lines))):
         lines.insert(0, f"FIRST: {never}\n")  # the cause, before the outputs it explains
     store.emit(pid, "check", f"{tid} finish gate: {'FAIL' if failed else 'PASS'}", passed=not failed)
@@ -441,6 +447,12 @@ def unreached(ws: Path, t: dict, said: str) -> str:
         return ""
     return ("a route this ticket's checks call is never reached, whatever its function does:\n"
             + "\n".join(f"- {x}" for x in found[:5]))
+
+
+def changed_files(ws, tid: str) -> list[str]:
+    """The files the ticket changed or added since it started."""
+    return [ln.split(" ", 1)[1].split(" (")[0] for ln in ticketwork.changed(ws, ticketwork.start(ws, tid))
+            if not ln.startswith("D ")]
 
 
 def leftovers(ws, tid: str) -> str:

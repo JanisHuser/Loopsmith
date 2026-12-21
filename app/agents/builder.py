@@ -196,7 +196,8 @@ def start_skills(p: dict, role: str, ref: tuple[str, str] | None) -> list[str]:
         found.append(GATES.get(str(t.get("key") or "").removeprefix("gate:"), ""))
         if t.get("reopens", 0) >= 2 and not any(found):
             found.append("debugging")
-    return ["implement", *dict.fromkeys(x for x in found if x)]
+    designed = ["designed-code"] if (p.get("stub_plan") or {}).get("stubs") else []  # offered with its disputes
+    return ["implement", *designed, *dict.fromkeys(x for x in found if x)]
 
 
 def path_checker(pid: str):
@@ -300,7 +301,10 @@ class Builder(ToolAgent):
     """A worker. role: "builder:TKT-3", "fixer:REQ-1"; ref: what it works on, ("ticket", id) or ("story", id).
     finish_gate() -> (passed, refusal or what passed) runs when it calls finish; run_checks() -> (passed, what ran)
     runs the same checks without finishing, and checks lists them for its task.
-    dispute(requirement, reason) -> the verifier's answer."""
+    dispute(requirement, reason) -> the verifier's answer.
+    design: in a project designed as stubs, {"dispute_signature": ..., "dispute_test": ...}, each (stub, reason) ->
+    the answer of the designer or the Verifier. Such a worker keeps the design and does not split its ticket: the
+    stubs are the pieces of the work."""
     name = "builder"
     skills = ("implement",)
     tools = TOOLS
@@ -311,11 +315,13 @@ class Builder(ToolAgent):
                  ref: tuple[str, str] | None = None, *, finish_gate: Callable[[], tuple[bool, str]] | None = None,
                  dispute: Callable[[str, str], str] | None = None,
                  run_checks: Callable[[], tuple[bool, str]] | None = None, checks: str = "",
-                 standing: Callable[[], str] | None = None, by_hand: Callable[[str], str] | None = None, **kw):
+                 standing: Callable[[], str] | None = None, by_hand: Callable[[str], str] | None = None,
+                 design: dict[str, Callable[[str, str], str]] | None = None, **kw):
         super().__init__(pid, **kw)
         self.by_hand = by_hand  # an acceptance check typed into the shell, run as the gate runs it
         self.standing = standing  # where a leaf's own tests stand before its first step (loop/finish_gate.standing)
         self.role, self.instruction, self.focus, self.ref = role, instruction, focus, ref
+        self.design = design or {}
         self.tid = ref[1] if ref is not None and ref[0] == "ticket" else ""
         self.clock = task_tools.StatusClock(config.WORKER_STATUS_MINUTES) if self.tid else None
         self.finish_gate, self.dispute, self.checks, self.gate_listing = finish_gate, dispute, run_checks, checks
@@ -342,8 +348,8 @@ class Builder(ToolAgent):
             text, shown = leaf_context(p, t, self.workspace(), later)
             self.toolbox.known = self.known(shown)
             self.toolbox.known_as = f"{t['id']} bundle"
-            return f"{text}{gate}{self.stands()}\n\n=== YOUR TASK ===\n{self.instruction}"
-        return f"{context(p, self.focus, later)}{gate}\n\n=== YOUR TASK ===\n{self.instruction}"
+            return f"{text}{self.designed()}{gate}{self.stands()}\n\n=== YOUR TASK ===\n{self.instruction}"
+        return f"{context(p, self.focus, later)}{self.designed()}{gate}\n\n=== YOUR TASK ===\n{self.instruction}"
 
     def stands(self) -> str:
         """The section of a leaf's task that says where its own tests stand now; '' when the loop gave no way to
@@ -363,6 +369,14 @@ class Builder(ToolAgent):
         ws = self.workspace()
         return {rel: digest((ws / rel).read_text(errors="replace")) for rel in files if (ws / rel).is_file()}
 
+    def designed(self) -> str:
+        """The stubs of the design, for a worker that has to keep them; '' in a project without a design."""
+        found = (self.project.get("stub_plan") or {}).get("stubs") or {}
+        if not self.design or not found:
+            return ""
+        return ("\n\nTHE DESIGN (stubs; their signatures are fixed):\n"
+                + "\n\n".join(f"# {name} ({s['state']})\n{s['signature']}" for name, s in sorted(found.items())))
+
     def tool_names(self) -> list[str]:
         return [*self.tools[:-1], *(["undo_changes", *task_tools.NAMES] if self.tid else []),
                 *(["run_checks"] if self.checks is not None else []), self.tools[-1]]
@@ -381,9 +395,11 @@ class Builder(ToolAgent):
             out.pop("run_quality", None)
         if self.dispute is not None:
             out["dispute_check"] = self.dispute_check
-        if self.tid and not self.role.startswith("leaf:"):  # a leaf's run cannot split: not offered, not refused
-            out["split_ticket"] = self.split_ticket            # 70 times (the next run on the ticket decides that)
-        return out
+        # a leaf's run cannot split: not offered, not refused 70 times (the next run on the ticket decides that);
+        # nor can a worker in a designed project: the stubs are the pieces
+        if self.tid and not self.role.startswith("leaf:") and not self.design:
+            out["split_ticket"] = self.split_ticket
+        return {**out, **{name: self.dispute_stub(name) for name in self.design}}
 
     def make_toolbox(self, **limits) -> ToolBox:
         tb = super().make_toolbox(path_check=path_checker(self.pid), **limits)
@@ -435,6 +451,18 @@ class Builder(ToolAgent):
         ids = ", ".join(t["id"] for t in made)
         store.emit(self.pid, "info", f"{self.tid} split by its worker: the rest is in {ids}", role=self.role)
         return f"{self.tid} now covers only what you keep; follow-up tickets: {ids}. Finish your part."
+
+    def dispute_stub(self, tool: str) -> Callable[..., str]:
+        def ask(reason, stub="") -> str:
+            name = str(stub).strip()
+            if not name:
+                return "error: name the stub you dispute, as file:name (THE DESIGN in your task lists them)"
+            if self.disputes[f"{tool}:{name}"] >= DISPUTES:
+                return (f"error: {name} was reviewed {DISPUTES} times and stays as it is. Work with it as it is; if "
+                        f"the requirement itself is unclear, call ask_clarification with the assumption you go on with")
+            self.disputes[f"{tool}:{name}"] += 1
+            return self.design[tool](name, str(reason))
+        return ask
 
     def dispute_check(self, req_id, reason) -> str:
         rid = str(req_id).strip().upper()

@@ -68,7 +68,7 @@ class StubWorker(Builder):
         return {name: self._dispute(name) for name in self.answers}
 
     def _dispute(self, name: str) -> Callable[..., str]:
-        def ask(reason) -> str:
+        def ask(reason, stub="") -> str:  # it works on one stub: naming it changes nothing
             if self.asked[name] >= DISPUTES:
                 return (f"error: this was reviewed {DISPUTES} times and stays as it is. Fill the stub as it is; if "
                         f"you cannot, call finish and say exactly what is missing")

@@ -9,7 +9,7 @@ the architecture (F0) and a story with a requirement only a reviewer can judge a
 requirements are still the project's (project.json): the designer gets them as text and links entry points to
 their ids. Stubs are designed in the story's clone, so stories run one at a time (features.schedule).
 """
-from ..agents.briefs import existing_code, req_brief
+from ..agents.briefs import existing_code
 from ..agents.designer import Designer
 from ..agents.verifier import ContractVerifier
 from ..core import config, store
@@ -37,21 +37,6 @@ def _system(p: dict) -> str:
     return str(p.get("id") or "system")
 
 
-def brief(p: dict, feature: dict) -> str:
-    """What the designer designs from, while requirements are not files: the plan as the system, the story's
-    requirements in full."""
-    plan = p["plan"]
-    reqs = [r for r in p["requirements"] if r["id"] in feature["requirements"]]
-    layout = ", ".join((plan.get("structure") or {}).get("layout") or []) or "-"
-    return (f"THE SYSTEM:\nStack: {plan.get('stack', '')}\nLayout: {layout}\n"
-            f"CONTRACT:\n{plan.get('contract', '')}\n\n"
-            f"THE STORY ({feature['id']}): {feature.get('goal', '')}\n\nITS REQUIREMENTS (link entry points to these "
-            f"ids):\n" + "\n\n".join(req_brief(r) for r in reqs)
-            + "\n\nThe skeleton of the system exists. A function this story needs that only says 'not implemented "
-              "yet' is yours: make it a stub (typed, a docstring, `raise NotImplementedError`). Leave the "
-              "placeholders of other features as they are.")
-
-
 def design(pid: str, stop_ev, feature: dict, label: str) -> None:
     """The designer's run for the story, once, and the locked tests of its stubs. A design with gaps is sent back to
     the designer once; what is still missing then shows in the story's gates."""
@@ -67,8 +52,9 @@ def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
         p = store.load(pid)
         runner.phase(pid, "planning", f"{label} · design")
         runner.step(pid, "feature_planning", f"Designer: the stubs of {sid}")
-        made = Designer(pid, _system(p), sid, extra, brief=brief(p, feature), known=set(feature["requirements"]),
-                        should_stop=stop_ev.is_set, meter=runner.meter(p)).design()
+        made = Designer(pid, _system(p), sid, extra, brief=stubfill.design_brief(p, feature),
+                        known=set(feature["requirements"]), should_stop=stop_ev.is_set,
+                        meter=runner.meter(p)).design()
         runner.check(stop_ev)
         reopened = stubfill.take_design(pid, _system(p), sid, made["links"], TYPECHECK)
         gaps = stub_plan.gaps(store.load(pid)["stub_plan"], feature["requirements"])
@@ -134,3 +120,9 @@ def fill(pid: str, stop_ev, sid: str, label: str) -> None:
     store.emit(pid, "feature", f"{label}: {m['filled']}/{m['stubs']} stubs filled, {m['first_call']} % at the first "
                f"call, {m['per_minute']} per minute, {m['disputes']} dispute(s)"
                + (f" · {'; '.join(left)}" if left else ""), feature=sid, measures=m)
+
+
+def refill(pid: str, stop_ev, sid: str, label: str) -> None:
+    """After the story's tickets: fill what they left unfilled again (a signature the designer changed for a worker)."""
+    if stub_plan.ready(store.load(pid).get("stub_plan") or stub_plan.new()):
+        fill(pid, stop_ev, sid, label)

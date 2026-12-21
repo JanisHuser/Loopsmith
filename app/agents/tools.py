@@ -333,11 +333,14 @@ DEFS.update({
                              "ONLY when your stub cannot be filled because of its signature or types. The designer "
                              "answers right away: changed, or kept with the reason.",
                              {"reason": {"type": "string", "description": "what a correct body needs that the "
-                                                                          "signature does not give"}}, ["reason"]),
+                                                                          "signature does not give"},
+                              "stub": {"type": "string", "description": "on a ticket: the stub, as file:name"}},
+                             ["reason"]),
     "dispute_test": _fn("dispute_test",
                         "ONLY when a test of your stub cannot pass for a correct body. The Verifier answers right "
                         "away: changed, or kept with the reason.",
-                        {"reason": {"type": "string", "description": "the test's line, and what it contradicts"}},
+                        {"reason": {"type": "string", "description": "the test's line, and what it contradicts"},
+                         "stub": {"type": "string", "description": "on a ticket: the stub, as file:name"}},
                         ["reason"]),
 })
 

@@ -57,6 +57,13 @@ story with a requirement only a reviewer can judge are still planned into ticket
 | The ladder, disputes, the Reviewer's verdict | `app/loop/stubfill.py` |
 | A story built from stubs, in the feature loop | `app/loop/stubstory.py` |
 
+Once a project has stubs, the agents on its tickets follow the design too (`agents.md`): a worker gets the stubs
+with its task (skill `designed-code`), cannot split its ticket, and disputes a signature or a stub's test instead of
+changing it; the finish gate refuses a ticket that removed a stub, changed a signature or broke a filled stub's
+tests; the ticket QA judge is asked only when a ticket changed more than Python code. The Scrum Master still plans
+the architecture (F0) and stories with a review-only requirement; Supervisor and Merger run only for tickets, which
+are the fallback there; the Architect still writes one plan, not system files.
+
 Not called by the loop yet: the chats that write requirement and system files, the Reviewer of bodies
 (`BodyReviewer`; today's Reviewer still judges each requirement).
 

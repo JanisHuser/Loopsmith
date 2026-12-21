@@ -256,11 +256,14 @@ def builder_reply(system, task, msgs, steps, prompt):
 
 
 def on_refused_finish(msgs):
-    """The finish gate (app/loop/finish_gate.py) refused: fix the subtraction bug, dispute REQ-3's broken check;
+    """The finish gate (app/loop/finish_gate.py) refused: put a broken design back, fix the subtraction bug, dispute
+    REQ-3's broken check;
     the next step finishes again."""
     last = str(msgs[-1].get("content") or "")
     if not last.startswith("error: finish refused"):
         return None
+    if "design: FAIL" in last:  # STUB_LOOP: the rewrite of calc.py removed the stubs of the design
+        return tc("undo_changes", paths="calc.py")
     failing = re.findall(r"^(REQ-\d+) check: FAIL", last, re.M)
     if "REQ-2" in failing and "else a - b)" not in json.dumps(msgs):
         return tc("edit_file", path="calc.py", old='else a + b)', new='else a - b)')
