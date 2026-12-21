@@ -115,6 +115,10 @@ signature, no docstring, no other function, no explanation."""
 BODY_TRIES = 2  # the ladder's first two steps: one call, then one more with the gate's output
 PLAN = ("\n\nBefore the code, write one line for every assertion of the tests that calls this function: the call, and "
         "what it must return or raise. Then the body, in one fenced code block.")
+RULES = ("\n\nBefore the code, write one line for every rule the docstring states and one for every assertion of the "
+         "tests that calls this function: the call, and what it must return or raise. Then the body, in one fenced "
+         "code block, with one branch or expression for each of those lines.")
+PLANS = {"": "", "tests": PLAN, "rules": RULES}
 FRESH = ("\n\nThis body was tried and did NOT pass. Do not send it again:\n```python\n{body}\n```\nIt failed with:\n{out}"
          "\n\nFirst say in one or two sentences why it gives this result for this input. Then write a body that is "
          "different where it went wrong, in one fenced code block.")
@@ -125,6 +129,7 @@ ADVISED = ("\n\nAn earlier body did not pass. What it got wrong, and what yours 
 AGAIN = {  # what a failed body is answered with
     "same": "Answer with the corrected body only, in one fenced code block.",
     "fresh": "",  # FRESH, in a conversation of its own
+    "ladder": "",  # diagnose first, then advice
     "advice": "",  # WHY in this conversation, then ADVISED in one of its own: the old body is not shown again
     "diagnose": ("Do not send that body again. First say in one or two sentences why it gives this result for this "
                  "input. Then write a body that is different where it went wrong, in one fenced code block."),
@@ -207,9 +212,12 @@ def numbered(text: str, first: int = 1) -> str:
     return "\n".join(f"{i:>4}| {line}" for i, line in enumerate(text.split("\n"), first))
 
 
-def run_pytest(root: Path, target: str) -> tuple[int, str]:
+def run_pytest(root: Path, target: str, full: bool = False) -> tuple[int, str]:
+    """full: both sides of a failed comparison whole (pytest abbreviates them otherwise: 'id,name,gram...20'), and
+    only the failing line of the traceback."""
+    how = ["-vv", "--tb=short"] if full else ["-q"]
     try:
-        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *target.split()],
+        r = subprocess.run([sys.executable, "-m", "pytest", *how, "-x", "-p", "no:cacheprovider", *target.split()],
                            cwd=root, capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
         return 124, "the tests did not end within 120 seconds"
@@ -569,19 +577,33 @@ def trial(case: Path, ask: Callable[[list, list], dict], edit: str = "old_new", 
     return rec
 
 
+def focused(text: str, name: str) -> str:
+    """The stub's own lines once more: its signature and docstring, as they stand in the file."""
+    node = find_def(text, name)
+    if node is None:
+        return ""
+    first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+    return "THE FUNCTION TO WRITE:\n```python\n" + textwrap.dedent(
+        "\n".join(text.split("\n")[first - 1:_after_docstring(node)])) + "\n```\n\n"
+
+
 def fill(case: Path, ask: Callable[[list, list], dict], keep: bool = False, retry: str = "same",
-         tries: int = BODY_TRIES, again: Callable[[list, list], dict] | None = None, plan: bool = False,
-         samples: int = 1) -> dict:
+         tries: int = BODY_TRIES, again: Callable[[list, list], dict] | None = None, plan: str = "",
+         samples: int = 1, full: bool = False, focus: bool = False) -> dict:
     """The leaf builder without an agent: every stub of a case is one call (and more with the gate's output),
     the answer is its body, code puts it into the file and runs the stub's tests. again: who answers after a
     failed body (the same model at a higher temperature, say); default the same as the first call.
     plan: the first call lists what the tests expect before it writes. retry "fresh": a failed body is shown in a
     new conversation instead of as the model's own earlier turn. samples: bodies asked for per call after the
-    first one failed its gate; the first that passes is taken (the gate is cheap, a model call is not)."""
+    first one failed its gate; the first that passes is taken (the gate is cheap, a model call is not).
+    retry "ladder": a small correction in the same conversation first, then advice in a new one; a body that was
+    tried before goes to advice at once. full: the gate's output with both sides of a failed comparison whole.
+    focus: the stub's signature and docstring once more at the end of the prompt, after the file and the tests."""
     stubs = json.loads((case / "stubs.json").read_text())
     errors: Counter[str] = Counter()
-    how = f"stub, {tries} calls, retry {retry}" + (", plan" if plan else "") + (f", {samples} samples" if samples > 1
-                                                                                 else "")
+    how = (f"stub, {tries} calls, retry {retry}" + (f", plan {plan}" if plan else "")
+           + (f", {samples} samples" if samples > 1 else "") + (", full output" if full else "")
+           + (", focus" if focus else ""))
     rec: dict[str, Any] = {"case": case.name, "edit": "body", "brief": how,
                            "tools": "none", "gate": True,
                            "steps": 0, "calls": 0, "tool_calls": 0, "prompt": 0, "first_prompt": 0, "completion": 0,
@@ -595,10 +617,12 @@ def fill(case: Path, ask: Callable[[list, list], dict], keep: bool = False, retr
             shown = "\n\n".join(f"{t}:\n```python\n{(ws.root / t).read_text()}```" for t in tests) or "(none of its own)"
             messages = [{"role": "system", "content": BODY_SKILL},
                         {"role": "user", "content": f"THE FILE {stub['file']}:\n```python\n{path.read_text()}```\n\n"
-                                                    f"ITS TESTS:\n{shown}\n\nWrite the body of `{stub['name']}`."
-                                                    + (PLAN if plan else "")}]
+                                                    f"ITS TESTS:\n{shown}\n\n"
+                                                    + (focused(path.read_text(), stub["name"]) if focus else "")
+                                                    + f"Write the body of `{stub['name']}`." + PLANS[plan]}]
             first = [dict(m) for m in messages]
-            filled_at, t_stub, code = 0, time.time(), 1
+            filled_at, t_stub, code, kind = 0, time.time(), 1, ""
+            tried: set[str] = set()
             for step in range(1, tries + 1):
                 for _ in range(1 if step == 1 else samples):
                     t0 = time.time()
@@ -618,8 +642,9 @@ def fill(case: Path, ask: Callable[[list, list], dict], keep: bool = False, retr
                     try:
                         body = body_from(content, stub["name"])
                         path.write_text(splice(before, stub["name"], body))
-                        code, out = run_pytest(ws.root, stub["tests"]) if stub["tests"] else (0, "")
-                        kind = "gate" if code else ""
+                        code, out = run_pytest(ws.root, stub["tests"], full) if stub["tests"] else (0, "")
+                        kind = ("repeated" if body in tried else "gate") if code else ""
+                        tried.add(body)
                     except ValueError as e:
                         code, out, kind = 1, f"refused: {e}", "refused"
                     if not code:
@@ -630,7 +655,8 @@ def fill(case: Path, ask: Callable[[list, list], dict], keep: bool = False, retr
                 if not code or "end" in rec:
                     filled_at = 0 if code else step
                     break
-                if retry == "advice":
+                style = retry if retry != "ladder" else "advice" if kind == "repeated" or step >= 2 else "diagnose"
+                if style == "advice":
                     try:
                         told = again or ask
                         why = told([*messages, {"role": "assistant", "content": content},
@@ -640,14 +666,14 @@ def fill(case: Path, ask: Callable[[list, list], dict], keep: bool = False, retr
                         advice = out[-600:]
                     rec["calls"] += 1
                     rec["completion"] += int((why.get("usage") or {}).get("completion_tokens") or 0) if advice else 0
-                    messages = [first[0], {"role": "user", "content": first[1]["content"].removesuffix(PLAN)
+                    messages = [first[0], {"role": "user", "content": first[1]["content"].removesuffix(PLANS[plan])
                                            + ADVISED.format(advice=FENCE.sub("", advice)[:800])}]
-                elif retry == "fresh":
-                    messages = [first[0], {"role": "user", "content": first[1]["content"].removesuffix(PLAN) + FRESH.format(
+                elif style == "fresh":
+                    messages = [first[0], {"role": "user", "content": first[1]["content"].removesuffix(PLANS[plan]) + FRESH.format(
                         body=body or content[:1500], out=out[-1500:])}]
                 else:
                     messages += [{"role": "assistant", "content": content},
-                                 {"role": "user", "content": f"That body did not pass:\n{out[-1500:]}\n\n{AGAIN[retry]}"}]
+                                 {"role": "user", "content": f"That body did not pass:\n{out[-1500:]}\n\n{AGAIN[style]}"}]
             rec["filled"] += bool(filled_at)
             rec["filled_first"] += filled_at == 1
             rec["per_stub"].append({"name": stub["name"], "filled_at": filled_at,
@@ -701,7 +727,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         return chat(a.base_url, a.model, messages, tools, a.think == "on", a.retry_temperature)
     for n in range(a.trials):
         for case in cases(a.cases):
-            rec = (fill(case, ask, a.messages, a.retry, a.tries, hot, a.plan, a.samples) if a.edit == "body" else
+            rec = (fill(case, ask, a.messages, a.retry, a.tries, hot, a.plan, a.samples, a.full, a.focus)
+                   if a.edit == "body" else
                    trial(case, ask, a.edit, a.brief, a.tools, a.gate == "on", a.max_steps, a.messages))
             rec.update(model=a.model, think=a.think, temperature=a.temperature, trial=n, t=round(time.time()))
             print(json.dumps(rec), flush=True)
@@ -810,7 +837,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--temperature", type=float, default=0.2)
     r.add_argument("--max-steps", type=int, default=40)
     r.add_argument("--retry", choices=sorted(AGAIN), default="same", help="--edit body: what a failed body is told")
-    r.add_argument("--plan", action="store_true", help="--edit body: the first call lists what the tests expect")
+    r.add_argument("--plan", choices=sorted(PLANS), default="", help="--edit body: what the first call lists before "
+                                                                     "it writes: the tests' assertions, the rules too")
+    r.add_argument("--full", action="store_true", help="--edit body: the gate's output with whole comparisons")
+    r.add_argument("--focus", action="store_true", help="--edit body: the stub once more at the end of the prompt")
     r.add_argument("--samples", type=int, default=1, help="--edit body: bodies asked for per call after the first")
     r.add_argument("--tries", type=int, default=BODY_TRIES, help="--edit body: calls per stub")
     r.add_argument("--retry-temperature", type=float, default=0.2, help="--edit body: temperature after the first call")

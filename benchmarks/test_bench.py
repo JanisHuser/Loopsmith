@@ -245,8 +245,9 @@ def test_a_retry_can_ask_for_the_reason_first_and_go_to_another_caller():
 
 def test_a_failed_body_can_be_shown_in_a_conversation_of_its_own_and_the_first_call_can_plan():
     ask, seen = answers("slugify('A  b') must return 'a-b'\n```python\nreturn text\n```", GOOD)
-    rec = bench.fill(CASE, ask, retry="fresh", plan=True)
-    assert rec["accepted"] and rec["trace"] == ["slugify@2"] and rec["brief"] == "stub, 2 calls, retry fresh, plan"
+    rec = bench.fill(CASE, ask, retry="fresh", plan="tests")
+    assert rec["accepted"] and rec["trace"] == ["slugify@2"]
+    assert rec["brief"] == "stub, 2 calls, retry fresh, plan tests"
     assert seen[0][0][1]["content"].endswith(bench.PLAN)
     again = seen[1][0]
     assert len(again) == 2 and "did NOT pass. Do not send it again:\n```python\nreturn text\n```" in again[1]["content"]
@@ -270,3 +271,28 @@ def test_a_failed_body_is_turned_into_advice_and_the_next_call_never_sees_the_ol
     assert len(final) == 2 and "text.upper()" not in final[1]["content"]
     assert "What it got wrong, and what yours must do:\nIt must lower-case 'Hello' and join words with one dash." in (
         final[1]["content"])
+
+
+def test_the_ladder_corrects_first_and_gives_advice_when_a_body_comes_back_unchanged():
+    wrong = "```python\nreturn text.upper()\n```"
+    ask, seen = answers(wrong, wrong, "Lower-case it and join the words with one dash.", GOOD)
+    rec = bench.fill(CASE, ask, retry="ladder", tries=3, plan="rules", full=True, focus=True)
+    assert rec["accepted"] and rec["trace"] == ["slugify@3"] and rec["errors"] == {"gate": 1, "repeated": 1}
+    assert rec["brief"] == "stub, 3 calls, retry ladder, plan rules, full output, focus"
+    first, second, why, third = (m for m, _ in seen)
+    assert first[1]["content"].endswith(bench.RULES)
+    assert "THE FUNCTION TO WRITE:\n```python\ndef slugify(text: str) -> str:" in first[1]["content"]
+    assert second[-1]["content"].endswith(bench.AGAIN["diagnose"]) and "No code now." in why[-1]["content"]
+    assert len(third) == 2 and "Lower-case it and join the words with one dash." in third[1]["content"]
+    assert bench.RULES not in third[1]["content"]
+
+
+def test_the_gates_output_in_full_shows_both_sides_of_a_comparison(tmp_path: Path):
+    ws = bench.Workspace(bench.CASES / "07_route_order", tmp_path / "repo", stubs=True)
+    path = ws.root / "app.py"
+    path.write_text(bench.splice(path.read_text(), "export_items", 'return 200, "id,name,grams\\n" + "".join('
+                                 'f"{i[\'id\']},{i[\'name\']},{i[\'grams\']}\\n" for _, i in sorted(ITEMS.items()))'))
+    short = bench.run_pytest(ws.root, "tests/test_app.py")[1]
+    full = bench.run_pytest(ws.root, "tests/test_app.py", full=True)[1]
+    assert "'id,name,gram...\\n3,salt,20\\n'" in short and "1,flour,500\\n2,sugar,250\\n3,salt,20\\n' ==" not in short
+    assert "1,flour,500\\n2,sugar,250\\n3,salt,20\\n' == 'id,name,grams\\n1,flour,500\\n2,sugar,250\\n3,salt,20'" in full
