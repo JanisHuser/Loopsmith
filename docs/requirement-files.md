@@ -27,7 +27,8 @@ Quantities follow the number of servings.
 - The name says what the requirement is for. File name and title are the same name.
 - The header holds the title and the status, nothing else.
 - The body is the statement, one sentence, and the examples. No heading of its own.
-- At least one example, one line each: `given → result`.
+- One behaviour per sentence. Code cannot check that: it is the agent's rule, and the user's when agreeing.
+- One to five examples, one line each: `given → result`. A sixth means the requirement is two: split it.
 - The examples are binding: they are the acceptance conditions, not illustrations. What no example states is not
   required.
 - No other sections.

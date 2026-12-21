@@ -8,3 +8,4 @@ A requirement holds one sentence and its examples, nothing more.
 - a statement of two sentences → refused: "one sentence"
 - an example that spans two lines → refused
 - an extra section "Notes" → refused
+- a sixth example → refused: "split the requirement"
