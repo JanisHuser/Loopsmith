@@ -41,6 +41,36 @@ def test_scope_is_what_the_ticket_completes_plus_what_passed_before(project):
     assert ticket_qa.scope_for(p, errors) == {"REQ-1", "REQ-3"}
 
 
+def test_a_feature_that_ended_meanwhile_is_held_only_once_its_work_is_on_this_branch(project):
+    """The recipe manager's F4 ended while F6's lane ran: REQ-4 passed, and TKT-64 of F6 was FAILED for the user on
+    "REQ-4 check: FAIL", twenty minutes later, with no vendor code on its branch."""
+    from app.workspace import branches, clones
+
+    from ..gitrepo import git
+
+    def feature(p, sid):
+        return next(s for s in p["plan"]["features"] if s["id"] == sid)
+    one, two = "loopsmith-ai/feature-1/a", "loopsmith-ai/feature-2/b"
+    branches.ensure_dev(store.main_workspace(project))
+    clones.ensure(project, "F2", two)  # F2's lane starts
+    first = clones.ensure(project, "F1", one)
+    (first / "vendors.py").write_text("x = 1\n")
+    git(first, "add", "-A")
+    git(first, "commit", "-q", "-m", "TKT-9")
+    assert clones.collect(project, "F1", one)  # F1 ends meanwhile: it is in development, not in F2's clone
+    store.mutate(project, lambda p: feature(p, "F1").update(branch=one))
+    p = store.load(project)
+    ui = tickets.get(p, "TKT-2")
+    assert ticket_qa.scope_for(p, ui) == {"REQ-1", "REQ-2"}  # in main: all of it is there
+    with store.in_feature(project, "F2"):
+        assert not (store.workspace(project) / "vendors.py").exists()
+        assert ticket_qa.not_here(p, feature(p, "F2")) == {"REQ-1"}
+        assert ticket_qa.scope_for(p, ui) == {"REQ-2"}  # REQ-1's check cannot pass here yet: not held
+        store.git_commit(project, "save")
+        assert clones.refresh(project, "F2")  # before the feature's QA round development comes in
+        assert ticket_qa.scope_for(store.load(project), ui) == {"REQ-1", "REQ-2"}  # and it must not regress
+
+
 def test_a_requirement_another_unfinished_feature_serves_too_is_not_completed_here(project):
     """The recipe manager's F1 search ticket was held to REQ-1's web, PDF and Word imports, which F6's tickets build."""
     p = store.load(project)

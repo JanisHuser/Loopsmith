@@ -138,6 +138,17 @@ def refresh(pid: str, sid: str) -> bool:
     return True
 
 
+def lacks(pid: str, branch: str) -> bool:
+    """Whether the workspace in use (a feature's clone, or a leaf's) is without the work of `branch`, a branch main
+    has: its tip is not among the commits the workspace's HEAD has. False in main itself, and where main has no
+    such branch (nothing to compare with)."""
+    main, ws = store.main_workspace(pid), store.workspace(pid)
+    if ws == main:
+        return False
+    tip = _git(main, "rev-parse", "-q", "--verify", f"refs/heads/{branch}")
+    return tip.returncode == 0 and not branches.merged(ws, tip.stdout.strip(), "HEAD")
+
+
 def collect(pid: str, sid: str, branch: str) -> bool:
     """Fetch the feature's branch from its clone into main and merge it into DEV_BRANCH. True when it merged
     anything. Commit pending work in the clone before calling this."""

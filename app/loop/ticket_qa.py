@@ -17,7 +17,7 @@ from ..domain import checks as criteria_checks
 from ..domain import criteria
 from ..project import exploits, feature_plan, tickets
 from ..project.feature_plan import FUNCTIONAL_GATES
-from ..workspace import phases
+from ..workspace import clones, phases
 from . import acceptance, attack, fixing, runner, verify
 
 
@@ -54,7 +54,24 @@ def scope_for(p: dict, t: dict) -> set[str]:
     feature = _feature(p, t)
     earlier = feature_plan.scope(p["plan"], feature) if feature else {r["id"] for r in p["requirements"]}
     passed = {r["id"] for r in p["requirements"] if r["id"] in earlier and (r.get("result") or {}).get("passed")}
-    return completes(p, t) | passed
+    return completes(p, t) | (passed - not_here(p, feature))
+
+
+def not_here(p: dict, feature: dict | None) -> set[str]:
+    """Requirements of finished features whose work the workspace in use does not have, this feature's own left
+    out. A feature that ends while another's lane runs is merged into development, and development comes into the
+    other feature's branch before its own QA round (features: clones.refresh), not before: until then the finished
+    feature's check cannot pass there. The recipe manager's F4 ended and REQ-4 passed; twenty minutes later TKT-64 of
+    F6 was FAILED for the user on "REQ-4 check: FAIL", with no vendor code on its branch, and every finish in F2 and
+    F6 would have been refused for it."""
+    if feature is None:
+        return set()
+    out: set[str] = set()
+    for s in (p.get("plan") or {}).get("features") or []:
+        if (s["id"] != feature["id"] and s["status"] in feature_plan.FINISHED and s.get("branch")
+                and clones.lacks(p["id"], s["branch"])):
+            out.update([*s["requirements"], *(criteria.requirement(c) for c in s.get("criteria") or [])])
+    return out - set(feature["requirements"])
 
 
 NOT_ITS_OWN = ("{rid} check: FAIL for {theirs} (`{cmd}`). They are not criteria of this ticket ({mine}): not held "
