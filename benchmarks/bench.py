@@ -113,8 +113,19 @@ docstrings say.
 Answer with the body only, in one fenced code block: the lines that go below the signature and the docstring. No
 signature, no docstring, no other function, no explanation."""
 BODY_TRIES = 2  # the ladder's first two steps: one call, then one more with the gate's output
+PLAN = ("\n\nBefore the code, write one line for every assertion of the tests that calls this function: the call, and "
+        "what it must return or raise. Then the body, in one fenced code block.")
+FRESH = ("\n\nThis body was tried and did NOT pass. Do not send it again:\n```python\n{body}\n```\nIt failed with:\n{out}"
+         "\n\nFirst say in one or two sentences why it gives this result for this input. Then write a body that is "
+         "different where it went wrong, in one fenced code block.")
+WHY = ("That body did not pass:\n{out}\n\nNo code now. Say in one or two sentences what the body must do "
+       "differently so that this passes: name the input and what has to happen for it.")
+ADVISED = ("\n\nAn earlier body did not pass. What it got wrong, and what yours must do:\n{advice}\n\nWrite the body "
+           "so that it does this, in one fenced code block.")
 AGAIN = {  # what a failed body is answered with
     "same": "Answer with the corrected body only, in one fenced code block.",
+    "fresh": "",  # FRESH, in a conversation of its own
+    "advice": "",  # WHY in this conversation, then ADVISED in one of its own: the old body is not shown again
     "diagnose": ("Do not send that body again. First say in one or two sentences why it gives this result for this "
                  "input. Then write a body that is different where it went wrong, in one fenced code block."),
 }
@@ -559,13 +570,19 @@ def trial(case: Path, ask: Callable[[list, list], dict], edit: str = "old_new", 
 
 
 def fill(case: Path, ask: Callable[[list, list], dict], keep: bool = False, retry: str = "same",
-         tries: int = BODY_TRIES, again: Callable[[list, list], dict] | None = None) -> dict:
+         tries: int = BODY_TRIES, again: Callable[[list, list], dict] | None = None, plan: bool = False,
+         samples: int = 1) -> dict:
     """The leaf builder without an agent: every stub of a case is one call (and more with the gate's output),
     the answer is its body, code puts it into the file and runs the stub's tests. again: who answers after a
-    failed body (the same model at a higher temperature, say); default the same as the first call."""
+    failed body (the same model at a higher temperature, say); default the same as the first call.
+    plan: the first call lists what the tests expect before it writes. retry "fresh": a failed body is shown in a
+    new conversation instead of as the model's own earlier turn. samples: bodies asked for per call after the
+    first one failed its gate; the first that passes is taken (the gate is cheap, a model call is not)."""
     stubs = json.loads((case / "stubs.json").read_text())
     errors: Counter[str] = Counter()
-    rec: dict[str, Any] = {"case": case.name, "edit": "body", "brief": f"stub, {tries} calls, retry {retry}",
+    how = f"stub, {tries} calls, retry {retry}" + (", plan" if plan else "") + (f", {samples} samples" if samples > 1
+                                                                                 else "")
+    rec: dict[str, Any] = {"case": case.name, "edit": "body", "brief": how,
                            "tools": "none", "gate": True,
                            "steps": 0, "calls": 0, "tool_calls": 0, "prompt": 0, "first_prompt": 0, "completion": 0,
                            "refused": 0, "stubs": len(stubs), "filled": 0, "filled_first": 0, "per_stub": []}
@@ -578,41 +595,63 @@ def fill(case: Path, ask: Callable[[list, list], dict], keep: bool = False, retr
             shown = "\n\n".join(f"{t}:\n```python\n{(ws.root / t).read_text()}```" for t in tests) or "(none of its own)"
             messages = [{"role": "system", "content": BODY_SKILL},
                         {"role": "user", "content": f"THE FILE {stub['file']}:\n```python\n{path.read_text()}```\n\n"
-                                                    f"ITS TESTS:\n{shown}\n\nWrite the body of `{stub['name']}`."}]
-            filled_at, t_stub = 0, time.time()
+                                                    f"ITS TESTS:\n{shown}\n\nWrite the body of `{stub['name']}`."
+                                                    + (PLAN if plan else "")}]
+            first = [dict(m) for m in messages]
+            filled_at, t_stub, code = 0, time.time(), 1
             for step in range(1, tries + 1):
-                t0 = time.time()
-                try:
-                    answer = (ask if step == 1 or again is None else again)(messages, [])
-                    content = str(answer["choices"][0]["message"].get("content") or "")
-                except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError) as e:
-                    rec["end"] = f"model error: {str(e)[:160]}"
+                for _ in range(1 if step == 1 else samples):
+                    t0 = time.time()
+                    try:
+                        answer = (ask if step == 1 or again is None else again)(messages, [])
+                        content = str(answer["choices"][0]["message"].get("content") or "")
+                    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError) as e:
+                        rec["end"] = f"model error: {str(e)[:160]}"
+                        break
+                    llm += time.time() - t0
+                    rec["calls"] += 1
+                    usage = answer.get("usage") or {}
+                    rec["prompt"] += int(usage.get("prompt_tokens") or 0)
+                    rec["first_prompt"] = rec["first_prompt"] or int(usage.get("prompt_tokens") or 0)
+                    rec["completion"] += int(usage.get("completion_tokens") or 0)
+                    before, body = path.read_text(), ""
+                    try:
+                        body = body_from(content, stub["name"])
+                        path.write_text(splice(before, stub["name"], body))
+                        code, out = run_pytest(ws.root, stub["tests"]) if stub["tests"] else (0, "")
+                        kind = "gate" if code else ""
+                    except ValueError as e:
+                        code, out, kind = 1, f"refused: {e}", "refused"
+                    if not code:
+                        break
+                    errors[kind] += 1
+                    path.write_text(before)
+                kept.append([*messages, {"role": "assistant", "content": content}])
+                if not code or "end" in rec:
+                    filled_at = 0 if code else step
                     break
-                llm += time.time() - t0
-                rec["calls"] += 1
-                usage = answer.get("usage") or {}
-                rec["prompt"] += int(usage.get("prompt_tokens") or 0)
-                rec["first_prompt"] = rec["first_prompt"] or int(usage.get("prompt_tokens") or 0)
-                rec["completion"] += int(usage.get("completion_tokens") or 0)
-                before = path.read_text()
-                try:
-                    path.write_text(splice(before, stub["name"], body_from(content, stub["name"])))
-                    code, out = run_pytest(ws.root, stub["tests"]) if stub["tests"] else (0, "")
-                    kind = "gate" if code else ""
-                except ValueError as e:
-                    code, out, kind = 1, f"refused: {e}", "refused"
-                messages += [{"role": "assistant", "content": content}]
-                if not code:
-                    filled_at = step
-                    break
-                errors[kind] += 1
-                path.write_text(before)
-                messages += [{"role": "user", "content": f"That body did not pass:\n{out[-1500:]}\n\n{AGAIN[retry]}"}]
+                if retry == "advice":
+                    try:
+                        told = again or ask
+                        why = told([*messages, {"role": "assistant", "content": content},
+                                    {"role": "user", "content": WHY.format(out=out[-1500:])}], [])
+                        advice = str(why["choices"][0]["message"].get("content") or "").strip()
+                    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError):
+                        advice = out[-600:]
+                    rec["calls"] += 1
+                    rec["completion"] += int((why.get("usage") or {}).get("completion_tokens") or 0) if advice else 0
+                    messages = [first[0], {"role": "user", "content": first[1]["content"].removesuffix(PLAN)
+                                           + ADVISED.format(advice=FENCE.sub("", advice)[:800])}]
+                elif retry == "fresh":
+                    messages = [first[0], {"role": "user", "content": first[1]["content"].removesuffix(PLAN) + FRESH.format(
+                        body=body or content[:1500], out=out[-1500:])}]
+                else:
+                    messages += [{"role": "assistant", "content": content},
+                                 {"role": "user", "content": f"That body did not pass:\n{out[-1500:]}\n\n{AGAIN[retry]}"}]
             rec["filled"] += bool(filled_at)
             rec["filled_first"] += filled_at == 1
             rec["per_stub"].append({"name": stub["name"], "filled_at": filled_at,
                                     "seconds": round(time.time() - t_stub, 1)})
-            kept.append(messages)
         rec["accepted"], rec["check"] = ws.accepted()
     rec["steps"] = rec["calls"]
     rec["finished"] = rec["filled"] == rec["stubs"]
@@ -662,7 +701,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         return chat(a.base_url, a.model, messages, tools, a.think == "on", a.retry_temperature)
     for n in range(a.trials):
         for case in cases(a.cases):
-            rec = (fill(case, ask, a.messages, a.retry, a.tries, hot) if a.edit == "body" else
+            rec = (fill(case, ask, a.messages, a.retry, a.tries, hot, a.plan, a.samples) if a.edit == "body" else
                    trial(case, ask, a.edit, a.brief, a.tools, a.gate == "on", a.max_steps, a.messages))
             rec.update(model=a.model, think=a.think, temperature=a.temperature, trial=n, t=round(time.time()))
             print(json.dumps(rec), flush=True)
@@ -771,6 +810,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--temperature", type=float, default=0.2)
     r.add_argument("--max-steps", type=int, default=40)
     r.add_argument("--retry", choices=sorted(AGAIN), default="same", help="--edit body: what a failed body is told")
+    r.add_argument("--plan", action="store_true", help="--edit body: the first call lists what the tests expect")
+    r.add_argument("--samples", type=int, default=1, help="--edit body: bodies asked for per call after the first")
     r.add_argument("--tries", type=int, default=BODY_TRIES, help="--edit body: calls per stub")
     r.add_argument("--retry-temperature", type=float, default=0.2, help="--edit body: temperature after the first call")
     r.add_argument("--messages", action="store_true", help="keep every message of a trial in its record")

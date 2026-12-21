@@ -193,7 +193,7 @@ def test_a_body_that_fails_its_tests_gets_one_more_call_with_the_gates_output():
     assert rec["accepted"] and rec["filled_first"] == 0 and rec["trace"] == ["slugify@2"] and rec["errors"] == {"gate": 1}
     again = seen[1][0][-1]["content"]
     assert again.startswith("That body did not pass:") and "test_slugify" in again
-    assert len(rec["messages"][0]) == 5
+    assert [len(m) for m in rec["messages"]] == [3, 5]
 
 
 def test_a_stub_is_left_empty_after_two_failed_calls():
@@ -241,3 +241,32 @@ def test_a_retry_can_ask_for_the_reason_first_and_go_to_another_caller():
     assert rec["accepted"] and rec["trace"] == ["slugify@3"] and rec["brief"] == "stub, 3 calls, retry diagnose"
     assert len(seen) == 1 and len(seen_again) == 2
     assert seen_again[0][0][-1]["content"].endswith(bench.AGAIN["diagnose"])
+
+
+def test_a_failed_body_can_be_shown_in_a_conversation_of_its_own_and_the_first_call_can_plan():
+    ask, seen = answers("slugify('A  b') must return 'a-b'\n```python\nreturn text\n```", GOOD)
+    rec = bench.fill(CASE, ask, retry="fresh", plan=True)
+    assert rec["accepted"] and rec["trace"] == ["slugify@2"] and rec["brief"] == "stub, 2 calls, retry fresh, plan"
+    assert seen[0][0][1]["content"].endswith(bench.PLAN)
+    again = seen[1][0]
+    assert len(again) == 2 and "did NOT pass. Do not send it again:\n```python\nreturn text\n```" in again[1]["content"]
+    assert bench.PLAN not in again[1]["content"] and "test_slugify" in again[1]["content"]
+
+
+def test_after_a_failed_first_call_several_bodies_are_asked_for_and_the_first_that_passes_is_taken():
+    ask, seen = answers("```python\nreturn text\n```", "```python\nreturn text.lower()\n```", GOOD)
+    rec = bench.fill(CASE, ask, retry="diagnose", samples=3)
+    assert rec["accepted"] and rec["trace"] == ["slugify@2"] and rec["calls"] == 3 and rec["errors"] == {"gate": 2}
+    assert seen[1][0] == seen[2][0] and rec["brief"].endswith("3 samples")
+
+
+def test_a_failed_body_is_turned_into_advice_and_the_next_call_never_sees_the_old_body():
+    ask, seen = answers("```python\nreturn text.upper()\n```", "It must lower-case 'Hello' and join words with one dash."
+                        "\n```python\nreturn text.upper()\n```", GOOD)
+    rec = bench.fill(CASE, ask, retry="advice")
+    assert rec["accepted"] and rec["trace"] == ["slugify@2"] and rec["calls"] == 3
+    why, final = seen[1][0], seen[2][0]
+    assert why[-1]["content"].startswith("That body did not pass:") and "No code now." in why[-1]["content"]
+    assert len(final) == 2 and "text.upper()" not in final[1]["content"]
+    assert "What it got wrong, and what yours must do:\nIt must lower-case 'Hello' and join words with one dash." in (
+        final[1]["content"])
