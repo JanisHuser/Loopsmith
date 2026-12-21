@@ -1,6 +1,6 @@
 # System files (proposal)
 
-Status: proposal, nothing implemented. Part of the architecture change, see `README.md`.
+Status: proposal. What exists in code is listed in `README.md`.
 
 A system is one markdown file in `docs/architecture/`. The rules that code checks are requirements, in
 `describe-the-systems/`.

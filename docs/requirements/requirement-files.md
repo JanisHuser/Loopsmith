@@ -1,6 +1,6 @@
 # Requirement files (proposal)
 
-Status: proposal, nothing implemented. Part of the architecture change, see `README.md`.
+Status: proposal. What exists in code is listed in `README.md`.
 
 A requirement is one markdown file. The rules that code checks are requirements, in
 `define-requirements-with-an-agent/`.

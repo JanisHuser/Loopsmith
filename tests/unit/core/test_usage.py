@@ -69,3 +69,12 @@ def test_a_damaged_line_does_not_break_the_summary(tmp_path, monkeypatch):
         f.write(b"\0" * 64 + b"\n" + json.dumps(row).encode() + b"\n")
     assert usage.summary("a")["total"]["calls"] == 2
     assert usage.overall(2.0)["windows"]["all"]["calls"] == 2
+
+
+def test_what_the_runs_on_one_stub_cost(tmp_path, monkeypatch):
+    monkeypatch.setattr(usage, "PROJECTS_DIR", tmp_path)
+    row = {"prompt": 900, "completion": 100, "ms": 2000, "t": 1.0, "model": "m"}
+    _write(tmp_path, "a", [{**row, "role": "leaf:mod.py:double"}, {**row, "role": "builder:mod.py:double"},
+                           {**row, "role": "leaf:mod.py:quad"}, {**row, "role": "planning"}])
+    assert usage.of("a", "mod.py:double") == {"calls": 2, "tokens": 2000, "seconds": 4.0}
+    assert usage.of("a", "mod.py:none") == {"calls": 0, "tokens": 0, "seconds": 0.0}

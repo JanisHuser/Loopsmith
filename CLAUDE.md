@@ -24,7 +24,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          (docs/mockups/*.html + .json markups), board,
                          exploits (what the exploiter proved, with its script),
                          attack_plan (what is attacked, the attack methods and how far each one is),
-                         feature_plan (the feature plan's rules), plan_commands (the plan's commands and what a
+                         feature_plan (the feature plan's rules), stub_plan (the stubs, their states along one table,
+                         the ladder's step of each, entry points and requirements, measures),
+                         plan_commands (the plan's commands and what a
                          correction may change), skills (loads SKILL.md files)
   skills/<group>/<name>/SKILL.md what agents know, grouped by role (builder, attacker, devops, planner,
                          product, reviewer, chat): a description (when to use it), the tools it needs, the jobs that may
@@ -41,7 +43,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          locked configs, baseline), screenshots, longrun,
                          treeguard (what an agent's shell command changed, and undoing it), syntax (whether files an agent
                          rewrote still parse),
-                         ticketwork (what a ticket changed over all its runs, and undoing it)
+                         ticketwork (what a ticket changed over all its runs, and undoing it),
+                         stubs (the functions a designer left empty, what each calls, a body from an answer and
+                         into its file), stubgate (the gate of one stub: its tests and the typecheck of its body)
   agents/                one base agent (base.py: Agent, with ToolAgent for runs with tools and OneShot for one JSON
                          answer); a role is a subclass that declares its skills, tools, permissions and task; judge.py
                          is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control
@@ -65,7 +69,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          replay, hunt, confirm, judge), audit (a project that is only attacked: p["exploiter"] =
                          "only"), plan_repair (corrects a plan whose
                          commands do not work, keeping only what provably gets further), discovery, environment,
-                         changes (queued edits), actions (user decisions), delivery (what reaches the remote: a
+                         changes (queued edits), actions (user decisions), stubfill (a design becomes the stub
+                         plan; a stub climbs the ladder until its gate passes; not called by the pipeline yet),
+                         delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)
   chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,
                          blocking question cards), questions (card parsing), files (uploads in

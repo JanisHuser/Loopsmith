@@ -1,6 +1,6 @@
 # Harness (proposal)
 
-Status: proposal, nothing implemented. Part of the architecture change, see `README.md`.
+Status: proposal. What exists in code is listed in `README.md`.
 
 How a piece of work becomes model calls, the states of a stub, and what is measured.
 
@@ -28,7 +28,8 @@ The leaf stops being an agent: one call, no tools. Code builds the prompt, takes
 
 1. Prompt: the skill, the system's signatures, then the stub and its tests. The first two never change within a
    system, so the model server can reuse them.
-2. Answer: the body, nothing else.
+2. Answer: the body, nothing else, in one fenced code block. Code reads the body from it; an answer that is
+   no body is a failed try.
 3. Code splices the body into the file and runs the gate. Code inserts the bodies, so two leaves in one file do not
    conflict.
 
@@ -47,7 +48,9 @@ filled   → unfilled      its signature, one it calls or its test changed; its 
                          rejects its body
 ```
 
-One table in code. What a failing stub goes through is the ladder in `stop-repeating-a-failure/`; its six steps
+One table in code (`app/project/stub_plan.py`). An empty stub cannot show what it will call: the designer names
+it in the last line of the docstring (`Calls: to_grams`), and code writes every empty body so that it names its stub.
+That is how a test that reaches an empty stub is told from a failed one. What a failing stub goes through is the ladder in `stop-repeating-a-failure/`; its six steps
 are stated there and nowhere else.
 
 ## Measuring

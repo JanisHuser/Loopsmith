@@ -1,0 +1,120 @@
+from dataclasses import dataclass
+
+import pytest
+
+from app.project import stub_plan as sp
+
+
+@dataclass
+class F:
+    name: str
+    empty: bool = True
+    calls: tuple[str, ...] = ()
+    signature: str = "def f()"
+
+    @property
+    def file(self) -> str:
+        return self.name.split(":")[0]
+
+
+A, B, C = "m.py:a", "m.py:b", "m.py:c"
+
+
+def plan(*found, checks=True):
+    p = sp.new()
+    sp.sync(p, found or [F(A, calls=(B,)), F(B), F(C)], "api", "cook")
+    for s in p["stubs"].values():
+        s["check"] = "pytest x" if checks else ""
+    return p
+
+
+def states(p):
+    return {n: s["state"] for n, s in p["stubs"].items()}
+
+
+def test_a_state_changes_only_along_the_table():
+    p = plan()
+    assert states(p) == {A: "blocked", B: "unfilled", C: "unfilled"}
+    with pytest.raises(ValueError, match="cannot go from blocked to filled"):
+        sp.move(p, A, "filled")
+    assert states(p)[A] == "blocked"
+    sp.fill(p, B, now=10.0)
+    assert states(p) == {A: "unfilled", B: "filled", C: "unfilled"}  # what waited for it goes on
+    sp.dispute(p, C, "signature")
+    with pytest.raises(ValueError):
+        sp.move(p, C, "filled")
+    sp.decided(p, C, changed=True)
+    assert states(p)[C] == "unfilled" and (p["stubs"][C]["disputes"], p["stubs"][C]["changed"]) == (1, 1)
+
+
+def test_tickets_are_the_unfilled_stubs_a_stub_after_those_it_calls():
+    p = plan()
+    assert sp.order(p) == [B, C, A] and sp.ready(p) == [B, C]
+    sp.fill(p, B)
+    assert sp.order(p) == [A, C] and sp.ready(p) == [A, C]
+    circle = plan(F(A, calls=(B,)), F(B, calls=(A,)))
+    assert sp.order(circle) == [A, B] and sp.ready(circle) == []
+
+
+def test_a_stub_without_a_test_does_not_start():
+    p = plan(checks=False)
+    assert sp.ready(p) == [] and sp.untested(p) == [A, B, C]
+
+
+def test_the_plan_follows_the_code():
+    p = plan()
+    sp.fill(p, B)
+    sp.fill(p, A)
+    full = F("m.py:written", empty=False)
+    assert sp.sync(p, [F(A, False, (B,)), F(B, False, signature="def b(x: int)"), F(C), full]) == [B, A]
+    assert states(p) == {A: "blocked", B: "unfilled", C: "unfilled"}  # code written in full is no stub
+    assert p["stubs"][B]["why"] == "its signature changed" and p["stubs"][A]["why"] == f"waits for {B}"
+    assert (p["stubs"][A]["system"], p["stubs"][A]["story"]) == ("api", "cook")  # the first story keeps it
+    sp.fill(p, B)
+    assert sp.sync(p, [F(A, True, (B,)), F(B, True, signature="def b(x: int)")]) == [B]  # a filled body that is gone
+    assert C not in p["stubs"] and p["stubs"][B]["why"] == "its body is gone"
+
+
+def test_a_failing_stub_climbs_each_step_once_and_never_starts_again():
+    p = plan(F(A))
+    assert [sp.begin(p, A, now=5.0) for _ in range(2)] == [sp.LEAF, sp.AGAIN]
+    sp.fill(p, A, now=65.0)
+    assert p["stubs"][A]["filled_step"] == 2
+    sp.reject(p, A, "returns the expected values without computing them")
+    assert states(p)[A] == "unfilled" and "without computing" in p["stubs"][A]["failure"]
+    assert [sp.begin(p, A) for _ in range(5)] == [sp.BIG, sp.TOOLS, sp.DISPUTE, sp.USER, sp.USER]
+    assert sp.ready(p) == [] and sp.waiting(p) == [A] and p["stubs"][A]["started"] == 5.0
+
+
+def test_a_test_that_reached_an_empty_stub_is_no_failed_try():
+    p = plan(F(A), F(B))
+    assert sp.begin(p, A) == 1
+    sp.not_counted(p, A, [B, "m.py:gone"])
+    s = p["stubs"][A]
+    assert (s["step"], s["calls"], s["state"]) == (0, [B], "blocked")
+
+
+def test_entry_points_requirements_and_the_gaps_of_a_design():
+    p = plan()
+    sp.link(p, {A: ["cook/scale-a-recipe"]})
+    assert sp.reached(p, A) == [A, B] and sp.serving(p, "cook/scale-a-recipe") == [A, B]
+    assert sp.serving(p, "cook/other") == []
+    assert sp.gaps(p, ["cook/scale-a-recipe", "cook/round"]) == [
+        "the requirement cook/round has no entry point: link one with link_entry_point",
+        f"no entry point reaches the stub {C}: link the entry point that needs it, or remove it"]
+    sp.link(p, {C: ["cook/round"]})
+    assert sp.gaps(p, ["cook/scale-a-recipe", "cook/round"]) == []
+
+
+def test_what_is_measured():
+    p = plan(F(A), F(B), F(C))
+    p["stubs"][C]["story"] = "shop"
+    assert sp.measures(p)["per_minute"] == 0.0 and sp.measures(p)["first_call"] == 0
+    for name, start, end, steps in ((A, 100.0, 130.0, 1), (B, 100.0, 220.0, 3)):
+        for _ in range(steps):
+            sp.begin(p, name, now=start)
+        sp.fill(p, name, now=end)
+    sp.dispute(p, C, "test")
+    m = sp.measures(p, "cook")
+    assert (m["stubs"], m["filled"], m["per_minute"], m["first_call"]) == (2, 2, 1.0, 50)
+    assert m["at_step"] == {1: 1, 2: 0, 3: 1, 4: 0, 5: 0} and sp.measures(p)["disputes"] == 1

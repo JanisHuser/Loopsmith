@@ -1,6 +1,6 @@
 # Requirements (proposal)
 
-Status: proposal, nothing implemented.
+Status: proposal. The harness exists in code and is tested, but the loop does not call it yet: see "What exists".
 
 What Loopsmith must become is in this folder: a folder per story, a file per requirement. People and agents read
 and write the same files. `docs/architecture/` holds only the system files.
@@ -37,3 +37,21 @@ Design moves up to the big model. The small model only fills function bodies.
 5. **Gate per ticket**: typecheck plus the contract tests. No LLM judge.
 
 Stories: `describe-the-systems`, `design-before-building`, `build-from-stubs`.
+
+## What exists
+
+Built and tested, for Python projects, and not called by the loop yet:
+
+| Part | Where |
+|---|---|
+| The skills of the new runs | `app/skills/`: `requirement-files`, `systems`, `design-stubs`, `contract-tests`, `fill-stub`, `repair-stub`, `disputed-signature`, `disputed-test`, `review-bodies` |
+| Their agents, and what each may write | `app/agents/`: `authors.py`, `designer.py`, `stubs.py`, `ContractVerifier`, `BodyReviewer`, `access.py` |
+| Reading stubs from the code, putting a body into a file | `app/workspace/stubs.py` |
+| The gate of one stub | `app/workspace/stubgate.py` |
+| The stub plan: states, order, entry points, measures | `app/project/stub_plan.py` |
+| The ladder, disputes, the Reviewer's verdict | `app/loop/stubfill.py` |
+
+Not built: the checks of the three file formats, agreeing and renaming a requirement, the stub rules of a system
+file (layers, `Talks to`), TypeScript stubs, the gates and the order of stories, filling stubs side by side through
+the work queue, the Requirements page, and the measures per kind of run. No project runs on it, so nothing is
+measured yet.

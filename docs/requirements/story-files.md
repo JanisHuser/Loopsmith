@@ -1,6 +1,6 @@
 # Story files (proposal)
 
-Status: proposal, nothing implemented. Part of the architecture change, see `README.md`.
+Status: proposal. What exists in code is listed in `README.md`.
 
 A story is a folder of requirements and one file that says who it is for. The rules that code checks are
 requirements, in `define-requirements-with-an-agent/` and `deliver-a-story/`.

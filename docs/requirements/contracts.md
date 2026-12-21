@@ -1,6 +1,6 @@
 # Contracts (proposal)
 
-Status: proposal, nothing implemented. Part of the architecture change, see `README.md`.
+Status: proposal. What exists in code is listed in `README.md`.
 
 What a contract is, who owns which part of it, and what was decided.
 

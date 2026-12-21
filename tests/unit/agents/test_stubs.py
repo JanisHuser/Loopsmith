@@ -1,4 +1,4 @@
-import json
+import pytest
 
 from app.agents import base, stubs
 from app.core import config, llm
@@ -14,14 +14,14 @@ def test_the_leaf_builder_returns_the_body_in_one_call(recipes, monkeypatch):
 
     def chat(messages, model=None, meter=None, **kw):
         calls.append((messages, model, meter))
-        return {"content": json.dumps({"body": "    return grams * servings / 4"})}
+        return {"content": "```python\n    return grams * servings / 4\n```"}
 
     monkeypatch.setattr(llm, "chat", chat)
     leaf = stubs.LeafBuilder(recipes)
-    assert leaf.fill(STUB) == "    return grams * servings / 4"
+    assert leaf.fill(STUB) == "return grams * servings / 4"
     (messages, model, meter), = calls
     system, user = messages[0]["content"], messages[1]["content"]
-    assert system.endswith(f"SIGNATURES OF THE SYSTEM:\n{STUB.signatures}") and "ONLY JSON" in system
+    assert system.endswith(f"SIGNATURES OF THE SYSTEM:\n{STUB.signatures}") and "one fenced code block" in system
     assert "YOUR STUB (recipes/scale.py:scale)" in user and "test_scale" in user and "LAST TRY" not in user
     assert model is None and meter == {"pid": recipes, "role": "leaf:recipes/scale.py:scale"}
     other = stubs.Stub("recipes/scale.py:round", "recipes/scale.py", "def round(): ...", STUB.signatures, "t")
@@ -29,6 +29,9 @@ def test_the_leaf_builder_returns_the_body_in_one_call(recipes, monkeypatch):
     assert calls[1][0][0]["content"] == system  # the same prefix for every stub of the system
     assert "THE GATE'S OUTPUT OF THE LAST TRY:\nAssertionError: 299" in calls[1][0][1]["content"]
     assert calls[1][1] == config.model_for("designer")
+    monkeypatch.setattr(llm, "chat", lambda *a, **kw: {"content": "I cannot do that."})
+    with pytest.raises(ValueError, match="does not parse"):  # no retry here: the ladder's next step is the retry
+        leaf.fill(STUB)
 
 
 def test_the_leaf_and_the_designer_have_their_own_models(monkeypatch):

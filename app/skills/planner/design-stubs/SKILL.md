@@ -15,6 +15,8 @@ Rules:
   constants, data classes and the wiring between modules (imports, route registration) are yours to write in full.
 - Small stubs: a body the small model cannot write in one reply should have been two stubs. Split it, and let one
   call the other.
+- A stub that needs other functions of the project names them in the last line of its docstring:
+  `Calls: to_grams, Recipe.total`. A stub is filled only after the stubs it calls, so leave none out.
 - Stay inside the system file: only its layers, a layer imports only from layers below it, and a stub calls
   another system only when the file lists it under `Talks to`.
 - You write no tests, no requirement and no system file. When a requirement or the system file does not fit, design

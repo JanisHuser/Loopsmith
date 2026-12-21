@@ -61,6 +61,14 @@ def _read(pid: str, name: str) -> list[dict]:
     return jsonl.parse(f.read_bytes()) if f.exists() else []
 
 
+def of(pid: str, ref: str) -> dict:
+    """What the runs on one thing cost so far (a stub, a ticket: the part of their role after the first colon):
+    {calls, tokens, seconds}, whoever ran, at whatever step."""
+    rows = [r for r in _read(pid, "usage.jsonl") if str(r.get("role", "")).partition(":")[2] == ref]
+    return {"calls": len(rows), "tokens": sum(r["prompt"] + r["completion"] for r in rows),
+            "seconds": round(sum(r["ms"] for r in rows) / 1000, 1)}
+
+
 def by_tool(rows: list[dict], tool_rows: list[dict]) -> list[dict]:
     """Per agent and tool: tool calls, errors, time, output tokens, and the prompt tokens its outputs took up over
     the agent's later calls (a call's real prompt tokens, spread by its `context`). The task and the agent's own

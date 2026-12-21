@@ -1,6 +1,6 @@
 # Open questions (proposal)
 
-Status: proposal, nothing implemented. Part of the architecture change, see `README.md`.
+Status: proposal. What exists in code is listed in `README.md`.
 
 What the proposal has not decided yet.
 
