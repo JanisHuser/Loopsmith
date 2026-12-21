@@ -341,6 +341,13 @@ REWRITE_SHARE = 0.5  # the most of an existing file's words that may go without 
 REWRITE_HINT = ("If the code really has to go, call allow_rewrite with the path and the reason, then do it again. "
                 "Otherwise keep it and change only what your task needs.")
 UNDO_HINT = " To take back all your ticket changed in it, call undo_changes."
+# The recipe manager's leaf model replaced the app's main.py (543 lines) with 21 of its own, three tickets in two
+# days, each with a reason ("requires adding the get_preferences function"): the app no longer started in its clone,
+# and two of the tickets ended FAILED for the user.
+NOT_YOUR_FILE = ("error: not allowed. {files}: not a file of this ticket (its files: {own}), so it is not this "
+                 "ticket's to rewrite or delete. Other tickets' code is in it. Keep it as it is and add only what "
+                 "your ticket needs there with edit_file (an import, a route, a line of wiring): a small edit needs "
+                 "no permission. To take back what you changed in it, call undo_changes.")
 
 
 # Reviewers never change the repository's state; the files a command changed are put back (ToolBox guard).
@@ -441,6 +448,7 @@ class ToolBox:
         self.started: set[str] = set()  # the skills in its system prompt (start_with)
         self.loaded: dict[str, Skill] = {}  # the ones it loaded on the way
         self.rewrites: dict[str, str] = {}  # existing files it may rewrite or delete -> the reason (allow_rewrite)
+        self.own: set[str] | None = None  # a leaf model's run: its leaf's files, the only ones it may rewrite
         self.on_rewrite: Callable[[list[str], str], None] | None = None
         self.ticket = ""  # builder on a ticket: its id, and the commit it started from (ticketwork.start)
         self.ticket_start = ""
@@ -679,6 +687,8 @@ class ToolBox:
             rels.append(self._rel(full))
         if not rels:
             return "error: give the files you will rewrite or delete"
+        if self.own is not None and (others := [r for r in rels if r not in self.own]):
+            return NOT_YOUR_FILE.format(files=", ".join(others), own=", ".join(sorted(self.own)) or "none")
         self.rewrites.update(dict.fromkeys(rels, str(reason).strip()))
         if self.on_rewrite is not None:
             self.on_rewrite(rels, str(reason).strip())

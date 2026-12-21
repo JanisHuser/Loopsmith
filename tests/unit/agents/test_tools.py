@@ -32,6 +32,26 @@ def test_with_a_reason_existing_code_may_go(tmp_path):
     assert tb.execute("write_file", {"path": "mod.py", "content": "x = 1\n"})[0].startswith("wrote")
 
 
+def test_a_leaf_models_run_may_rewrite_only_its_leafs_own_files(tmp_path):
+    """The recipe manager's leaf model replaced the app's main.py (543 lines) with 21 of its own for a ticket whose
+    files were user/preferences.py and src/utils/unit_converter.py, with a reason: the app no longer started."""
+    for name in ("main.py", "prefs.py"):
+        (tmp_path / name).write_text(BIG)
+    tb, said = box(tmp_path), []
+    tb.on_rewrite = lambda paths, reason: said.append(paths)
+    tb.own = {"prefs.py", "tests/test_prefs.py"}
+    out = tb.execute("allow_rewrite", {"paths": "main.py\nprefs.py", "reason": "needs the get_preferences route"})[0]
+    assert out.startswith("error: not allowed. main.py: not a file of this ticket (its files: prefs.py, tests/")
+    assert "edit_file" in out and "undo_changes" in out and not tb.rewrites and not said  # the way on, same run
+    assert tb.execute("write_file", {"path": "main.py", "content": "x = 1\n"})[0].startswith("error: refused")
+    assert (tmp_path / "main.py").read_text() == BIG
+    assert tb.execute("edit_file", {"path": "main.py", "old": BIG[:20], "new": "import prefs\n" + BIG[:20]})[0] \
+        .startswith("edited")  # a small edit of another ticket's file needs no permission
+    assert "you may now rewrite or delete prefs.py" in tb.execute(
+        "allow_rewrite", {"paths": "prefs.py", "reason": "the stub goes, the real one comes"})[0]
+    assert tb.execute("write_file", {"path": "prefs.py", "content": "x = 1\n"})[0].startswith("wrote")
+
+
 def test_locked_checks_cannot_be_declared_for_a_rewrite(tmp_path):
     (tmp_path / ".loopsmith/acceptance").mkdir(parents=True)
     (tmp_path / ".loopsmith/acceptance/t.sh").write_text("x")

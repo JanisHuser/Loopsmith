@@ -502,3 +502,14 @@ def test_an_acceptance_check_typed_into_the_shell_reaches_the_gates_run_of_it(ti
                          by_hand=lambda cmd: f"REQ-2 check: FAIL for {cmd.split()[-1]}").toolbox
     out = tb.execute("run_command", {"command": "pytest .loopsmith/acceptance/test_req_2.py"})[0]
     assert out.endswith("REQ-2 check: FAIL for .loopsmith/acceptance/test_req_2.py") and "tests: PASS" not in out
+
+
+def test_a_leaf_models_run_is_given_its_leafs_own_files_for_rewrites(leaf, ticket):
+    """Only a leaf model's run on a specified leaf: the builder model on the same ticket, and a ticket that names no
+    files, may still say why existing code has to go."""
+    pid, tid = leaf
+    assert builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid)).toolbox.own == {
+        "calc.py", "util.py", "tests/test_calc.py"}
+    assert builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid)).toolbox.own is None
+    store.mutate(pid, lambda p: tickets.get(p, tid).update(files=[]))
+    assert builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid)).toolbox.own is None

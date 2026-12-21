@@ -15,7 +15,7 @@ from ..core import config, guidance, store
 from ..project import clarify, feature_plan, mockups, notes, plan_commands, tickets
 from ..project.stories import lines
 from ..workspace import deps, phases, plancheck, quality, sandbox, structure, testfiles, ticketwork
-from ..domain import criteria
+from ..domain import criteria, leaves
 from . import context as leaf
 from . import devops, task_tools
 from .base import ToolAgent
@@ -388,6 +388,9 @@ class Builder(ToolAgent):
         tb.after = self.after_result
         if self.tid and self.role.startswith("leaf:"):
             tb.withheld["split_ticket"] = SPLIT_NOT_HERE.format(tid=self.tid)
+        if self.tid and self.role.startswith("leaf:"):
+            t = tickets.get(store.load(self.pid), self.tid) or {}
+            tb.own = leaves.footprint(t) if leaves.is_spec(t) else None  # the rest it edits, it does not rewrite
         if self.role.startswith("leaf:"):
             tb.withheld["write_playbook"] = tb.withheld["environment"] = ENV_NOT_HERE.format(what="the environment")
             tb.locked = {f: ENV_NOT_HERE.format(what=f) for f in sorted(devops.DEP_FILES | PLAYBOOK_FILES)}
