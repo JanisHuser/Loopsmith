@@ -179,6 +179,41 @@ def test_when_everything_passes_the_qa_agent_decides(project, monkeypatch):
     assert ticket_qa.check(project, threading.Event(), "TKT-3", ["calc.py"]) == (True, [])
 
 
+def test_the_qa_agent_sends_a_ticket_back_only_so_often(project, monkeypatch):
+    """The recipe manager's TKT-115: its checks passed four times and the QA agent sent it back four times, for the
+    route's parameters, then the tables, then the ids, then the route again; six leaves waited behind it."""
+    fake_verify(monkeypatch)
+    asked = []
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: asked.append(1) or
+                        {"passed": False, "evidence": f"finding {len(asked)}", "fix_instructions": ""})
+    for n in (1, 2):
+        assert ticket_qa.check(project, threading.Event(), "TKT-3", ["calc.py"]) == (False, [f"finding {n}"])
+        assert tickets.get(store.load(project), "TKT-3")["judge_fails"] == n
+    assert ticket_qa.check(project, threading.Event(), "TKT-3", ["calc.py"]) == (True, [])  # its checks decide
+    assert len(asked) == 2  # the agent is not run a third time
+    said = tickets.get(store.load(project), "TKT-3")["comments"][-1]
+    assert said["by"] == "qa" and "sent it back 2 times" in said["text"] and "feature's QA round" in said["text"]
+    fake_verify(monkeypatch, failing=["REQ-3"])  # a failing check still fails it: only the agent is bounded
+    assert ticket_qa.check(project, threading.Event(), "TKT-3", ["calc.py"])[0] is False
+
+
+def test_the_qa_agents_rounds_start_again_with_a_new_budget_and_have_no_limit_at_zero(project, monkeypatch):
+    fake_verify(monkeypatch)
+    monkeypatch.setattr(TicketQA, "verdict", lambda self: {"passed": False, "evidence": "no", "fix_instructions": ""})
+    for _ in range(2):
+        ticket_qa.check(project, threading.Event(), "TKT-3", [])
+    assert ticket_qa.judged_out(tickets.get(store.load(project), "TKT-3"))
+    monkeypatch.setattr(ticket_qa.config, "TICKET_JUDGE_ROUNDS", 0, raising=False)
+    assert not ticket_qa.judged_out(tickets.get(store.load(project), "TKT-3"))  # 0: no limit
+    monkeypatch.setattr(ticket_qa.config, "TICKET_JUDGE_ROUNDS", 2, raising=False)
+
+    def given_back(p):
+        tickets.give_up(p, "TKT-3", "qa", "failed QA 4 times in a row")
+        return tickets.hand_over(p, "TKT-3", "builder")
+    t = store.mutate(project, given_back)
+    assert t["judge_fails"] == 0 and not ticket_qa.judged_out(t)  # the user gave it back: the agent reads it again
+
+
 def test_an_invalid_check_goes_to_the_verifier_not_to_the_worker(project, monkeypatch):
     fake_verify(monkeypatch, failing=["REQ-3"], verdict={"check_is_wrong": True, "evidence": "set -e"})
     disputes = []

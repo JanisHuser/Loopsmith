@@ -130,6 +130,11 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "TICKET_QA_MAX_FAILS": ("Features", "QA failures per ticket", "int", 3,
                             "a ticket that fails QA goes back to the backlog with priority A; after this many failures "
                             "in a row it is FAILED instead (0 = no limit)"),
+    "TICKET_JUDGE_ROUNDS": ("Features", "Times the QA agent sends a ticket back", "int", 2,
+                            "a ticket that names no files is read by the QA agent once its checks pass. The agent "
+                            "sends it back at most this many times since the ticket was last given to a worker; "
+                            "after that its checks decide, as for a specified leaf, and the feature's QA round holds "
+                            "the feature's requirements (0 = no limit)"),
     "TICKET_MAX_FAILURES": ("Features", "Failures per ticket (in all)", "int", 8,
                             "every failure of a ticket counts: a worker run that does not finish, a QA failure, the "
                             "feature's QA sending it back. After this many the ticket is FAILED and waits for you; "

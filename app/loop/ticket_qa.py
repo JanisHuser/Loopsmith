@@ -193,11 +193,27 @@ def round_info(results: list[dict], gates: dict, not_owed: list[str] | None = No
     return "\n".join(lines)
 
 
+# The recipe manager's TKT-115 ("handle cases with no matching recipes", no files named): its checks passed four
+# times and the QA agent sent it back four times, for the route's parameters, then the tables, then the ids, then the
+# route again. Each round cost 30 to 50 minutes on the builder model, and six leaves and two features waited behind
+# it. Of the tickets judged by that agent 9 of 17 failed; of the specified leaves, held to their checks, 0 of 25.
+JUDGED_OUT = ("QA: this ticket's checks pass (the acceptance checks in its scope, the tests, the run). The QA agent "
+              "sent it back {n} times since it was last given to a worker and is not asked again: from here its "
+              "checks decide, as for a specified leaf. The feature's QA round holds the feature's requirements.")
+
+
+def judged_out(t: dict) -> bool:
+    """The QA agent sent the ticket back as often as it may (TICKET_JUDGE_ROUNDS; 0: no limit)."""
+    rounds = int(config.TICKET_JUDGE_ROUNDS)
+    return rounds > 0 and int(t.get("judge_fails") or 0) >= rounds
+
+
 def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[str]]:
     """QA of ticket `tid` on the checked-out branch. Returns (passed, findings): one finding per failing
     requirement or gate, or the QA agent's evidence and fix instructions. Raises NoVerdict. A specified leaf (it has
     `files`) is held to its checks and gates only: no reviewer, no QA agent; its parent is reviewed once all its
-    sub-tasks are done (parent_review.py), the feature's requirements when the feature is accepted."""
+    sub-tasks are done (parent_review.py), the feature's requirements when the feature is accepted. Another ticket is
+    read by the QA agent, which sends it back TICKET_JUDGE_ROUNDS times at most (judged_out)."""
     p = store.load(pid)
     t = tickets.get(p, tid)
     if t is None:
@@ -239,6 +255,12 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
             return False, [still]
     if leaf:
         return True, []
+    if judged_out(t):
+        n = int(t.get("judge_fails") or 0)
+        store.mutate(pid, lambda p: tickets.comment(p, tid, "qa", JUDGED_OUT.format(n=n)))
+        store.emit(pid, "info", f"{tid}: its checks pass; the QA agent sent it back {n} times and is not asked "
+                                f"again (the feature's QA round holds its requirements)")
+        return True, []
     runner.step(pid, "review", f"QA: reviewing {tid} against its ticket")
     verdict = TicketQA(pid, tid, changed, round_info(results, gates, [k for k in failing if k not in owed]),
                        should_stop=stop_ev.is_set, meter=runner.meter(p)).verdict()
@@ -247,6 +269,7 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
         return True, []
     if verdict.get("no_verdict"):
         raise NoVerdict(verdict["missing"])
+    store.mutate(pid, lambda p: tickets.judge_sent_back(p, tid))
     text = "\n".join(x for x in (verdict.get("evidence", ""),
                                  f"Fix: {verdict['fix_instructions']}" if verdict.get("fix_instructions") else "",
                                  f"Missing: {verdict['missing']}" if verdict.get("missing") else "",

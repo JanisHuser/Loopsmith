@@ -948,7 +948,7 @@ def _new_budget(t: dict, by: str, why: str) -> None:
     """Its retries, QA failures and diagnoses start again; the failures so far stay recorded, and so does the grant
     (domain/budgets.py)."""
     budgets.grant(t, by, why)
-    t["attempts"], t["qa_fails"] = 0, 0
+    t["attempts"], t["qa_fails"], t["judge_fails"] = 0, 0, 0
     t["granted"] = t["diagnosed"] = len(t.get("failures") or [])
     t["diagnoses"] = []
 
@@ -1194,6 +1194,14 @@ def merge_back(p: dict, tid: str, why: str) -> dict:
     t["priority"] = "A"
     refresh(p, t["feature"])
     return t
+
+
+def judge_sent_back(p: dict, tid: str) -> int:
+    """The QA agent found the ticket not done although its checks pass; returns how often since the ticket was last
+    given to a worker (ticket_qa: it is asked TICKET_JUDGE_ROUNDS times, then the checks decide)."""
+    t = _need(p, tid)
+    t["judge_fails"] = int(t.get("judge_fails") or 0) + 1
+    return int(t["judge_fails"])
 
 
 def qa_fail(p: dict, tid: str, findings: list[str], label: str, max_fails: int = 0, by: str = "qa",
