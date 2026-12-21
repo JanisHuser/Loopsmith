@@ -52,8 +52,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
                          access (what each kind of run may write: one table, ToolBox asks it),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
-                         the stub-based loop's roles, not called by the loop yet: authors (the chats that write
-                         requirement and system files), designer (the contract as stubs), stubs (LeafBuilder: one
+                         the stub-based loop's roles (loop/stubstory.py calls the designer, the leaf builder, the
+                         stub worker and the ContractVerifier; the others are not called yet): authors (the chats
+                         that write requirement and system files), designer (the contract as stubs), stubs (LeafBuilder: one
                          body in one call; StubWorker: tools on one stub's file), ContractVerifier, BodyReviewer,
                          exploiter (attacks the app in the arena and proves what it finds; ExploitJudge decides
                          whether that is a defect),
@@ -70,7 +71,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          "only"), plan_repair (corrects a plan whose
                          commands do not work, keeping only what provably gets further), discovery, environment,
                          changes (queued edits), actions (user decisions), stubfill (a design becomes the stub
-                         plan; a stub climbs the ladder until its gate passes; not called by the pipeline yet),
+                         plan; a stub climbs the ladder until its gate passes), stubstory (a story built from stubs
+                         instead of tickets, inside its feature's job: setting STUB_LOOP, off by default),
                          delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)
   chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,
@@ -159,6 +161,8 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081
   a setup command that fails (plan repair corrects it) and builds a calculator with a deliberate bug and a deliberately
   broken check: the finish gate refuses the worker's finish, it
   fixes the bug and disputes the check, so the fix and dispute paths both run.
+  With `STUB_LOOP=true` the stories checked by tests are built from stubs: the designer makes `add` and `sub` stubs,
+  the first body of `sub` is deliberately wrong, so the second step of the ladder runs.
 - After UI changes, check the page in the browser (Settings → Development guidance; New project (`#/new`); project tabs
   Lanes (open a lane, a ticket, the full view), Requirements (open one), Chat (answer a question card; open a screen under Mockups in the chat sidebar,
   draw a box in the full-screen studio, send markups), Code, Sandboxes, Exploitation (its lanes and the setup form), the menu of the project's name → Full log, Stories, Guidance, Quality incl. the

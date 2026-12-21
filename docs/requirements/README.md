@@ -40,7 +40,12 @@ Stories: `describe-the-systems`, `design-before-building`, `build-from-stubs`.
 
 ## What exists
 
-Built and tested, for Python projects, and not called by the loop yet:
+Built and tested, for Python projects. With the setting **Build stories from stubs** (`STUB_LOOP`, off by default)
+the loop builds a story from stubs instead of tickets: the designer writes the stubs, the Verifier a locked test per
+stub, each stub climbs the ladder. This runs inside today's feature loop, on today's requirements (`project.json`,
+not files) and the Architect's plan (not system files); the story's acceptance tests, gates, attack and delivery are
+unchanged, and what they find after the stubs are filled goes to workers as tickets. The architecture (F0) and a
+story with a requirement only a reviewer can judge are still planned into tickets. Stories then run one at a time.
 
 | Part | Where |
 |---|---|
@@ -50,8 +55,12 @@ Built and tested, for Python projects, and not called by the loop yet:
 | The gate of one stub | `app/workspace/stubgate.py` |
 | The stub plan: states, order, entry points, measures | `app/project/stub_plan.py` |
 | The ladder, disputes, the Reviewer's verdict | `app/loop/stubfill.py` |
+| A story built from stubs, in the feature loop | `app/loop/stubstory.py` |
+
+Not called by the loop yet: the chats that write requirement and system files, the Reviewer of bodies
+(`BodyReviewer`; today's Reviewer still judges each requirement).
 
 Not built: the checks of the three file formats, agreeing and renaming a requirement, the stub rules of a system
 file (layers, `Talks to`), TypeScript stubs, the gates and the order of stories, filling stubs side by side through
-the work queue, the Requirements page, and the measures per kind of run. No project runs on it, so nothing is
-measured yet.
+the work queue, the Requirements page, and the measures per kind of run. The stub path has only run with the mock
+model, so nothing is measured yet.

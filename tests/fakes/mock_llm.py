@@ -290,6 +290,41 @@ def merger_reply(task, msgs, prompt):
     return reply("", [tc("read_file", path=todo[0])], prompt)
 
 
+# The stub loop (setting STUB_LOOP, app/loop/stubstory.py): the designer makes add and sub stubs that main calls, the
+# Verifier tests each, the leaf fills them. The first body of sub is deliberately wrong, so its second call shows.
+STUBS = ('def add(a: int, b: int) -> int:\n    """Return a + b."""\n    raise NotImplementedError\n\n\n'
+         'def sub(a: int, b: int) -> int:\n    """Return a - b."""\n    raise NotImplementedError\n\n\n')
+STUB_TESTS = {"calc.py:add": "import calc; assert calc.add(2, 3) == 5 and calc.add(-2, 5) == 3",
+              "calc.py:sub": "import calc; assert calc.sub(7, 2) == 5 and calc.sub(2, 7) == -5"}
+
+
+def stub_reply(system, task, steps, prompt):
+    """The designer, the Verifier of a stub and the leaf builder (None for every other agent)."""
+    if "You are the designer." in system:
+        reqs = "\n".join(sorted(set(re.findall(r"^(REQ-\d+) \[", task.split("ITS REQUIREMENTS")[-1], re.M))))
+        seq = [tc("link_entry_point", entry="calc.py:main", requirements=reqs),
+               tc("finish", summary="main serves these requirements; no new stub needed")]
+        if "REQ-1" in reqs:  # the story that adds and subtracts
+            seq = [tc("read_file", path="calc.py"),
+                   tc("edit_file", path="calc.py", old="def main(argv):", new=STUBS + "def main(argv):"),
+                   tc("edit_file", path="calc.py", old='print(a + b if argv[0] == "add" else a + b)',
+                      new='print(add(a, b) if argv[0] == "add" else sub(a, b))'),
+                   seq[0], tc("finish", summary="add and sub are stubs; main calls them")]
+        return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
+    if "You write tests against stubs" in system:
+        name = (re.search(r"Write the locked tests of (\S+):", task) or [None, "calc.py:add"])[1]
+        path = f".loopsmith/acceptance/stub_{name.split(':')[-1]}.sh"
+        test = f'#!/bin/bash\npython3 -c "{STUB_TESTS.get(name, "import calc")}"\n'
+        return reply("", [[tc("write_file", path=path, content=test),
+                           tc("register_check", req_id=name, command=f"bash {path}", description="stub test"),
+                           tc("finish", summary="one case per promise of the docstring")][min(steps, 2)]], prompt)
+    if "You write the body of ONE function" in system:
+        wrong_first = "calc.py:sub" in task and "YOUR LAST BODY" not in task
+        body = "return a + b" if wrong_first or "calc.py:add" in task else "return a - b"
+        return reply(f"```python\n{body}\n```", prompt=prompt)
+    return None
+
+
 def tc(name, /, **args):
     return {"id": uuid.uuid4().hex[:10], "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
@@ -432,6 +467,8 @@ async def chat(req: Request):
         return reply("", [seq[min(steps, len(seq) - 1)]], prompt)
     if (planned := _team_reply(system, task, msgs, steps, prompt)) is not None:
         return planned
+    if (stubbed := stub_reply(system, task, steps, prompt)) is not None:
+        return stubbed
     if "independent QA engineer" in system:
         if rid not in TESTS:
             return reply("", [tc("finish", summary="review-only")], prompt) if steps == 0 else reply("done", prompt=prompt)

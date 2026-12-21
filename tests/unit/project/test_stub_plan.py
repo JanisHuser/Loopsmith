@@ -118,3 +118,27 @@ def test_what_is_measured():
     m = sp.measures(p, "cook")
     assert (m["stubs"], m["filled"], m["per_minute"], m["first_call"]) == (2, 2, 1.0, 50)
     assert m["at_step"] == {1: 1, 2: 0, 3: 1, 4: 0, 5: 0} and sp.measures(p)["disputes"] == 1
+
+
+def test_an_entry_point_keeps_the_requirements_of_earlier_stories():
+    p = plan()
+    sp.link(p, {A: ["REQ-1"]})
+    sp.link(p, {A: ["REQ-2", "REQ-1"]})
+    assert p["links"] == {A: ["REQ-1", "REQ-2"]}
+
+
+def test_with_only_linked_an_empty_function_no_entry_point_reaches_is_left_alone():
+    p = sp.new()
+    sp.link(p, {A: ["REQ-1"]})
+    other = F("other.py:later")
+    assert sp.sync(p, [F(A, calls=[B]), F(B), other], "api", "F1", only_linked=True) == []
+    assert sorted(p["stubs"]) == [A, B] and p["calls"]["other.py:later"] == []
+    sp.link(p, {"other.py:later": ["REQ-2"]})  # a later story links it: its stub now
+    sp.sync(p, [F(A, calls=[B]), F(B), other], "api", "F2", only_linked=True)
+    assert p["stubs"]["other.py:later"]["story"] == "F2" and p["stubs"][A]["story"] == "F1"
+
+
+def test_an_entry_point_that_is_no_function_is_a_gap():
+    p = plan()
+    sp.link(p, {"nowhere.py:main": ["REQ-1"]})
+    assert any("nowhere.py:main is no function" in g for g in sp.gaps(p, ["REQ-1"]))

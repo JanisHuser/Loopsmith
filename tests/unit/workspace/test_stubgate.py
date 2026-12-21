@@ -50,3 +50,8 @@ def test_only_type_errors_in_its_own_body_count(ws):
     res = stubgate.run(ws, "mod.py:quad", CHECK, typecheck)
     assert not res.passed and res.output.endswith("mod.py:11: error: in quad") and "typecheck fails" in res.output
     assert stubgate.run(ws, "mod.py:double", 'python3 -c "import mod"', "printf 'other.py:1: error: x'").passed
+
+
+def test_the_typecheck_runs_on_the_file_of_the_stub(ws):
+    res = stubgate.run(ws, "mod.py:quad", CHECK, "echo '{file}:11: error: in quad'; exit 1")
+    assert not res.passed and "mod.py:11: error: in quad" in res.output

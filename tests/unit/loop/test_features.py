@@ -724,3 +724,17 @@ def test_a_feature_whose_failed_tickets_requirements_pass_finishes_without_the_u
     assert [r[0] for r in runs] == [f"builder:{b['id']}"] and len(calls) == 2
     assert p["plan"]["features"][1]["status"] == "done" and not p.get("halted")
     assert "REQ-1 passes the feature's verification" in p["tickets"][0]["comments"][-1]["text"]
+
+
+def test_a_story_built_from_stubs_is_designed_and_filled_instead_of_planned(project, monkeypatch):
+    from app.loop import stubstory
+    order = []
+    monkeypatch.setattr(stubstory, "applies", lambda p, f: True)
+    monkeypatch.setattr(stubstory, "design", lambda pid, ev, f, label: order.append("design"))
+    monkeypatch.setattr(stubstory, "fill", lambda pid, ev, sid, label: order.append("fill"))
+    monkeypatch.setattr(features, "_plan", lambda *a: order.append("plan"))
+    monkeypatch.setattr(acceptance, "ensure_checks", lambda pid, ev, only: order.append("checks"))
+    monkeypatch.setattr(features, "_rounds", lambda *a: order.append(("rounds", a[4])) or False)
+    assert features._run_feature(project, threading.Event(), "F1") is False
+    branch = features.feature_branch(store.load(project)["plan"]["features"][1])
+    assert order == ["design", "checks", "fill", ("rounds", branch)]

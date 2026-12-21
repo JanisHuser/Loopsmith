@@ -40,7 +40,8 @@ from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, number, pending, ready, scope, summary,
                                    task_instruction)
 from ..workspace import branches, clones
-from . import acceptance, attack, build, delivery, fixing, pipeline, runner, supervision, ticket_qa, verify
+from . import (acceptance, attack, build, delivery, fixing, pipeline, runner, stubstory, supervision, ticket_qa,
+               verify)
 
 _schedule_locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
@@ -86,6 +87,8 @@ def schedule(pid: str) -> list[str]:
             return []
         running = runner.lanes_running(pid)
         todo = ready(p["plan"], running)
+        if stubstory.on(p):  # stubs are designed in a story's clone: one story at a time
+            todo = [] if running else todo[:1]
         for f in todo:
             _launch(pid, f["id"])
         running |= {f["id"] for f in todo}
@@ -136,9 +139,14 @@ def _run_feature(pid: str, stop_ev, sid: str) -> bool:
     feature = _feature(p, sid)
     label = f"Feature {sid}: {feature['goal']}"
     store.emit(pid, "feature", f"{label} started", feature=sid)
-    branch = _plan(pid, stop_ev, feature, label)
+    from_stubs = stubstory.applies(p, feature)  # designed as stubs and filled, instead of planned into tickets
+    if from_stubs:
+        stubstory.design(pid, stop_ev, feature, label)
+    branch = feature_branch(feature) if from_stubs else _plan(pid, stop_ev, feature, label)
     if feature["requirements"]:  # locked before a worker takes the first ticket
         acceptance.ensure_checks(pid, stop_ev, only=set(feature["requirements"]))
+    if from_stubs:
+        stubstory.fill(pid, stop_ev, sid, label)
     if not _rounds(pid, stop_ev, sid, label, branch):
         return False  # the clone and its branch stay; the next run continues there
     feature = _feature(store.load(pid), sid)

@@ -26,7 +26,7 @@ LEAF, AGAIN, BIG, TOOLS, DISPUTE, USER = range(1, 7)  # the steps of the ladder
 
 
 def new() -> dict:
-    return {"stubs": {}, "links": {}, "typecheck": ""}
+    return {"stubs": {}, "links": {}, "calls": {}, "typecheck": ""}
 
 
 def move(plan: dict, name: str, to: str, why: str = "") -> None:
@@ -43,15 +43,19 @@ def _reopen(plan: dict, name: str, why: str) -> bool:
     return True
 
 
-def sync(plan: dict, found: Iterable[Found], system: str = "", story: str = "") -> list[str]:
+def sync(plan: dict, found: Iterable[Found], system: str = "", story: str = "", only_linked: bool = False) -> list[str]:
     """Bring the plan in line with the code. A function is taken up when it is found empty, for `system` and `story`
-    (the first story that reaches a stub fills it). Returns the filled stubs that are unfilled again: their signature
-    changed, one they call changed its signature, or their body is gone."""
+    (the first story that reaches a stub fills it); with only_linked, only when an entry point of the plan reaches
+    it: an empty function nobody links yet is a later story's. Returns the filled stubs that are unfilled again: their
+    signature changed, one they call changed its signature, or their body is gone."""
+    found = list(found)
+    plan["calls"] = {f.name: list(f.calls) for f in found}
+    linked = {n for e in plan["links"] for n in _closure(plan, e)} if only_linked else None
     stubs, seen, reopened, changed = plan["stubs"], set(), [], set()
     for f in found:
         s = stubs.get(f.name)
-        if s is None and not f.empty:
-            continue  # code the designer wrote in full
+        if s is None and (not f.empty or (linked is not None and f.name not in linked)):
+            continue  # code the designer wrote in full, or a placeholder no entry point of the plan reaches
         seen.add(f.name)
         if s is None:
             s = stubs[f.name] = {"file": f.file, "state": UNFILLED, "why": "", "step": 0, "signature": f.signature,
@@ -164,18 +168,26 @@ def decided(plan: dict, name: str, changed: bool) -> None:
 # ---- entry points and requirements
 
 def link(plan: dict, links: dict[str, list[str]]) -> None:
-    plan["links"].update(links)
+    """An entry point keeps the requirements earlier stories linked it to."""
+    for entry, reqs in links.items():
+        have = plan["links"].setdefault(entry, [])
+        have += [r for r in reqs if r not in have]
+
+
+def _closure(plan: dict, entry: str) -> list[str]:
+    """Every function an entry point reaches, itself included, stub or not."""
+    calls, out, todo = plan["calls"], [], [entry]
+    while todo:
+        n = todo.pop()
+        if n in calls and n not in out:
+            out.append(n)
+            todo += calls[n]
+    return out
 
 
 def reached(plan: dict, entry: str) -> list[str]:
     """The stubs an entry point reaches, itself included when it is one."""
-    stubs, out, todo = plan["stubs"], [], [entry]
-    while todo:
-        n = todo.pop()
-        if n in stubs and n not in out:
-            out.append(n)
-            todo += stubs[n]["calls"]
-    return sorted(out)
+    return sorted(n for n in _closure(plan, entry) if n in plan["stubs"])
 
 
 def serving(plan: dict, requirement: str) -> list[str]:
@@ -189,6 +201,8 @@ def gaps(plan: dict, agreed: Iterable[str]) -> list[str]:
     hit = {n for e in plan["links"] for n in reached(plan, e)}
     return [*(f"the requirement {r} has no entry point: link one with link_entry_point" for r in agreed
               if r not in linked),
+            *(f"the entry point {e} is no function of the project: name it as file:name or file:Class.method"
+              for e in sorted(plan["links"]) if e not in plan["calls"]),
             *(f"no entry point reaches the stub {n}: link the entry point that needs it, or remove it"
               for n in sorted(set(plan["stubs"]) - hit))]
 

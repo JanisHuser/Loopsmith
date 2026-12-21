@@ -22,7 +22,7 @@ from ..agents.stubs import LeafBuilder, Stub, StubWorker
 from ..agents.verifier import ContractVerifier
 from ..core import config, store
 from ..project import stub_plan
-from ..workspace import stubgate, stubs
+from ..workspace import clones, stubgate, stubs
 from ..workspace.shell import PROTECTED
 
 _TESTS = re.compile(re.escape(PROTECTED) + r"/acceptance/[\w./-]+")
@@ -41,17 +41,19 @@ def _plan(p: dict) -> dict:
 
 
 def take_design(pid: str, system: str, story: str, links: dict[str, list[str]], typecheck: str = "") -> list[str]:
-    """The stubs a design run left are the plan's now. Returns the filled stubs that are unfilled again."""
+    """The stubs a design run left are the plan's now: the empty functions its entry points reach. Returns the
+    filled stubs that are unfilled again."""
     ws = store.workspace(pid)
-    stubs.mark(ws)
     found = stubs.read(ws)
 
     def change(p: dict) -> list[str]:
         plan = _plan(p)
         stub_plan.link(plan, links)
         plan["typecheck"] = typecheck or plan["typecheck"]
-        return stub_plan.sync(plan, found, system, story)
-    return store.mutate(pid, change)
+        return stub_plan.sync(plan, found, system, story, only_linked=True)
+    reopened = store.mutate(pid, change)
+    stubs.mark(ws, set(store.load(pid)["stub_plan"]["stubs"]))
+    return reopened
 
 
 def tested(pid: str, name: str, check: str) -> None:
@@ -112,7 +114,7 @@ def _disputes(pid: str, ws: Path, stub: Stub, before: list[str]) -> dict[str, Ca
         def decide(p: dict) -> bool:
             plan = _plan(p)
             if found is not None:
-                stub_plan.sync(plan, found, s["system"], s["story"])
+                stub_plan.sync(plan, found, s["system"], s["story"], only_linked=True)
             now = plan["stubs"].get(name)
             if now is None:
                 return True
@@ -127,9 +129,9 @@ def _disputes(pid: str, ws: Path, stub: Stub, before: list[str]) -> dict[str, Ca
         try:
             said = Designer(pid, s["system"], s["story"]).review_dispute(name, reason)
         finally:
-            stubs.mark(ws)
-            before[0] = path.read_text(errors="replace")
             changed = close(stubs.read(ws), s)
+            stubs.mark(ws, set(store.load(pid)["stub_plan"]["stubs"]))
+            before[0] = path.read_text(errors="replace")
         return (f"{said}\n\n" + ("The signature changed." if changed else "The signature stays as it is.")
                 + f" {stub.file} is as the designer left it: read your stub again, then write its body.")
 
@@ -140,6 +142,8 @@ def _disputes(pid: str, ws: Path, stub: Stub, before: list[str]) -> dict[str, Ca
                                            check={"command": s["check"]}).review_dispute(reason)
         finally:
             close(None, s, (check or {}).get("command", ""))
+        if check:
+            clones.publish_checks(pid, f"{name}: test revised after a dispute")
         return f"{said}\n\n" + ("The test changed: run it again." if check else "The test stays as it is.")
 
     return {"dispute_signature": signature, "dispute_test": test}

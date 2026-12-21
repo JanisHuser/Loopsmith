@@ -194,12 +194,13 @@ def emptied(text: str, file: str, symbol: str) -> str:
     return splice(text, symbol, empty_body(f"{file}:{symbol}"))
 
 
-def mark(ws: Path) -> list[str]:
-    """Write every empty body of the project so that it names its stub. Returns the files changed."""
+def mark(ws: Path, only: set[str] | None = None) -> list[str]:
+    """Write the empty bodies of the project so that each names its stub; with `only`, those of these stubs (an empty
+    function that is no stub of the plan keeps what it says). Returns the files changed."""
     changed = []
     for rel in files(ws):
         text = old = (ws / rel).read_text(errors="replace")
-        for symbol in [f.symbol for f in read_file(text, rel) if f.empty]:
+        for symbol in [f.symbol for f in read_file(text, rel) if f.empty and (only is None or f.name in only)]:
             text = emptied(text, rel, symbol)
         if text != old:
             (ws / rel).write_text(text)

@@ -82,6 +82,7 @@ def test_an_answer_gives_its_body_or_says_why_not():
 
 
 def test_every_empty_body_names_its_stub_so_that_a_test_can_say_what_it_reached(ws):
+    assert stubs.mark(ws, {"recipes/units.py:nothing"}) == []
     assert stubs.mark(ws) == ["recipes/scale.py"] and stubs.mark(ws) == []
     assert 'raise NotImplementedError("stub: recipes/scale.py:Scaler.scale")' in (ws / "recipes/scale.py").read_text()
     out = ('E   NotImplementedError: stub: recipes/units.py:to_grams\n'

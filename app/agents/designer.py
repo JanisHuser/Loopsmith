@@ -24,10 +24,14 @@ class Designer(ToolAgent):
              "finish")
     access = "designer"
 
-    def __init__(self, pid: str, system: str, story: str, extra: str = "", **kw):
+    def __init__(self, pid: str, system: str, story: str, extra: str = "", *, brief: str = "",
+                 known: set[str] | None = None, **kw):
+        """brief and known: for a project whose requirements are not files yet (project.json): the system and the
+        story's requirements as text, and the requirement ids an entry point may be linked to."""
         super().__init__(pid, **kw)
         self.role = f"{self.name}:{system}"
         self.system_name, self.story, self.extra = system, story, extra
+        self.brief, self.known = brief, known
         self.links: dict[str, list[str]] = {}  # entry point -> the requirements it serves (<story>/<name>)
 
     def hooks(self) -> dict[str, Callable[..., str]]:
@@ -37,6 +41,11 @@ class Designer(ToolAgent):
         names = lines(requirements)
         if not str(entry).strip() or not names:
             return "error: give the entry point (file and name) and at least one requirement (<story>/<name>)"
+        if self.known is not None:
+            if unknown := [n for n in names if n not in self.known]:
+                return (f"error: {', '.join(unknown)} is no requirement of this story. Link the requirements of "
+                        f"your task by their ids: {', '.join(sorted(self.known))}.")
+            names = []
         for name in names:
             file = self.workspace() / access.REQUIREMENTS / f"{name}.md"
             if not file.is_file():
@@ -44,14 +53,19 @@ class Designer(ToolAgent):
                         f"<story>/<name>; the requirements of your story are in the task.")
             if not _AGREED.search(file.read_text(errors="replace")):
                 return f"error: {name} is still a draft: nothing is designed for it. Link the agreed requirements only."
-        self.links[str(entry).strip()] = names
-        return f"linked {entry} to {', '.join(names)}"
+        self.links[str(entry).strip()] = lines(requirements)
+        return f"linked {entry} to {', '.join(lines(requirements))}"
 
     def task(self) -> str:
+        if self.brief:
+            return (f"Project: {self.project['name']}\n\n{self.brief}\n\nCURRENT FILES:\n"
+                    f"{file_tree(self.pid, 3)}{self.extra}")
         ws = self.workspace()
         system = ws / access.ARCHITECTURE / f"{self.system_name}.md"
+        described = system.read_text(errors="replace").strip() if system.is_file() else \
+            "(it has no system file: keep to the code that exists)"
         return (f"Project: {self.project['name']}\n\nTHE SYSTEM ({self.system_name}):\n"
-                f"{system.read_text(errors='replace').strip()}\n\nTHE STORY AND ITS REQUIREMENTS:\n"
+                f"{described}\n\nTHE STORY AND ITS REQUIREMENTS:\n"
                 f"{docs(ws, f'{access.REQUIREMENTS}/{self.story}')}\n\nCURRENT FILES:\n{file_tree(self.pid, 3)}"
                 f"{self.extra}")
 

@@ -34,7 +34,7 @@ def own_type_errors(output: str, found: stubs.Found) -> str:
 
 def run(ws: Path, name: str, check: str, typecheck: str = "", timeout: int = 300, limit: int = 3000) -> Result:
     """Gate the stub `name` as it stands in the workspace. check: the command of its locked tests; typecheck: the
-    project's strict typecheck, "" for none."""
+    project's typecheck, "" for none; `{file}` in it is the stub's file."""
     if not check.strip():
         return Result(False, (), f"{name} has no test: the Verifier writes it before the stub is filled")
     code, out = run_shell(FRESH + check, ws, timeout)
@@ -43,7 +43,8 @@ def run(ws: Path, name: str, check: str, typecheck: str = "", timeout: int = 300
         return Result(False, blocked, f"`{check}` exit {code}\n{out[-limit:]}")
     if typecheck.strip():
         found = next((f for f in stubs.read(ws) if f.name == name), None)
-        errors = own_type_errors(run_shell(typecheck, ws, timeout)[1], found) if found else f"{name} is gone"
+        command = typecheck.replace("{file}", name.split(":")[0])
+        errors = own_type_errors(run_shell(command, ws, timeout)[1], found) if found else f"{name} is gone"
         if errors:
             return Result(False, (), f"the tests pass, the typecheck fails in the body:\n{errors[-limit:]}")
     return Result(True, (), "")
