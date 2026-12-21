@@ -8,7 +8,10 @@ accepted tasks per minute as the headline.
 The variants are the suspects for a low acceptance rate, changed one at a time:
   --brief  short | loopsmith      a brief of a few lines, or the system prompt and task frame a Loopsmith leaf gets
   --tools  min | loopsmith        only the tools the task needs, or the 18 tools a Loopsmith leaf gets
-  --edit   old_new | lines | whole  how a file is changed with --tools min: exact old text, line numbers, whole file
+  --edit   old_new | lines | whole | symbol | fenced  how a file is changed with --tools min: exact old text, line
+                                  numbers, the whole file, a function / method / class by its name (no old text to
+                                  copy), or the same written as plain text with the code in a fenced block (no code
+                                  inside the JSON of a tool call)
   --think  off | on               the model's reasoning before each step (Qwen3: enable_thinking)
   --gate   on | off               finish is refused while the visible tests fail, as Loopsmith's finish gate does
 
@@ -18,12 +21,14 @@ Usage (inside a container that reaches the model server):
   python bench.py selftest            # no model: every case fails as it is and passes with its solution
 """
 import argparse
+import ast
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import urllib.error
 import urllib.request
@@ -37,6 +42,7 @@ CASES = HERE / "cases"
 PROMPTS = HERE / "prompts"
 MAX_OUTPUT = 3000  # characters of a tool's answer the model gets
 MAX_REFUSALS = 3  # finishes refused in one trial before it ends
+MAX_FAILED = 4  # failed calls of a trial that are kept with their arguments
 SHORT = ("You are a software engineer working in a small Python repository. Do exactly the task you are given, with "
          "the tools you have: read the files you need, change them, run the tests, and call finish when the tests "
          "pass. Change only what the task needs. Never change a test that exists unless the task says so.")
@@ -45,7 +51,7 @@ Tool = dict[str, Any]
 Said = tuple[str, str]  # a tool's answer, and the kind of error it is ('' when it worked)
 
 
-def _tool(name: str, description: str, **params: str) -> Tool:
+def _tool(name: str, description: str, /, **params: str) -> Tool:
     props = {k: {"type": "integer" if v.startswith("int:") else "string", "description": v.split(":", 1)[-1]}
              for k, v in params.items()}
     return {"type": "function", "function": {"name": name, "description": description,
@@ -70,6 +76,32 @@ EDIT_TOOLS: dict[str, list[Tool]] = {
     "whole": [_tool("write_file", "Create a file, or replace all of it. This is the only way to change a file: "
                                   "send the complete new content.", path="the file", content="its complete content")],
 }
+EDIT_TOOLS["symbol"] = [
+    WRITE,
+    _tool("replace_symbol", "Replace a whole function, method, class or top-level assignment of a Python file with "
+                            "new code. You name it and send its complete new code; you never copy the old code.",
+          path="the file", name="its name as in the file; a method as Class.method",
+          new="its complete new code, from its def or class line (or its decorators) on"),
+    _tool("insert_code", "Insert new code (functions, methods, imports, statements) into a Python file, next to a "
+                         "function, method, class or assignment that you name, at that one's indentation. Give "
+                         "neither after nor before to append at the end of the file.", path="the file",
+          new="the code to insert", after="opt:the name it goes after; a method as Class.method",
+          before="opt:the name it goes before; TOP for the first line of the file"),
+]
+EDIT_TOOLS["fenced"] = []
+FENCED = """
+
+To create or change a file you do NOT call a tool. You write plain text: a line that says what, and below it a fenced
+code block with the code.
+- `FILE: path` and the complete content of the file (a new file, or a small one).
+- `REPLACE name IN path` and the complete new code of that function, method (Class.method), class or assignment.
+- `INSERT AFTER name IN path` or `INSERT BEFORE name IN path` and the new code that goes there.
+One or more of these in an answer. You are told what was changed. Reading files, running the tests and finish stay
+tool calls."""
+HEAD = re.compile(r"^[ `*#]*(FILE|REPLACE|INSERT AFTER|INSERT BEFORE):?[ `*]+(.+?)[ `*:]*$")
+BLOCK = re.compile(r"^(?P<before>[^\n]*)\n+```[\w+-]*\n(?P<code>.*?)\n```", re.M | re.S)
+NO_HEAD = ("error: nothing was changed: a code block needs a line that says where it goes, right above it: "
+           "`FILE: path`, `REPLACE name IN path`, `INSERT AFTER name IN path` or `INSERT BEFORE name IN path`.")
 # Tools of a Loopsmith leaf that a small task in a library never needs: a call to one is counted as off the task.
 OFF_TASK = {
     "run_app": "error: this project is a library, it has no app to run. run_tests is how you check it.",
@@ -173,6 +205,116 @@ class Workspace:
         return (f"edited {path}: lines {a}-{b} replaced. It reads there now:\n"
                 + numbered("\n".join(rows[lo - 1:a + len(put) + 1]), lo)), ""
 
+    def _span(self, text: str, name: str) -> tuple[int, int, int] | None:
+        """The first and last line (from 1) and the indentation of the thing a dotted name stands for."""
+        try:
+            node: ast.AST = ast.parse(text)
+        except SyntaxError:
+            return None
+        for part in name.strip().split("."):
+            for child in getattr(node, "body", []):
+                names = ([child.name] if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+                         else [t.id for t in child.targets if isinstance(t, ast.Name)] if isinstance(child, ast.Assign)
+                         else [child.target.id] if isinstance(child, ast.AnnAssign) and isinstance(child.target, ast.Name)
+                         else [])
+                if part in names:
+                    node = child
+                    break
+            else:
+                return None
+        line = int(getattr(node, "lineno", 1))
+        first = min([line, *(d.lineno for d in getattr(node, "decorator_list", []))])
+        return first, int(getattr(node, "end_lineno", None) or line), int(getattr(node, "col_offset", 0))
+
+    def _names(self, text: str) -> str:
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return "(the file does not parse)"
+        out = []
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                out += [node.name, *(f"{node.name}.{m.name}" for m in node.body if isinstance(m, ast.FunctionDef))]
+            elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                out.append(node.name)
+            elif isinstance(node, ast.Assign):
+                out += [t.id for t in node.targets if isinstance(t, ast.Name)]
+        return ", ".join(out)
+
+    def _put(self, p: Path, rows: list[str], path: object, what: str) -> Said:
+        """Writes a Python file only when it still parses: a change that breaks it is not made."""
+        text = "\n".join(rows)
+        try:
+            ast.parse(text)
+        except SyntaxError as e:
+            return (f"error: not changed: with this code {path} would no longer parse (line {e.lineno}: {e.msg}). "
+                    "Send the complete, correct code again."), "syntax"
+        p.write_text(text)
+        return what, ""
+
+    def replace_symbol(self, path: object = "", name: object = "", new: object = "", **_: object) -> Said:
+        p = self._path(path)
+        if p is None or not p.is_file():
+            return self._missing(path)
+        text = p.read_text()
+        span = self._span(text, str(name))
+        if span is None:
+            return f"error: {path} has no {name}. It has: {self._names(text)}.", "no_symbol"
+        first, last, indent = span
+        rows = text.split("\n")
+        rows[first - 1:last] = textwrap.indent(textwrap.dedent(str(new)).strip("\n"), " " * indent).split("\n")
+        return self._put(p, rows, path, f"replaced {name} in {path}")
+
+    def insert_code(self, path: object = "", new: object = "", after: object = "", before: object = "",
+                    **_: object) -> Said:
+        p = self._path(path)
+        if p is None or not p.is_file():
+            return self._missing(path)
+        text = p.read_text()
+        rows = text.rstrip("\n").split("\n")
+        code = textwrap.dedent(str(new)).strip("\n")
+        anchor = str(after or before or "").strip()
+        if anchor == "TOP":
+            rows[0:0] = [*code.split("\n"), ""]
+        elif not anchor:
+            rows += ["", "", *code.split("\n")]
+        else:
+            span = self._span(text, anchor)
+            if span is None:
+                return f"error: {path} has no {anchor}. It has: {self._names(text)}.", "no_symbol"
+            first, last, indent = span
+            gap = [""] if indent else ["", ""]
+            put = textwrap.indent(code, " " * indent).split("\n")
+            at = last if after else first - 1
+            rows[at:at] = [*gap, *put] if after else [*put, *gap]
+        return self._put(p, [*rows, ""], path, f"inserted into {path}" + (f", {'after' if after else 'before'} {anchor}"
+                                                                         if anchor else ", at its end"))
+
+    def fenced(self, content: str) -> list[tuple[str, str, str]]:
+        """The changes an answer wrote as plain text (FENCED): (what, its answer, the kind of error) for each."""
+        out: list[tuple[str, str, str]] = []
+        for block in BLOCK.finditer("\n" + content):
+            code = str(block["code"])
+            head = HEAD.match(block["before"].strip())
+            if head is None and (inside := HEAD.match(code.split("\n")[0].strip())):  # the line as the block's first
+                head, code = inside, code.split("\n", 1)[-1]
+            if head is None:
+                continue
+            what, where = head.groups()
+            name, _, path = where.rpartition(" IN ")
+            if what == "FILE":
+                said = self.write_file(where.strip(), code + "\n")
+            elif not name:
+                said = f"error: write `{what} name IN path`: {where!r} names no file.", "bad_format"
+            elif what == "REPLACE":
+                said = self.replace_symbol(path.strip(), name.strip(), code)
+            else:
+                said = self.insert_code(path.strip(), code, **{what.split()[1].lower(): name.strip()})
+            out.append((what.replace(" ", "_"), *said))
+        if not out and "```" in content:
+            out.append(("CODE", NO_HEAD, "bad_format"))
+        return out
+
     def search(self, pattern: object = "", path: object = "", **_: object) -> Said:
         try:
             rx = re.compile(str(pattern))
@@ -239,18 +381,22 @@ def prompts_for(kind: str, ws: Workspace) -> tuple[str, str]:
     """The system prompt and the first user message."""
     if kind == "short":
         return SHORT, ws.task
+    if kind == "fenced":
+        return SHORT + FENCED, ws.task
     frame = (PROMPTS / "loopsmith-task.md").read_text()
     return ((PROMPTS / "loopsmith-system.md").read_text(),
             frame.replace("{{TASK}}", ws.task.strip()).replace("{{FILES}}", "\n".join(ws.files())))
 
 
 def trial(case: Path, ask: Callable[[list, list], dict], edit: str = "old_new", brief: str = "short",
-          tools_kind: str = "min", gate: bool = True, max_steps: int = 40) -> dict:
+          tools_kind: str = "min", gate: bool = True, max_steps: int = 40, keep: bool = False) -> dict:
     """One model on one case. ask(messages, tools) -> the model server's answer (so a test can script a model)."""
     tools = tools_for(tools_kind, edit)
     known = {t["function"]["name"] for t in tools}
     errors: Counter[str] = Counter()
     used: Counter[str] = Counter()
+    trace: list[str] = []  # every tool call in turn, with the kind of its error: "edit_file!edit_miss"
+    failed: list[dict] = []  # the first calls that failed, with their arguments: what the model actually sent
     rec: dict[str, Any] = {"case": case.name, "edit": edit if tools_kind == "min" else "loopsmith", "brief": brief,
                            "tools": tools_kind, "gate": gate, "steps": 0, "calls": 0, "tool_calls": 0, "prompt": 0,
                            "first_prompt": 0, "completion": 0, "refused": 0, "finished": False, "end": "steps"}
@@ -258,7 +404,7 @@ def trial(case: Path, ask: Callable[[list, list], dict], edit: str = "old_new", 
     started = time.time()
     with tempfile.TemporaryDirectory() as tmp:
         ws = Workspace(case, Path(tmp) / "repo")
-        system, user = prompts_for(brief, ws)
+        system, user = prompts_for("fenced" if edit == "fenced" and brief == "short" else brief, ws)
         messages: list[dict] = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         silent = 0
         while rec["steps"] < max_steps and rec["end"] == "steps":
@@ -281,6 +427,17 @@ def trial(case: Path, ask: Callable[[list, list], dict], edit: str = "old_new", 
             if calls:
                 said["tool_calls"] = calls
             messages.append(said)
+            written = ws.fenced(said["content"]) if edit == "fenced" else []
+            for what, text, kind in written:
+                rec["tool_calls"] += 1
+                used[what] += 1
+                trace.append(f"{what}!{kind}" if kind else what)
+                errors.update([kind] if kind else [])
+            changed = "\n".join(text for _, text, _ in written)[:MAX_OUTPUT]
+            if written and not calls:
+                silent = 0
+                messages.append({"role": "user", "content": changed})
+                continue
             if not calls:
                 silent += 1
                 errors["no_tool_call"] += 1
@@ -294,8 +451,14 @@ def trial(case: Path, ask: Callable[[list, list], dict], edit: str = "old_new", 
                 name = str(c["function"]["name"])
                 used[name] += 1
                 text, kind = execute(ws, name, c["function"].get("arguments"), known, gate)
+                trace.append(f"{name}!{kind}" if kind else name)
+                if kind == "bad_json":  # the model server refuses a history with arguments that are not JSON
+                    c["function"]["arguments"] = "{}"
                 if kind:
                     errors[kind] += 1
+                    if kind != "refused" and len(failed) < MAX_FAILED:
+                        failed.append({"step": rec["steps"], "tool": name, "kind": kind,
+                                       "arguments": str(c["function"].get("arguments"))[:600]})
                 if name == "finish" and not kind:
                     rec["finished"], rec["end"] = True, "finish"
                 elif kind == "refused":
@@ -303,9 +466,13 @@ def trial(case: Path, ask: Callable[[list, list], dict], edit: str = "old_new", 
                     if rec["refused"] >= MAX_REFUSALS:
                         rec["end"] = f"finish refused {MAX_REFUSALS} times"
                 messages.append({"role": "tool", "tool_call_id": c.get("id") or "", "content": text[:MAX_OUTPUT]})
+            if written:  # the changes were made before the calls of the same answer ran
+                messages.append({"role": "user", "content": changed})
         rec["accepted"], rec["check"] = ws.accepted()
+    if keep:
+        rec["messages"] = messages
     rec.update(seconds=round(time.time() - started, 1), llm_seconds=round(llm, 1), errors=dict(errors),
-               used=dict(used), off_task=sum(n for name, n in used.items() if name in OFF_TASK))
+               used=dict(used), trace=trace, failed=failed, off_task=sum(n for name, n in used.items() if name in OFF_TASK))
     return rec
 
 
@@ -345,7 +512,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         return chat(a.base_url, a.model, messages, tools, a.think == "on", a.temperature)
     for n in range(a.trials):
         for case in cases(a.cases):
-            rec = trial(case, ask, a.edit, a.brief, a.tools, a.gate == "on", a.max_steps)
+            rec = trial(case, ask, a.edit, a.brief, a.tools, a.gate == "on", a.max_steps, a.messages)
             rec.update(model=a.model, think=a.think, temperature=a.temperature, trial=n, t=round(time.time()))
             print(json.dumps(rec), flush=True)
             print(f"{a.model} brief={a.brief} tools={a.tools} edit={rec['edit']} think={a.think} {case.name} #{n}: "
@@ -432,6 +599,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--gate", choices=["on", "off"], default="on")
     r.add_argument("--temperature", type=float, default=0.2)
     r.add_argument("--max-steps", type=int, default=40)
+    r.add_argument("--messages", action="store_true", help="keep every message of a trial in its record")
     r.set_defaults(fn=cmd_run)
     s = sub.add_parser("summary")
     s.add_argument("files", nargs="+")
