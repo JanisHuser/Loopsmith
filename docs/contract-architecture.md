@@ -34,6 +34,8 @@ In the language of the project, not in a language of their own:
 
 Loopsmith has to generate and read stubs reliably, so this starts with Python and TypeScript only.
 
+Only for projects Loopsmith starts itself. Code that existed before is out of scope: it has no contracts.
+
 Not Rattle: a research preview from December 2026, unmaintained, and small models have never seen it. Proofs are
 harder to write than the code they prove. Not a Loopsmith runtime library either: every built project would depend
 on it.
@@ -100,6 +102,5 @@ and whether it can be attacked are still judged as today.
 
 - UI work and anything else whose "done" cannot be written as a test keeps an LLM judge. How much of a typical
   project is that?
-- Existing codebases: stubs are added inside the existing layout. Untyped code has no contract to check against.
 - Measure before and after on the recipe manager (tickets per minute), starting with the designer and the derived
   tickets only.
