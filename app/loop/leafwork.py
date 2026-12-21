@@ -80,8 +80,10 @@ def _run(pid: str, stop_ev: threading.Event, sid: str, label: str, branch: str, 
 
 
 def _take(pid: str, sid: str, busy: list[dict], n: int) -> list[dict]:
+    first = features.on_loaded(pid)
+
     def take(p: dict) -> list[dict]:
-        return tickets.take_many(p, sid, busy, n, features.worker(sid), first=features._on_loaded)
+        return tickets.take_many(p, sid, busy, n, features.worker(sid), first=first)
     return store.mutate(pid, take)
 
 

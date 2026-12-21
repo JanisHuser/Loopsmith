@@ -230,7 +230,7 @@ def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str) -> int:
         if not _reviews_due(pid, stop_ev, sid):
             break
     while config.LEAF_PARALLEL <= 1:
-        while (t := store.mutate(pid, lambda p: tickets.take(p, sid, worker(sid), first=_on_loaded))) is not None:
+        while (t := store.mutate(pid, lambda p: tickets.take(p, sid, worker(sid), first=on_loaded(pid)))) is not None:
             _work(pid, stop_ev, sid, t, label, branch)
             n += 1
             if (halt := lanehalt.found(pid, sid))[0]:  # tickets fail for the same reason: fix that first
@@ -269,9 +269,19 @@ def _model_of(t: dict, pid: str = "") -> str:
     return config.model_for(ladder.role(t, at) if at else f"builder:{t['id']}")
 
 
-def _on_loaded(t: dict) -> bool:
-    """With one model at a time (core/swap.py): the ticket runs on the model whose turn it is, so it goes first."""
-    return swap.loaded() in (None, _model_of(t))
+def on_loaded(pid: str) -> Callable[[dict], bool]:
+    """With one model at a time (core/swap.py): whether a ticket runs on the model whose turn it is, so it goes
+    first; read once, for one taking. While the leaf model is skipped (loop/leafmodel.py) a leaf at its first steps
+    runs on the builder model: the recipe manager's TKT-64, given back by the user with priority A, and four leaves
+    that had never run waited behind six that had failed twice, because their step was still called the leaf
+    model's and that model was not loaded."""
+    loaded, skipped = swap.loaded(), leafmodel.off(pid)
+
+    def first(t: dict) -> bool:
+        at = ladder.step(t) if ladder.on_ladder(t) else ""
+        at = "builder" if skipped and at in leafmodel.LEAF_STEPS else at
+        return loaded in (None, config.model_for(ladder.role(t, at) if at else f"builder:{t['id']}"))
+    return first
 
 
 def _reviews_due(pid: str, stop_ev, sid: str) -> bool:

@@ -865,10 +865,27 @@ def test_the_ticket_for_the_loaded_model_is_taken_first(project, monkeypatch):
         tickets.retry(p, a["id"], "w", "boom", max_retries=9, max_failures=0)
     store.save(p)
     monkeypatch.setattr(swap, "loaded", lambda: "small")
-    took = tickets.take(store.load(project), "F1", "w", first=features._on_loaded)
+    took = tickets.take(store.load(project), "F1", "w", first=features.on_loaded(project))
     assert took["id"] == b["id"]
     monkeypatch.setattr(swap, "loaded", lambda: "big")
-    assert tickets.take(store.load(project), "F1", "w", first=features._on_loaded)["id"] == a["id"]
+    assert tickets.take(store.load(project), "F1", "w", first=features.on_loaded(project))["id"] == a["id"]
+
+
+def test_with_the_leaf_model_skipped_a_fresh_leaf_is_not_passed_over_for_one_that_keeps_failing(project, monkeypatch):
+    """The recipe manager's F6 with the leaf model skipped: TKT-64, given back by the user with priority A, and four
+    leaves that had never run waited behind six that had failed twice. Their step was still called the leaf model's,
+    that model was not loaded, and what runs on the loaded model goes first."""
+    from app.core import swap
+    config.update({"MODEL_LEAF": "small", "LLM_MODEL": "big"})
+    p = store.load(project)
+    a = tickets.add(p, "F1", "keeps failing", requirements=["REQ-1"], files=["a.py"])
+    b = tickets.add(p, "F1", "fresh", requirements=["REQ-2"], files=["b.py"])
+    for _ in range(2):
+        tickets.retry(p, a["id"], "w", "boom", max_retries=9, max_failures=0)
+    store.save(p)
+    monkeypatch.setattr(swap, "loaded", lambda: "big")
+    monkeypatch.setattr(features.leafmodel, "off", lambda pid: True)  # both run on the builder model now
+    assert tickets.take(store.load(project), "F1", "w", first=features.on_loaded(project))["id"] == b["id"]
 
 
 def test_the_scrum_master_plans_the_features_that_may_start_and_at_most_two_after_them():
