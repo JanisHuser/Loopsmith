@@ -48,6 +48,6 @@ the best stretch. More tickets are given up on (9 against 6).
 | A ticket the user gives back starts on the builder model (`ed90fc2`, 16:41) | — | no baseline taken | leaf model benched since: no case | not measured. Side effect: TKT-64, mid-ladder, was FAILED at the restart |
 | A ticket's own test file is never moved or deleted (`1fcc674`, 16:41) | moves undone | 1 ticket lost to it (TKT-66) | 0 attempts | not enough data |
 | The QA agent sends a ticket back at most twice (`bdee92c`, 16:41) | send-backs by the QA agent per ticket | TKT-115: 5, five other tickets: 1 each | TKT-115: 1 of 2 counted | not enough data |
-| Routes that are never reached are named (not live yet) | the four tickets about `GET /api/v1/recipes/import` | 0 of 4 done; 17 runs, 95 model minutes, 376 minutes of wall time; 3 given up on | — | baseline only |
+| Routes that are never reached are named (`8d591ff`, 17:33, epoch 1797870810) | the four tickets about `GET /api/v1/recipes/import` | 0 of 4 done; 17 runs, 95 model minutes, 376 minutes of wall time; 3 given up on | — | baseline only |
 
 Changes before 21 Dec 11:19 have no row: no baseline was taken for them.
