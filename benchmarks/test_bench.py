@@ -76,3 +76,84 @@ def test_summary_counts_acceptance_and_accepted_per_minute():
     (s,) = bench.summarize(rows)
     assert (s["trials"], s["accepted"], s["acceptance"], s["accepted_per_minute"]) == (2, 1, 0.5, 1.0)
     assert s["errors_per_100_calls"] == 20.0 and s["off_task_per_100_calls"] == 10.0 and s["by_case"] == {"a": "1/2"}
+
+
+def test_a_function_is_replaced_by_its_name_and_new_code_goes_next_to_one(tmp_path: Path):
+    ws = bench.Workspace(bench.CASES / "02_add_methods", tmp_path / "repo")
+    said, kind = ws.insert_code("inventory.py", "def total_value(self) -> float:\n    return round(sum(i.quantity * "
+                                "i.price for i in self._items.values()), 2)", after="Inventory.get")
+    assert (said, kind) == ("inserted into inventory.py, after Inventory.get", "")
+    said, kind = ws.insert_code("inventory.py", "    def low_stock(self, threshold: int) -> list[str]:\n        return "
+                                "sorted(i.name for i in self._items.values() if i.quantity < threshold)",
+                                before="Inventory.add")
+    assert kind == "" and ws.accepted()[0]
+    said, kind = ws.replace_symbol("inventory.py", "Inventory.get", "def get(self, name):\n    return None")
+    assert kind == "" and "        return None" in (ws.root / "inventory.py").read_text()
+    assert ws.replace_symbol("inventory.py", "Inventory.nope", "x = 1") == (
+        "error: inventory.py has no Inventory.nope. It has: Item, Inventory, Inventory.__init__, Inventory.low_stock, "
+        "Inventory.add, Inventory.remove, Inventory.get, Inventory.total_value.", "no_symbol")
+
+
+def test_code_that_does_not_parse_is_not_written_and_an_assignment_has_a_name_too(tmp_path: Path):
+    ws = bench.Workspace(bench.CASES / "07_route_order", tmp_path / "repo")
+    before = (ws.root / "app.py").read_text()
+    said, kind = ws.replace_symbol("app.py", "health", "def health(:\n    return 200")
+    assert kind == "syntax" and "would no longer parse (line 34" in said and (ws.root / "app.py").read_text() == before
+    route = ('@app.get("/items/export")\ndef export_items():\n    rows = [f"{i[\'id\']},{i[\'name\']},{i[\'grams\']}" '
+             'for _, i in sorted(ITEMS.items())]\n    return 200, "\\n".join(["id,name,grams", *rows])')
+    assert ws.insert_code("app.py", route, before="get_item")[1] == "" and ws.accepted()[0]
+    assert ws.replace_symbol("app.py", "ITEMS", "ITEMS = {}")[1] == ""
+    assert ws.insert_code("app.py", "import os", before="TOP")[1] == ""
+    assert (ws.root / "app.py").read_text().startswith("import os\n")
+
+
+def test_changes_written_as_plain_text_with_fenced_code_are_made():
+    case = bench.CASES / "07_route_order"
+    route = ("INSERT BEFORE get_item IN app.py\n```python\n@app.get(\"/items/export\")\ndef export_items():\n"
+             "    rows = [f\"{i['id']},{i['name']},{i['grams']}\" for _, i in sorted(ITEMS.items())]\n"
+             "    return 200, \"\\n\".join([\"id,name,grams\", *rows])\n```")
+    answers = [route, "REPLACE nothing IN app.py\n```\nx = 1\n```"]
+
+    def ask(messages: list, tools: list) -> dict:
+        assert "write_file" not in {t["function"]["name"] for t in tools} and "INSERT AFTER" in messages[0]["content"]
+        if answers:
+            return {"choices": [{"message": {"content": answers.pop(0)}}], "usage": {}}
+        return scripted()(messages, tools)
+
+    rec = bench.trial(case, ask, edit="fenced", keep=True)
+    assert rec["accepted"] and rec["trace"] == ["INSERT_BEFORE", "REPLACE!no_symbol", "finish"]
+    assert rec["messages"][3]["content"] == "inserted into app.py, before get_item"
+    assert rec["errors"] == {"no_symbol": 1} and rec["used"]["INSERT_BEFORE"] == 1
+
+
+def test_a_whole_file_written_as_plain_text(tmp_path: Path):
+    ws = bench.Workspace(CASE, tmp_path / "repo")
+    assert ws.fenced("I add a file.\n\n**FILE: `notes/a.py`**\n```python\nX = 1\n```\ndone") == [
+        ("FILE", "wrote notes/a.py (1 lines)", "")]
+    assert (ws.root / "notes/a.py").read_text() == "X = 1\n"
+    assert ws.fenced("REPLACE slugify\n```\nx\n```")[0][2] == "bad_format"
+
+
+def test_the_line_that_says_where_may_be_the_first_of_the_block_and_a_block_without_one_is_refused(tmp_path: Path):
+    ws = bench.Workspace(CASE, tmp_path / "repo")
+    fixed = ('Here it is:\n\n```python\nREPLACE slugify IN textutil.py\ndef slugify(text: str) -> str:\n'
+             '    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")\n```\n')
+    assert ws.fenced(fixed) == [("REPLACE", "replaced slugify in textutil.py", "")]
+    assert ws.accepted()[0]
+    assert ws.fenced("```python\nx = 1\n```") == [("CODE", bench.NO_HEAD, "bad_format")]
+    assert ws.fenced("no code here") == []
+
+
+def test_changes_of_an_answer_are_made_before_its_tool_calls_run():
+    fixed = (CASE / "solution" / "textutil.py").read_text()
+
+    def ask(messages: list, tools: list) -> dict:
+        if len(messages) > 2:
+            return scripted()(messages, tools)
+        answer = scripted(("run_tests", {}))(messages, tools)
+        answer["choices"][0]["message"]["content"] = f"FILE: textutil.py\n```python\n{fixed}```"
+        return answer
+
+    rec = bench.trial(CASE, ask, edit="fenced", keep=True)
+    assert rec["accepted"] and rec["trace"] == ["FILE", "run_tests", "finish"]
+    assert rec["messages"][3]["content"].startswith("exit code: 0") and rec["messages"][4]["content"].startswith("wrote")
