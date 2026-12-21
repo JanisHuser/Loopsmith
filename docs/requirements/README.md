@@ -10,7 +10,9 @@ open questions. A file directly in this folder is never a requirement; only fold
 
 | File | Holds |
 |---|---|
-| `formats.md` | the requirement, story and system files, with their statuses |
+| `requirement-files.md` | the format of a requirement, its statuses |
+| `story-files.md` | the format of a story, how its status is derived |
+| `system-files.md` | the format of a system file, who writes what |
 | `contracts.md` | what a contract is, who owns which part, what was decided |
 | `harness.md` | the runs, the leaf builder, a stub's states, what is measured |
 | `agents.md` | what changes for today's agents, where the code goes |
