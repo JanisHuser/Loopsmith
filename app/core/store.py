@@ -12,6 +12,7 @@ project's git repo under .loopsmith/ so it travels with the code on GitHub:
   .loopsmith/quality/            locked analyzer configs generated from the quality goals, baseline.json
 """
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -24,10 +25,12 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TypeVar
 
-from . import config, jsonl
+from . import config, gitenv, jsonl
 from ..workspace import branches, github
 from ..project import feature_plan, stories, tickets
 from .config import PROJECTS_DIR
+
+gitenv.pin()  # before the engine's first git call: no hooks and no fsmonitor from a workspace's own .git/
 
 _lock = threading.RLock()
 repo_lock = _lock  # held by every commit; whoever rewrites a project's history holds it too
@@ -37,6 +40,26 @@ LS = ".loopsmith"
 GITIGNORE = ("node_modules/\n.venv/\nvenv/\n__pycache__/\n*.pyc\n.pytest_cache/\n.mypy_cache/\n.ruff_cache/\n"
              ".coverage\n.coverage.*\nhtmlcov/\ncoverage/\ndist/\nbuild/\n.env\n.env.*\n*.log\n"
              "*.db\n*.sqlite\n*.sqlite3\n")
+
+
+_reads_only: ContextVar[bool] = ContextVar("reads_only", default=False)
+
+
+@contextmanager
+def reads_only() -> Iterator[None]:
+    """Within it nothing is written: the web process serving a read (app/web/). The engine is the only writer of
+    data/, so a write here raises instead of racing it."""
+    token = _reads_only.set(True)
+    try:
+        yield
+    finally:
+        _reads_only.reset(token)
+
+
+def writable() -> None:
+    """Raises inside reads_only."""
+    if _reads_only.get():
+        raise RuntimeError("the web process only reads: writing is the engine's")
 
 
 def _slug(name: str) -> str:
@@ -51,10 +74,13 @@ def project_dir(pid: str) -> Path:
     return d
 
 
-# The feature the current job works on, (pid, feature id): its code lives in a clone of its own
-# (app/workspace/clones.py), so workspace() of that project points there. Queue workers start without one.
-_lane: ContextVar[tuple[str, str] | None] = ContextVar("loopsmith_lane", default=None)
+# The feature the current job works on, (pid, feature id, leaf id): its code lives in a clone of its own
+# (app/workspace/clones.py), a leaf of it built side by side with others in a clone of the feature's clone
+# (app/workspace/leafclones.py), so workspace() of that project points there. Leaf id '' = the feature's own clone.
+# Queue workers start without one.
+_lane: ContextVar[tuple[str, str, str] | None] = ContextVar("loopsmith_lane", default=None)
 T = TypeVar("T")
+_ID = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def main_workspace(pid: str) -> Path:
@@ -64,29 +90,55 @@ def main_workspace(pid: str) -> Path:
 
 
 def feature_dir(pid: str, sid: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
+    if not _ID.fullmatch(sid):
         raise ValueError("bad feature id")
     return project_dir(pid) / "features" / sid
 
 
+def leaf_dir(pid: str, sid: str, tid: str) -> Path:
+    """Where a leaf of the feature built beside others keeps its clone (projects/<pid>/features/<sid>/leaves/<tid>)."""
+    if not _ID.fullmatch(tid):
+        raise ValueError("bad leaf id")
+    return feature_dir(pid, sid) / "leaves" / tid
+
+
 def workspace(pid: str) -> Path:
-    """The checkout the current job works in: its feature's clone inside store.in_feature(), else the main one."""
+    """The checkout the current job works in: its leaf's clone inside store.in_leaf(), its feature's clone inside
+    store.in_feature(), else the main one."""
     lane_ = _lane.get()
     if lane_ and lane_[0] == pid:
-        return feature_dir(pid, lane_[1]) / "workspace"
+        return (leaf_dir(pid, lane_[1], lane_[2]) if lane_[2] else feature_dir(pid, lane_[1])) / "workspace"
     return main_workspace(pid)
 
 
 def lane(pid: str) -> str:
-    """The feature the current job works on for this project, '' on the main checkout."""
+    """The feature the current job works on for this project (also inside one of its leaves), '' on the main
+    checkout."""
     lane_ = _lane.get()
     return lane_[1] if lane_ and lane_[0] == pid else ""
+
+
+def leaf(pid: str) -> str:
+    """The leaf the current job builds in a clone of its own (store.in_leaf), '' otherwise."""
+    lane_ = _lane.get()
+    return lane_[2] if lane_ and lane_[0] == pid else ""
 
 
 @contextmanager
 def in_feature(pid: str, sid: str) -> Iterator[None]:
     """Inside the block, workspace(pid) is the feature's clone."""
-    token = _lane.set((pid, sid))
+    token = _lane.set((pid, sid, ""))
+    try:
+        yield
+    finally:
+        _lane.reset(token)
+
+
+@contextmanager
+def in_leaf(pid: str, sid: str, tid: str) -> Iterator[None]:
+    """Inside the block, workspace(pid) is the clone of leaf `tid` of feature `sid`; lane(pid) is still `sid`."""
+    leaf_dir(pid, sid, tid)  # a bad id fails here, not at the first workspace()
+    token = _lane.set((pid, sid, tid))
     try:
         yield
     finally:
@@ -200,13 +252,22 @@ def load(pid: str) -> dict:
     return p
 
 
+def write_whole(f: Path, text: str) -> None:
+    """Put `text` into `f` so that a crash or a power cut leaves the old file or the new one, never half of one:
+    written beside it, flushed to the disk, then moved into its place."""
+    tmp = f.with_name(f.name + ".tmp")
+    with tmp.open("w") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
+    tmp.replace(f)
+
+
 def save(p: dict) -> None:
+    writable()
     with _lock:
         p["updated"] = time.time()
-        f = project_dir(p["id"]) / "project.json"
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(json.dumps(p, indent=2))
-        tmp.replace(f)
+        write_whole(project_dir(p["id"]) / "project.json", json.dumps(p, indent=2))
         _mirror(p)
 
 
@@ -298,7 +359,10 @@ def list_projects(busy: Mapping[str, str] | None = None, extra: Callable[[dict],
     for d in sorted(PROJECTS_DIR.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
         f = d / "project.json"
         if f.exists():
-            p = json.loads(f.read_text())
+            try:
+                p = json.loads(f.read_text())
+            except (OSError, ValueError):  # one damaged project does not take the list (and the engine's start) away
+                continue
             row = {k: p.get(k) for k in ("id", "name", "status", "iteration", "updated")}
             row["archived"] = bool(p.get("archived"))
             reqs = p.get("requirements") or []
@@ -347,10 +411,10 @@ def subscribe(fn) -> None:
 
 
 def emit(pid: str, kind: str, text: str = "", **data) -> None:
+    writable()
     ev = {"t": time.time(), "kind": kind, "text": text, **data}
-    with _lock:
-        with open(project_dir(pid) / "events.jsonl", "a") as f:
-            f.write(json.dumps(ev) + "\n")
+    with _lock, open(project_dir(pid) / "events.jsonl", "a") as f:
+        f.write(json.dumps(ev) + "\n")
     for fn in list(_listeners):
         try:
             fn(pid, ev)
@@ -396,17 +460,43 @@ def read_events(pid: str, offset: int) -> tuple[list[dict], int]:
     return evs, offset + len(chunk)
 
 
+def read_events_page(pid: str, offset: int, limit: int) -> tuple[list[dict], int]:
+    """Up to `limit` events from byte `offset` on, oldest first, and the offset right after the last one read: the
+    whole log page by page (read_events gives the UI everything since its offset)."""
+    f = project_dir(pid) / "events.jsonl"
+    if not f.exists() or limit <= 0:
+        return [], offset
+    out: list[dict] = []
+    with open(f, "rb") as fh:
+        fh.seek(offset)
+        while len(out) < limit and (line := fh.readline()).endswith(b"\n"):
+            offset += len(line)
+            out.extend(e for e in jsonl.parse(line) if e.get("kind") != "removed")
+    return out, offset
+
+
 # --------------------------------------------------------------------------- git
+@contextmanager
+def writes_held() -> Iterator[None]:
+    """Inside the block no project is saved (nor mirrored into its workspace) and nothing is committed by another
+    thread: a merge into a clone the loop keeps writing to (workspace/leafclones.merge) sees no file change under it.
+    Keep it short: every save waits."""
+    with _lock:
+        yield
+
+
 def git_commit(pid: str, message: str) -> None:
     """Commit everything in the workspace on the checked-out branch (local only: the remote gets finished features,
     app/loop/delivery.py). The first line of `message` is the subject, the rest the body
     (app/workspace/commits.py). Nothing is committed while a merge is in progress."""
+    writable()
     ws = workspace(pid)
     first, _, rest = message.strip().partition("\n")
     args = ["-m", first[:200]] + (["-m", rest.strip()[:4000]] if rest.strip() else [])
     with _lock:
         if not branches.ready_to_commit(ws):  # the merge agent is resolving conflicts: the merge commit takes this
             return
+        branches.keep_empty_dirs(ws)
         subprocess.run(["git", "add", "-A"], cwd=ws, capture_output=True)
         subprocess.run(["git", "commit", "-q", *args], cwd=ws, capture_output=True, text=True)
 
@@ -433,10 +523,11 @@ def create_session(pid: str, mode: str, title: str = "") -> dict:
 
 
 def save_session(pid: str, s: dict) -> None:
+    writable()
     s["updated"] = time.time()
     f = _sfile(pid, s["id"])
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(s, indent=1))
+    write_whole(f, json.dumps(s, indent=1))
 
 
 def load_session(pid: str, sid: str) -> dict:
@@ -465,7 +556,10 @@ def list_sessions(pid: str, busy: Mapping[str, str] | None = None) -> list[dict]
     d.mkdir(parents=True, exist_ok=True)
     out = []
     for f in sorted(d.glob("*.json"), reverse=True):
-        s = json.loads(f.read_text())
+        try:
+            s = json.loads(f.read_text())
+        except (OSError, ValueError):  # a damaged chat does not take the others away
+            continue
         state = busy.get(s["id"])
         out.append({k: s.get(k) for k in ("id", "mode", "title", "updated", "mockup")} |
                    {"busy": bool(state), "status": session_status(s, state),

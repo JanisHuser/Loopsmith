@@ -1,0 +1,7 @@
+{
+ "title": "Calculator home",
+ "stories": [],
+ "markups": [
+  {"id": 1, "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.1, "comment": "Make the button larger", "targets": ["button"], "status": "open", "returned": 0}
+ ]
+}

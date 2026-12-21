@@ -18,10 +18,13 @@ part-way folds an iteration back into development. An unfinished feature is neve
 the next run picks it up again.
 
 A merge that conflicts is settled in this order: the bookkeeping mirror (REGENERATED) takes either side, a chat
-(.loopsmith/sessions/) keeps the side that was saved last, and what is left goes to the resolver the caller set with
+(.loopsmith/sessions/) keeps the side that was saved last, a Python test file keeps both sides when that parses, and
+what is left goes to the resolver the caller set with
 resolving() (the loop's merge agent, app/loop/merging.py). With no resolver, or when it leaves conflicts behind, the
 merge is aborted.
 """
+import ast
+import hashlib
 import json
 import re
 import subprocess
@@ -37,7 +40,7 @@ BASE_KEY = "loopsmithBase"
 # (app/core/store.py), so a merge conflict in these is settled by writing them again.
 REGENERATED = frozenset(f".loopsmith/{n}" for n in (
     "requirements.json", "REQUIREMENTS.md", "tickets.json", "DECISIONS.md", "CONCEPT.md", "plan.json", "CONTRACT.md",
-    "guidance.json"))
+    "guidance.json", "REPORT.md"))  # REPORT.md: written again at every QA (a merge agent spent minutes on it)
 SESSIONS = ".loopsmith/sessions/"  # chats: a conflict keeps the side saved last (its "updated" time)
 MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.M)
 
@@ -49,8 +52,8 @@ _resolving: set[Path] = set()  # workspaces whose merge conflicts a resolver is 
 
 
 @contextmanager
-def resolving(fn: Resolver) -> Iterator[None]:
-    """Merges inside the block hand conflicts that are left after the automatic rules to fn."""
+def resolving(fn: Resolver | None) -> Iterator[None]:
+    """Merges inside the block hand conflicts that are left after the automatic rules to fn; with None they raise."""
     token = _resolver.set(fn)
     try:
         yield
@@ -102,6 +105,17 @@ def current_branch(ws: Path) -> str:
 def head(ws: Path) -> str:
     r = _git(ws, "rev-parse", "-q", "--verify", "HEAD")
     return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def code(ws: Path) -> str:
+    """What HEAD holds besides Loopsmith's own records (REGENERATED, the chats), as one value: a commit that only
+    saves those, as before every leaf's start and merge, leaves it as it was. '' without a commit."""
+    r = _git(ws, "ls-tree", "-r", "HEAD")
+    if r.returncode != 0:
+        return ""
+    rows = [row for row in r.stdout.splitlines()
+            if (path := row.partition("\t")[2]) not in REGENERATED and not path.startswith(SESSIONS)]
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
 def exists(ws: Path, branch: str) -> bool:
@@ -160,17 +174,85 @@ def _take(ws: Path, path: str, data: bytes | None) -> None:
     _ok(ws, "add", "--", path)
 
 
-def _settle(ws: Path, conflicted: list[str]) -> list[str]:
+# A Python test file: leaves add their tests to the same one (tests/test_repositories.py held every repository's), so
+# a conflict in it is mostly two sides adding tests; the merge agent spent 18 minutes on one and left markers
+_PY_TEST = re.compile(r"(?:^|/)(?:tests?/.*|test_[^/]*|[^/]*_test)\.py$")
+
+
+_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_IMPORTS = (ast.Import, ast.ImportFrom)
+
+
+def py_union(ours: str, theirs: str) -> str | None:
+    """Both sides' tests in one Python file: `theirs` as it is, with the imports, functions, classes and other
+    statements only `ours` has added (a name both have keeps theirs). Whole definitions, never interleaved lines: two
+    leaves that each rewrote the same tests into their own (shopping list, meal plan) make a line union that does not
+    parse. None when a side or the result does not parse."""
+    try:
+        mine, other = ast.parse(ours), ast.parse(theirs)
+    except (SyntaxError, ValueError):
+        return None
+    lines = ours.splitlines(keepends=True)
+
+    def text(node: ast.stmt) -> str:
+        first = min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])])
+        return "".join(lines[first - 1:node.end_lineno]).rstrip() + "\n"
+    names = {n.name for n in other.body if isinstance(n, _DEFS)}
+    docstring = mine.body[:1] if mine.body and isinstance(mine.body[0], ast.Expr) and isinstance(
+        getattr(mine.body[0], "value", None), ast.Constant) else []
+    imports, added = [], []
+    for node in mine.body:
+        if node in docstring:
+            continue
+        if isinstance(node, _IMPORTS):
+            if text(node).strip() not in theirs:
+                imports.append(text(node))
+        elif isinstance(node, _DEFS):
+            if node.name not in names:
+                added.append(text(node))
+        elif text(node).strip() not in theirs:
+            added.append(text(node))
+    if not imports and not added:
+        return theirs
+    body = theirs.splitlines(keepends=True)
+    after = max((n.end_lineno or n.lineno for n in other.body if isinstance(n, _IMPORTS)), default=0)
+    out = "".join(body[:after]) + "".join(imports) + "".join(body[after:]).rstrip("\n") + "\n"
+    out += "".join(f"\n\n{x}" for x in added)
+    try:
+        ast.parse(out)
+    except SyntaxError:
+        return None
+    return out
+
+
+def _union(ws: Path, path: str) -> bytes | None:
+    """Both sides of a conflicted Python test file (py_union: the incoming side plus what only ours added); None
+    when a side deleted it or it cannot be put together."""
+    ours, theirs = _side(ws, path, 2), _side(ws, path, 3)
+    if ours is None or theirs is None:
+        return None
+    try:
+        both = py_union(ours.decode("utf-8"), theirs.decode("utf-8"))
+    except UnicodeDecodeError:
+        return None
+    return None if both is None else both.encode("utf-8")
+
+
+def _settle(ws: Path, conflicted: list[str], incoming_wins: tuple[str, ...] = ()) -> list[str]:
     """Settle the conflicts Loopsmith knows how to: the bookkeeping mirror takes the incoming side (the caller writes
-    it again), a chat keeps the side saved last. Returns the files still in conflict."""
+    it again), a chat keeps the side saved last, a file under one of `incoming_wins` (path prefixes the caller says
+    the incoming side owns) takes the incoming side, a Python test file keeps both sides when that still parses (the
+    tests run after the merge). Returns the files still in conflict."""
     rest = []
     for f in conflicted:
-        if f in REGENERATED:
+        if f in REGENERATED or f.startswith(incoming_wins):
             theirs = _side(ws, f, 3)
             _take(ws, f, theirs if theirs is not None else _side(ws, f, 2))
         elif f.startswith(SESSIONS):
             ours, theirs = _side(ws, f, 2), _side(ws, f, 3)
             _take(ws, f, latest(ours, theirs) if f.endswith(".json") else (theirs if theirs is not None else ours))
+        elif _PY_TEST.search(f) and (both := _union(ws, f)) is not None:
+            _take(ws, f, both)
         else:
             rest.append(f)
     return rest
@@ -189,7 +271,7 @@ def unresolved(ws: Path, files: list[str]) -> list[str]:
     return out
 
 
-def _merge(ws: Path, source: str, message: str) -> None:
+def _merge(ws: Path, source: str, message: str, incoming_wins: tuple[str, ...] = ()) -> None:
     """Merge `source` into the checked-out branch. Conflicts are settled as the module docstring says; when any is
     left the merge is aborted and RuntimeError (or the resolver's own error) raised."""
     r = _git(ws, "merge", "--no-ff", "-m", message, source)
@@ -199,7 +281,7 @@ def _merge(ws: Path, source: str, message: str) -> None:
     if not conflicted:  # not a content conflict (e.g. local changes in the way)
         _git(ws, "merge", "--abort")
         raise RuntimeError(f"merging {source} into {current_branch(ws)} failed: {(r.stdout + r.stderr)[-400:]}")
-    rest = _settle(ws, conflicted)
+    rest = _settle(ws, conflicted, incoming_wins)
     resolver = _resolver.get()
     if rest and resolver:
         _resolving.add(ws.resolve())
@@ -224,9 +306,27 @@ def _merge(ws: Path, source: str, message: str) -> None:
     _ok(ws, "commit", "-q", "--no-edit", "-m", message)
 
 
-def merge(ws: Path, source: str, message: str) -> None:
-    """Merge `source` (a branch or ref) into the checked-out branch; conflicts are settled as for every merge."""
-    _merge(ws, source, message)
+def merge(ws: Path, source: str, message: str, incoming_wins: tuple[str, ...] = ()) -> None:
+    """Merge `source` (a branch or ref) into the checked-out branch; conflicts are settled as for every merge, and
+    those in files under `incoming_wins` (path prefixes) take the incoming side."""
+    _merge(ws, source, message, incoming_wins)
+
+
+def keep_empty_dirs(ws: Path) -> list[str]:
+    """A .gitkeep in every empty directory git would commit if it held a file: git keeps no empty directory, so one an
+    agent made (the recipe manager's tests/test_structure.py checks that docs/ exists) is gone in every other clone.
+    Returns the directories given one."""
+    r = _git(ws, "ls-files", "--others", "--directory", "--exclude-standard")
+    kept = []
+    for entry in r.stdout.splitlines() if r.returncode == 0 else []:
+        top = ws / entry
+        if not entry.endswith("/") or not top.is_dir():
+            continue
+        for d in [top, *(x for x in top.rglob("*") if x.is_dir())]:
+            if not any(d.iterdir()):
+                (d / ".gitkeep").write_text("")
+                kept.append(str(d.relative_to(ws)))
+    return kept
 
 
 def ready_to_commit(ws: Path) -> bool:

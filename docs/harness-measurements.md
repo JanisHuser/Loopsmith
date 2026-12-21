@@ -1,0 +1,53 @@
+# Harness measurements
+
+Whether a change to the harness helped, in numbers. Every change gets a row **before** it goes live (the baseline)
+and the same numbers **after** it. No row, no claim.
+
+## How it is measured
+
+- **Headline: throughput, tickets done per minute** of a stretch of time (and its inverse, minutes per ticket).
+- Source: `GET /api/projects/{pid}/metrics?since=<epoch>&until=<epoch>` (`app/domain/metrics.window`): tickets done,
+  sent back by QA, failed runs, tickets given up on (FAILED, waiting for the user), runs and the share that
+  finished, the share of finishes the gate refused, the model's minutes per ticket done.
+- A change that targets one behaviour also gets **its own count** (events of one kind, before and after), named in
+  its row.
+- Verdicts: *improved*, *no change*, *worse*, *not enough data*. Under ten tickets done in a stretch, the throughput
+  of that stretch is an anecdote: the verdict then rests on the change's own count, or is *not enough data*.
+- Stretches are cut at deploys. Several changes in one deploy share a throughput row and cannot be told apart by it.
+- Times are local (UTC+1). Instance: the recipe manager on the office PC, builder model 30B, leaf model 8B.
+
+## Throughput per stretch (recipe manager)
+
+| Stretch | Minutes | Done | Tickets/min | Min/ticket | Runs finished | Finishes refused | Model min/ticket | Given up |
+|---|---|---|---|---|---|---|---|---|
+| 20 Dec 08:00–21:41 (whole day) | 821 | 16 | 0.0195 | 51.3 | 62 % of 112 | 27 % | 37.1 | 6 |
+| 21 Dec 08:19–11:19 | 180 | 4 | 0.0222 | 45.0 | 64 % of 36 | 15 % | 45.5 | 2 |
+| 21 Dec 11:19–14:07 | 168 | 10 | 0.0595 | 16.8 | 57 % of 30 | 6 % | 15.7 | 3 |
+| 21 Dec 14:07–15:20 | 73 | 4 | 0.0548 | 18.2 | 91 % of 11 | 0 % | 13.8 | 1 |
+| 21 Dec 15:20–16:41 | 81 | 3 | 0.0370 | 27.0 | 55 % of 11 | 14 % | 21.5 | 1 |
+| 21 Dec 08:19–17:21 (whole day so far) | 542 | 21 | 0.0387 | 25.8 | 64 % of 91 | 13 % | 23.0 | 9 |
+
+Per model, 21 Dec so far: builder model 60 % of 42 runs finished, leaf model 20 % of 20 (20 Dec: 45 % of 49 and
+13 % of 15).
+
+Reading: 21 Dec runs at about twice the throughput of 20 Dec (0.039 against 0.020 tickets/min). Which change did
+that cannot be told from these rows: nine deploys, small stretches, and the vendor feature's last tickets fell into
+the best stretch. More tickets are given up on (9 against 6).
+
+## Changes
+
+| Change (commit, live since) | Its own count | Before | After | Verdict |
+|---|---|---|---|---|
+| A leaf model's run rewrites only its leaf's own files (`50c3544`, 21 Dec 11:19) | announced rewrites by leaf-model runs, per run | 37 in 82 runs (0.45) | 0 in 10 runs; 7 attempts refused | improved (the count); throughput: not enough data |
+| A leaf model's run is not given the quality checks (`fd348e8`, 11:46) | `run_quality` calls by leaf-model runs | 136 in 91 runs | 0 in 1 run | not enough data (one leaf run since) |
+| A leaf model never writes a second module of an existing name (`f38b652`, 11:46) | such writes refused | 11 refused once, then written | 0 attempts in 1 run | not enough data |
+| A lane halt's branch checks run once per code state (`94e042f`, 11:46) | branch-check lines per hour | 76 | 20 | improved (the count) |
+| A missing table is said for checks that import the app (`c95661e`, 14:07) | — | — | not seen on the instance | not enough data |
+| With the leaf model skipped, a fresh leaf is not passed over (`5f0c9d7`, 14:07) | — | no baseline taken | — | not measured |
+| A finished feature is held only where its work is merged (`49ccf0e`, 15:20) | finish gate, passes : refusals | 0 : 5 (14:49–15:20) | 10 : 8 (15:20–17:21) | improved (the count); it removed a block the 14:49 delivery caused |
+| A ticket the user gives back starts on the builder model (`ed90fc2`, 16:41) | — | no baseline taken | leaf model benched since: no case | not measured. Side effect: TKT-64, mid-ladder, was FAILED at the restart |
+| A ticket's own test file is never moved or deleted (`1fcc674`, 16:41) | moves undone | 1 ticket lost to it (TKT-66) | 0 attempts | not enough data |
+| The QA agent sends a ticket back at most twice (`bdee92c`, 16:41) | send-backs by the QA agent per ticket | TKT-115: 5, five other tickets: 1 each | TKT-115: 1 of 2 counted | not enough data |
+| Routes that are never reached are named (`8d591ff`, 17:33, epoch 1797870810) | the four tickets about `GET /api/v1/recipes/import` | 0 of 4 done; 17 runs, 95 model minutes, 376 minutes of wall time; 3 given up on | — | baseline only |
+
+Changes before 21 Dec 11:19 have no row: no baseline was taken for them.

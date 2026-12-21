@@ -59,12 +59,10 @@ def hooks(pid: str, role: str, tid: str, clock: StatusClock | None = None) -> di
         return tickets.thread_text(t) if t else f"error: no ticket {ticket!r}"
 
     def write_comment(text: str) -> str:
-        p = store.load(pid)
-        try:
-            c = tickets.comment(p, tid, role, str(text))
+        try:  # in one step: a lane that saved its own copy took another lane's ticket transition back
+            c = store.mutate(pid, lambda p: tickets.comment(p, tid, role, str(text)))
         except (KeyError, ValueError) as e:
             return f"error: {e}"
-        store.save(p)
         if clock is not None:
             clock.touch()
         store.emit(pid, "comment", f"{tid} · {role}: {c['text'][:300]}")

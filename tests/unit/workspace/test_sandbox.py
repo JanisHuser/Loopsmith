@@ -190,13 +190,50 @@ def test_changed_playbooks_replace_the_sandbox_and_prune_the_old_image(box):
     assert fake.images == {new.labels["loopsmith.env"]} and old.labels["loopsmith.env"] in fake.removed
 
 
-def test_failed_playbooks_are_not_cached(box):
-    _ws, _containers, fake = box
+def test_failed_playbooks_are_not_run_again_until_they_change(box):
+    ws, _containers, fake = box
     fake.exec_code = 2
     c = sandbox.ensure("p1")
-    assert c.status == "running" and fake.images == set()
+    tag = c.labels["loopsmith.env"]
+    assert c.status == "running" and fake.images == {sandbox.playbooks.failed_tag(tag)}  # never as the good image
     # the sandbox remembers it, so a run that fails there can say the playbooks are why
     assert sandbox.PROVISION_NOTE in fake.execs[-1][1] and "failed (exit 2)" in fake.execs[-1][1]
+    runs = len(fake.execs)
+    sandbox.reset("p1")
+    again = sandbox.ensure("p1")  # a leaf's next sandbox: from where they stopped, no Ansible run
+    assert again.image == sandbox.playbooks.failed_tag(tag) and len(fake.execs) == runs
+    fake.exec_code = 0
+    (ws / "ansible" / "dev.yml").write_text("- hosts: localhost\n  connection: local\n# fixed by DevOps\n")
+    fixed = sandbox.ensure("p1")  # changed playbooks: they run, are cached, and the failed image goes
+    assert fixed.image == sandbox.config.SANDBOX_IMAGE and len(fake.execs) == runs + 1
+    assert fake.images == {fixed.labels["loopsmith.env"]} and sandbox.playbooks.failed_tag(tag) in fake.removed
+
+
+def test_a_leaf_with_broken_playbooks_does_not_evict_the_features_image(box):
+    """The recipe manager: TKT-11's clone had a broken base.yml. Its failed image and the feature's good one replaced
+    each other, and every new sandbox of either ran the playbooks again."""
+    ws, _containers, fake = box
+    leaf = ws.parent / "features" / "F0" / "leaves" / "TKT-11" / "workspace"
+    (leaf / "ansible").mkdir(parents=True)
+    for k in ("base", "dev"):
+        (leaf / "ansible" / f"{k}.yml").write_text((ws / "ansible" / f"{k}.yml").read_text())
+    (leaf / "ansible" / "base.yml").write_text("- hosts: localhost\n  connection: local\n# broken by a leaf\n")
+    good = sandbox.ensure("p1").labels["loopsmith.env"]
+    fake.exec_code = 2
+    bad = sandbox.ensure("p1", "F0.TKT-11").labels["loopsmith.env"]
+    assert fake.images == {good, sandbox.playbooks.failed_tag(bad)}  # both kept
+    runs = len(fake.execs)
+    sandbox.reset("p1")
+    sandbox.reset("p1", "F0.TKT-11")
+    assert sandbox.ensure("p1").image == good and sandbox.ensure("p1", "F0.TKT-11").image.endswith("-failed")
+    assert len(fake.execs) == runs  # no playbook ran again
+    import shutil
+    shutil.rmtree(leaf.parent)  # the leaf is closed: its image is no longer in use
+    fake.exec_code = 0
+    (ws / "ansible" / "dev.yml").write_text("- hosts: localhost\n  connection: local\n# changed\n")
+    sandbox.reset("p1")
+    now = sandbox.ensure("p1").labels["loopsmith.env"]
+    assert fake.images == {now}
 
 
 def test_the_prod_profile_has_its_own_sandbox_once_prod_yml_exists(box):

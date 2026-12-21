@@ -116,6 +116,7 @@ def run(pid: str, stop_ev) -> None:
     store.save(p)
     if store.load(pid)["plan"].get("features"):
         to_development(pid)
+        features.plan_ahead(pid, stop_ev)  # one model at a time: all planning first, on the planning model
         features.start(pid)  # the features run as jobs of their own, side by side; the last one starts after_features
         return
     after_features(pid, stop_ev)

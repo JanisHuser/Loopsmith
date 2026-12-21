@@ -9,17 +9,44 @@ running the app never counts as a test.
 
 ```
 app/                   FastAPI backend, one package per layer, one module per concern
-  main.py                assembles the app: routers, startup, middleware, static UI
+  main.py                the engine: assembles the app (routers, startup, middleware, static UI); alone it is all of
+                         Loopsmith in one process
+  web/                   the web process in front of the engine: main (the engine's routes; READS run here on the
+                         files inside store.reads_only, the rest is forwarded), engine (forward, WebSocket relay, the
+                         mirrored work queue)
   api/                   HTTP routes, one router per area (projects, sandbox, git, settings, models, …); deps.py;
                          webui (an app of its own on SANDBOX_WEB_PORT: relays the web UI of the app in a sandbox)
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
-                         events, sessions), jsonl (reads the append-only logs, skipping damaged lines), llm, workers (the model servers a call
-                         can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider), providers (one adapter per
-                         AI system: openai-compatible, anthropic; context windows), livecalls + resources + usage
-                         (Debug page), models
+                         events, sessions; in_feature / in_leaf: which clone workspace() is), jsonl (reads the append-only logs, skipping damaged lines), gitenv (git in the engine runs no hook and
+                         no fsmonitor of a workspace), llm, workers (the model servers a call
+                         can go to: LLM_BASE_URL + LLM_WORKERS, each with its provider; slots per model where the
+                         server says (router --parallel); placed(): an agent run stays on one server, the default first,
+                         only_default() keeps it off the slow ones), providers (one adapter per AI system:
+                         openai-compatible, anthropic; context windows, slots), swap (one model at a time on the GPU:
+                         models take turns, a run holds its model's turn, LLM_SWAP; a run placed elsewhere takes none),
+                         livecalls + resources + usage
+                         (Debug page), models, drain (before a restart: no agent run starts, the ones in flight
+                         end; GET/POST /engine/drain)
+  domain/                what the work is made of, no LLM, imports only core: criteria (stable ids REQ-1.3: a changed
+                         text is a new criterion), tickets (the state machine: which status may follow which; set_status
+                         checks it for leaves), budgets (a ticket's ledger, counted only up; a new budget is a recorded
+                         grant), runs (one record per agent run in runs.jsonl: role, ticket, calls, tokens, outcome,
+                         refused finishes), metrics (rolled up per role group and ticket; GET .../metrics),
+                         checks (a check's result per criterion from its TAP/pytest output; held to the criteria in
+                         scope: a later feature may claim criteria, `"criteria": ["REQ-1.9"]`, feature_plan.later_criteria),
+                         leaves (a specified leaf: at most 3 criteria and 3 files, its interface, done_when tests named
+                         before the code; each criterion of a feature in exactly one leaf; its footprint, shared files
+                         (LEAF_SHARED_FILES) and which leaves may run beside each other), ladder (a leaf's escalation:
+                         leaf model, again, builder model, supervisor's diagnosis, the user)
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
-                         concept, stories, tickets (pool; reports/QA findings live in comments), clarify,
+                         concept, stories, tickets (pool; reports/QA findings live in comments), ticket_deps
+                         (dependency rules: what a ticket waits for, its ancestors' dependencies and its sub-tasks
+                         included; a circle of waiting is refused where it would be set and opened in data that has
+                         one), checkrules (what an acceptance check must be to count: it runs its tests (no echo,
+                         no grep over them) and their file is there, every test can fail (no swallowed or
+                         always-true assertion, no test under two criteria's names), the project's test framework, a test per
+                         criterion, no start of the app, no skips), clarify,
                          headlines (the lines on a project's card), lifecycle, notes (docs/notes/*.md), mockups
                          (docs/mockups/*.html + .json markups), board,
                          exploits (what the exploiter proved, with its script),
@@ -35,21 +62,30 @@ app/                   FastAPI backend, one package per layer, one module per co
                          main, each feature's clone and the user's demo; prod ones live for one use, fresh_prod),
                          idle (removes the main sandbox when unused), plancheck (tries the plan's commands out), leases (agents request a
                          sandbox with their first command, SANDBOX_MAX at once), demo (the user's own checkout; a new sandbox on every Start app, removed on Stop), clones (a clone per feature; main is the hub; the locked
-                         checks' authoritative copy), provision (Terraform behind pluggable providers, Docker first),
+                         checks' authoritative copy: a lane publishes the files its Verifier changed, right after
+                         they are written), leafclones (a clone per leaf built beside others, off the feature's
+                         clone, its hub; merge tests it on the feature branch and undoes it when red), provision (Terraform behind pluggable providers, Docker first),
                          arena (a throwaway copy of the app in a sandbox without a network, the only place it is
                          attacked), tunnel (a local port that leads to a port inside a sandbox), playbooks (ansible/base|dev|prod.yml, profiles, the provisioned image's tag), branches
-                         (one per feature), commits (messages), gitview, github, structure (rules), phases (Test:
+                         (one per feature), commits (messages), gitview, github, structure (rules; twins: a new module with the name of an existing one, and stray: new
+                         code in a top-level directory the project has none in, each refused once at write_file and
+                         when a leaf is specified, and said in the task of a leaf specified before), phases (Test:
                          run_tests + coverage; Run: start → ready → smoke → stop), quality (analysis, goals,
                          locked configs, baseline), screenshots, longrun,
                          treeguard (what an agent's shell command changed, and undoing it), syntax (whether files an agent
-                         rewrote still parse),
-                         ticketwork (what a ticket changed over all its runs, and undoing it),
+                         wrote still parse: a merge's, and said in the answer of every write and edit), routes (a web
+                         route that is never reached, declared below one that matches its URL: said at the write that
+                         adds it and first in a refused finish),
+                         ticketwork (what a ticket changed over all its runs, and undoing it), appstate (the
+                         database files git ignores in a clone: cleared before a leaf's next run and before a merge
+                         is tested, so a check runs on what a fresh checkout has),
                          stubs (the functions a designer left empty, what each calls, a body from an answer and
                          into its file), stubgate (the gate of one stub: its tests and the typecheck of its body)
   agents/                one base agent (base.py: Agent, with ToolAgent for runs with tools and OneShot for one JSON
                          answer); a role is a subclass that declares its skills, tools, permissions and task; judge.py
                          is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control
-                         runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text),
+                         runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text), context (the bundle a
+                         worker on a spec'd leaf starts with),
                          access (what each kind of run may write: one table, ToolBox asks it),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
                          the stub-based loop's roles (loop/stubstory.py calls the designer, the leaf builder, the
@@ -65,8 +101,13 @@ app/                   FastAPI backend, one package per layer, one module per co
                          first; a feature's job runs in its own lane), runner (jobs as queue tasks, stop, status,
                          per-lane step), pipeline (the loop), planning,
                          acceptance, build, verify (gates), fixing, report, features (schedules them side by
-                         side), ticket_qa, finish_gate (QA's checks when a worker calls finish), supervision (a
-                         diagnosis for a ticket stuck on the same failure), attack (the exploiter before a delivery:
+                         side), ticket_qa, finish_gate (QA's checks when a worker calls finish; a leaf's done_when
+                         tests and its own criteria of each requirement's check: the others are never its to make
+                         pass, ticket_qa files them as a bug of the feature), parent_review (a leaf is held to its checks; its parent is reviewed once all its
+                         sub-tasks are done, a finding reopens the leaf that owns the file or becomes a new leaf), supervision (a
+                         diagnosis for a ticket stuck on the same failure), leafmodel (a leaf model that keeps failing
+                         is skipped for a while), resume (a build the engine's restart interrupted: marked, or
+                         queued again by itself with RESUME_ON_START), attack (the exploiter before a delivery:
                          replay, hunt, confirm, judge), audit (a project that is only attacked: p["exploiter"] =
                          "only"), plan_repair (corrects a plan whose
                          commands do not work, keeping only what provably gets further), discovery, environment,
@@ -105,8 +146,16 @@ docs/                  design specs
 - No dead ends: every refusal a worker gets names what it can do next in the same run (a tool or a skill). Whatever a
   gate can fail on, someone must be able to correct without the user: the code, the tests, the environment, a check,
   or the plan itself (plan_repair).
+- A rule about the project's data is checked where the data is written, not only in a prompt: in the function every
+  tool and API route goes through (tickets.add / set_depends / set_parent, Verifier.register_check and its finish,
+  the Reviewer's submit_verdict: a FAIL names the criterion that is not met), again where it is used (verify.run_check never runs a check that cannot pass; tickets.refresh blocks a circle), and
+  data that already breaks it is repaired when the project loads (tickets.migrate) or before the next round
+  (acceptance.ensure_checks).
 - An exploit counts only when Loopsmith's own run of its script works, in the arena and nowhere else: never run one
   without a sandbox, never give the arena a network after setup. "Not attacked" is reported, never shown as a pass.
+- The engine is the only writer of data/. A read the web process serves runs inside `store.reads_only` (a write
+  raises): a new GET route that only reads files goes into `web/main.READS`, one that needs the engine's memory or
+  sandboxes, or changes anything, is forwarded (the default). The web process never starts work.
 - Background work goes through the work queue (`loop/workqueue.py`): loop jobs via `runner.launch`, chat turns via
   `chat/sessions.py`. Never start a thread for LLM work yourself. Chats are picked before tasks; a chat that writes
   to the project waits while the project's task runs, read-only chats run beside it. Feature jobs run in lanes
@@ -116,7 +165,8 @@ docs/                  design specs
   load → change → save.
 - Settings are declared once in `config.FIELDS` (guidance ones in `guidance_defaults.GUIDANCE_FIELDS`); the
   Settings page renders them automatically. Types: str, int, float, secret, text, bool, select.
-- Everything an agent writes into a project goes through `ToolBox`; `.loopsmith/` stays locked for the builder.
+- Everything an agent writes into a project goes through `ToolBox`; `.loopsmith/` stays locked for the builder, and
+  `.git/` for every role (git would run what is written there, in the engine).
 - A new AI system is a module in `core/providers/` (complete, models, window; calls stay in the OpenAI chat shape)
   listed in `providers.ALL`; never call a model server with httpx outside `core/providers/`.
 - Keep the mock LLM (`tests/fakes/mock_llm.py`) in step with prompt changes: it matches on phrases in the
@@ -133,6 +183,10 @@ docs/                  design specs
 - Tests are fast and offline: no LLM, no Docker, no network. Use `tmp_path` workspaces; the `conftest.py`
   fixture isolates settings.
 - Never weaken a test to make it pass.
+- `tests/unit/api/test_contract.py` pins what every GET route answers (keys and types) on a fixed project: the UI's
+  contract while the backend is redesigned (docs/build-loop-redesign.md). A route may add keys, never drop or retype
+  one. Record again only after a deliberate change: `CONTRACT_RECORD=1 .venv/bin/python -m pytest -q
+  tests/unit/api/test_contract.py`.
 
 ## Quality
 
@@ -155,6 +209,14 @@ Without a GPU, with the scripted mock model (sandbox off, data in a throwaway fo
 ```bash
 .venv/bin/uvicorn tests.fakes.mock_llm:app --port 8081 &
 LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081/v1 LLM_MODEL=mock .venv/bin/uvicorn app.main:app --port 8090
+```
+
+Or as two processes, the engine and the web process in front of it (restart the web process any time; a build goes
+on):
+
+```bash
+LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081/v1 LLM_MODEL=mock .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8091 &
+LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LOOPSMITH_ENGINE=http://127.0.0.1:8091 .venv/bin/uvicorn app.web.main:app --port 8090
 ```
 
 - Open http://localhost:8090, create a local project, draft requirements, run the loop. The mock plans

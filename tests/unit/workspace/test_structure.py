@@ -74,3 +74,37 @@ def test_check_path_only_reports_single_file_rules():
     r = parse_rules("require: README.md\nforbid: *.bak\nnaming: files=snake_case")
     assert rules_of(structure.check_path("src/BadName.py", r)) == ["naming"]
     assert structure.check_path("node_modules/x/Y.js", r) == []
+
+
+def test_a_new_module_with_the_name_of_an_existing_one_is_a_twin():
+    """The recipe manager: src/models/vendor.py beside src/app/db/models.py, src/repositories/ beside src/app/db/."""
+    have = ["src/models/recipe.py", "src/repositories/recipe_repository.py", "src/app/db/models.py",
+            "src/app/__init__.py", "tests/test_recipe.py", "web/recipe.ts", "src/app/main.py"]
+    assert structure.twins(have, "src/app/models/recipe.py") == ["src/models/recipe.py"]
+    assert structure.twins(have, "./src/app/repositories/recipe_repository.py") == [
+        "src/repositories/recipe_repository.py"]
+    assert structure.twins(have, "src/models/recipe.py") == []  # the file itself
+    assert structure.twins(have, "src/models/models.py") == []  # a name every package has
+    assert structure.twins(have, "src/models/__init__.py") == [] and structure.twins(have, "src/main.py") == []
+    assert structure.twins(have, "tests/unit/test_recipe.py") == []  # tests are not modules of the app
+    assert structure.twins(have, "docs/recipe.md") == [] and structure.twins(have, "src/recipe.js") == []
+
+
+def test_new_code_outside_the_projects_source_tree_is_stray():
+    """The recipe manager's app is in src/app/, with one stray app/db/x.py; 25 open leaves of its F6 named recipes/,
+    sync/, db/ and auth/ at the top, and 20 of F3 and F5 app/."""
+    have = [f"src/app/{d}/{n}.py" for d in ("api", "db", "services", "utils") for n in ("a", "b", "c")]
+    have += ["src/models/recipe.py", "src/models/vendor.py", "app/db/session.py", "tests/test_a.py", "debug_db.py",
+             "templates/import.html", "README.md"]
+    assert structure.stray(have, "recipes/import_service.py") == ["src/app/", "src/models/", "app/"]
+    assert structure.stray(have, "./app/services/pantry.py")[0] == "src/app/"  # one file there is not a home
+    assert structure.stray(have, "src/app/sync/cloud.py") == [] and structure.stray(have, "src/sync/cloud.py") == []
+    assert structure.stray(have, "static/js/view_switcher.js") == []  # the project has no file of that language yet
+    assert structure.stray(have, "static/css/ipad.css") == [] and structure.stray(have, "import_tool.py") == []
+    assert structure.stray(have, "e2e/test_import.py") == []  # a test
+    assert structure.stray(["src/a.py", "src/b.py"], "lib/c.py") == []  # hardly any code: no tree to keep to yet
+    assert structure.stray(["src/a.py", "src/b.py", "lib/c.py"], "lib/d.py") == []  # a third of the code is a home
+    why = structure.misplaced(have, "recipes/import_service.py")
+    assert why.startswith("recipes/import_service.py would start `recipes/`") and "src/app/" in why
+    assert "second module named like src/models/recipe.py" in structure.misplaced(have, "recipes/recipe.py")  # first
+    assert structure.misplaced(have, "src/app/api/d.py") == ""

@@ -60,11 +60,12 @@ PLAN = {"stack": "Python 3 standard library", "setup_command": "python3 -m a_pac
                   {"title": "Write README", "details": "usage", "requirements": ["REQ-4"]}]}
 
 # Feature mode ("BUILD FEATURE BY FEATURE" in the planning prompt): skeleton first, then F1 and F3 side by side (each
-# in its own clone and sandbox), F2 after F1.
+# in its own clone and sandbox), F2 after F1. F2 claims REQ-1.2: F1 is held to REQ-1.1 only.
 FEATURE_PLAN = {**PLAN,
                 "features": [{"id": "F0", "goal": "Architecture: calc.py CLI entry point", "stories": []},
                              {"id": "F1", "goal": "Add and subtract", "stories": ["US-1"]},
-                             {"id": "F2", "goal": "Input validation", "stories": ["US-2"], "after": ["F1"]},
+                             {"id": "F2", "goal": "Input validation", "stories": ["US-2"], "after": ["F1"],
+                              "criteria": ["REQ-1.2"]},  # negatives: held from F2 on (feature_plan.later_criteria)
                              {"id": "F3", "goal": "Documentation", "stories": ["US-3"]}],
                 "tasks": [{"title": "Create calc.py skeleton", "details": "argument parsing", "requirements": [],
                            "feature": "F0"},
@@ -121,10 +122,22 @@ if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
 '''
 
+def _tap(n: int, cid: str, name: str, test: str) -> str:
+    """One test of a criterion, reported in TAP with the criterion's id (app/domain/checks.py reads it)."""
+    return f'{test} && echo "ok {n} - {cid} {name}" || {{ echo "not ok {n} - {cid} {name}"; fail=1; }}'
+
+
+# One test per criterion, named with its id. REQ-3's first statement runs on its own: under the first version's
+# `set -e` it ends the script before any test is reported (the deliberately broken check: no criterion named, so the
+# exit code decides).
 TESTS = {
-    "REQ-1": 'test "$(python3 calc.py add 2 3)" = 5 && test "$(python3 calc.py add -2 5)" = 3',
-    "REQ-2": 'test "$(python3 calc.py sub 7 2)" = 5',
-    "REQ-3": 'python3 calc.py add x 1 2>/tmp/err; test $? -eq 2 && test -s /tmp/err',
+    "REQ-1": "\n".join([_tap(1, "REQ-1.1", "adds", 'test "$(python3 calc.py add 2 3)" = 5'),
+                        _tap(2, "REQ-1.2", "adds negatives", 'test "$(python3 calc.py add -2 5)" = 3'),
+                        'exit "${fail:-0}"']),
+    "REQ-2": "\n".join([_tap(1, "REQ-2.1", "subtracts", 'test "$(python3 calc.py sub 7 2)" = 5'), 'exit "${fail:-0}"']),
+    "REQ-3": "\n".join(["python3 calc.py add x 1 2>/tmp/err; code=$?",
+                        _tap(1, "REQ-3.1", "rejects text", 'test $code -eq 2 && test -s /tmp/err'),
+                        'exit "${fail:-0}"']),
 }
 
 
@@ -228,6 +241,12 @@ def builder_reply(system, task, msgs, steps, prompt):
                   known_limitations=["integers only"], open_issues=[] if buggy else ["no floats yet"])]
     if "interactive session" in system:
         return reply("Done — nothing to change in mock mode.", prompt=prompt)
+    if wanted := sorted(set(re.findall(r"tests/test_calc\.py::(test_\w+)", task))):  # a leaf's done_when: first
+        body = "import subprocess\n\n\ndef run(*a):\n    return subprocess.run(['python3', 'calc.py', *a], " \
+               "capture_output=True, text=True)\n"
+        body += "".join(f"\n\ndef {name}():\n    assert run('add', '2', '3').stdout.strip() == '5'\n"
+                        for name in wanted)
+        seq = [tc("write_file", path="tests/test_calc.py", content=body), *seq]
     if str(msgs[-1].get("content") or "").startswith("error: refused"):  # calc.py exists: look, don't rewrite
         return reply("", [tc("read_file", path="calc.py")], prompt)
     if react := dispute(msgs) or on_refused_finish(msgs):
@@ -362,20 +381,51 @@ def implementation_reply(system, task, msgs, steps, prompt):
                  if last.startswith("Implementation started") else f"I could not start yet: {last}", prompt=prompt)
 
 
+def _scrum_leaves(task):
+    """The Scrum Master's create_ticket arguments for the feature in `task`: valid leaves (app/domain/leaves.py)."""
+    planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)(?: · story (US-\d+))?$", task, re.M)
+    block = re.search(r"^CRITERIA THIS FEATURE DELIVERS.*\n((?:- .*\n)*)", task, re.M)
+    crits = re.findall(r"^- (REQ-\d+\.\d+):", block.group(1) if block else "", re.M)
+    usage = re.search(r"^Usage: (.+)$", task, re.M)
+    out, left = [], list(crits)
+
+    def leaf(title, kind, reqs, story, mine):
+        name = re.sub(r"\W+", "_", title.lower()).strip("_")
+        return {"title": title, "type": kind, "description": f"Implement: {title}", "acceptance": [f"{title} works"],
+                "requirements": reqs, "story": story, "criteria": mine,
+                "files": ["README.md"] if "README" in title else ["calc.py"],
+                "interface": usage.group(1) if usage else "", "done_when": [f"tests/test_calc.py::test_{name}"]}
+    for title, reqs, story in planned:
+        ids = [r.strip() for r in reqs.split(",") if r.strip()]
+        mine = [c for c in left if c.rsplit(".", 1)[0] in ids][:3]
+        left = [c for c in left if c not in mine]
+        out.append(leaf(re.sub(r"\s(?:and|&)\s|,", "/", title), "story" if ids else "task", ids, story, mine))
+    while out and left and len(out[-1]["criteria"]) < 3:  # a claimed criterion: with the last leaf (F2: REQ-1.2)
+        out[-1]["criteria"].append(left.pop(0))
+    story = planned[-1][2] if planned else ""
+    out += [leaf(f"Deliver {c}", "story", [c.rsplit(".", 1)[0]], story, [c]) for c in left]
+    if any("add/sub" in x["title"] for x in out):  # F1: its leaf under a parent, so its review per parent runs
+        out = [{"title": "Calculator arithmetic", "type": "story", "description": "The arithmetic of the CLI",
+                "acceptance": ["add and sub work"], "requirements": out[0]["requirements"], "story": out[0]["story"]},
+               *({**x, "under": True} for x in out)]
+    return out
+
+
 def _team_reply(system, task, msgs, steps, prompt):
     """The Scrum Master and the ticket QA engineer (None for every other agent)."""
     if "Scrum Master" in system:
-        # One ticket per planned task (story when it serves requirements) for the user story the task names, each
-        # depending on the one created before it in this feature (a direct dependency only), then finish.
-        planned = re.findall(r"^PLANNED TASK T\d+: (.+?): .*\(([^)]*)\)(?: · story (US-\d+))?$", task, re.M)
-        if steps < len(planned):
-            title, reqs, story = planned[steps]
-            ids = [r.strip() for r in reqs.split(",") if r.strip()]
+        # One leaf per planned task (story when it serves requirements) for the user story the task names, delivering
+        # the feature's criteria of the task's requirements; a criterion the feature claims of another requirement
+        # (F2: REQ-1.2) goes with its last leaf. Each depends on the one created before it (direct dependency only).
+        leaves = _scrum_leaves(task)
+        if steps < len(leaves):
             made = re.findall(r"^created (TKT-\d+)", "\n".join(m.get("content") or "" for m in msgs
                                                                 if m["role"] == "tool"), re.M)
-            return reply("", [tc("create_ticket", title=title, type="story" if ids else "task",
-                                 description=f"Implement: {title}", acceptance=[f"{title} works"],
-                                 requirements=ids, depends_on=made[-1:], story=story)], prompt)
+            args = dict(leaves[steps])
+            if args.pop("under", False):
+                args["parent"] = made[0]
+            deps = made[-1:] if made and made[-1] != args.get("parent") else []
+            return reply("", [tc("create_ticket", **args, depends_on=deps)], prompt)
         return reply("", [tc("finish", summary="feature backlog ready")], prompt)
     if "ticket QA engineer" in system:
         seq = [tc("read_task"), tc("read_comments"),
@@ -477,6 +527,9 @@ async def chat(req: Request):
         # First version of every check uses `set -e`, which makes REQ-3's check impossible to pass (deliberately
         # broken test). When the check is disputed the verifier writes a corrected version.
         header = "#!/bin/bash\n" if "disputes the existing check" in task else "#!/bin/bash\nset -e\n"
+        if "PASSES in full" in str(msgs[-1].get("content") or ""):  # an earlier ticket built it: the same files again
+            return reply("", [tc("register_check", req_id=rid, command=f"bash {path}", description="cli check")],
+                         prompt)
         return reply("", [[tc("write_file", path=path, content=header + TESTS[rid] + "\n"),
                            tc("register_check", req_id=rid, command=f"bash {path}", description="cli check"),
                            tc("finish", summary="check written")][min(steps, 2)]], prompt)

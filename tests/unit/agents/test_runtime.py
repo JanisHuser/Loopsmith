@@ -35,6 +35,17 @@ def test_malformed_tool_call_is_retried_and_the_nudge_dropped(monkeypatch, tmp_p
     assert [m["role"] for m in messages] == ["system", "user", "assistant"]  # nudge not kept
 
 
+def test_a_reply_cut_off_before_its_tool_call_is_not_asked_for_again(monkeypatch, tmp_path):
+    cut = {"role": "assistant", "content": "Here is the whole file: ...", "cut_off": True}
+    sent = scripted(monkeypatch, [cut, {"role": "assistant", "content": "", "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "finish", "arguments": '{"summary": "done"}'}}]}])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "write it"}]
+    runtime.loop("p", "builder:T1", messages, ToolBox(tmp_path, "builder", ["finish"]), mode="task",
+                 terminal="finish")
+    assert sent[1][-1]["content"] == runtime.CUT_OFF  # not "you did not call a tool"
+    assert all("cut_off" not in m for m in sent[1])  # never sent back to the server
+
+
 LLAMA_CPP_500 = llm.LLMError(
     'LLM HTTP 500: {"error":{"code":500,"message":"Failed to parse tool call arguments as JSON: '
     '[json.exception.parse_error.101] parse error at line 1, column 24001: syntax error while parsing value - '
@@ -414,3 +425,224 @@ def test_a_judge_that_never_decides_has_no_verdict(monkeypatch, tmp_path):
     silent = {"role": "assistant", "content": "hm"}
     res, offered, _ = judge(monkeypatch, tmp_path, [dict(silent) for _ in range(4 + runtime.VERDICT_CALLS)])
     assert res["tool"] is None and not res["ok"] and len(offered) == 4 + runtime.VERDICT_CALLS
+
+
+def test_every_run_is_recorded(monkeypatch, tmp_path):
+    from app.core import store
+    from app.domain import runs
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path)
+    monkeypatch.setattr(runs, "_counters", {})
+    (tmp_path / "p" / "ws").mkdir(parents=True)
+    call = {"id": "c1", "type": "function", "function": {"name": "list_files", "arguments": "{}"}}
+    scripted(monkeypatch, [{"role": "assistant", "content": "", "tool_calls": [call]},
+                           {"role": "assistant", "content": "Done."}])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}]
+    runtime.loop("p", "chat-requirements", messages, ToolBox(tmp_path / "p" / "ws", "reviewer", ["list_files"]),
+                 mode="chat", tag={"session": "s1"})
+    [row] = runs.read("p")
+    assert row["role"] == "chat-requirements" and row["session"] == "s1" and row["outcome"] == "finished"
+    assert row["tools"] == {"list_files": 1} and row["steps"] == 1
+
+
+# ---- no progress ends a worker's run (docs/build-loop-redesign.md §7)
+def test_two_refused_finishes_for_the_same_reason_end_the_run_as_no_progress(monkeypatch, tmp_path):
+    scripted(monkeypatch, [call("finish", '{"summary": "done"}'), call("list_files"),
+                           call("finish", '{"summary": "done now"}'), call("finish", '{"summary": "never"}')])
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    tb.finish_gate = lambda: (False, "error: finish refused:\nFAILED tests/test_a.py::test_x - assert 1 == 2")
+    res = runtime.loop("p", "leaf:TKT-3", [{"role": "user", "content": "t"}], tb)
+    assert res["no_progress"] and not res["ok"] and res["tool"] is None
+    assert res["result"].startswith("no progress: finish was refused twice in a row for the same reason "
+                                    "(tests/test_a.py::test_x)")
+    assert "assert 1 == 2" in res["result"]  # what it found, for the next step of the ladder
+
+
+def test_refused_finishes_for_other_reasons_are_progress(monkeypatch, tmp_path):
+    scripted(monkeypatch, [call("finish", '{"summary": "a"}'), call("finish", '{"summary": "b"}'),
+                           call("finish", '{"summary": "c"}')])
+    refusals = ["error: finish refused:\nFAILED tests/test_a.py::test_x",
+                "error: finish refused:\nFAILED tests/test_a.py::test_y"]
+    tb = ToolBox(tmp_path, "builder", ["finish"])
+    tb.finish_gate = lambda: (False, refusals.pop(0)) if refusals else (True, "all checks pass")
+    res = runtime.loop("p", "builder:TKT-3", [{"role": "user", "content": "t"}], tb)
+    assert res["ok"] and res["result"] == "c"
+
+
+def test_fifteen_steps_without_a_change_or_a_new_test_result_end_the_run(monkeypatch, tmp_path):
+    (tmp_path / "a.py").write_text("x = 1\n")
+    write = call("write_file", json.dumps({"path": "b.py", "content": "y = 2\n"}))
+    reads = [tool_call("read_file", '{"path": "a.py"}', f"r{i}") for i in range(30)]
+    scripted(monkeypatch, [*reads[:10], write, *reads[10:]])
+    tb = ToolBox(tmp_path, "builder", ["read_file", "write_file", "finish"])
+    res = runtime.loop("p", "builder:TKT-3", [{"role": "user", "content": "t"}], tb, max_steps=40)
+    assert res["no_progress"] and res["result"].startswith(
+        f"no progress: {runtime.IDLE_STEPS} tool steps without a file change, a new test result or anything new read")
+    assert "No tests were run" in res["result"]
+    assert tb.changes == 1  # the write in between counted: 10 + 1 + 15 steps
+
+
+def test_a_new_test_result_is_progress_the_same_one_is_not(tmp_path):
+    tb = ToolBox(tmp_path, "builder", ["run_tests", "finish"])
+    watch = runtime.Progress()
+    assert not watch.after("run_tests", "tests: FAIL 3", tb) and watch.idle == 0
+    for _ in range(runtime.IDLE_STEPS - 1):
+        assert not watch.after("run_tests", "tests: FAIL 3", tb)
+    why = watch.after("run_tests", "tests: FAIL 3", tb)
+    assert why and "Latest test result:\nrun_tests: tests: FAIL 3" in why
+    watch.idle = 0
+    assert not watch.after("run_tests", "tests: FAIL 2", tb) and watch.idle == 0
+
+
+def test_a_failing_test_result_seen_before_says_so(monkeypatch, tmp_path):
+    """Of 335 test runs of the recipe manager's 8B leaf runs 206 returned a result the run already had: one run
+    edited the same string 14 times and got the same SyntaxError of its test file each time."""
+    watch = runtime.Progress()
+    fail = "tests: FAIL (`pytest tests/t.py` exit 4)\nE   SyntaxError: unterminated string\n=== 1 error in {}s ==="
+    assert watch.same_result("run_tests", fail.format("0.05")) == ""
+    again = watch.same_result("run_tests", fail.format("0.07"))  # another duration is the same result
+    assert "THE SAME FAILURE AS BEFORE (2. time in this run" in again and "start_line, end_line" in again
+    assert "(3. time" in watch.same_result("run_tests", fail.format("0.04"))
+    assert watch.same_result("run_tests", fail.format("0.05").replace("unterminated", "another")) == ""
+    assert watch.same_result("run_tests", "tests: PASS (`pytest` exit 0)") == ""
+    assert watch.same_result("run_tests", "tests: PASS (`pytest` exit 0)") == ""  # passing twice is no failure
+    assert watch.same_result("read_file", fail) == "" and watch.same_result("read_file", fail) == ""
+    # in a run: the second identical result carries the note, the first does not
+    (tmp_path / "a.py").write_text("x = 1\n")
+    sent = scripted(monkeypatch, [call("run_tests"), call("run_tests"), call("finish", '{"summary": "s"}')])
+    tb = ToolBox(tmp_path, "builder", ["run_tests", "finish"])
+    monkeypatch.setattr(tb, "t_run_tests", lambda target="": fail.format("0.01"), raising=False)
+    runtime.loop("p", "builder:TKT-3", [{"role": "user", "content": "t"}], tb, max_steps=5)
+    results = [m["content"] for m in sent[-1] if m["role"] == "tool"]
+    assert "THE SAME FAILURE" not in results[0] and "THE SAME FAILURE AS BEFORE (2. time" in results[1]
+
+
+def test_the_same_test_result_with_another_duration_or_one_seen_before_is_no_progress(tmp_path):
+    """TKT-11's leaf ran the same failing test 35 times in 35 seconds: each "in 0.1Xs" looked like a new result."""
+    tb = ToolBox(tmp_path, "builder", ["run_tests", "finish"])
+    watch = runtime.Progress()
+    out = "ERROR: not found: tests/t.py::test_x\n=== 1 warning in {}s === (0:00:0{}) at 11:19:{}"
+    assert not watch.after("run_tests", out.format("0.11", 1, 10), tb) and watch.idle == 0
+    for i in range(runtime.IDLE_STEPS - 1):
+        assert not watch.after("run_tests", out.format(f"0.{12 + i}", i % 10, 20 + i), tb)
+    assert "steps without" in watch.after("run_tests", out.format("0.9", 9, 59), tb)
+    watch = runtime.Progress()
+    for text in ("tests: FAIL 3", "tests: FAIL 2"):
+        assert not watch.after("run_tests", text, tb) and watch.idle == 0
+    assert not watch.after("run_tests", "tests: FAIL 3", tb) and watch.idle == 1  # flipped back: nothing new
+    assert not watch.after("run_checks", "tests: FAIL 3", tb) and watch.idle == 0  # another tool's result is
+
+
+def test_the_same_failure_with_an_object_at_another_address_is_no_new_result(tmp_path):
+    """TKT-59's leaf ran one failing test 20 times to the step limit: 19 of the results counted as new."""
+    tb = ToolBox(tmp_path, "builder", ["run_tests", "finish"])
+    watch = runtime.Progress()
+    out = "tests: FAIL\nself = <src.app.utils.conversion.UnitConverter object at 0x{}>\nE   assert 236.588 == 240"
+    assert not watch.after("run_tests", out.format("73674f4e4860"), tb) and watch.idle == 0
+    assert not watch.after("run_tests", out.format("7f1c2a9be510"), tb) and watch.idle == 1
+    assert "THE SAME FAILURE AS BEFORE" not in watch.same_result("run_tests", out.format("73674f4e4860"))
+    assert "THE SAME FAILURE AS BEFORE (2. time" in watch.same_result("run_tests", out.format("7f1c2a9be510"))
+    assert not watch.after("run_tests", out.format("7f1c2a9be510").replace("236.588", "0x10"), tb) and watch.idle == 0
+
+
+def test_the_same_failure_with_a_mock_of_another_id_is_no_new_result(tmp_path):
+    """The 30B ran TKT-23's failing test for an hour: each result named a Mock with a new id."""
+    watch = runtime.Progress()
+    out = ("tests: FAIL\nresult = <Mock name='mock.query().filter().all()' id='{}'>\n"
+           "E   TypeError: object of type 'Mock' has no len()")
+    assert watch.same_result("run_tests", out.format("138462931")) == ""
+    assert "THE SAME FAILURE AS BEFORE (2. time" in watch.same_result("run_tests", out.format("130534983"))
+
+
+def test_a_test_run_through_the_shell_is_held_to_the_same_rule(tmp_path):
+    """89 test runs of the 30B's runs that ended at the step limit went through run_command."""
+    watch = runtime.Progress()
+    failed = "exit code: 1\nFAILED tests/test_a.py::test_x - assert 500 == 200\n1 failed, 3 passed in 0.31s"
+    assert watch.same_result("run_command", failed) == ""
+    assert "THE SAME FAILURE AS BEFORE (2. time" in watch.same_result("run_command", failed.replace("0.31s", "0.29s"))
+    passed = "exit code: 0\n4 passed in 0.30s"
+    assert watch.same_result("run_command", passed) == watch.same_result("run_command", passed) == ""
+    other = "exit code: 1\nls: cannot access 'x': No such file or directory"
+    assert watch.same_result("run_command", other) == watch.same_result("run_command", other) == ""
+
+
+def test_only_workers_runs_are_held_to_the_no_progress_rule():
+    assert runtime.watches_progress("leaf:TKT-1", "task", "finish")
+    assert runtime.watches_progress("builder:TKT-1", "task", "finish")
+    assert runtime.watches_progress("fixer:REQ-1", "task", "finish")
+    assert not runtime.watches_progress("qa:TKT-1", "task", "submit_verdict")
+    assert not runtime.watches_progress("chat-build", "chat", "finish")
+
+
+def test_a_run_without_progress_is_recorded_as_such():
+    from app.domain import runs
+    assert runs.outcome({"ok": False, "tool": None, "result": "no progress: x", "no_progress": True},
+                        "finish") == "no_progress"
+    assert "no_progress" in runs.OUTCOMES
+
+
+# ---- a run stays on one model server (core/workers.py, core/swap.py)
+def test_a_run_is_placed_for_all_its_calls_and_on_the_mac_takes_no_gpu_turn(monkeypatch, tmp_path):
+    from app.core import config, swap, workers
+    mac = "http://mac.local:11434/v1"
+    config.update({"LLM_SWAP": True, "LLM_PARALLEL": 1, "LLM_WORKERS": f"{mac} model=small roles=leaf"})
+    monkeypatch.setattr(swap, "arbiter", swap.Arbiter())
+    seen = []
+
+    def chat(messages, tools=None, model=None, meter=None):
+        seen.append((workers.placement_for(meter["role"]).worker.url, dict(swap.state()["running"])))
+        return call("list_files") if len(seen) < 3 else call("finish", '{"summary": "ok"}')
+    monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(runtime.store, "emit", lambda *a, **k: None)
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    with workers.placed("leaf:T0"):  # the GPU's one slot is taken
+        assert runtime.loop("p", "leaf:T1", [{"role": "user", "content": "t"}], tb)["ok"]
+    assert seen == [(mac, {})] * 3
+    seen.clear()
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    with workers.only_default():  # the loop keeps this one off the slow worker
+        assert runtime.loop("p", "leaf:T2", [{"role": "user", "content": "t"}], tb)["ok"]
+    assert seen == [(config.LLM_BASE_URL, {config.model_for("leaf:T2"): 1})] * 3
+
+
+def test_reading_what_the_run_has_not_seen_is_progress_up_to_a_limit(tmp_path):
+    """TKT-15's last rung read twelve files it had not opened and was ended as idle after 26 seconds."""
+    tb = ToolBox(tmp_path, "builder", ["read_file", "finish"])
+    watch = runtime.Progress()
+    for i in range(runtime.IDLE_STEPS + 3):
+        assert not watch.after("read_file", f"1| module {i}", tb) and watch.idle == 0
+    assert not watch.after("read_file", "1| module 0", tb) and watch.idle == 1  # a re-read is not
+    assert not watch.after("read_file", "already in your context (TKT-15 bundle): a.py", tb) and watch.idle == 2
+    for i in range(100, 100 + runtime.NEW_READS):
+        watch.after("read_file", f"1| module {i}", tb)
+    assert watch.idle > 0 and len(watch.read) == runtime.NEW_READS  # reading for ever still ends the run
+
+
+def test_a_call_repeated_word_for_word_is_told_so_the_third_time(monkeypatch, tmp_path):
+    ls = '{"path": "."}'
+    recorded(monkeypatch, [tool_call("list_files", ls, "l1"), tool_call("list_files", ls, "l2"),
+                           tool_call("list_files", ls, "l3"), tool_call("list_files", '{"path": "db"}', "l4"),
+                           tool_call("list_files", ls, "l5"), call("finish", '{"summary": "ok"}')])
+    (tmp_path / "db").mkdir()
+    (tmp_path / "db" / "a.py").write_text("x = 1\n")
+    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
+    messages = [{"role": "user", "content": "t"}]
+    runtime.loop("p", "b", messages, tb)
+    out = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
+    assert "REPEATING YOURSELF" not in out["l1"] + out["l2"]
+    assert "same list_files call for the 3. time" in out["l3"] and "write_file" in out["l3"]
+    assert "REPEATING YOURSELF" not in out["l4"] + out["l5"]  # another call in between: counted from one again
+
+
+def test_the_same_refused_edit_between_other_calls_is_told_so_the_third_time(monkeypatch, tmp_path):
+    edit = '{"path": "a.txt", "old": "nothing like it", "new": "x"}'
+    read = '{"path": "a.txt"}'
+    recorded(monkeypatch, [tool_call("edit_file", edit, "e1"), tool_call("read_file", read, "r1"),
+                           tool_call("edit_file", edit, "e2"), tool_call("read_file", read, "r2"),
+                           tool_call("edit_file", edit, "e3"), call("finish", '{"summary": "ok"}')])
+    (tmp_path / "a.txt").write_text("fastapi==0.115.0\n")
+    tb = ToolBox(tmp_path, "builder", ["read_file", "edit_file", "finish"])
+    messages = [{"role": "user", "content": "t"}]
+    runtime.loop("p", "b", messages, tb)
+    out = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
+    assert out["e1"].startswith("error") and "REPEATING YOURSELF" not in out["e1"] + out["e2"] + out["r2"]
+    assert "same edit_file call for the 3. time" in out["e3"] and "copy one whole line" in out["e3"]

@@ -20,3 +20,8 @@ def parse(data: bytes) -> list[dict]:
         if isinstance(row, dict):
             out.append(row)
     return out
+
+
+def read(path) -> list[dict]:
+    """The records in the file at `path` (none when it does not exist)."""
+    return parse(path.read_bytes()) if path.exists() else []

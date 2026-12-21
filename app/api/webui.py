@@ -262,10 +262,11 @@ async def relay_ws(ws: WebSocket, path: str):
         await ws.close(code=1011)
         return
     await ws.accept(subprotocol=upstream.subprotocol)
-    await _pump(ws, upstream)
+    await pump(ws, upstream)
 
 
-async def _pump(ws: WebSocket, upstream: websockets.ClientConnection) -> None:
+async def pump(ws: WebSocket, upstream: websockets.ClientConnection) -> None:
+    """Relay messages both ways until either side closes (the web process relays the desktop with it too)."""
     async def to_browser():
         async for msg in upstream:
             await (ws.send_text(msg) if isinstance(msg, str) else ws.send_bytes(msg))

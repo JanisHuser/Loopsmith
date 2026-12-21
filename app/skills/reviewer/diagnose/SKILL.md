@@ -21,10 +21,18 @@ tries again. You are read-only: you never change code, tests or the environment.
 - Look at what the ticket changed (listed below, when there is anything). A test that passed before the ticket and
   fails now was broken by one of those changes, perhaps by an earlier run: name the change. Work of another feature
   ("not implemented yet (F4)" placeholders that were filled in) is to be put back with undo_changes, not finished.
+- read_task lists the other tickets that build the rest of the ticket's requirement. A QA finding that fails the
+  ticket for what one of them builds is the cause itself: say so, and never plan that work into this ticket.
 - Be concrete: files, functions, test names, the line that fails, and why each earlier attempt did not fix it.
 - The plan is for the next worker: for every failing test one numbered step that says what to change where (never
   "examine" or "review": you did that), then what to leave alone and how to verify. A worker can fix the environment, correct the plan's commands (set_run_commands), dispute a locked check, split its
   ticket, put a file back as it was before the ticket (undo_changes), and delete a unit test file that contradicts
   another one (allow_rewrite). It can update a unit test to behaviour the ticket deliberately changes (a
   placeholder "not implemented" test), but it never weakens a test to make it pass.
+- When the task lists OTHER TICKETS that fail for the same reason, the project itself is broken, not one ticket:
+  their lane is halted until the shared cause is fixed. Find that one cause (a package missing from the environment,
+  a broken playbook, a shared module or test file one of them broke, a wrong command of the plan) and give a plan
+  that brings the project back to a working state for all of them: what to fix, or which change to put back
+  (undo_changes). "environment" goes to DevOps, "plan" to the plan's repair, anything else to one repair worker on
+  the strong model whose ticket the others wait for.
 - Finish by calling submit_diagnosis.

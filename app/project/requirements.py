@@ -1,11 +1,13 @@
 """Requirements and user stories: their shape, and edits that keep acceptance checks valid.
 
 A changed requirement loses its acceptance check and verdict so it gets re-verified; an unchanged one keeps them.
+Its criteria keep their ids where their text did not change (domain/criteria.py).
 Edits after planning send the project back to the requirements stage.
 """
 import re
 
 from ..core import config, store
+from ..domain import criteria
 from . import lifecycle, stories
 
 REQ_FIELDS = ("id", "title", "description", "acceptance_criteria", "verification", "priority")
@@ -18,6 +20,7 @@ def normalize_criteria(v) -> list[str]:
     for item in items:
         for line in str(item).splitlines():
             line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s+", "", line).strip()
+            line = re.sub(r"^REQ-\d+\.\d+:\s*", "", line)  # the id a brief shows it with (agents/briefs.py)
             if line:
                 out.append(line)
     return out
@@ -36,10 +39,11 @@ def validate_reqs(d) -> None:
         r["priority"] = r.get("priority") if r.get("priority") in ("must", "should", "could") else "must"
 
 
-def fresh_req(r: dict) -> dict:
-    """A requirement without check or verdict: it is (re-)verified from scratch."""
-    return {**{k: r[k] for k in REQ_FIELDS}, "kind": stories.kind(r.get("kind")), "check": None, "result": None,
-            "passed_review": False, "fail_streak": 0}
+def fresh_req(r: dict, prev: dict | None = None) -> dict:
+    """A requirement without check or verdict: it is (re-)verified from scratch. prev: what it was before, so its
+    unchanged criteria keep their ids."""
+    return criteria.stamp({**{k: r[k] for k in REQ_FIELDS}, "kind": stories.kind(r.get("kind")), "check": None,
+                           "result": None, "passed_review": False, "fail_streak": 0}, prev)
 
 
 def _back_to_requirements(p: dict, what: str) -> None:
@@ -63,7 +67,7 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
         if prev and same:  # the check stays valid; priority and kind may still change
             r = {**prev, **{k: r[k] for k in ("priority", "kind") if k in r}}
         else:
-            r = fresh_req({**{"description": "", "verification": "automated", "priority": "must"}, **r})
+            r = fresh_req({**{"description": "", "verification": "automated", "priority": "must"}, **r}, prev)
             changed.append(r["id"])
         out.append(r)
     seen: set[str] = set()  # ensure unique ids
@@ -73,6 +77,7 @@ def set_requirements(pid: str, reqs: list[dict]) -> dict:
             n += 1
             r["id"] = f"REQ-{n}"
         seen.add(r["id"])
+        criteria.stamp(r, r)  # kept as they are; an older requirement gets them by position
     p["requirements"] = out
     stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
     if changed:

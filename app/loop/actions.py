@@ -174,12 +174,39 @@ def replan(pid: str) -> None:
     store.save(p)
 
 
+JOINS = ("failed", "backlog", "ready", "blocked")  # a ticket in one of these joins its feature's running lane
+
+
+def _into_lane(pid: str, tid: str, feature: str, note: str) -> dict:
+    """The feature's lane is running: the ticket joins it with priority A (a FAILED one with a new failure budget), and
+    the lane's next free worker takes it, instead of a job of its own beside the lane's (refused before: the user had
+    to stop the whole feature to retry one ticket)."""
+    def go(p: dict) -> None:
+        t = tickets.get(p, tid)
+        if t is None:
+            raise KeyError(tid)
+        if not tickets.is_leaf(p, t):
+            raise ValueError(f"{tid} has sub-tasks: give those to the worker")
+        if t["status"] not in JOINS:
+            raise RuntimeError(f"{feature} is being built right now and {tid} is {t['status']}: stop it first")
+        if note.strip():
+            tickets.comment(p, tid, "user", note)
+        t["priority"] = "A"
+        tickets.revive_one(p, tid, "user", "given to the worker again by you")
+        tickets.refresh(p, feature)
+    out = board.commit_edit(pid, f"{tid} back into {feature}'s lane", go)
+    store.emit(pid, "info", f"{tid} given to the worker by you: it joins {feature}'s running lane with priority A"
+                            + (f": {note.strip()[:300]}" if note.strip() else ""))
+    return out
+
+
 def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
-    """Start a worker on one ticket now, outside the feature loop (features.work_on); QA checks it afterwards.
+    """Start a worker on one ticket now, outside the feature loop (features.work_on); QA checks it afterwards. While
+    its feature's lane runs, the ticket joins that lane instead (_into_lane).
     `note`: the user's instructions, posted as a comment the worker reads and answers."""
     feature = (tickets.get(store.load(pid), tid) or {}).get("feature", "")
     if runner.is_running(pid, feature):
-        raise RuntimeError(f"{feature} is being built right now: stop it first")
+        return _into_lane(pid, tid, feature, note)
 
     def go(p: dict) -> None:
         t = tickets.get(p, tid)
@@ -193,5 +220,5 @@ def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
     out = board.commit_edit(pid, f"{tid} given to the worker", go)
     store.emit(pid, "info", f"{tid} given to the worker by you" + (f": {note.strip()[:300]}" if note.strip() else ""))
     feature = (tickets.get(store.load(pid), tid) or {}).get("feature", "")
-    runner.launch(pid, features.work_on, tid, lane=feature)
+    runner.launch(pid, features.work_on, tid, lane=feature, on_done=lambda: features.after_given(pid))
     return out

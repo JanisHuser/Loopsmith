@@ -1,17 +1,21 @@
 """Sandboxed file/shell tools the agents use. Everything is confined to the project workspace."""
-import difflib
+import hashlib
 import json
 import re
 from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
-from ..workspace import longrun, structure, ticketwork, treeguard
+from ..workspace import (deps, leafclones, longrun, phases, playbooks, routes, sandbox, structure, syntax, ticketwork,
+                         treeguard)
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
 from ..project.stories import lines
-from . import access
+from . import access, edits
 
+
+
+MOUNT = "/workspace"  # where a sandbox has the workspace: agents read that path in command output and tracebacks
 
 
 # List parameters are plain text on purpose: local models (qwen3-coder via Ollama) often emit broken XML for
@@ -22,6 +26,24 @@ def _lines(description: str = "") -> dict:
 
 def _ids(description: str) -> dict:
     return {"type": "string", "description": f"{description} (comma-separated)"}
+
+
+PLAYBOOK_FILES = {f"{playbooks.PLAYBOOK_DIR}/{k}.yml" for k in playbooks.KINDS}  # written with write_playbook only
+
+
+# A package installed into the sandbox's system (not into the workspace): gone with the sandbox.
+HAND_INSTALL = re.compile(r"\b(?:pip3?|python3?\s+-m\s+pip|uv\s+pip)\s+install\b|\bapt(?:-get)?\s+install\b"
+                          r"|\bnpm\s+(?:i|install)\b[^;&|]*\s(?:-g|--global)\b")
+INSTALLED_HERE = ("\n[installed in this sandbox only: a new sandbox (the other leaves, QA, the feature branch after "
+                  "the merge) will not have it. Make it last: a package the code imports goes into the project's "
+                  "dependency file (requirements.txt, package.json), which Loopsmith installs in every sandbox before "
+                  "the tests; an OS package or tool goes into the playbooks (skill `environment`).]")
+
+
+def _env_agent_on() -> bool:
+    """Agents change the sandbox's environment through its playbooks (as devops.on())."""
+    mode = config.SANDBOX_ENV_AGENT
+    return mode == "always" or (mode == "auto" and sandbox.enabled())
 
 
 def _fn(name, description, props, required):
@@ -46,6 +68,12 @@ DEFS = {
                      "anchor line in `new`. Keep edits small.",
                      {"path": {"type": "string"}, "old": {"type": "string", "description": "exact text to replace"},
                       "new": {"type": "string"}}, ["path", "old", "new"]),
+    # A tool of its own, every field required: as two optional fields of edit_file (one day on the office PC) the 8B
+    # sent 9 of 14 edits with neither `old` nor the numbers, the whole file in `new`.
+    "replace_lines": _fn("replace_lines", "Replace lines start_line-end_line (read_file's numbers) with `new`.",
+                         {"path": {"type": "string"}, "start_line": {"type": "integer"},
+                          "end_line": {"type": "integer"}, "new": {"type": "string"}},
+                         ["path", "start_line", "end_line", "new"]),
     "search": _fn("search", "Regex search in the workspace; returns file:line: text.",
                   {"pattern": {"type": "string"}, "path": {"type": "string"}}, ["pattern"]),
     "run_command": _fn("run_command",
@@ -75,6 +103,7 @@ DEFS = {
                             ["reason"]),
     "run_quality": _fn("run_quality", "Check the quality goals and structure rules (lint, format, types, "
                        "complexity, length, duplication, security, secrets, suppressions).", {}, []),
+    "run_checks": _fn("run_checks", "Run what finish checks (listed in your task) without finishing.", {}, []),
     "finish": _fn("finish", "End the run: the task is complete, or you are blocked. Workers fill in every field.",
                   {"summary": {"type": "string", "description": "what changed and how it works"},
                    "tests_run": _lines("commands"),
@@ -100,7 +129,8 @@ DEFS = {
                         {"paths": _lines("files")}, ["paths"]),
     "split_ticket": _fn("split_ticket", "Keep a part of your ticket; the rest becomes follow-up tickets.",
                         {"keep": _lines("this ticket's new 'done when' notes"),
-                         "rest": _lines("follow-up tickets in build order, 'Title: what to do'")},
+                         "rest": _lines("follow-up tickets in build order, one line each: 'Title: what to do, in "
+                                        "which files'")},
                         ["keep", "rest"]),
     "submit_diagnosis": _fn(
         "submit_diagnosis", "Submit why the ticket keeps failing. The next worker follows it.",
@@ -136,7 +166,14 @@ DEFS = {
                           "requirements": _ids("requirement ids it serves"),
                           "depends_on": _ids("REQUIRED when it needs another ticket's work: its DIRECT "
                                              "prerequisites only"),
-                          "parent": {"type": "string", "description": "ticket id this is a sub-task of"}},
+                          "parent": {"type": "string", "description": "ticket id this is a sub-task of"},
+                          "criteria": _ids("a leaf: the criterion ids of this feature it delivers (REQ-1.3), 1-3"),
+                          "files": _ids("a leaf: the files it creates or changes, workspace-relative, at most 3 "
+                                        "(tests not counted); a parent gives none"),
+                          "interface": {"type": "string",
+                                        "description": "a leaf: the signatures it implements, copied from the "
+                                                       "contract"},
+                          "done_when": _lines("a leaf: 1-3 unit tests it writes first, as path::test_name")},
                          ["title", "type", "description"]),
     "read_task": _fn("read_task", "Read a ticket: description, done-when criteria, user stories, parent and "
                      "sub-tasks.",
@@ -305,6 +342,7 @@ DEFS.update({
 })
 
 TERMINAL = {"finish", "submit_verdict", "submit_diagnosis", "ask_user"}
+ELIDED = re.compile(r"\s*\[\d+ lines elided\]\s*$")  # runtime._elide_payloads
 
 
 def _str_list(v) -> list[str]:
@@ -321,6 +359,29 @@ REWRITE_SHARE = 0.5  # the most of an existing file's words that may go without 
 REWRITE_HINT = ("If the code really has to go, call allow_rewrite with the path and the reason, then do it again. "
                 "Otherwise keep it and change only what your task needs.")
 UNDO_HINT = " To take back all your ticket changed in it, call undo_changes."
+# The recipe manager's leaf model replaced the app's main.py (543 lines) with 21 of its own, three tickets in two
+# days, each with a reason ("requires adding the get_preferences function"): the app no longer started in its clone,
+# and two of the tickets ended FAILED for the user.
+# The recipe manager's TKT-83 on the leaf model: its ticket named recipes/import_service.py, the app's is
+# src/app/services/import_service.py (335 lines). Refused once, it wrote the second one: 15 lines that nothing
+# imports, with a name it never defined. Its own test passed on them, QA passed it, the ticket was done.
+TWIN_NOT_HERE = ("error: not written. {path} would be a second module named like {twin}: the app imports {twin}, so "
+                 "nothing would use the new one. This run does not create it. Read {twin} and add what your ticket "
+                 "needs to it with edit_file (a function, a method, an import; to add after its last line, replace "
+                 "that line with itself plus the new lines), and import it from there in your test.")
+# The recipe manager's TKT-66 is done by recipes/test_import_service.py::test_partial_import_failure. Its worker moved
+# that file to tests/unit/ ("the correct location for unit tests", allowed with a reason) and worked 80 minutes on the
+# copy: every finish was refused, "recipes/test_import_service.py does not exist", and the ticket was FAILED for the
+# user.
+TEST_STAYS = ("error: undone: {files} stays where it is. This ticket is done by {tests}, and QA runs it at that "
+              "path: a test of that name in another file does not count. Change what is in the file with edit_file; "
+              "a test file of your own elsewhere is fine beside it.")
+STAYS_NOTE = (" {files} stays at its path whatever is in it: this ticket is done by {tests}, QA runs it there (a "
+              "command that moves or deletes the file is undone).")
+NOT_YOUR_FILE = ("error: not allowed. {files}: not a file of this ticket (its files: {own}), so it is not this "
+                 "ticket's to rewrite or delete. Other tickets' code is in it. Keep it as it is and add only what "
+                 "your ticket needs there with edit_file (an import, a route, a line of wiring): a small edit needs "
+                 "no permission. To take back what you changed in it, call undo_changes.")
 
 
 # Reviewers never change the repository's state; the files a command changed are put back (ToolBox guard).
@@ -339,43 +400,53 @@ def _read_only_error(command: str, guarded: bool) -> str:
     return ""
 
 
-def _loose_match(text: str, old: str) -> str:
-    """The file's text that `old` matches when trailing whitespace is ignored on every line; '' unless exactly one."""
-    want = [ln.rstrip() for ln in old.strip("\n").splitlines()]
-    if not want:
-        return ""
-    have = text.splitlines()
-    hits = [i for i in range(len(have) - len(want) + 1)
-            if [ln.rstrip() for ln in have[i:i + len(want)]] == want]
-    return "\n".join(have[hits[0]:hits[0] + len(want)]) if len(hits) == 1 else ""
+def numbered(text: str, start: int | None = None, end: int | None = None) -> str:
+    """The text with line numbers, as read_file shows it ('' for an empty one)."""
+    rows = text.splitlines()
+    s, e = max(1, start or 1), min(len(rows), end or len(rows))
+    return "\n".join(f"{i:5}| {rows[i - 1]}" for i in range(s, e + 1))
 
 
-CLOSEST_LINES = 40
+# A small model read a 102-line file ten lines per step (TKT-23's leaf: nine reads, then ended as idle).
+READ_MIN = 80  # lines a read shows at least; a file up to twice that is shown whole
 
 
-def _closest(text: str, old: str) -> str:
-    """The part of the file most like `old`, numbered, so the agent can copy the snippet without reading the file
-    again."""
-    want = [ln.strip() for ln in old.strip("\n").splitlines()]
-    have = text.splitlines()
-    first = next((ln for ln in want if ln), "")
-    if not first or not have:
-        return " Re-read the file and copy the snippet exactly."
-    stripped = [ln.strip() for ln in have]
-    near = set(difflib.get_close_matches(first, stripped, n=5, cutoff=0.5))
-    starts = [i for i, ln in enumerate(stripped) if ln in near][:20]
-    if not starts:
-        return " Re-read the file and copy the snippet exactly."
-    target = "\n".join(want)
+def _whole_read(text: str, start: int | None, end: int | None) -> tuple[int | None, int | None, str]:
+    """The range read_file shows for the one asked for, and a note when it is wider: a slice shorter than READ_MIN
+    lines becomes READ_MIN lines from its start, or the whole file when that is short."""
+    total = len(text.splitlines())
+    s, e = max(1, start or 1), min(total, end or total)
+    if (start is None and end is None) or not total or (e >= s and e - s + 1 >= READ_MIN):
+        return start, end, ""
+    if total <= 2 * READ_MIN:
+        return None, None, f"\n[the whole file, {total} lines: it is short, no need to read it in parts]"
+    if e < s:  # past the end: its last lines, not "(empty file)"
+        s = max(1, total - READ_MIN + 1)
+        return s, total, f"\n[the file has only {total} lines: these are its last ones]"
+    e = min(total, s + READ_MIN - 1)
+    return s, e, f"\n[lines {s}-{e} of {total}: a read shows at least {READ_MIN} lines]"
 
-    def score(i: int) -> float:
-        return difflib.SequenceMatcher(None, target, "\n".join(stripped[i:i + len(want)])).ratio()
-    best = max(starts, key=score)
-    lo = max(0, best - 2)
-    hi = min(len(have), best + len(want) + 2, lo + CLOSEST_LINES)
-    snippet = "\n".join(f"{i + 1:5}| {have[i]}" for i in range(lo, hi))
-    return (f" The closest part of the file is lines {lo + 1}-{hi} (as it is now):\n{snippet}\n"
-            f"Copy `old` from these lines exactly (without the line numbers).")
+
+def digest(text: str) -> str:
+    """What tells whether a file changed since an agent was given it (ToolBox.known)."""
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+KNOWN = "already in your context ({where}): {path} — read it again only after you changed it"
+
+
+# A shell command that runs tests. Of the 30B's runs that ended at the step limit, 89 test runs went through
+# run_command (the acceptance check is run that way): its answer began with a plugin's warning and was cut in the
+# middle, where the failing assertion is.
+AS_RUN_CHECKS = ("This is run_checks instead: the same checks with the app started fresh from your code, and what the "
+                 "app logged.")
+AS_NAMED = "This is the check you named instead, with the app started fresh from the code, and what the app logged."
+CHECK_BY_HAND = ("(Not run as typed. An acceptance check calls the app, and run by hand it gets whatever server is "
+                 "left running in the sandbox: one started before the latest changes answers with the old code, and "
+                 f"with none running the test only says \"connection refused\". {AS_RUN_CHECKS})\n")
+CHECK_NAMED = "check_by_hand"  # the hook that runs the acceptance check a shell command names (loop/finish_gate)
+TEST_RUN = re.compile(r"\bpytest\b|\bnode\s+--test\b|-m\s+unittest\b|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b"
+                      r"|\b(?:vitest|jest)\b")
 
 
 def _truncate(s: str, limit: int | None = None) -> str:
@@ -406,9 +477,14 @@ class ToolBox:
         self.guard = guard
         self.offered: dict[str, Skill] = {}  # the skills this run may load (base.ToolAgent)
         self.grants: set[str] = set()  # the tools those may bring along
+        self.withheld: dict[str, str] = {}  # tools this run is not offered, with what it does instead when it asks
+        self.locked: dict[str, str] = {}  # files this run does not write (relative), with what it does instead
+        self.after: Callable[[str, str], str] | None = None  # what the role adds to a tool's answer (name, answer)
         self.started: set[str] = set()  # the skills in its system prompt (start_with)
         self.loaded: dict[str, Skill] = {}  # the ones it loaded on the way
         self.rewrites: dict[str, str] = {}  # existing files it may rewrite or delete -> the reason (allow_rewrite)
+        self.own: set[str] | None = None  # a leaf model's run: its leaf's files, the only ones it may rewrite
+        self.done_by: dict[str, list[str]] = {}  # a leaf's own tests by their file: it is never moved or deleted
         self.on_rewrite: Callable[[list[str], str], None] | None = None
         self.ticket = ""  # builder on a ticket: its id, and the commit it started from (ticketwork.start)
         self.ticket_start = ""
@@ -417,26 +493,48 @@ class ToolBox:
         self._originals: dict[str, str | None] = {}  # rel path -> its text at the start of the run, None: not there
         # builder on a ticket: QA's deterministic checks, run when it calls finish -> (passed, refusal or what passed)
         self.finish_gate: Callable[[], tuple[bool, str]] | None = None
+        self.hand_installed: list[str] = []  # pip packages installed by name in this run (deps.pip_packages)
+        self.verdict_gate: Callable[[dict], str] | None = None  # why a judge's verdict is not taken as it is
         self.refused = ""  # the gate's last refusal of finish (what still failed)
         self.refusals = 0  # how often the gate refused finish in this run
         self.max_refusals = 0  # after this many the run ends as failed (0 = no limit)
         self.ended = ""  # set when the run must end as failed: why (runtime ends it after this call)
+        # files the agent was given in full at the start (a leaf's bundle, app/agents/context.py): rel path -> digest.
+        # Its first read_file of one that is unchanged says so instead of repeating it; known_as names where it is.
+        self.known: dict[str, str] = {}
+        self.numbered: dict[str, str] = {}  # the files whose line numbers the run has seen, as they were then
+        self.twins_told: set[str] = set()  # new files refused once for the name of an existing module
+        self.routes_told: set[tuple[str, str, str]] = set()  # routes never reached that a write was told of
+        self.known_as = "bundle"
+        self.changes = 0  # how often a tool changed files (a write, an edit, a command; runtime's no-progress rule)
+        self.versions: dict[str, set[int]] = {}  # the contents each file had in this run (hashes), see _changed
 
     @property
     def schemas(self):
         return [DEFS[n] for n in self.names]
 
     def _path(self, p: str) -> Path:
-        full = (self.root / (p or ".")).resolve()
+        p = str(p or ".")
+        if p == MOUNT or p.startswith(MOUNT + "/"):  # as the sandbox's commands print it: the workspace itself
+            p = p[len(MOUNT):].lstrip("/") or "."
+        full = (self.root / p).resolve()
         if full != self.root and self.root not in full.parents:
-            raise PermissionError(f"path escapes workspace: {p}")
+            raise PermissionError(f"path escapes workspace: {p}. Paths are relative to the project's folder "
+                                  f"(src/app/main.py, not an absolute path); list_files shows what is there.")
         return full
 
     def _rel(self, full: Path) -> str:
         return str(full.relative_to(self.root)) or "."
 
-    def _check_write(self, full: Path):
+    def _check_write(self, full: Path, restoring: bool = False):
+        """Raises when this run may not write `full`. `restoring`: undo_changes puts back a version that was there,
+        which the playbook rule (write_playbook checks a new one first) does not stop."""
         rel = self._rel(full).replace("\\", "/")
+        if ".git" in rel.split("/"):  # git runs what .git/config and .git/hooks name: in the engine (core/gitenv.py)
+            raise PermissionError(f"not allowed: {rel} is git's own data. Loopsmith commits your work itself: change "
+                                  f"the project's files, and put what git should ignore into .gitignore.")
+        if rel in self.locked and not restoring:
+            raise PermissionError(self.locked[rel].removeprefix("error: "))  # execute() puts it in front
         if self.writable is not None:
             if rel not in self.writable:
                 raise PermissionError(f"not allowed: {rel}. You may only write: {', '.join(sorted(self.writable))}."
@@ -444,6 +542,10 @@ class ToolBox:
             return
         if why := access.refusal(self.mode, rel):
             raise PermissionError(why)
+        if self.mode == "builder" and rel in PLAYBOOK_FILES and _env_agent_on() and not restoring:
+            raise PermissionError(f"{rel} is a sandbox playbook: save it with write_playbook (load the skill "
+                                  f"`environment` if you do not have it). It checks the playbook first: one that does "
+                                  f"not run breaks every new sandbox.")
 
     def _snapshot(self) -> str:
         """The workspace now ('' without guard). A builder's first one is the start of its run."""
@@ -469,6 +571,7 @@ class ToolBox:
         done = treeguard.changes(self.root, before, after)
         if not done:
             return ""
+        self.changes += 1
         if self.mode == "reviewer":
             treeguard.restore(self.root, before, set().union(*(c.paths for c in done)))
             known = sorted(c.old or c.path for c in done if c.kind != "A")
@@ -481,6 +584,7 @@ class ToolBox:
         rewrite code that was there when the run started, unless it said why (allow_rewrite)."""
         touched = touched | {self._moved[p] for p in touched if p in self._moved}
         bad: dict[str, str] = {}
+        stays: list[str] = []
         undo: set[str] = set()
         whole = treeguard.changes(self.root, self._start or "", after)
         added = {c.path: treeguard.read(self.root, after, c.path) or "" for c in whole
@@ -488,6 +592,10 @@ class ToolBox:
             if any(c.kind == "D" for c in whole) else {}
         for c in whole:
             rel = c.old or c.path
+            if c.kind in ("D", "R") and c.paths & touched and rel in self.done_by:
+                stays.append(rel)
+                undo |= c.paths
+                continue
             if c.kind == "A" or not c.paths & touched or Path(rel).suffix not in structure.SOURCE_EXT:
                 continue
             original = treeguard.read(self.root, self._start or "", rel) or ""
@@ -509,12 +617,21 @@ class ToolBox:
             else:
                 continue
             undo |= c.paths | {p for p in touched if self._moved.get(p) == rel}
-        if not bad:
+        if not bad and not stays:
             return ""
         treeguard.restore(self.root, before, undo)
-        return ("\nerror: undone, this command may not do that to existing code: "
-                + ", ".join(f"{rel} ({what})" for rel, what in bad.items())
-                + f". {REWRITE_HINT}{UNDO_HINT if self.ticket_start else ''}")
+        out = "\n" + self._stays(TEST_STAYS, stays) if stays else ""
+        if bad:
+            out += ("\nerror: undone, this command may not do that to existing code: "
+                    + ", ".join(f"{rel} ({what})" for rel, what in bad.items())
+                    + f". {REWRITE_HINT}{UNDO_HINT if self.ticket_start else ''}")
+        return out
+
+    def _stays(self, text: str, rels: list[str]) -> str:
+        """`text` for the files of this ticket's own tests among `rels`, '' when none is."""
+        mine = [r for r in rels if r in self.done_by]
+        tests = ", ".join(t for r in mine for t in self.done_by[r])
+        return text.format(files=", ".join(mine), tests=tests) if mine else ""
 
     def _rewrites(self, rel: str, original: str, now: str, result: str) -> bool:
         """Whether a change from `now` to `result` leaves too little of `original`, the text when the run started.
@@ -533,15 +650,22 @@ class ToolBox:
             skill = next((s for s in self.offered.values() if name in s.tools), None)
             if skill is not None:
                 self._load(skill)
+        if name not in self.names and name in self.withheld:
+            return self.withheld[name], False
         if name not in self.names:
             return f"error: unknown tool {name}. Available: {', '.join(self.names)}", False
+        if cut := [k for k, v in args.items() if isinstance(v, str) and ELIDED.match(v)]:
+            # what runtime._elide_payloads leaves of an older call's text, sent back as if it were the text
+            return (f"error: `{cut[0]}` is not text: \"{args[cut[0]].strip()}\" only marks where the text of one of "
+                    f"your earlier calls was shortened to save space. Send the real text in full: read_file shows "
+                    f"the file as it is now."), False
         try:
             fn = getattr(self, f"t_{name}", None)
-            if fn is None and name in self.hooks:
-                out = self.hooks[name](**args)  # a hook that refuses (an "error: ..." reply) is not terminal
-                return out, name in TERMINAL and not str(out).startswith("error:")
-            out = fn(**args)
-            return out, name in TERMINAL and not str(out).startswith("error:")  # a refused finish is not terminal
+            # a hook that refuses (an "error: ..." reply) is not terminal, and neither is a refused finish
+            out = self.hooks[name](**args) if fn is None and name in self.hooks else fn(**args)
+            if self.after is not None and isinstance(out, str):
+                out += self.after(name, out)
+            return out, name in TERMINAL and not str(out).startswith("error:")
         except TypeError as e:
             return f"error: bad arguments for {name}: {e}", False
         except Exception as e:  # noqa: BLE001
@@ -576,7 +700,17 @@ class ToolBox:
 
     # --- tools -------------------------------------------------------------
     def t_use_skill(self, name: str):
-        skill = self.offered.get(str(name).strip().strip("`").lower())
+        key = str(name).strip().strip("`").lower()
+        skill = self.offered.get(key)
+        if skill is None and key in self.started:  # a small model asked for `implement` four times in one run
+            return (f"The skill {key!r} is loaded already: it is the instructions at the top of this conversation. "
+                    "Go on with YOUR TASK: read the files it names, then write code with write_file or edit_file.")
+        if key in self.loaded:  # 221 of 374 use_skill calls of the recipe manager's runs loaded a skill a second time
+            return (f"The skill {key!r} is loaded already: its instructions are above in this conversation and its "
+                    f"tools are yours to call ({', '.join(self.loaded[key].tools) or 'it brings none'}). Loading it "
+                    f"again changes nothing: take the next step it describes.")
+        if skill is None and (told := next((v for k, v in self.withheld.items() if k.replace("_", "-") == key), "")):
+            return told
         if skill is None:
             return f"error: no skill {name!r}. Available: {', '.join(sorted(self.offered)) or '(none)'}"
         new = self._load(skill)
@@ -595,21 +729,32 @@ class ToolBox:
             rels.append(self._rel(full))
         if not rels:
             return "error: give the files you will rewrite or delete"
+        if self.own is not None and (others := [r for r in rels if r not in self.own]):
+            return NOT_YOUR_FILE.format(files=", ".join(others), own=", ".join(sorted(self.own)) or "none")
         self.rewrites.update(dict.fromkeys(rels, str(reason).strip()))
         if self.on_rewrite is not None:
             self.on_rewrite(rels, str(reason).strip())
-        return f"noted for QA: you may now rewrite or delete {', '.join(rels)}"
+        return f"noted for QA: you may now rewrite or delete {', '.join(rels)}{self._stays(STAYS_NOTE, rels)}"
 
     def t_undo_changes(self, paths):
         rels = []
         for p in lines(paths):
             full = self._path(p)
-            self._check_write(full)
+            self._check_write(full, restoring=True)
             rels.append(self._rel(full))
         if not rels:
             return "error: give the files to put back"
         self._snapshot()  # the start of the run, if this is its first change
-        return "\n".join(ticketwork.undo(self.root, self.ticket, self.ticket_start, rel) for rel in rels)
+        self.changes += 1
+        return "\n".join(self._undo(rel) for rel in rels)
+
+    def _undo(self, rel: str) -> str:
+        """One file back as it was before the ticket; a leaf's playbook as the feature branch has it (its playbooks
+        may have been fixed since the leaf started, and going back to the start would lose that)."""
+        if rel.startswith(f"{playbooks.PLAYBOOK_DIR}/") and leafclones.is_leaf(self.root):
+            done = leafclones.from_feature(self.root, [rel])
+            return f"{rel}: " + ("back as" if done else "already as") + " the feature branch has it"
+        return ticketwork.undo(self.root, self.ticket, self.ticket_start, rel)
 
     def t_list_files(self, path: str = ".", depth: int = 3):
         base = self._path(path)
@@ -630,40 +775,194 @@ class ToolBox:
 
     def t_read_file(self, path: str, start_line: int | None = None, end_line: int | None = None):
         full = self._path(path)
-        text = full.read_text(errors="replace").splitlines()
-        s = max(1, start_line or 1)
-        e = min(len(text), end_line or len(text))
-        body = "\n".join(f"{i:5}| {text[i - 1]}" for i in range(s, e + 1))
-        return _truncate(body or "(empty file)", config.TOOL_OUTPUT_LIMIT * 2)
+        if not full.is_file():
+            return self._no_file(path, full)
+        text = full.read_text(errors="replace")
+        rel = self._rel(full)
+        self.numbered[rel] = digest(text)  # shown now, or in the bundle with the same numbers
+        if self.known.pop(rel, None) == digest(text):
+            return KNOWN.format(where=self.known_as, path=rel)
+        start_line, end_line, note = _whole_read(text, start_line, end_line)
+        return _truncate((numbered(text, start_line, end_line) or "(empty file)") + note,
+                         config.TOOL_OUTPUT_LIMIT * 2)
+
+    def _no_file(self, path: str, full: Path) -> str:
+        """What read_file answers where there is no file to read, with what to do next."""
+        if full.is_dir():
+            return f"error: {path} is a directory. list_files(path=\"{path}\") shows what is in it."
+        rel = self._rel(full)
+        if rel in self.done_by:
+            return (f"error: {rel} does not exist. It is where this ticket's own test goes "
+                    f"({', '.join(self.done_by[rel])}): write it there with write_file.")
+        return f"error: {path} does not exist. list_files shows what does; search without path looks everywhere."
 
     def t_write_file(self, path: str, content: str):
         full = self._path(path)
         self._check_write(full)
-        full.parent.mkdir(parents=True, exist_ok=True)
         new = not full.exists()
         now = None if new else full.read_text(errors="replace")
+        if (bare := edits.unnumbered(content)) is not None:  # copied out of read_file with its line numbers
+            content = bare
         if err := self._rewrite_error(self._rel(full), now, content):
             return err
+        if new and (err := self._twin(self._rel(full))):
+            return err
+        full.parent.mkdir(parents=True, exist_ok=True)  # after the refusals: a refused write leaves no directory
+        if now == content:
+            return (f"unchanged: {self._rel(full)} has exactly this content already, nothing was written. Writing it "
+                    f"again changes no test result: read what the latest run reported and change what it names.")
         full.write_text(content)
+        self._changed(self._rel(full), now, content)
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""
-        return f"wrote {self._rel(full)} ({len(content.splitlines())} lines){warn}"
+        rel = self._rel(full)
+        return f"wrote {rel} ({len(content.splitlines())} lines){warn}{self._broken(rel, content)}"
 
-    def t_edit_file(self, path: str, old: str, new: str):
+    def _twin(self, rel: str) -> str:
+        """A new source file with the name of an existing module, or in a top-level directory the project has no
+        code in, is refused once in a run (structure.misplaced); written again, it is meant. A leaf model's run
+        does not write a second module at all (TWIN_NOT_HERE)."""
+        if self.own is not None and (found := structure.twins(structure.list_files(self.root), rel)):
+            return TWIN_NOT_HERE.format(path=rel, twin=found[0])
+        if rel in self.twins_told or not (why := structure.misplaced(structure.list_files(self.root), rel)):
+            return ""
+        self.twins_told.add(rel)
+        return (f"error: not written. {why} If {rel} is really meant here, call write_file for {rel} again: it is "
+                f"then written.")
+
+    def _broken(self, rel: str, text: str) -> str:
+        """What a write is told besides when the file does not parse as it is now (Python, JSON): the line, and
+        that line with its numbers, good for the next edit. A worker of the recipe manager edited its test file 14
+        times and ran the test after each: every run failed on the same unterminated string, which pytest reports
+        after its own frames. The write stands: a long file is written in parts."""
+        why, at = syntax.problem(text, rel)
+        if not why:
+            return self._unreached(rel, text)
+        note = f"\nBUT {rel} DOES NOT PARSE as it is now ({why})"
+        if not at:
+            return note + ". Correct that before you run anything."
+        self.numbered[rel] = digest(text)
+        how = (f"replace_lines(path=\"{rel}\", start_line=N, end_line=M, new=...) with the numbers above"
+               if "replace_lines" in self.names else "edit_file with one of the lines above as `old`")
+        return (f"{note}:\n{numbered(text, max(1, at - 2), at + 2)}\nNo test of it can pass like this. If the file "
+                f"is not finished, add the rest; else correct it now: {how}.")
+
+    def _unreached(self, rel: str, text: str) -> str:
+        """What a write is told besides when it left a route that is never reached (workspace/routes.py): said once
+        a run for each, and only for those the run added, not for what was in the file before it."""
+        if not rel.endswith(".py"):
+            return ""
+        new = [s for s in routes.added(self._originals.get(rel) or "", text)
+               if (rel, s.method, s.path) not in self.routes_told]
+        self.routes_told.update((rel, s.method, s.path) for s in new)
+        return "".join(f"\nBUT {routes.note(rel, s)}" for s in new)
+
+    def _by_number(self, rel: str, text: str, told: str) -> str:
+        """What an edit whose `old` missed is told besides: the same edit by line number. Where the answer shows the
+        file's lines as they are now, their numbers are good for the next call."""
+        if "as it is now" not in told:  # no lines shown (or the edit is applied already): nothing to number
+            return told
+        self.numbered[rel] = digest(text)
+        if "replace_lines" not in self.names:
+            return told
+        return (f"{told}\nOr change it by line number, without the old text: replace_lines(path=\"{rel}\", "
+                f"start_line=N, end_line=M, new=...) replaces lines N to M of those shown above.")
+
+    def t_edit_file(self, path: str, new: str, old: str = "", start_line: int | None = None,
+                    end_line: int | None = None):
+        """An edit by its old text, or by line number. Of 509 edit_file calls of the recipe manager's 8B runs 200
+        missed because `old` was not the file's text, and 128 of those were the same call again: a model that cannot
+        repeat a text letter for letter can still read a number."""
         full = self._path(path)
         self._check_write(full)
+        rel = self._rel(full)
+        if not full.is_file():
+            return f"error: {rel} does not exist: create it with write_file."
         text = full.read_text()
-        n = text.count(old)
-        if n == 0 and (loose := _loose_match(text, old)):
-            old, n = loose, 1  # differs only in trailing whitespace: the file's own text
-        if n == 0:
-            return "error: `old` text not found." + _closest(text, old)
-        if n > 1:
-            return f"error: `old` text occurs {n} times; include more surrounding lines to make it unique."
-        result = text.replace(old, new, 1)
-        if err := self._rewrite_error(self._rel(full), text, result):
+        lines = start_line is not None or end_line is not None
+        if not old and not lines:
+            return ("error: nothing was replaced: edit_file needs `old`, the exact lines to replace, copied from "
+                    "read_file without their line numbers, and `new`, what to put in their place. To replace lines "
+                    "by their numbers, call replace_lines(path, start_line, end_line, new). To write the whole file "
+                    "again, call write_file(path, content).")
+        if old and old not in text and (bare := edits.unnumbered(old)) is not None:  # copied with the line numbers
+            bare_new = edits.unnumbered(new)
+            old, new = bare, new if bare_new is None else bare_new
+        n = text.count(old) if old else 0
+        if n == 1:
+            result = text.replace(old, new, 1)
+        elif lines:  # no `old`, or one that does not say where: the numbers do
+            return self._replace_lines(rel, full, text, start_line, end_line, new)
+        elif n > 1:
+            return (f"error: `old` text occurs {n} times; include more surrounding lines to make it unique"
+                    + (". Or name the lines: replace_lines(path, start_line, end_line, new) with the numbers "
+                       "read_file shows." if "replace_lines" in self.names else "."))
+        else:  # not letter for letter: its lines apart from whitespace and one indentation (agents/edits.py)
+            found = edits.locate(text, old, new)
+            if isinstance(found, int):
+                return self._by_number(rel, text, edits.miss(text, old, new, found))
+            start, end, put = found
+            result = text[:start] + put + text[end:]
+        if err := self._rewrite_error(rel, text, result):
             return err
+        if result == text:
+            return ("error: nothing changed: `old` and `new` are the same text, so the file is as it was. If the "
+                    "file is right already, the failure is somewhere else: read what the latest test run names.")
         full.write_text(result)
-        return f"edited {self._rel(full)}"
+        self._changed(rel, text, result)
+        return f"edited {rel}{self._broken(rel, result)}"
+
+    def t_replace_lines(self, path: str, start_line: int, end_line: int, new: str):
+        full = self._path(path)
+        self._check_write(full)
+        rel = self._rel(full)
+        if not full.is_file():
+            return f"error: {rel} does not exist: create it with write_file."
+        return self._replace_lines(rel, full, full.read_text(), start_line, end_line, new)
+
+    def _replace_lines(self, rel: str, full: Path, text: str, start_line: int | None, end_line: int | None,
+                       new: str) -> str:
+        if digest(text) not in (self.numbered.get(rel), self.known.get(rel)):  # known: shown in its bundle
+            return (f"error: not replaced: {rel} is not as you last read it (or you have not read it), so its line "
+                    f"numbers may have moved. Call read_file(path=\"{rel}\") now, then replace_lines with the "
+                    f"numbers it shows.")
+        rows = text.split("\n")
+        last = len(rows) - 1 if text.endswith("\n") else len(rows)
+        try:
+            a = int(start_line if start_line is not None else end_line or 0)
+            b = int(end_line if end_line is not None else a)
+        except (TypeError, ValueError):
+            return "error: start_line and end_line are the whole numbers read_file shows in front of the lines."
+        if not 1 <= a <= b <= last:
+            return (f"error: {rel} has lines 1 to {last}; start_line {a} to end_line {b} is not a part of it. To add "
+                    f"after the last line, replace it with itself plus the new lines.")
+        bare = edits.unnumbered(new)
+        put = (new if bare is None else bare).rstrip("\n")
+        result = "\n".join(rows[:a - 1] + (put.split("\n") if put.strip() else []) + rows[b:])
+        if err := self._rewrite_error(rel, text, result):
+            return err
+        if result == text:
+            return (f"error: nothing changed: lines {a}-{b} of {rel} are exactly that already. If the file is right, "
+                    f"the failure is somewhere else: read what the latest test run names.")
+        full.write_text(result)
+        self._changed(rel, text, result)
+        count = len(result.split("\n")) - len(rows) + (b - a + 1)
+        whole = result.count("\n") <= edits.WHOLE_LINES
+        if whole:
+            self.numbered[rel] = digest(result)
+        there = numbered(result) if whole else numbered(result, max(1, a - 3), a + count + 2)
+        how = ("The file now:" if whole else
+               "It reads there now (read_file before the next edit by line number: the lines after it moved):")
+        return (f"edited {rel}: lines {a}-{b} replaced with {count} line{'s' if count != 1 else ''}. {how}\n{there}"
+                f"{self._broken(rel, result)}")
+
+    def _changed(self, rel: str, before: str | None, after: str) -> None:
+        """Count a write as a change of the run (runtime's no-progress rule) when it leaves `rel` as it has not been
+        in this run: R-151 wrote the same two versions of one line of requirements.txt in turn for 80 steps, each
+        write "progress", each test run the same failure."""
+        seen = self.versions.setdefault(rel, {hash(before)})
+        if hash(after) not in seen:
+            seen.add(hash(after))
+            self.changes += 1
 
     def _rewrite_error(self, rel: str, now: str | None, result: str) -> str:
         """An error when this change leaves less than half of the code `rel` had when the run started, else "". What
@@ -683,8 +982,10 @@ class ToolBox:
     def t_search(self, pattern: str, path: str = "."):
         rx = re.compile(pattern)
         base = self._path(path)
+        if not base.exists():
+            return f"error: {path} does not exist. list_files shows what does; search without path looks everywhere."
         hits = []
-        for f in base.rglob("*"):
+        for f in [base] if base.is_file() else base.rglob("*"):  # a file as path: QA got "no matches" six times
             if any(part in IGNORE_DIRS for part in f.relative_to(self.root).parts) or not f.is_file():
                 continue
             try:
@@ -697,21 +998,51 @@ class ToolBox:
                 continue
         return "\n".join(hits) or "no matches"
 
+    def _check_instead(self, named: str) -> str:
+        """An acceptance check asked for by hand (a shell command, a target of run_tests), run as the gate runs it:
+        '' when this run has no gate to ask."""
+        if CHECK_NAMED in self.hooks and (said := self.hooks[CHECK_NAMED](named)):
+            return CHECK_BY_HAND.replace(AS_RUN_CHECKS, AS_NAMED) + str(said)
+        if "run_checks" in self.hooks:
+            return CHECK_BY_HAND + str(self.hooks["run_checks"]())
+        return ""
+
+    def t_run_tests(self, target: str = ""):
+        """The supervisor on the recipe manager's vendor lane asked run_tests for the REQ-4 check: it ran without
+        the app, said "connection refused", and the diagnosis never saw what the app answers ("no such table")."""
+        if f"{PROTECTED}/acceptance/" in target and (said := self._check_instead(target)):
+            return said
+        return self.hooks["run_tests"](**({"target": target} if target else {}))
+
     def t_run_command(self, command: str, timeout: int | None = None):
         before = self._snapshot()
         if self.mode == "reviewer" and (err := _read_only_error(command, guarded=bool(before))):
             return err
+        # the recipe manager's worker on the vendor bug ran the acceptance test by hand 13 times in two runs: each
+        # time a server left running in its sandbox answered 500 with the code it was started with
+        by_hand = TEST_RUN.search(command) and f"{PROTECTED}/acceptance/" in command
+        if by_hand and (said := self._check_instead(command)):
+            return said
         limit = min(timeout or config.COMMAND_TIMEOUT, 1800)
         server = longrun.looks_like_server(command)
         if server:
             limit = min(limit, longrun.PROBE_SECONDS)
         own = treeguard.own_folder(self.root) if self.guard else None
-        code, out = run_shell(command, self.root, limit)
+        # the declared dependencies first, as before every test run (a stamp check once they are in): a worker's own
+        # pytest saw "No module named psycopg2" in a sandbox Loopsmith had not installed requirements.txt in yet
+        pre = deps.command(self.root)
+        code, out = run_shell(f"{pre}; {command}" if pre else command, self.root, limit)
         note = longrun.probe_note(command, limit) if server and code == 124 else ""
         if own and (undone := treeguard.tidy_own_folder(self.root, own, command)):
             note += (f"\n[undone in {PROTECTED}/: {', '.join(undone)}. These files only show Loopsmith's state; "
                      f"changing or copying them changes nothing.{access.PLAN_HINT if self.mode == 'builder' else ''}]")
-        return f"exit code: {code}\n{_truncate(out)}{note}{self._undo_forbidden(before)}"
+        if code == 0 and HAND_INSTALL.search(command):
+            self.hand_installed += deps.pip_packages(command)
+            if _env_agent_on():
+                note += INSTALLED_HERE
+        # a test run says what failed, as run_tests does, instead of its first and its last characters
+        shown = phases.digest(out, int(config.TOOL_OUTPUT_LIMIT)) if TEST_RUN.search(command) else _truncate(out)
+        return f"exit code: {code}\n{shown}{note}{self._undo_forbidden(before)}"
 
     def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,
                  open_issues=None):
@@ -758,8 +1089,11 @@ class ToolBox:
                          check_is_wrong: bool = False, needs_review: bool = False, missing: str = "",
                          repro_steps=None, tickets=""):
         needs = bool(needs_review) and not bool(passed)
-        return json.dumps({"passed": bool(passed) and not needs, "evidence": evidence,
-                           "fix_instructions": fix_instructions, "check_is_wrong": bool(check_is_wrong),
-                           "outcome": "NEEDS_REVIEW" if needs else ("PASS" if passed else "FAIL"),
-                           "missing": str(missing), "repro_steps": _str_list(repro_steps),
-                           "tickets": list(dict.fromkeys(re.findall(r"TKT-\d+", str(tickets))))})
+        verdict = {"passed": bool(passed) and not needs, "evidence": evidence,
+                   "fix_instructions": fix_instructions, "check_is_wrong": bool(check_is_wrong),
+                   "outcome": "NEEDS_REVIEW" if needs else ("PASS" if passed else "FAIL"),
+                   "missing": str(missing), "repro_steps": _str_list(repro_steps),
+                   "tickets": list(dict.fromkeys(re.findall(r"TKT-\d+", str(tickets))))}
+        if self.verdict_gate is not None and (refused := self.verdict_gate(verdict)):
+            return refused  # an "error: ..." reply: the judge corrects its verdict in the same run
+        return json.dumps(verdict)

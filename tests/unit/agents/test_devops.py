@@ -97,4 +97,71 @@ def test_fix_prod_works_in_the_prod_sandbox_with_check_prod_as_a_tool(tmp_path, 
     assert seen["profile"] == "prod" and seen["check"] == "PASS: started"
     assert "No module named uvicorn" in seen["task"] and "not run in prod" in seen["task"]
     assert "does not start in a FRESH prod sandbox" in seen["system"]  # the mock LLM matches on this
-    assert "check_prod" in seen["tools"] and "write_file" not in seen["tools"]  # never project code
+    assert "check_prod" in seen["tools"] and "write_file" in seen["tools"]  # the dependency files, never code
+
+
+def test_setup_is_told_what_is_broken_when_a_lane_waits_for_it(tmp_path, monkeypatch):
+    from app.core import store
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    p = store.create_project("api", "an api")
+    p["plan"] = {"stack": "py", "setup_command": "pip install -e .", "contract": "c"}
+    store.save(p)
+    why = "Root cause: dev.yml uses the npm module, sqlalchemy never installs"
+    broken = devops.EnvironmentSetup(p["id"], why).task()
+    assert "WHAT IS BROKEN" in broken and "npm module" in broken and "run_command" in broken
+    assert "WHAT IS BROKEN" not in devops.EnvironmentSetup(p["id"]).task()
+
+
+def test_a_playbook_sent_with_escaped_line_breaks_is_saved_as_meant(tmp_path):
+    calls = []
+    hook = devops.write_playbook_hook(tmp_path, {}, ok_shell(calls))
+    sent = ("---\\n- hosts: localhost\\n  connection: local\\n  tasks:\\n    - pip:\n"
+            "        requirements: requirements.txt")
+    assert hook("dev", sent).startswith("saved ansible/dev.yml")
+    text = (tmp_path / "ansible" / "dev.yml").read_text()
+    assert "\\n" not in text and "  connection: local\n" in text
+
+
+def test_a_shell_string_with_a_line_break_in_it_stays():
+    book = BOOK + "    - shell: printf 'a\\nb' > /tmp/x\n"
+    assert devops.unescape_lines(book) == book
+
+
+
+def test_a_playbook_that_cannot_work_is_refused_with_what_to_write_instead(tmp_path):
+    hook = devops.write_playbook_hook(tmp_path, {}, ok_shell([]))
+    broken = BOOK + ("    - command: source /workspace/venv/bin/activate\n"
+                     "    - command: git clone https://github.com/yourusername/recipe-manager.git /workspace/rm\n"
+                     "    - command: cd /workspace/rm\n"
+                     "    - npm:\n        path: /workspace\n")
+    out = hook("base", broken)
+    assert out.startswith("error: not saved") and not (tmp_path / "ansible" / "base.yml").exists()
+    for hint in ("args: chdir:", "/workspace is the project already", "placeholder", "command: npm install"):
+        assert hint in out
+    fine = BOOK + ("    - command: npm install\n      args:\n        chdir: /workspace\n"
+                   "    - shell: cd /workspace && make\n"
+                   "    - file:\n        path: /workspace/data\n        state: directory\n"
+                   "    - copy:\n        dest: /etc/app.conf\n        content: x\n")
+    assert hook("base", fine).startswith("saved ansible/base.yml")
+
+
+def test_a_file_task_with_content_is_refused():
+    """TKT-11's leaf wrote package.json with the file module, which has no content parameter."""
+    for task in ("    - name: Create package.json\n      file:\n        path: /workspace/package.json\n"
+                 "        content: |\n          {}\n",
+                 "    - ansible.builtin.file:\n        content: x\n        path: /a\n"):
+        assert any("copy:" in why for why in devops.mistakes(BOOK + task)), task
+    assert not devops.mistakes(BOOK + "    - file:\n        path: /a\n        state: touch\n"
+                                      "      register: made\n    - copy:\n        content: x\n        dest: /b\n")
+
+
+def test_devops_writes_the_dependency_files_and_no_project_code(tmp_path, monkeypatch):
+    from app.core import store
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    p = store.create_project("shop", "x")
+    tb = devops.ProdRepair(p["id"], "No module named psycopg2", lambda: "PASS").toolbox
+    ok = tb.execute("write_file", {"path": "requirements.txt", "content": "psycopg2-binary==2.9.9\n"})[0]
+    assert not ok.startswith("error:") and (store.workspace(p["id"]) / "requirements.txt").exists()
+    refused = tb.execute("write_file", {"path": "app/main.py", "content": "x = 1\n"})[0]
+    assert refused.startswith("error:") and "requirements.txt" in refused
+

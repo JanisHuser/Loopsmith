@@ -12,8 +12,14 @@ name = "openai"
 label = "OpenAI-compatible (llama.cpp, Ollama, vLLM, OpenAI)"
 
 
+NO_THINKING = {"reasoning_effort": "none",  # Ollama's OpenAI API (think=false and /no_think are ignored there)
+               "chat_template_kwargs": {"enable_thinking": False}}  # llama-server's chat template
+
+
 def complete(body: dict, w: Endpoint, key: str, stall: int, timeout: int, live: int | None = None) -> dict:
     url = f"{w.url}/chat/completions"
+    if not getattr(w, "think", True):  # the worker's think=off
+        body = {**body, **NO_THINKING}
     headers = {"Authorization": f"Bearer {key}"}
     if stall <= 0:
         try:
@@ -49,6 +55,7 @@ def read_stream(lines, deadline: float, timeout: int, live: int | None = None) -
     With `live`, every chunk is also passed to the Debug page's live view (livecalls)."""
     content: list[str] = []
     calls: dict[int, dict] = {}
+    finish: str | None = None  # "length": cut off at the output limit
     usage_: dict = {}
     for line in lines:
         if time.time() > deadline:
@@ -61,6 +68,7 @@ def read_stream(lines, deadline: float, timeout: int, live: int | None = None) -
         chunk = json.loads(payload)
         usage_ = chunk.get("usage") or usage_
         for choice in chunk.get("choices") or []:
+            finish = choice.get("finish_reason") or finish
             delta = choice.get("delta") or {}
             content.append(delta.get("content") or "")
             if live is not None:
@@ -70,7 +78,7 @@ def read_stream(lines, deadline: float, timeout: int, live: int | None = None) -
     msg: dict = {"role": "assistant", "content": "".join(content)}
     if calls:
         msg["tool_calls"] = [calls[i] if calls[i]["id"] else {**calls[i], "id": f"call_{i}"} for i in sorted(calls)]
-    return {"choices": [{"message": msg}], "usage": usage_}
+    return {"choices": [{"message": msg, "finish_reason": finish}], "usage": usage_}
 
 
 def _add_delta(calls: dict[int, dict], tc: dict) -> None:
@@ -95,9 +103,13 @@ def _root(url: str) -> str:
 
 
 def window(w: Endpoint, key: str, model: str, timeout: float) -> int | None:
-    """llama.cpp tells its window at /props, Ollama the model's num_ctx at /api/show; other servers do not say."""
+    """llama.cpp tells its window at /props (in router mode each model's --ctx-size at /models), Ollama the model's
+    num_ctx at /api/show; other servers do not say."""
     headers = {"Authorization": f"Bearer {key}"}
     try:
+        r = httpx.get(f"{w.url}/models", headers=headers, timeout=timeout)
+        if r.status_code == 200 and (n := _router_window(r.json(), model)):
+            return n
         r = httpx.get(f"{_root(w.url)}/props", headers=headers, timeout=timeout)
         if r.status_code == 200:
             n = (r.json().get("default_generation_settings") or {}).get("n_ctx")
@@ -109,6 +121,39 @@ def window(w: Endpoint, key: str, model: str, timeout: float) -> int | None:
     except (httpx.HTTPError, ValueError):
         return None
     return None
+
+
+def slots(w: Endpoint, key: str, model: str, timeout: float) -> int | None:
+    """llama-server in router mode: the --parallel its preset starts `model` with (calls of that model it runs at
+    once); other servers do not say per model."""
+    try:
+        r = httpx.get(f"{w.url}/models", headers={"Authorization": f"Bearer {key}"}, timeout=timeout)
+        return _router_arg(r.json(), model, ("--parallel", "-np")) if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+def _router_arg(listing: dict, model: str, names: tuple[str, ...]) -> int | None:
+    """The whole-number value of the first of `names` in the args llama-server's router starts `model` with."""
+    for m in listing.get("data") or [] if isinstance(listing, dict) else []:
+        args = ((m.get("status") or {}).get("args") or []) if isinstance(m, dict) else []
+        if m.get("id") != model:
+            continue
+        for flag in names:
+            if flag in args[:-1]:
+                val = str(args[args.index(flag) + 1])
+                return int(val) if val.isdigit() and int(val) > 0 else None
+    return None
+
+
+def _router_window(listing: dict, model: str) -> int | None:
+    """llama-server in router mode: the --ctx-size its preset starts `model` with (the listing's own context_length
+    is the model's trained length, not what it runs with), divided by its --parallel: llama.cpp splits the context
+    between the slots, so that is what one call can use."""
+    ctx = _router_arg(listing, model, ("--ctx-size", "-c"))
+    if ctx is None:
+        return None
+    return ctx // (_router_arg(listing, model, ("--parallel", "-np")) or 1)
 
 
 def _ollama_window(show: dict) -> int | None:

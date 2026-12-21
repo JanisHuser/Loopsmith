@@ -1,4 +1,5 @@
 """Projects: requirements, stories, concept, changes, tickets, clarifications, approvals and the loop."""
+import time
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
@@ -6,6 +7,7 @@ from pydantic import BaseModel
 
 from ..chat import implementation, sessions
 from ..core import store, usage
+from ..domain import metrics, runs
 from ..loop import actions, analysis, audit, changes, pipeline, runner
 from ..project import board, concept, exploits, headlines, requirements
 from ..workspace import sandbox, screenshots
@@ -363,7 +365,12 @@ def replan(pid: str):
 
 
 @router.get("/api/projects/{pid}/events")
-def events(pid: str, offset: int = 0):
+def events(pid: str, offset: int = 0, limit: int = 0):
+    """Everything since `offset` (its last 500, for the UI); with `limit`, the next `limit` events from `offset` on and
+    the offset after them, to read the whole log page by page."""
+    if limit > 0:
+        evs, off = guard(store.read_events_page, pid, offset, min(limit, 5000))
+        return {"events": evs, "offset": off}
     evs, off = guard(store.read_events, pid, offset)
     return {"events": evs[-500:], "offset": off}
 
@@ -371,6 +378,17 @@ def events(pid: str, offset: int = 0):
 @router.get("/api/projects/{pid}/usage")
 def get_usage(pid: str):
     return usage.summary(pid)
+
+
+@router.get("/api/projects/{pid}/metrics")
+def get_metrics(pid: str, since: float | None = None, until: float | None = None):
+    """Runs per role group and per ticket: calls, tokens, time, outcomes, refused finishes (app/domain/metrics.py).
+    With since and/or until (epoch seconds): that stretch of time alone, with what came of the tickets in it
+    (metrics.window), to set the stretch before a harness change against the one after."""
+    p = guard(store.load, pid)
+    if since is None and until is None:
+        return metrics.summary(p)
+    return metrics.window(p, runs.read(pid), since or 0.0, until if until is not None else time.time())
 
 
 @router.post("/api/projects/{pid}/usage/reset")

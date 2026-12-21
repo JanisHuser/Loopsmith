@@ -343,18 +343,21 @@ function renderDrawer(p) {
   }
 }
 
-// A worker builds the ticket now, outside the feature loop; the instructions become a comment it answers.
+// A worker builds the ticket now, outside the feature loop; the instructions become a comment it answers. While the
+// feature's lane runs, a waiting or failed ticket joins that lane instead (app/loop/actions.py _into_lane).
+const JOINS = ["failed", "backlog", "ready", "blocked"];
 function giveButton(p, t) {
-  const why = lanesOf(p)[t.feature] ? `${t.feature} is being built right now: stop it first`
-    : kidsOf(p.tickets || [], t.id).some((c) => c.status !== "cancelled") ? "Has sub-tasks: give those to the worker"
+  const running = lanesOf(p)[t.feature];
+  const why = kidsOf(p.tickets || [], t.id).some((c) => c.status !== "cancelled") ? "Has sub-tasks: give those to the worker"
+    : running ? (JOINS.includes(t.status) ? "" : `${t.feature} is being built right now and ${t.id} is ${t.status}`)
     : !(p.plan?.features || []).some((s) => s.id === t.feature) ? "Run the loop once to plan the project"
     : unmetOf(p.tickets || [], t).length ? `Depends on ${unmetOf(p.tickets || [], t).join(", ")}, not done yet`
     : (p.tickets || []).some((x) => x.feature === t.feature && x.id !== t.id && ["review", "qa"].includes(x.status)) ? "Another ticket of this feature waits for QA" : "";
   return `<details class="td-pop wk-give"><summary class="td-btn primary${why ? " disabled" : ""}" ${why ? `title="${esc(why)}" aria-disabled="true"` : ""}>▶ Give to worker</summary>
     ${why ? "" : `<div class="td-menu right form"><label class="small muted" for="tk-give-note">Instructions for the worker <span>(optional, posted as a comment)</span></label>
       <textarea id="tk-give-note" rows="4" placeholder="e.g. Keep the public API unchanged; add a test for the empty input."></textarea>
-      <button class="td-btn primary" id="tk-give">Start the worker</button>
-      <p class="muted small">The worker builds this ticket now on its feature's branch. QA checks it right after: on a pass it is done (and reaches development with its feature, or right away once the feature has ended); on a fail it goes back to the backlog with priority A and QA's findings as comments.</p></div>`}</details>`;
+      <button class="td-btn primary" id="tk-give">${running ? "Put it into the lane" : "Start the worker"}</button>
+      <p class="muted small">${running ? `${esc(t.feature)} is being built: the ticket joins its lane with priority A${t.status === "failed" ? " and a new failure budget" : ""}, and the next free worker takes it. QA checks it as usual.` : "The worker builds this ticket now on its feature's branch. QA checks it right after: on a pass it is done (and reaches development with its feature, or right away once the feature has ended); on a fail it goes back to the backlog with priority A and QA's findings as comments."}</p></div>`}</details>`;
 }
 
 function bindDrawer(dr, t) {
@@ -448,7 +451,11 @@ function bindDrawer(dr, t) {
   on("[data-jump-compose]", () => $("#tk-comment", dr).focus());
   const give = $(".wk-give > summary", dr);
   if (give?.getAttribute("aria-disabled")) give.onclick = (e) => { e.preventDefault(); toast(give.title); };
-  on("#tk-give", () => send(`${base}/work`, { note: $("#tk-give-note", dr).value.trim() }, "POST", () => toast(`${t.id}: worker started`)));
+  on("#tk-give", () => {
+    const joins = Boolean(lanesOf(state.project)[t.feature]);
+    send(`${base}/work`, { note: $("#tk-give-note", dr).value.trim() }, "POST",
+      () => toast(joins ? `${t.id}: back in ${t.feature}'s lane` : `${t.id}: worker started`));
+  });
   const box = $("#tk-comment", dr);
   const grow = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight, 160)}px`; };
   if (box.value) grow();
