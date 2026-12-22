@@ -1297,3 +1297,15 @@ def test_an_open_repair_ticket_of_a_lane_halt_is_told_what_it_repairs_when_the_p
     fix["repairs"] = ["kept"]
     tickets.migrate(p)
     assert fix["repairs"] == ["kept"]
+
+
+def test_the_tickets_of_a_feature_nobody_started_are_cancelled_when_it_is_built_another_way(p):
+    a, b, c = (tickets.add(p, "F1", name, "story")["id"] for name in ("a", "b", "c"))
+    other = tickets.add(p, "F2", "other", "story")["id"]
+    assert not tickets.started(p, "F1")
+    next(t for t in tickets.all_(p) if t["id"] == b)["status"] = "in_progress"
+    assert tickets.started(p, "F1") and not tickets.started(p, "F2")
+    assert tickets.supersede(p, "F1", "built from stubs") == [a, c]
+    by = {t["id"]: t for t in tickets.all_(p)}
+    assert [by[x]["status"] for x in (a, b, c, other)] == ["cancelled", "in_progress", "cancelled", "backlog"]
+    assert by[a]["history"][-1]["note"] == "built from stubs" and tickets.supersede(p, "F1", "again") == []

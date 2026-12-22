@@ -174,5 +174,34 @@ def test_stories_built_from_stubs_run_one_at_a_time(pid, monkeypatch):
     assert features.schedule(pid) == ["F1"]
     monkeypatch.setattr(runner, "lanes_running", lambda pid: {"F1"})
     assert features.schedule(pid) == [] and launched == ["F1"]
+    monkeypatch.setattr(runner, "lanes_running", lambda pid: {"F2"})
+    assert features.schedule(pid) == []  # and it waits until the lanes are empty
     monkeypatch.setenv("STUB_LOOP", "false")
+    monkeypatch.setattr(runner, "lanes_running", lambda pid: {"F1"})
     assert features.schedule(pid) == ["F2"]  # without stubs, beside the running F1
+
+
+def test_a_story_whose_tickets_were_started_stays_a_ticket_story_and_planned_ones_give_way(pid, monkeypatch):
+    """The stub loop switched on in a project that is half built: the recipe manager had two stories with tickets in
+    work and one planned ahead."""
+    from app.project import tickets
+
+    def plan(p):
+        tickets.add(p, "F1", "planned ahead", "story")
+        tickets.add(p, "F1", "another", "story")
+    store.mutate(pid, plan)
+    p = store.load(pid)
+    assert stubstory.applies(p, feature(pid)) and stubstory.turn(p, [feature(pid)], set()) == [feature(pid)]
+    store.mutate(pid, lambda p: p["tickets"][0].update(status="in_progress"))
+    assert not stubstory.applies(store.load(pid), feature(pid))  # somebody works on it: tickets
+    assert stubstory.turn(store.load(pid), [feature(pid), feature(pid, "F2")], {"F9"}) == \
+        [feature(pid), feature(pid, "F2")]  # stories built from tickets run side by side
+    store.mutate(pid, lambda p: p["tickets"][0].update(status="backlog"))
+    said = []
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text="", **data: said.append(text))
+    team(monkeypatch)
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")
+    p = store.load(pid)
+    assert [t["status"] for t in p["tickets"]] == ["cancelled", "cancelled"]
+    assert "built from stubs" in p["tickets"][0]["history"][-1]["note"] and "2 ticket(s) planned" in said[0]
+    assert stubstory.applies(p, feature(pid))  # designed: its own later tickets do not change what it is

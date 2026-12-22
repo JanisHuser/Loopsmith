@@ -366,6 +366,24 @@ def for_feature(p: dict, sid: str) -> list[dict]:
     return [t for t in all_(p) if t["feature"] == sid]
 
 
+UNSTARTED = ("backlog", "ready", "blocked")
+
+
+def started(p: dict, sid: str) -> bool:
+    """Whether work on the feature's tickets has begun: one was taken, tried or has ended."""
+    return any(t["status"] not in (*UNSTARTED, "cancelled") or t.get("attempts") for t in for_feature(p, sid))
+
+
+def supersede(p: dict, sid: str, why: str) -> list[str]:
+    """Cancel the tickets of a feature that were planned and never started: the feature is built another way (from
+    stubs). Returns their ids. A ticket somebody worked on stays."""
+    gone = [t for t in for_feature(p, sid) if t["status"] in UNSTARTED and not t.get("attempts")]
+    for t in gone:
+        t["status"] = "cancelled"
+        t["history"].append({"t": _now(), "status": "cancelled", "by": "scrum-master", "note": why})
+    return [t["id"] for t in gone]
+
+
 def _num(t: dict) -> int:
     return int(t["id"].split("-")[1])
 

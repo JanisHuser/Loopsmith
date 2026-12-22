@@ -867,6 +867,11 @@ def test_with_one_model_at_a_time_every_feature_is_planned_and_checked_before_an
     config.update({"LLM_SWAP": True})
     features.plan_ahead(project, threading.Event())
     assert order == ["F0", "F1", "F2", ("checks", {"REQ-1", "REQ-2"})]  # in plan order, the architecture first
+    order.clear()
+    monkeypatch.setenv("STUB_LOOP", "true")  # a story built from stubs gets a design, not tickets: only its checks
+    store.mutate(project, lambda p: p["plan"].update(stack="Python 3"))
+    features.plan_ahead(project, threading.Event())
+    assert order == ["F0", ("checks", {"REQ-1", "REQ-2"})]
 
 
 def test_the_ticket_for_the_loaded_model_is_taken_first(project, monkeypatch):

@@ -51,3 +51,22 @@ the best stretch. More tickets are given up on (9 against 6).
 | Routes that are never reached are named (`8d591ff`, 17:33, epoch 1797870810) | the four tickets about `GET /api/v1/recipes/import` | 0 of 4 done; 17 runs, 95 model minutes, 376 minutes of wall time; 3 given up on | — | baseline only |
 
 Changes before 21 Dec 11:19 have no row: no baseline was taken for them.
+
+## The stub loop with the real models (throwaway project, not the instance)
+
+A small Python library ("Pantry": five stories, pure functions) built by a throwaway engine on the office PC with
+`STUB_LOOP` on, designer model 30B, leaf model 8B, no sandbox. The headline is stubs filled per minute of the stories'
+own time (the architecture feature is built from tickets and is not counted in it).
+
+| Run (commit) | Architecture (F0) | Stubs designed | Filled | At the first call | Stubs/min | Waiting for the user | Stories ended by fallback tickets |
+|---|---|---|---|---|---|---|---|
+| 22 Dec 06:05–08:48, paused 06:24–06:37 (`42041ee`) | 55 min; one ticket implemented the whole library | 2 (two of four stories had nothing left to design) | 0 of 2 | 0 % | 0 | 2 | 4 of 4, 15 tickets in about 130 min |
+
+What the first run showed, and what `c89958c` changed for each:
+
+| Finding | Count in the first run | Change |
+|---|---|---|
+| `Dict` used without an import: the tests pass, the typecheck fails; a worker with tools added the import twice and it was dropped with the rest of its file | 5 of 5 tries of `merge_recipes` | the worker's imports are kept; an import the typecheck names is added by code; a body may import |
+| The locked test assumed a rule the stub does not state (a recipe "for 2 servings"); the worker said so, was refused the dispute skill at step 4, and never called the tool at step 5 | 5 of 5 tries of `scale_recipe`; the one-call steps took about 40 s, the two worker steps 17 min | dispute tools from step 4; at step 5 code asks the Verifier and the designer; the two skills forbid the assumption |
+| The architecture feature implemented the stories' functions | 2 of 4 stories without a stub | the architecture ticket of such a project is told to leave them out |
+| The gate's output said every failed comparison twice and lost the first failure | every failed try | `-rN` |

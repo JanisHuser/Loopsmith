@@ -7,7 +7,7 @@ are filled goes to workers as tickets, as before.
 Only for Python projects Loopsmith starts itself, and only for a story whose requirements are all checked by a test:
 the architecture (F0) and a story with a requirement only a reviewer can judge are planned into tickets as before. The
 requirements are still the project's (project.json): the designer gets them as text and links entry points to
-their ids. Stubs are designed in the story's clone, so stories run one at a time (features.schedule).
+their ids. Stubs are designed in the story's clone, so such a story runs alone (turn, for features.schedule).
 """
 import re
 
@@ -15,7 +15,7 @@ from ..agents.briefs import existing_code
 from ..agents.designer import Designer
 from ..agents.verifier import ContractVerifier
 from ..core import config, store
-from ..project import stub_plan
+from ..project import stub_plan, tickets
 from ..workspace import clones, stubs
 from . import runner, stubfill
 
@@ -30,6 +30,7 @@ SKELETON = ("\n\nTHE STORIES OF THIS PROJECT ARE BUILT FROM STUBS, after the arc
             "nothing of a story: no function body with logic, and no test that calls a function of a later feature. "
             "A function the contract names is at most its signature and `raise NotImplementedError(\"not "
             "implemented yet (F<n>)\")`.")
+PLANNED = "planned before the stub loop was switched on: the story is built from stubs instead"
 _PYTEST = re.compile(r"\bpytest\b|\bpython3? -m unittest\b")
 
 
@@ -48,9 +49,23 @@ def on(p: dict) -> bool:
 
 def applies(p: dict, feature: dict) -> bool:
     """A story whose requirements are all checked by a test. One with a requirement that only a reviewer can judge
-    (a README, a look) is planned into tickets as before: no stub would stand for that work."""
+    (a README, a look) is planned into tickets as before: no stub would stand for that work. So is a story whose
+    tickets were started before the stub loop was switched on: it stays what it is."""
     reqs = [r for r in p["requirements"] if r["id"] in (feature.get("requirements") or [])]
-    return on(p) and bool(reqs) and all(r["verification"] == "automated" for r in reqs)
+    return (on(p) and bool(reqs) and all(r["verification"] == "automated" for r in reqs)
+            and (bool(feature.get("designed")) or not tickets.started(p, feature["id"])))
+
+
+def turn(p: dict, todo: list[dict], running: set[str]) -> list[dict]:
+    """Which of the features that may start do. A story built from stubs runs alone (its stubs are designed in its
+    clone, and every later design reads them) and goes first; stories built from tickets run side by side, as in a
+    project without stubs."""
+    by_id = {f["id"]: f for f in p["plan"]["features"]}
+    if any(applies(p, by_id[sid]) for sid in running if sid in by_id):
+        return []
+    if first := [f for f in todo if applies(p, f)]:
+        return [] if running else first[:1]
+    return todo
 
 
 def _system(p: dict) -> str:
@@ -62,6 +77,11 @@ def design(pid: str, stop_ev, feature: dict, label: str) -> None:
     the designer once; what is still missing then shows in the story's gates."""
     sid = feature["id"]
     if not feature.get("designed"):
+        gone: list[str] = []
+        store.mutate(pid, lambda p: gone.extend(tickets.supersede(p, sid, PLANNED)))
+        if gone:
+            store.emit(pid, "feature", f"{label}: built from stubs, so the {len(gone)} ticket(s) planned for it and "
+                       f"not started are cancelled ({', '.join(gone)})", feature=sid)
         _design(pid, stop_ev, feature, label)
     _write_tests(pid, stop_ev, sid, label)
 

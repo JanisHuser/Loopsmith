@@ -99,8 +99,8 @@ def schedule(pid: str) -> list[str]:
             return []
         running = runner.lanes_running(pid)
         todo = ready(p["plan"], running)
-        if stubstory.on(p):  # stubs are designed in a story's clone: one story at a time
-            todo = [] if running else todo[:1]
+        if stubstory.on(p):  # stubs are designed in a story's clone: such a story runs alone
+            todo = stubstory.turn(p, todo, running)
         for f in todo:
             _launch(pid, f["id"])
         running |= {f["id"] for f in todo}
@@ -204,10 +204,12 @@ def plan_ahead(pid: str, stop_ev) -> None:
     built on the leaf model; so the leaf model's turns are long. Runs again when a feature ends (_run_feature)."""
     if not swap.enabled():
         return
-    todo = ahead(store.load(pid)["plan"], runner.lanes_running(pid))
+    p = store.load(pid)
+    todo = ahead(p["plan"], runner.lanes_running(pid))
     with store.on_main(pid):  # the Scrum Master reads what is merged so far; the checks' copy is main's
         for feature in todo:
-            _plan(pid, stop_ev, feature, f"Feature {feature['id']}: {feature['goal']}")
+            if not stubstory.applies(p, feature):  # a story built from stubs gets a design, not tickets
+                _plan(pid, stop_ev, feature, f"Feature {feature['id']}: {feature['goal']}")
         acceptance.ensure_checks(pid, stop_ev, only={r for f in todo for r in f["requirements"]})
 
 
