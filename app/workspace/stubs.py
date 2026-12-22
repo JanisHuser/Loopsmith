@@ -180,18 +180,18 @@ def signatures(found: list[Found]) -> str:
 SHORT, SHAPE = 12, 60  # the lines of a decorated method that is shown whole, and of a class at most
 
 
-def _top(node: ast.stmt) -> int:
+def _first(node: ast.stmt) -> int:
     return min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", []))])
 
 
 def _shape(node: ast.ClassDef, rows: list[str]) -> str:
-    keep = rows[_top(node) - 1:_top(node.body[0]) - 1]
+    keep = rows[_first(node) - 1:_first(node.body[0]) - 1]
     for part in node.body:
         last = int(part.end_lineno or part.lineno)
         whole = not isinstance(part, Def) or part.name in ("__init__", "__post_init__") \
-            or (bool(part.decorator_list) and last - _top(part) < SHORT and not _is_empty(part))
+            or (bool(part.decorator_list) and last - _first(part) < SHORT and not _is_empty(part))
         if whole:
-            keep += rows[_top(part) - 1:last]
+            keep += rows[_first(part) - 1:last]
     keep = [row for row in keep if row.strip()]
     return "\n".join(keep[:SHAPE] + ["    ..."] * (len(keep) > SHAPE or len(keep) == 1))
 
