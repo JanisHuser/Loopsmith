@@ -212,6 +212,47 @@ def test_at_the_dispute_step_code_asks_the_verifier_and_a_corrected_test_is_fill
     assert (s["check"], s["disputes"], s["filled_step"]) == (CHECKS[DOUBLE], 1, stub_plan.DISPUTE)
 
 
+WRONG = 'python3 -c "import mod; assert mod.double(3) == 7"'
+
+
+def test_a_corrected_test_the_last_body_passes_is_no_question_for_the_designer(pid, monkeypatch):
+    store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(
+        step=4, failure="assert 6 == 7", body="return x * 2", check=WRONG))
+    asked = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        asked.append(role.split(":")[0])
+        tb.execute("register_check", {"req_id": DOUBLE, "command": CHECKS[DOUBLE]})
+        return {"ok": True, "result": "corrected"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    answers(monkeypatch, "return x * 2")
+    assert stubfill.step(pid, DOUBLE) == "filled" and asked == ["verifier"]
+
+
+def test_a_revised_test_the_last_body_still_fails_sends_the_signature_to_the_designer_too(pid, monkeypatch):
+    """A Verifier wrote its file again with the status code the dispute was about: the file had changed, so the
+    designer was never asked about a signature no body could meet, and the stub went to the user."""
+    store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(
+        step=4, failure="YOUR LAST BODY:\nreturn x * 2\n\nassert 6 == 7", body="return x * 2", check=WRONG))
+    asked = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        asked.append((role.split(":")[0], task))
+        if role.startswith("designer:"):
+            return {"ok": True, "result": "the signature is right: twice 3 is 6"}
+        if len(asked) == 1:  # the test again, with what it expected before
+            tb.execute("register_check", {"req_id": DOUBLE, "command": WRONG.replace("== 7", "> 6")})
+        return {"ok": True, "result": "written again"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    answers(monkeypatch, "return x * 2")
+    stubfill.step(pid, DOUBLE)
+    assert [who for who, _ in asked][:2] == ["verifier", "designer"]
+    assert "THE VERIFIER REVISED ITS TEST, AND THE LAST BODY FAILS IT AS WELL:\nwritten again" in asked[1][1]
+    assert f'raise NotImplementedError("stub: {DOUBLE}")' in (store.workspace(pid) / "mod.py").read_text()
+
+
 def test_a_test_that_stays_sends_the_signature_to_the_designer_and_a_new_signature_gets_new_tests(pid, monkeypatch):
     store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(step=4, failure="3.5 must work"))
     asked = []

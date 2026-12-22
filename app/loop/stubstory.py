@@ -128,7 +128,31 @@ def design(pid: str, stop_ev, feature: dict, label: str) -> None:
                    f"not started are cancelled ({', '.join(gone)})", feature=sid)
     if first:
         _design(pid, stop_ev, feature, label)
+    elif feature.get("designs", 1) < DESIGNS and (left := _left_out(pid, sid)):
+        _again(pid, stop_ev, feature, label, left)
     _write_tests(pid, stop_ev, sid, label)
+
+
+DESIGNS = 2  # how often a story is designed: once, and once more when its design left a function of it out
+
+
+def _left_out(pid: str, sid: str) -> list[str]:
+    plan = store.load(pid).get("stub_plan") or stub_plan.new()
+    return stub_plan.left_out(stubs.read(store.workspace(pid)), plan["links"], sid)
+
+
+def _again(pid: str, stop_ev, feature: dict, label: str, left: list[str]) -> None:
+    """A story whose design left functions of it out (designed before the designer's finish was held to that) is
+    designed once more, and its unfilled stubs start their ladder again: no body could pass while what it calls had
+    none."""
+    sid = feature["id"]
+    store.emit(pid, "warn", f"{label}: its design left {len(left)} function(s) of the story without a stub "
+               f"({', '.join(left)}), so nothing that calls them can pass; it is designed again", feature=sid)
+    _design(pid, stop_ev, feature, label, [stub_plan.say_left_out(n, sid) for n in left])
+    again = store.mutate(pid, lambda p: stub_plan.start_over(p["stub_plan"], sid))
+    if again:
+        store.emit(pid, "feature", f"{label}: {len(again)} stub(s) start their ladder again ({', '.join(again)})",
+                   feature=sid)
 
 
 def _runs(p: dict, ws: Path, feature: dict) -> tuple[list[tuple[str, str, set[str] | None]], list[str]]:
@@ -145,10 +169,14 @@ def _runs(p: dict, ws: Path, feature: dict) -> tuple[list[tuple[str, str, set[st
     return [(_system(p), brief, set(reqs))], reqs
 
 
-def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
-    sid, extra = feature["id"], stubfill.EXISTS
+GAPS = "\n\nYOUR DESIGN HAS GAPS. Close them, then finish:\n"
+
+
+def _design(pid: str, stop_ev, feature: dict, label: str, gaps: list[str] | None = None) -> None:
+    """gaps: what the design that is there lacks, for a story designed again."""
+    sid, gaps = feature["id"], gaps or []
+    extra = stubfill.EXISTS + (GAPS + "\n".join(f"- {g}" for g in gaps) if gaps else "")
     reopened: list[str] = []
-    gaps: list[str] = []
     for _ in range(2):
         p = store.load(pid)
         runs, reqs = _runs(p, store.workspace(pid), feature)
@@ -161,16 +189,16 @@ def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
             last = i == len(runs) - 1  # what no system served so far is the last one's to serve
             designer = Designer(pid, system, story, extra, brief=brief, known=known,
                                 needs=[r for r in reqs if r not in linked] if last else (),
-                                should_stop=stop_ev.is_set, meter=runner.meter(p))
+                                feature=sid if last else "", should_stop=stop_ev.is_set, meter=runner.meter(p))
             made = designer.design()
             runner.check(stop_ev)
             stubfill.emptied(pid, designer.bodies())  # refused at its finish, and still there
             reopened += stubfill.take_design(pid, system, sid, made["links"], TYPECHECK)
-        gaps = stub_plan.gaps(store.load(pid)["stub_plan"], reqs)
+        gaps = [*stub_plan.gaps(store.load(pid)["stub_plan"], reqs),
+                *(stub_plan.say_left_out(n, sid) for n in _left_out(pid, sid))]
         if not gaps:
             break
-        extra = (f"{stubfill.EXISTS}\n\nYOUR DESIGN HAS GAPS. Close them, then finish:\n"
-                 + "\n".join(f"- {g}" for g in gaps))
+        extra = stubfill.EXISTS + GAPS + "\n".join(f"- {g}" for g in gaps)
     plan = store.load(pid)["stub_plan"]
     mine = [n for n, s in plan["stubs"].items() if s["story"] == sid]
     store.git_commit(pid, f"{sid}: design, {len(mine)} stub(s)")
@@ -181,6 +209,7 @@ def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
     def done(p: dict) -> None:
         for f in p["plan"]["features"]:
             if f["id"] == sid:
+                f["designs"] = f.get("designs", 1) + 1 if f.get("designed") else 1
                 f["designed"] = True
     store.mutate(pid, done)
 

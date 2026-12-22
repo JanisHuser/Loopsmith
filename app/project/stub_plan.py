@@ -12,7 +12,8 @@ A stub's state changes only along ALLOWED (move):
 
 A failing stub climbs a ladder of six steps, each once: one call, one more call with the gate's output, the big model,
 a run with tools, a dispute, the user. Its step is never set back: a stub that was filled at step 2 and fails again
-later goes on at step 3. A ticket is an unfilled stub; nobody plans them.
+later goes on at step 3. A ticket is an unfilled stub; nobody plans them. The one exception is a story that had to be
+designed again (start_over): the tries before were made in a design no body could pass in.
 """
 import time
 from collections.abc import Iterable
@@ -23,6 +24,7 @@ UNFILLED, FILLED, BLOCKED, DISPUTED = "unfilled", "filled", "blocked", "disputed
 ALLOWED = {(UNFILLED, FILLED), (UNFILLED, BLOCKED), (BLOCKED, UNFILLED), (UNFILLED, DISPUTED), (DISPUTED, UNFILLED),
            (FILLED, UNFILLED)}
 LEAF, AGAIN, BIG, TOOLS, DISPUTE, USER = range(1, 7)  # the steps of the ladder
+PLACEHOLDER = "not implemented yet ({story})"  # what the skeleton leaves of a story's function (stubstory.SKELETON)
 
 
 def new() -> dict:
@@ -136,8 +138,9 @@ def begin(plan: dict, name: str, now: float | None = None) -> int:
     return int(s["step"])
 
 
-def failed(plan: dict, name: str, failure: str) -> None:
-    plan["stubs"][name]["failure"] = failure
+def failed(plan: dict, name: str, failure: str, body: str = "") -> None:
+    """body: the body that failed, kept so that a revised test can be tried on it."""
+    plan["stubs"][name].update(failure=failure, body=body)
 
 
 def not_counted(plan: dict, name: str, on: Iterable[str]) -> None:
@@ -212,6 +215,38 @@ def gaps(plan: dict, agreed: Iterable[str]) -> list[str]:
               for e in sorted(plan["links"]) if e not in plan["calls"]),
             *(f"no entry point reaches the stub {n}: link the entry point that needs it, or remove it"
               for n in sorted(set(plan["stubs"]) - hit))]
+
+
+def left_out(found: Iterable[Found], entries: Iterable[str], story: str) -> list[str]:
+    """The functions of this story a design left out: still the skeleton's placeholder ("not implemented yet
+    (<story>)") and reached from no entry point, so no stub of the plan. Only a stub gets a body, so nobody writes
+    theirs, and a stub that needs one can pass no test. (RecipeManager2's first story: the six endpoints were stubs,
+    the six service functions they pass on to stayed placeholders, and the first stub went through every step of
+    its ladder in eight minutes.)"""
+    found = list(found)
+    calls = {"calls": {f.name: list(f.calls) for f in found}}
+    hit = {n for e in entries for n in _closure(calls, e)}
+    mine = PLACEHOLDER.format(story=story)
+    return sorted(f.name for f in found if f.empty and mine in f.says and f.name not in hit)
+
+
+def say_left_out(name: str, story: str) -> str:
+    """The gap a left-out function is, with what the designer does about it."""
+    return (f"{name} still says \"{PLACEHOLDER.format(story=story)}\": it is this story's, and no entry point "
+            f"reaches it, so nobody writes its body and whatever calls it cannot pass a test. Give it its typed "
+            f"signature and its docstring, and name it in the last docstring line of the stub that calls it "
+            f"(`Calls: {name.split(':')[1]}`). Delete it when the story does not need it")
+
+
+def start_over(plan: dict, story: str) -> list[str]:
+    """The stubs of a story that are not filled start their ladder again: the story was designed again, and their
+    tries so far were made in a design no body could pass in. Returns them."""
+    out = []
+    for name, s in sorted(plan["stubs"].items()):
+        if s["story"] == story and s["state"] != FILLED and s["step"]:
+            s.update(step=0, failure="")
+            out.append(name)
+    return out
 
 
 # ---- what is measured

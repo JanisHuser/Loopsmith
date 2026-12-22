@@ -290,7 +290,7 @@ def step(pid: str, name: str, should_stop: Callable[[], bool] = lambda: False) -
     if res.blocked:
         store.mutate(pid, lambda p: stub_plan.not_counted(_plan(p), name, res.blocked))
         return "blocked"
-    store.mutate(pid, lambda p: stub_plan.failed(_plan(p), name, f"YOUR LAST BODY:\n{body}\n\n{res.output}"))
+    store.mutate(pid, lambda p: stub_plan.failed(_plan(p), name, f"YOUR LAST BODY:\n{body}\n\n{res.output}", body))
     return "failed"
 
 
@@ -318,10 +318,26 @@ EVIDENCE = ("Four tries by two models did not pass the locked tests of {name}. D
 SAID_TAIL = 1500
 
 
+def _still_fails(pid: str, ws: Path, name: str, body: str) -> bool:
+    """Whether the stub's last body fails the test as the Verifier revised it: the revision settled nothing. False
+    without a body to try. (A Verifier wrote its file again with the status code its dispute was about, the file
+    counted as changed, and the designer was never asked about a signature no body could meet.)"""
+    if not body.strip():
+        return False
+    try:
+        _put(ws, name, body)
+        res = _gate(pid, ws, name)
+        _put(ws, name, stubs.empty_body(name))
+    except ValueError:  # the stub is gone, or the body is none
+        return False
+    return res is not None and not res.passed and not res.blocked
+
+
 def _asked(pid: str, ws: Path, name: str) -> str:
-    """The ladder's dispute step, opened by code: the Verifier looks at its test and, when the test stays, the
-    designer at the signature; a stub with a new signature gets its test written again. Then one answer of the
-    designer's model for the stub as it is now. "filled", "blocked", or "" when a worker with tools has to go on.
+    """The ladder's dispute step, opened by code: the Verifier looks at its test and, when the test stays (or the
+    last body fails the revised one as well), the designer at the signature; a stub with a new signature gets its
+    test written again. Then one answer of the designer's model for the stub as it is now. "filled", "blocked", or
+    "" when a worker with tools has to go on.
     (The worker on scale_recipe wrote twice that the tests assume a recipe for two servings, which no parameter
     gives, loaded the skill of the dispute, and never called its tool.)"""
     s = store.load(pid)["stub_plan"]["stubs"][name]
@@ -329,11 +345,15 @@ def _asked(pid: str, ws: Path, name: str) -> str:
     evidence = EVIDENCE.format(name=name, failure=s["failure"], said=said)
     stub, path, tests = _brief(ws, name, s["check"]), ws / name.split(":")[0], _tests_of(ws, s["check"])
     with _lock(ws, stub.file):
-        ask = _disputes(pid, ws, stub, [path.read_text(errors="replace")])
-        answer = ask["dispute_test"](evidence)
+        answer = _disputes(pid, ws, stub, [path.read_text(errors="replace")])["dispute_test"](evidence)
         check = _check(pid, name)
-        if check == s["check"] and _tests_of(ws, check) == tests:  # the test stays: is it the signature?
-            answer += "\n\n" + ask["dispute_signature"](f"{evidence}\n\nTHE VERIFIER KEEPS ITS TEST:\n{answer}")
+        kept = check == s["check"] and _tests_of(ws, check) == tests
+    fails = not kept and bool(check) and _still_fails(pid, ws, name, s.get("body", ""))  # takes the lock itself
+    if kept or fails:  # the test settles nothing: is it the signature?
+        how = "KEEPS ITS TEST" if kept else "REVISED ITS TEST, AND THE LAST BODY FAILS IT AS WELL"
+        with _lock(ws, stub.file):
+            ask = _disputes(pid, ws, stub, [path.read_text(errors="replace")])
+            answer += "\n\n" + ask["dispute_signature"](f"{evidence}\n\nTHE VERIFIER {how}:\n{answer}")
             check = _check(pid, name)
             if check is None:
                 return "failed"  # the designer took the stub away

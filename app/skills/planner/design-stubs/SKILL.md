@@ -23,6 +23,10 @@ Rules:
   call the other.
 - A stub that needs other functions of the project names them in the last line of its docstring:
   `Calls: to_grams, Recipe.total`. A stub is filled only after the stubs it calls, so leave none out.
+- Only a stub gets a body, and only what an entry point reaches is a stub. So an endpoint that passes on to a
+  service function names it (`Calls: RecipeService.create_recipe`), and that one names what it calls. finish is
+  refused while a function that still says "not implemented yet (<this story>)" is reached from no entry point:
+  whatever calls it could pass no test. Delete such a function when the story does not need it.
 - Stay inside the system file: only its layers, a layer imports only from layers below it, and a stub calls
   another system only when the file lists it under `Talks to`.
 - You write no tests, no requirement and no system file. When a requirement or the system file does not fit, design

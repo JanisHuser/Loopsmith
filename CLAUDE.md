@@ -100,7 +100,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          stub worker and the ContractVerifier; a chat addresses the authors; the BodyReviewer is
                          not called yet): authors (the chats that write requirement and system files, @requirements
                          and @architect), designer (the contract as stubs; its finish is refused while a function
-                         it added has a body, a requirement has no entry point or an entry point is no function), stubs
+                         it added has a body, a requirement has no entry point, an entry point is no function, or a function the
+                         skeleton left for its story is reached from no entry point), stubs
                          (LeafBuilder: one body in one call; StubWorker: tools on one stub's file),
                          ContractVerifier, BodyReviewer,
                          exploiter (attacks the app in the arena and proves what it finds; ExploitJudge decides
@@ -124,7 +125,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          commands do not work, keeping only what provably gets further), discovery, environment,
                          changes (queued edits), actions (user decisions), stubfill (a design becomes the stub
                          plan; a stub climbs the ladder until its gate passes; at the dispute step code asks the
-                         Verifier and the designer itself), stubstory (how a Python project Loopsmith
+                         Verifier and, when the test stays or the last body fails the revised one too, the
+                         designer), stubstory (how a Python project Loopsmith
                          starts is built: a story from stubs, inside its feature's job; no Scrum Master, code
                          makes the tickets no stub stands for: the skeleton, a requirement for a reviewer),
                          delivery (what reaches the remote: a

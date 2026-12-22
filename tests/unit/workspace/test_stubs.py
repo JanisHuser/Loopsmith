@@ -102,3 +102,15 @@ def test_the_imports_of_a_module_are_read_and_missing_ones_added_below_them():
     doc = stubs.add_imports('"""Doc."""\n\nX = 1\n', ["import math"])
     assert doc == '"""Doc."""\nimport math\n\nX = 1\n'
     assert stubs.add_imports("def broken(:\n", ["import math"]) == "def broken(:\n" and stubs.imports("def (:") == []
+
+
+def test_an_empty_body_is_read_with_what_it_says(tmp_path):
+    (tmp_path / "svc.py").write_text(
+        'def a() -> int:\n    """A."""\n    raise NotImplementedError("not implemented yet (F1)")\n\n\n'
+        'def b() -> int:\n    raise NotImplementedError\n\n\n'
+        'def c() -> int:\n    raise ValueError("not implemented yet (F1)")\n')
+    says = {f.symbol: (f.empty, f.says) for f in stubs.read(tmp_path)}
+    assert says == {"a": (True, "not implemented yet (F1)"), "b": (True, ""), "c": (False, "")}
+    assert [f.says for f in stubs.read_file((tmp_path / "svc.py").read_text(), "svc.py")] == [
+        "not implemented yet (F1)", "", ""]
+

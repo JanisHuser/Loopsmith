@@ -36,6 +36,7 @@ class Found:
     unknown: tuple[str, ...]  # what its `Calls:` line names that the project does not have
     first: int  # its lines in the file, from 1
     last: int
+    says: str = ""  # what the NotImplementedError of an empty body says ("not implemented yet (F1)")
 
 
 def _defs(tree: ast.AST, prefix: str = "") -> list[tuple[str, Def]]:
@@ -80,6 +81,15 @@ def _is_empty(node: Def) -> bool:
         return len(rest) == 0
     exc = rest[0].exc
     return getattr(exc.func if isinstance(exc, ast.Call) else exc, "id", "") == "NotImplementedError"
+
+
+def _says(node: Def) -> str:
+    """What an empty body's NotImplementedError says, '' when it says nothing or the body is not empty."""
+    if not _is_empty(node):
+        return ""
+    exc = node.body[-1].exc if isinstance(node.body[-1], ast.Raise) else None
+    args = exc.args if isinstance(exc, ast.Call) else []
+    return str(args[0].value) if args and isinstance(args[0], ast.Constant) else ""
 
 
 def _called(node: Def) -> set[str]:
@@ -128,7 +138,8 @@ def read(ws: Path) -> list[Found]:
         calls = [n for w in wanted for n in by_end.get(w, []) if n != name]
         out.append(Found(name, rel, symbol, "\n".join(rows[_first_line(node) - 1:_after_docstring(node)]),
                          _is_empty(node), tuple(dict.fromkeys(calls)),
-                         tuple(w for w in named if w not in by_end), _first_line(node), int(node.end_lineno or 0)))
+                         tuple(w for w in named if w not in by_end), _first_line(node), int(node.end_lineno or 0),
+                         _says(node)))
     return out
 
 
@@ -246,7 +257,7 @@ def read_file(text: str, rel: str) -> list[Found]:
         return []
     rows = text.split("\n")
     return [Found(f"{rel}:{s}", rel, s, "\n".join(rows[_first_line(n) - 1:_after_docstring(n)]), _is_empty(n), (), (),
-                  _first_line(n), int(n.end_lineno or 0)) for s, n in _defs(tree)]
+                  _first_line(n), int(n.end_lineno or 0), _says(n)) for s, n in _defs(tree)]
 
 
 def blocked_on(output: str, own: str = "") -> list[str]:

@@ -3,12 +3,14 @@ requirements of one story, and says which requirements each entry point serves. 
 
 It writes code only: no tests, no requirement or system files (ToolBox mode "designer"). The agent that draws mockups
 is the UI designer (app/agents/ui_designer.py). Its finish is refused while the design is no contract: a function it
-added has a body, a requirement it was given has no entry point, an entry point is no function. Whether the stubs fit
-the system file is checked by code, not here.
+added has a body, a requirement it was given has no entry point, an entry point is no function, a placeholder of its
+story is reached from no entry point. Whether the stubs fit the system file is checked by code, not here.
 """
 import re
 from collections.abc import Callable, Iterable
 
+from ..core import store
+from ..project import stub_plan
 from ..project.stories import lines
 from ..workspace import stubs
 from . import access
@@ -29,13 +31,14 @@ class Designer(ToolAgent):
     access = "designer"
 
     def __init__(self, pid: str, system: str, story: str, extra: str = "", *, brief: str = "",
-                 known: set[str] | None = None, needs: Iterable[str] = (), **kw):
+                 known: set[str] | None = None, needs: Iterable[str] = (), feature: str = "", **kw):
         """brief and known: for a project whose requirements are not files yet (project.json): the system and the
         story's requirements as text, and the requirement ids an entry point may be linked to. needs: the
-        requirements this run must give an entry point (those no other system's run serves)."""
+        requirements this run must give an entry point (those no other system's run serves). feature: the id the
+        skeleton's placeholders name the story by (F1), for a run that must leave none of them out."""
         super().__init__(pid, **kw)
         self.role = f"{self.name}:{system}"
-        self.system_name, self.story, self.extra = system, story, extra
+        self.system_name, self.story, self.extra, self.feature = system, story, extra, feature
         self.brief, self.known, self.needs = brief, known, list(needs)
         self.links: dict[str, list[str]] = {}  # entry point -> the requirements it serves (<story>/<name>)
         self.before: dict[str, bool] | None = None  # the functions there were when the run began: name -> empty
@@ -62,6 +65,13 @@ class Designer(ToolAgent):
                 out[f.name] = n
         return out
 
+    def left_out(self) -> list[str]:
+        """The placeholders of its story that no entry point reaches, its own and those of the designs before."""
+        if not self.feature:
+            return []
+        before = (store.load(self.pid).get("stub_plan") or {}).get("links") or {}
+        return stub_plan.left_out(stubs.read(self.workspace()), {*before, *self.links}, self.feature)
+
     def check_finish(self) -> tuple[bool, str]:
         """The finish gate: (True, "") for a contract, else (False, what is no contract yet and what to do)."""
         have = {f.name for f in stubs.read(self.workspace())}
@@ -74,7 +84,8 @@ class Designer(ToolAgent):
               f"(file:name) and {r}" for r in self.needs if r not in linked),
             *(f"the entry point {e} is no function of the project: link the function as file:name or "
               f"file:Class.method, with the path from the project's root" for e in sorted(self.links)
-              if e not in have)]
+              if e not in have),
+            *(stub_plan.say_left_out(n, self.feature) for n in self.left_out())]
         if not found:
             return True, ""
         return False, ("error: finish refused, the design is not a contract yet:\n"

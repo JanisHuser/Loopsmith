@@ -11,6 +11,7 @@ class F:
     empty: bool = True
     calls: tuple[str, ...] = ()
     signature: str = "def f()"
+    says: str = ""
 
     @property
     def file(self) -> str:
@@ -158,4 +159,37 @@ def test_spaces_at_the_end_of_a_line_are_no_change_of_a_signature():
     sp.fill(p, B)
     assert sp.sync(p, [F(B, False, signature=merged)]) == [] and p["stubs"][B]["state"] == "filled"
     assert p["stubs"][B]["signature"] == designed
+
+
+def test_a_function_of_the_story_that_no_entry_point_reaches_is_left_out():
+    """RecipeManager2's first story: six endpoints were stubs, the six service functions they pass on to stayed the
+    skeleton's placeholders, and no body could pass."""
+    mine, later = "not implemented yet (F1)", "not implemented yet (F2)"
+    found = [F("api.py:create"), F("svc.py:Service.create", says=mine), F("svc.py:Service.scale", says=later),
+             F("svc.py:Service.read", says=mine), F("api.py:read", calls=("svc.py:Service.read",)),
+             F("svc.py:Base.run"), F("svc.py:done", empty=False, says=mine)]
+    assert sp.left_out(found, ["api.py:create", "api.py:read"], "F1") == ["svc.py:Service.create"]
+    assert sp.left_out(found, ["api.py:create", "svc.py:Service.create", "api.py:read"], "F1") == []
+    assert sp.left_out(found, [], "F3") == []
+    said = sp.say_left_out("svc.py:Service.create", "F1")
+    assert '"not implemented yet (F1)"' in said and "`Calls: Service.create`" in said and "Delete it" in said
+
+
+def test_the_unfilled_stubs_of_a_story_designed_again_start_their_ladder_over():
+    p = plan()
+    sp.sync(p, [F(A, calls=(B,)), F(B), F(C), F("m.py:d")], "api", "eat")
+    for name, step in ((A, 0), (B, sp.USER), (C, sp.BIG), ("m.py:d", sp.USER)):
+        p["stubs"][name].update(step=step, failure="x")
+    sp.fill(p, C)
+    assert sp.start_over(p, "cook") == [B]  # not the filled one, not another story's, not one that never tried
+    assert (p["stubs"][B]["step"], p["stubs"][B]["failure"]) == (0, "") and p["stubs"][C]["step"] == sp.BIG
+    assert p["stubs"]["m.py:d"]["step"] == sp.USER and sp.ready(p) == [B]
+
+
+def test_a_failed_try_keeps_its_body():
+    p = plan()
+    sp.failed(p, B, "assert 1 == 2", "return 1")
+    assert (p["stubs"][B]["failure"], p["stubs"][B]["body"]) == ("assert 1 == 2", "return 1")
+    sp.failed(p, B, "refused: no body")
+    assert p["stubs"][B]["body"] == ""
 

@@ -85,3 +85,28 @@ def test_a_body_that_was_there_before_the_run_stays(recipes):
     assert d2.toolbox
     (ws / "recipes/units.py").write_text(BODY.replace("rounded = round(result, 3)", "rounded = round(result, 2)"))
     assert d2.bodies() == {}  # code that was there, changed: not a stub it left filled
+
+
+SERVICE = ('def store_recipe(name: str) -> int:\n    """Store it."""\n'
+           '    raise NotImplementedError("not implemented yet (F1)")\n\n\n'
+           'def plan_week(day: str) -> int:\n    raise NotImplementedError("not implemented yet (F2)")\n')
+ENTRY = 'def api_store(name: str) -> int:\n    """The endpoint."""\n    raise NotImplementedError\n'
+
+
+def test_finish_is_refused_while_a_function_of_the_story_is_reached_from_no_entry_point(recipes):
+    """The endpoints were stubs, the service functions behind them stayed the skeleton's placeholders: only a stub
+    gets a body, so no endpoint could pass a test."""
+    d = Designer(recipes, "recipe-api", "cook", feature="F1")
+    tb, ws = d.toolbox, d.workspace()
+    (ws / "recipes/service.py").write_text(SERVICE)
+    (ws / "recipes/api.py").write_text(ENTRY)
+    d.link_entry_point("recipes/api.py:api_store", "cook/scale-a-recipe")
+    refused = tb.execute("finish", {"summary": "done"})[0]
+    assert refused.startswith("error: finish refused, the design is not a contract yet")
+    assert 'recipes/service.py:store_recipe still says "not implemented yet (F1)"' in refused
+    assert "`Calls: store_recipe`" in refused and "plan_week" not in refused  # another feature's stays
+    (ws / "recipes/api.py").write_text(ENTRY.replace('endpoint."""', 'endpoint.\n\n    Calls: store_recipe\n    """'))
+    assert tb.execute("finish", {"summary": "a contract"})[0] == "a contract"
+    (ws / "recipes/api.py").write_text(ENTRY)
+    assert Designer(recipes, "recipe-api", "cook").left_out() == []  # a run that is not told the feature
+

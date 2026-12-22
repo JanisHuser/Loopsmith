@@ -142,6 +142,91 @@ def test_a_design_with_gaps_goes_back_to_the_designer_once(pid, monkeypatch):
     assert store.load(pid)["stub_plan"]["links"] == {"calc.py:main": ["REQ-1"]}
 
 
+HELPER = '''def parse(text: str) -> int:
+    """The number a word stands for."""
+    raise NotImplementedError("not implemented yet (F1)")
+
+
+'''
+
+
+def leaves_out(monkeypatch, closes_at=2):
+    """A designer that leaves `parse`, a placeholder of the story, without a stub until its run number closes_at."""
+    runs = team(monkeypatch)
+    usual = base.run_agent
+
+    def agent(pid, role, system, task, tb, **kw):
+        path = tb.root / "calc.py"
+        if not role.startswith("designer:"):
+            return usual(pid, role, system, task, tb, **kw)
+        if "def add" in path.read_text():  # a later run: only the gap is closed
+            runs.append(role)
+            assert "YOUR DESIGN HAS GAPS" in task and 'calc.py:parse still says "not implemented yet (F1)"' in task
+        else:
+            usual(pid, role, system, task, tb, **kw)
+            path.write_text(HELPER + path.read_text())
+        if runs.count(role) >= closes_at:
+            calls = '"""Return a + b.\n\n    Calls: parse\n    """'
+            path.write_text(path.read_text().replace('"""Return a + b."""', calls))
+        tb.execute("link_entry_point", {"entry": "calc.py:main", "requirements": "REQ-1"})
+        return {"ok": True, "result": "designed"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    return runs
+
+
+def test_a_design_that_leaves_a_function_of_the_story_out_goes_back_to_the_designer(pid, monkeypatch):
+    runs = leaves_out(monkeypatch)
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")
+    assert [r.split(":")[0] for r in runs] == ["designer", "designer", "verifier", "verifier"]
+    plan = store.load(pid)["stub_plan"]
+    assert sorted(plan["stubs"]) == ["calc.py:add", "calc.py:parse"] and plan["stubs"]["calc.py:add"]["calls"] == [
+        "calc.py:parse"]
+    assert feature(pid)["designs"] == 1
+
+
+def test_a_story_designed_before_that_rule_is_designed_once_more_and_its_stubs_start_over(pid, monkeypatch):
+    """RecipeManager2's first story: designed as six endpoints whose service functions were no stubs, and the first
+    endpoint was at the user's step eight minutes later."""
+    runs = leaves_out(monkeypatch, closes_at=3)
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")  # two runs, the gap stays
+    assert stub_plan.left_out(stubs_of(pid), store.load(pid)["stub_plan"]["links"], "F1") == ["calc.py:parse"]
+
+    def as_before(p):  # the story as that build left it: designed, its stub out of steps
+        next(f for f in p["plan"]["features"] if f["id"] == "F1").pop("designs")
+        p["stub_plan"]["stubs"]["calc.py:add"].update(step=stub_plan.USER, failure="NotImplementedError")
+    store.mutate(pid, as_before)
+    said = []
+    emit = store.emit
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text="", **data: (said.append(text), emit(pid, kind, text,
+                                                                                                    **data))[1])
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")
+    plan = store.load(pid)["stub_plan"]
+    assert sorted(plan["stubs"]) == ["calc.py:add", "calc.py:parse"] and plan["stubs"]["calc.py:parse"]["check"]
+    assert (plan["stubs"]["calc.py:add"]["step"], plan["stubs"]["calc.py:add"]["failure"]) == (0, "")
+    assert any("its design left 1 function(s) of the story without a stub (calc.py:parse)" in t for t in said)
+    assert any("1 stub(s) start their ladder again (calc.py:add)" in t for t in said)
+    assert feature(pid)["designs"] == 2
+    before = len(runs)
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")
+    assert len(runs) == before  # designed twice: not again
+
+
+def stubs_of(pid):
+    from app.workspace import stubs
+    return stubs.read(store.workspace(pid))
+
+
+def test_a_gap_no_second_design_closes_is_not_designed_a_third_time(pid, monkeypatch):
+    runs = leaves_out(monkeypatch, closes_at=99)
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")
+    store.mutate(pid, lambda p: next(f for f in p["plan"]["features"] if f["id"] == "F1").pop("designs"))
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")
+    count = len([r for r in runs if r.startswith("designer")])
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")
+    assert len([r for r in runs if r.startswith("designer")]) == count and feature(pid)["designs"] == 2
+
+
 def test_the_stubs_of_a_story_are_filled_and_what_was_measured_is_reported(pid, monkeypatch):
     team(monkeypatch)
     stubstory.design(pid, Go(), feature(pid), "Feature F1")
