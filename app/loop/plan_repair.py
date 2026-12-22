@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from ..agents.architect import PlanRepair
 from ..core import guidance, store
-from ..project import lifecycle, plan_commands, tickets
+from ..project import decisions, plan_commands, tickets
 from ..workspace import phases, plancheck, sandbox
 from . import environment, runner, verify
 
@@ -116,7 +116,7 @@ def _save(pid: str, given: dict[str, str], done: str) -> None:
         p["plan"] = plan_commands.changed(p["plan"], given)
         if current:  # the sandbox was ready for the plan: a corrected command does not need DevOps again
             env["fingerprint"] = environment.fingerprint(p["plan"], store.workspace(pid))
-        lifecycle.log(p, "decision", f"plan commands corrected: {done}", "planner")
+        decisions.log(p, "decision", f"plan commands corrected: {done}", "planner")
         return tickets.revive(p, "gate:run", f"the plan's commands were corrected: {done}")
     if back := store.mutate(pid, change):
         store.emit(pid, "info", f"Back to the workers, as the plan was at fault: {', '.join(back)}")

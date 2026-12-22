@@ -4,7 +4,7 @@ import pytest
 
 from app.agents import base, supervisor
 from app.core import store
-from app.project import tickets
+from app.project import ticket_failures, tickets
 
 
 @pytest.fixture
@@ -13,8 +13,8 @@ def project(monkeypatch, tmp_path):
     p = store.create_project("api", "an api")
     p["plan"] = {"stack": "py", "contract": "VendorService: static methods, db first", "test": {"command": "pytest"}}
     t = tickets.add(p, "F1", "the tests gate fails QA")
-    tickets.record_failure(t, "qa", "FAILED tests/test_v.py::test_get - TypeError")
-    tickets.record_failure(t, "run", "step limit (180) reached\nFAILED tests/test_v.py::test_get")
+    ticket_failures.record_failure(t, "qa", "FAILED tests/test_v.py::test_get - TypeError")
+    ticket_failures.record_failure(t, "run", "step limit (180) reached\nFAILED tests/test_v.py::test_get")
     store.save(p)
     return p["id"], t["id"]
 
@@ -84,7 +84,7 @@ def test_with_other_tickets_failing_the_same_it_reads_them_all(project):
 
     def change(p):
         o = tickets.add(p, "F1", "meal plan repository")
-        tickets.record_failure(o, "run", "No module named 'sqlalchemy'")
+        ticket_failures.record_failure(o, "run", "No module named 'sqlalchemy'")
         return o["id"]
     other = store.mutate(pid, change)
     task = supervisor.Supervisor(pid, tid, ["missing:sqlalchemy"], others=[tid, other]).task()

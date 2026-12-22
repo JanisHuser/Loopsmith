@@ -2,7 +2,7 @@ import pytest
 
 from app.core import store
 from app.agents import task_tools
-from app.project import tickets
+from app.project import ticket_thread, tickets
 
 
 @pytest.fixture
@@ -12,7 +12,7 @@ def project(monkeypatch, tmp_path):
     p = store.load(pid)
     top = tickets.add(p, "S1", "Calculator", "story", "Add and subtract", ["2+2 is 4"])
     tickets.add(p, "S1", "Parser", parent=top["id"])
-    tickets.comment(p, top["id"], "user", "use Decimal")
+    ticket_thread.comment(p, top["id"], "user", "use Decimal")
     store.save(p)
     return pid
 

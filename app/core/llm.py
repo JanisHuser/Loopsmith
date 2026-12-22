@@ -171,10 +171,7 @@ class Outage:
 def _placed(spot: workers.Placement, body: dict, meter: dict | None, ntools: int, urgent: bool) -> dict:
     """A call of a placed run (workers.placed): on the run's server. When that one cannot be reached it is skipped
     for a while and the run moves (workers.move); landing on the one-model server it takes its model's turn there
-    (swap.take_turn). The run's messages are its own, so it goes on where it was. A run on an extra worker moves to
-    the default server before a call once its model has a free slot there and its turn is open (workers.promote)."""
-    if not workers.is_default(spot.worker) and swap.admits(spot.model):
-        workers.promote(spot)
+    (swap.take_turn). The run's messages are its own, so it goes on where it was."""
     outage = Outage()
     while True:
         if not any(w.url == spot.worker.url for w in workers.able(spot.role)) and not workers.move(spot, spot.worker):
@@ -296,7 +293,7 @@ def health() -> dict:
     try:
         models = providers.get(w.provider).models(w, w.key or config.LLM_API_KEY, 5)
         return {"ok": True, "provider": w.provider, "base_url": config.LLM_BASE_URL,
-                "model": config.LLM_MODEL, "review_model": config.REVIEW_MODEL, "available": models,
+                "model": config.LLM_MODEL, "available": models,
                 "roles": config.role_models(), "workers": workers.status(), "context_budget": context_budget()}
     except (httpx.HTTPError, ValueError, LLMError) as e:
         return {"ok": False, "provider": w.provider, "base_url": config.LLM_BASE_URL, "model": config.LLM_MODEL,

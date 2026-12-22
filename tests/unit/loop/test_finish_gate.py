@@ -3,7 +3,7 @@ import pytest
 from app.core import store
 from app.agents import builder
 from app.loop import finish_gate
-from app.project import feature_plan, tickets
+from app.project import feature_plan, ticket_failures, tickets
 
 REQS = ["REQ-1", "REQ-2", "REQ-3"]
 
@@ -110,7 +110,7 @@ def test_tests_the_ticket_broke_are_not_an_old_problem(project):
     store.mutate(project, lambda p: change(p, True))
     text = finish_gate.check(project, "TKT-1")["text"]
     assert "failures are NOT old" in text and "M vendor.py (+1 -1)" in text and "undo_changes" in text
-    assert set(tickets.failure_keys(text)) == {"gate:tests", "tests/test_v.py::test_x"}
+    assert set(ticket_failures.failure_keys(text)) == {"gate:tests", "tests/test_v.py::test_x"}
     store.mutate(project, lambda p: change(p, None))  # never verified before: nobody knows who broke them
     assert "NOT old" not in finish_gate.check(project, "TKT-1")["text"]
 
@@ -139,7 +139,7 @@ def test_a_failing_check_says_whose_it_is(project):
     assert f"REQ-1 check: FAIL (exit 1) (`bash REQ-1.sh`) {builder.REGRESSION}" in text
     assert f"REQ-2 check: FAIL (exit 1) (`bash REQ-2.sh`) {finish_gate.OWN}" in text
     assert builder.REGRESSED.findall(text) == ["REQ-1"]
-    assert set(tickets.failure_keys(text)) >= {"REQ-1", "REQ-2"}
+    assert set(ticket_failures.failure_keys(text)) >= {"REQ-1", "REQ-2"}
 
 
 def test_the_worker_is_told_up_front_what_its_finish_checks(project):

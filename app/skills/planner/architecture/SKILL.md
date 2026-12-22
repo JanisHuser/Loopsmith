@@ -11,7 +11,6 @@ The code runs inside a Linux container (Debian, python3, node/npm, git, build-es
 install more packages with pip/npm/apt-get in setup_command). Choose a stack that fits the requirements
 (prefer what the user asked for).
 
-Tasks are small, ordered steps (as many as the work needs). Each task lists the requirement ids it serves.
 setup_command installs all dependencies (including test frameworks, coverage and dev tools) idempotently; it is
 re-run before every verification round.
 
@@ -30,5 +29,4 @@ Reply with ONLY JSON:
  "test":{"command":"..."},
  "run":{"start":"...","ready":"...","smoke":"..."},
  "structure":{"preset":"...","layout":["README.md","src/pkg/","src/pkg/core.py","tests/unit/test_core.py"]},
- "contract":"...multi-line contract...",
- "tasks":[{"id":"T1","title":"...","details":"...","requirements":["REQ-1"]}]}
+ "contract":"...multi-line contract..."}

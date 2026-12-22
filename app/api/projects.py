@@ -1,4 +1,4 @@
-"""Projects: requirements, stories, concept, changes, tickets, clarifications, approvals and the loop."""
+"""Projects: creating, archiving and deleting them, their tickets, the agents' questions and the build."""
 import time
 
 from fastapi import APIRouter, HTTPException
@@ -8,8 +8,8 @@ from pydantic import BaseModel
 from ..chat import implementation, sessions
 from ..core import store, usage
 from ..domain import metrics, runs
-from ..loop import actions, analysis, audit, changes, pipeline, runner
-from ..project import board, concept, exploits, headlines, requirements
+from ..loop import actions, analysis, audit, pipeline, runner
+from ..project import board, exploits, headlines
 from ..workspace import sandbox, screenshots
 from .deps import guard, project
 
@@ -23,7 +23,6 @@ class RepoIn(BaseModel):
     branch: str = ""
     private: bool = True
     auto_push: bool = True
-    fresh: bool = False  # clone/fork: drop the repo's .loopsmith/ data instead of resuming it
 
 
 class ProjectIn(BaseModel):
@@ -47,7 +46,7 @@ def create(body: ProjectIn):
     elif body.exploiter and body.exploiter not in exploits.MODES:
         raise HTTPException(400, f"unknown exploiter mode {body.exploiter!r}")
     p = guard(store.create_project, body.name, body.description, body.repo.model_dump())
-    if body.repo.mode in ("clone", "fork") and not body.repo.fresh:  # its requirements are its requirement files
+    if body.repo.mode in ("clone", "fork"):  # its requirements are its requirement files
         pipeline.read_files(p["id"])
         p = store.load(p["id"])
     if body.exploiter:
@@ -57,6 +56,9 @@ def create(body: ProjectIn):
         return store.load(p["id"])
     if analysis.needed(p):  # existing code is analysed before any other work
         runner.launch(p["id"], analysis.job)
+    s = store.create_session(p["id"], "requirements", "What it must do")  # a project starts with its requirements
+    if body.description.strip():
+        guard(sessions.send, p["id"], s["id"], body.description.strip())
     return p
 
 
@@ -118,7 +120,6 @@ def set_exploiter(pid: str, body: ExploiterIn):
 
 class MetaIn(BaseModel):
     description: str | None = None
-    answers: str | None = None
     notes: list[str] | None = None
     auto_push: bool | None = None
 
@@ -126,7 +127,7 @@ class MetaIn(BaseModel):
 @router.put("/api/projects/{pid}/meta")
 def meta(pid: str, body: MetaIn):
     p = guard(store.load, pid)
-    for k in ("description", "answers", "notes"):
+    for k in ("description", "notes"):
         if getattr(body, k) is not None:
             p[k] = getattr(body, k)
     if body.auto_push is not None:
@@ -136,66 +137,9 @@ def meta(pid: str, body: MetaIn):
     return project(pid)
 
 
-class ReqsIn(BaseModel):
-    requirements: list[dict]
-
-
-def _queued(pid: str, target: str, items: list[dict]) -> dict:
-    """While the loop runs, edits wait for the next iteration boundary; the reply shows them as queued."""
-    guard(changes.queue_edit, pid, target, items)
-    return {**project(pid), target: items, "queued": target}
-
-
-@router.put("/api/projects/{pid}/requirements")
-def put_reqs(pid: str, body: ReqsIn):
-    if runner.is_running(pid):
-        return _queued(pid, "requirements", body.requirements)
-    guard(requirements.set_requirements, pid, body.requirements)
-    store.git_commit(pid, "edit requirements")
-    return project(pid)
-
-
-@router.post("/api/projects/{pid}/draft-requirements")
-def draft(pid: str):
-    guard(actions.draft_requirements, pid)
-    return {"ok": True}
-
-
-class StoriesIn(BaseModel):
-    stories: list[dict]
-
-
-@router.put("/api/projects/{pid}/stories")
-def put_stories(pid: str, body: StoriesIn):
-    if runner.is_running(pid):
-        return _queued(pid, "stories", body.stories)
-    guard(requirements.set_stories, pid, body.stories)
-    store.git_commit(pid, "edit user stories")
-    return project(pid)
-
-
 @router.post("/api/projects/{pid}/features/{sid}/skip")
-@router.post("/api/projects/{pid}/sprints/{sid}/skip", include_in_schema=False)  # older clients
 def skip_feature(pid: str, sid: str):
     return guard(actions.skip_feature, pid, sid)
-
-
-class ChangeIn(BaseModel):
-    text: str
-
-
-@router.post("/api/projects/{pid}/changes")
-def request_change(pid: str, body: ChangeIn):
-    """A change for the next iteration. While the loop runs it is applied at the next boundary; otherwise when the
-    loop starts."""
-    guard(changes.request, pid, body.text)
-    return project(pid)
-
-
-@router.post("/api/projects/{pid}/changes/{cid}/cancel")
-def cancel_change(pid: str, cid: str):
-    guard(changes.cancel, pid, cid)
-    return project(pid)
 
 
 @router.post("/api/projects/{pid}/environment")
@@ -205,48 +149,22 @@ def reconfigure_environment(pid: str):
 
 
 @router.post("/api/projects/{pid}/features/{sid}/reopen")
-@router.post("/api/projects/{pid}/sprints/{sid}/reopen", include_in_schema=False)
 def reopen_feature(pid: str, sid: str):
     return guard(actions.reopen_feature, pid, sid)
-
-
-@router.post("/api/projects/{pid}/refine-requirements")
-def refine(pid: str):
-    guard(actions.refine_requirements, pid)
-    return {"ok": True}
-
-
-@router.put("/api/projects/{pid}/concept")
-def put_concept(pid: str, body: dict):
-    store.update(pid, concept=concept.normalize_concept(body))
-    store.git_commit(pid, "edit product concept")
-    return store.load(pid)
 
 
 class TicketIn(BaseModel):
     title: str
     type: str = "task"
     description: str = ""
-    parent: str = ""
     feature: str = ""
-    sprint: str = ""  # older clients
 
 
 class TicketEditIn(BaseModel):
     title: str | None = None
-    type: str | None = None
     description: str | None = None
     acceptance: list[str] | None = None
-    story: str | None = None
-
-
-class ParentIn(BaseModel):
-    parent: str = ""
-
-
-class LinkIn(BaseModel):
-    type: str
-    ticket: str
+    priority: str | None = None
 
 
 class CommentIn(BaseModel):
@@ -255,51 +173,13 @@ class CommentIn(BaseModel):
 
 @router.post("/api/projects/{pid}/tickets")
 def add_ticket(pid: str, body: TicketIn):
-    guard(board.add_ticket, pid, body.title, body.type, body.description, body.parent, body.feature or body.sprint)
+    guard(board.add_ticket, pid, body.title, body.type, body.description, body.feature)
     return project(pid)
 
 
 @router.patch("/api/projects/{pid}/tickets/{tid}")
 def edit_ticket(pid: str, tid: str, body: TicketEditIn):
-    guard(board.edit_ticket, pid, tid, body.title, body.description, body.acceptance, body.type, body.story)
-    return project(pid)
-
-
-@router.put("/api/projects/{pid}/tickets/{tid}/parent")
-def set_ticket_parent(pid: str, tid: str, body: ParentIn):
-    guard(board.set_parent, pid, tid, body.parent)
-    return project(pid)
-
-
-class DependsIn(BaseModel):
-    depends_on: list[str] = []
-
-
-@router.put("/api/projects/{pid}/tickets/{tid}/depends")
-def set_ticket_depends(pid: str, tid: str, body: DependsIn):
-    guard(board.set_depends, pid, tid, body.depends_on)
-    return project(pid)
-
-
-class PriorityIn(BaseModel):
-    priority: str
-
-
-@router.put("/api/projects/{pid}/tickets/{tid}/priority")
-def set_ticket_priority(pid: str, tid: str, body: PriorityIn):
-    guard(board.set_priority, pid, tid, body.priority)
-    return project(pid)
-
-
-@router.post("/api/projects/{pid}/tickets/{tid}/links")
-def link_ticket(pid: str, tid: str, body: LinkIn):
-    guard(board.link, pid, tid, body.type, body.ticket)
-    return project(pid)
-
-
-@router.post("/api/projects/{pid}/tickets/{tid}/links/remove")
-def unlink_ticket(pid: str, tid: str, body: LinkIn):
-    guard(board.unlink, pid, tid, body.type, body.ticket)
+    guard(board.edit_ticket, pid, tid, body.title, body.description, body.acceptance, body.priority)
     return project(pid)
 
 
@@ -326,16 +206,6 @@ class AnswerIn(BaseModel):
 @router.post("/api/projects/{pid}/clarifications/{cid}")
 def answer_clarification(pid: str, cid: str, body: AnswerIn):
     return guard(actions.answer_clarification, pid, cid, body.answer)
-
-
-class DecisionIn(BaseModel):
-    approve: bool
-    feedback: str = ""
-
-
-@router.post("/api/projects/{pid}/approval")
-def approval(pid: str, body: DecisionIn):
-    return guard(actions.resolve_approval, pid, body.approve, body.feedback)
 
 
 @router.post("/api/projects/{pid}/build")

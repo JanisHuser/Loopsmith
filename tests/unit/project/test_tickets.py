@@ -3,7 +3,7 @@ import re
 import pytest
 
 from app.domain import budgets, ladder
-from app.project import tickets
+from app.project import ticket_failures, ticket_thread, tickets
 
 
 @pytest.fixture
@@ -70,30 +70,30 @@ def test_links(p):
 
 def test_comments(p):
     a = tickets.add(p, "S1", "a")
-    c = tickets.comment(p, a["id"], "user", "  please use Decimal ")
-    tickets.comment(p, a["id"], "builder:TKT-1", "done, see calc.py")
+    c = ticket_thread.comment(p, a["id"], "user", "  please use Decimal ")
+    ticket_thread.comment(p, a["id"], "builder:TKT-1", "done, see calc.py")
     assert (c["id"], c["text"]) == (1, "please use Decimal") and len(a["comments"]) == 2
     with pytest.raises(ValueError):
-        tickets.comment(p, a["id"], "user", "  ")
+        ticket_thread.comment(p, a["id"], "user", "  ")
     with pytest.raises(KeyError):
-        tickets.comment(p, "TKT-9", "user", "x")
+        ticket_thread.comment(p, "TKT-9", "user", "x")
     for i in range(22):
-        tickets.comment(p, a["id"], "user", f"n{i}")
-    text = tickets.thread_text(a)
+        ticket_thread.comment(p, a["id"], "user", f"n{i}")
+    text = ticket_thread.thread_text(a)
     assert text.startswith("COMMENTS ON TKT-1 (oldest first; ") and text.splitlines()[1:3] == [
         "(4 earlier comment(s) not shown)", "[5] user: n2"]
-    assert "Comments: 24 — read them with read_comments." in tickets.brief(a)
+    assert "Comments: 24 — read them with read_comments." in ticket_thread.brief(a)
 
 
 def test_the_latest_checkpoint_of_a_ticket(p):
     a = tickets.add(p, "S1", "a")
-    assert tickets.latest_checkpoint(a) == ""
-    tickets.comment(p, a["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. old", kind="checkpoint")
-    tickets.comment(p, a["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. new", kind="checkpoint")
-    tickets.comment(p, a["id"], "qa", "QA: FAIL", kind="finding")
-    assert tickets.latest_checkpoint(a) == "Next steps:\n1. new"
-    tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis (code): do something else")
-    assert tickets.latest_checkpoint(a) == ""  # its next steps did not work
+    assert ticket_thread.latest_checkpoint(a) == ""
+    ticket_thread.comment(p, a["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. old", kind="checkpoint")
+    ticket_thread.comment(p, a["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. new", kind="checkpoint")
+    ticket_thread.comment(p, a["id"], "qa", "QA: FAIL", kind="finding")
+    assert ticket_thread.latest_checkpoint(a) == "Next steps:\n1. new"
+    ticket_failures.diagnosed(p, a["id"], "supervisor", "Diagnosis (code): do something else")
+    assert ticket_thread.latest_checkpoint(a) == ""  # its next steps did not work
 
 
 def test_migrate_moves_old_reports_and_findings_into_the_thread(p):
@@ -286,9 +286,9 @@ def test_close_feature_fails_what_is_not_done(p):
 def test_brief_and_listing(p):
     a = tickets.add(p, "S1", "Parse", "story", "Write parse()", ["parses 1+2"], ["REQ-1"])
     b = tickets.add(p, "S1", "CLI", depends_on=[a["id"]], priority="A")
-    assert tickets.brief(a) == ("TICKET TKT-1 (story, priority B): Parse\n\nWrite parse()\n\nDone when:\n"
+    assert ticket_thread.brief(a) == ("TICKET TKT-1 (story, priority B): Parse\n\nWrite parse()\n\nDone when:\n"
                                 "- parses 1+2\n\nRequirements: REQ-1\n\nComments: none yet.")
-    assert "Depends on: TKT-1 [backlog]" in tickets.brief(b, p)
+    assert "Depends on: TKT-1 [backlog]" in ticket_thread.brief(b, p)
     assert tickets.listing(p, "S1").splitlines() == ["TKT-1 [backlog] story: Parse (REQ-1)",
                                                      "TKT-2 [backlog prio A] task: CLI after TKT-1"]
     assert tickets.listing(p, "S9") == "(none)"
@@ -297,14 +297,14 @@ def test_brief_and_listing(p):
 def test_a_leaf_keeps_its_spec_and_brief_shows_it(p):
     old = tickets.add(p, "S1", "Old")
     assert (old["criteria"], old["files"], old["interface"], old["done_when"]) == ([], [], "", [])
-    assert "Criteria" not in tickets.brief(old) and "Files" not in tickets.brief(old)
+    assert "Criteria" not in ticket_thread.brief(old) and "Files" not in ticket_thread.brief(old)
     del old["criteria"], old["files"], old["interface"], old["done_when"]  # a ticket from before the spec
-    assert tickets.brief(old).startswith("TICKET TKT-1")
+    assert ticket_thread.brief(old).startswith("TICKET TKT-1")
     t = tickets.add(p, "S1", "Add", criteria=["REQ-1.1", " ", "REQ-1.1"], files=["calc.py"],
                     interface=" add(a: int, b: int) -> int ", done_when=["tests/test_calc.py::test_add"])
     assert t["criteria"] == ["REQ-1.1"] and t["files"] == ["calc.py"] and t["interface"] == "add(a: int, b: int) -> int"
     assert ("Criteria: REQ-1.1\nFiles: calc.py\nInterface:\nadd(a: int, b: int) -> int\n"
-            "Done when tests (write them first):\n- tests/test_calc.py::test_add") in tickets.brief(t)
+            "Done when tests (write them first):\n- tests/test_calc.py::test_add") in ticket_thread.brief(t)
 
 
 def test_brief_shows_the_tree_and_the_thread_holds_the_finding(p):
@@ -312,14 +312,14 @@ def test_brief_shows_the_tree_and_the_thread_holds_the_finding(p):
     a = tickets.add(p, "S1", "Parse", requirements=["REQ-1"], parent=top["id"])
     b = tickets.add(p, "S1", "Tokens", parent=a["id"])
     tickets.qa_fail(p, a["id"], ["exit 1"], "S1 QA round 2")
-    tickets.comment(p, a["id"], "user", "keep it small")
-    text = tickets.brief(a, p)
+    ticket_thread.comment(p, a["id"], "user", "keep it small")
+    text = ticket_thread.brief(a, p)
     assert text.startswith("TICKET TKT-2 (task, priority A, failed QA 1x): Parse\nPart of: TKT-1 Calculator\n")
     assert f"Sub-tasks:\n- {b['id']} [ready] Tokens" in text
     assert "exit 1" not in text and text.endswith("Comments: 2 — read them with read_comments.")
-    assert tickets.thread_text(a).splitlines()[1:] == ["[1] qa (finding): QA (S1 QA round 2): FAIL.", "exit 1",
+    assert ticket_thread.thread_text(a).splitlines()[1:] == ["[1] qa (finding): QA (S1 QA round 2): FAIL.", "exit 1",
                                                        "[2] user: keep it small"]
-    assert tickets.pointer(a).startswith("TICKET TKT-2 (task): Parse\nStart by reading the ticket with read_task")
+    assert ticket_thread.pointer(a).startswith("TICKET TKT-2 (task): Parse\nStart by reading the ticket with read_task")
 
 
 def test_orphaned_tickets_go_back_to_the_backlog(p):
@@ -417,7 +417,7 @@ def test_edit_changes_the_story_but_never_to_an_unknown_one(sp):
 
 def test_brief_and_listing_name_the_story(sp):
     t = tickets.add(sp, "F1", "Add", requirements=["REQ-1"])
-    assert "User story: US-1 story 1\nRequirements: REQ-1" in tickets.brief(t, sp)
+    assert "User story: US-1 story 1\nRequirements: REQ-1" in ticket_thread.brief(t, sp)
     assert tickets.listing(sp) == "TKT-1 [backlog] task: Add [US-1] (REQ-1)"
 
 
@@ -467,13 +467,13 @@ GATE_TESTS = ("The project's own unit tests FAIL verification (the test gate).\n
 
 
 def test_failure_keys_say_what_a_failure_is_about():
-    assert tickets.failure_keys(GATE_TESTS) == ["gate:tests", "missing:sqlalchemy",
+    assert ticket_failures.failure_keys(GATE_TESTS) == ["gate:tests", "missing:sqlalchemy",
                                                 "tests/unit/test_v.py::TestV::test_get", "tests/unit/test_v_fixed.py"]
-    assert tickets.failure_keys("Requirement REQ-4 FAILS verification.") == ["REQ-4"]
-    assert tickets.failure_keys("error: finish refused: ...\nREQ-2 check: FAIL (exit 1)\nrun: FAIL: no answer") == \
+    assert ticket_failures.failure_keys("Requirement REQ-4 FAILS verification.") == ["REQ-4"]
+    assert ticket_failures.failure_keys("error: finish refused: ...\nREQ-2 check: FAIL (exit 1)\nrun: FAIL: no answer") == \
         ["REQ-2", "gate:run"]
-    assert tickets.failure_keys("step limit (180) reached") == ["step limit"]
-    assert tickets.failure_keys("the agent stopped calling tools") == []
+    assert ticket_failures.failure_keys("step limit (180) reached") == ["step limit"]
+    assert ticket_failures.failure_keys("the agent stopped calling tools") == []
 
 
 def test_qa_failures_and_unfinished_runs_are_recorded_and_a_stuck_ticket_is_found(p):
@@ -483,19 +483,19 @@ def test_qa_failures_and_unfinished_runs_are_recorded_and_a_stuck_ticket_is_foun
     tickets.qa_start(p, a["id"])
     tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA")
     tickets.retry(p, a["id"], "builder:TKT-1", "error: finish refused\n" + GATE_TESTS, 9)
-    assert tickets.stuck(a, 3) == []  # two so far
+    assert ticket_failures.stuck(a, 3) == []  # two so far
     tickets.retry(p, a["id"], "builder:TKT-1", "tests: FAIL\nFAILED tests/unit/test_v.py::TestV::test_get - x", 9)
     assert [f["kind"] for f in a["failures"]] == ["qa", "run", "run"]
-    assert tickets.stuck(a, 3) == ["gate:tests", "tests/unit/test_v.py::TestV::test_get"]
-    assert tickets.stuck(a, 0) == []
+    assert ticket_failures.stuck(a, 3) == ["gate:tests", "tests/unit/test_v.py::TestV::test_get"]
+    assert ticket_failures.stuck(a, 0) == []
     assert a["history"][-1]["note"] == "retry 2/9: tests: FAIL"  # the note keeps the first line only
-    c = tickets.diagnosed(p, a["id"], "supervisor:TKT-1", "Diagnosis (tests): two files contradict")
-    assert c["kind"] == "diagnosis" and tickets.latest_diagnosis(a) == "Diagnosis (tests): two files contradict"
-    assert tickets.stuck(a, 3) == []  # counting starts again after a diagnosis
+    c = ticket_failures.diagnosed(p, a["id"], "supervisor:TKT-1", "Diagnosis (tests): two files contradict")
+    assert c["kind"] == "diagnosis" and ticket_thread.latest_diagnosis(a) == "Diagnosis (tests): two files contradict"
+    assert ticket_failures.stuck(a, 3) == []  # counting starts again after a diagnosis
     for _ in range(2):
         tickets.retry(p, a["id"], "builder:TKT-1", "step limit (180) reached", 9)
     tickets.retry(p, a["id"], "builder:TKT-1", "the agent stopped calling tools", 9)
-    assert tickets.stuck(a, 3) == []  # different reasons: progress, not stuck
+    assert ticket_failures.stuck(a, 3) == []  # different reasons: progress, not stuck
 
 
 def test_a_retry_without_a_reason(p):
@@ -535,11 +535,11 @@ def test_a_stuck_ticket_out_of_retries_is_diagnosed_before_it_fails(p):
 
     def fail(text=GATE_TESTS):
         return tickets.retry(p, a["id"], "w", text, 1, supervise=True)["status"]
-    assert fail() == "ready" and tickets.stuck(a, 3) == []
-    assert fail() == "ready" and "gate:tests" in tickets.stuck(a, 3)  # two are enough now
-    assert tickets.stuck(a, 0) == []
-    tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis")
-    assert tickets.stuck(a, 3) == []
+    assert fail() == "ready" and ticket_failures.stuck(a, 3) == []
+    assert fail() == "ready" and "gate:tests" in ticket_failures.stuck(a, 3)  # two are enough now
+    assert ticket_failures.stuck(a, 0) == []
+    ticket_failures.diagnosed(p, a["id"], "supervisor", "Diagnosis")
+    assert ticket_failures.stuck(a, 3) == []
     assert [fail("step limit (9) reached"), fail(), fail("No module named 'x'")] == ["ready", "ready", "failed"]
 
 
@@ -553,8 +553,8 @@ def test_a_stuck_ticket_out_of_qa_failures_is_diagnosed_before_it_fails(p):
     a = tickets.add(p, "S1", "a")
     for _ in range(2):
         tickets.qa_fail(p, a["id"], [GATE_TESTS], "QA", max_fails=1, supervise=True)
-    assert a["status"] == "ready" and tickets.stuck(a, 3)
-    tickets.diagnosed(p, a["id"], "supervisor", "Diagnosis")
+    assert a["status"] == "ready" and ticket_failures.stuck(a, 3)
+    ticket_failures.diagnosed(p, a["id"], "supervisor", "Diagnosis")
     for text, status in ((GATE_TESTS, "ready"), ("other", "ready"), ("another", "failed")):
         tickets.qa_fail(p, a["id"], [text], "QA", max_fails=1, supervise=True)
         assert a["status"] == status
@@ -627,7 +627,7 @@ def test_a_bug_has_the_same_limits_as_any_ticket(p):
             break
         tickets.set_status(p, bug["id"], "done", "qa")
         tickets.file_bug(p, "S1", "gate:run", "the run gate fails QA", "x", [], f"r{n + 2}", max_failures=3)
-    assert bug["status"] == "failed" and tickets.failures_counted(bug) == 3
+    assert bug["status"] == "failed" and ticket_failures.failures_counted(bug) == 3
 
 
 def test_handing_over_grants_a_new_budget_and_keeps_the_record(p):
@@ -636,7 +636,7 @@ def test_handing_over_grants_a_new_budget_and_keeps_the_record(p):
         tickets.retry(p, a["id"], "w", "step limit (60) reached", 9, max_failures=3)
     assert a["status"] == "failed"
     tickets.hand_over(p, a["id"], "worker-1")
-    assert tickets.failures_counted(a) == 0 and len(a["failures"]) == 3
+    assert ticket_failures.failures_counted(a) == 0 and len(a["failures"]) == 3
     assert a["history"][-1]["note"].endswith("a new failure budget")
     tickets.retry(p, a["id"], "w", "step limit (60) reached", 9, max_failures=3)
     assert a["status"] == "ready"
@@ -646,16 +646,16 @@ def test_no_budget_means_no_limit(p):
     a = tickets.add(p, "S1", "a")
     for _ in range(20):
         tickets.qa_fail(p, a["id"], ["x"], "QA")
-    assert a["status"] == "ready" and not tickets.out_of_budget(a, 0)
+    assert a["status"] == "ready" and not ticket_failures.out_of_budget(a, 0)
 
 
 def test_a_diagnosis_does_not_reset_the_budget_and_remembers_its_reason(p):
     a = tickets.add(p, "S1", "a")
     for _ in range(3):
         tickets.retry(p, a["id"], "w", "FAILED tests/t.py::test_x - E", 9)
-    tickets.diagnosed(p, a["id"], "supervisor:TKT-1", "plan", ["tests/t.py::test_x"])
-    assert tickets.failures_counted(a) == 3 and tickets.stuck(a, 3) == []
-    assert tickets.diagnosed_before(a, ["tests/t.py::test_x", "gate:run"]) == ["tests/t.py::test_x"]
+    ticket_failures.diagnosed(p, a["id"], "supervisor:TKT-1", "plan", ["tests/t.py::test_x"])
+    assert ticket_failures.failures_counted(a) == 3 and ticket_failures.stuck(a, 3) == []
+    assert ticket_failures.diagnosed_before(a, ["tests/t.py::test_x", "gate:run"]) == ["tests/t.py::test_x"]
 
 
 def test_a_diagnosis_is_followed_even_when_the_budget_runs_out(p):
@@ -667,19 +667,19 @@ def test_a_diagnosis_is_followed_even_when_the_budget_runs_out(p):
     for _ in range(7):
         a["attempts"] = min(a["attempts"], 3)
         assert fail() == "ready"
-    tickets.diagnosed(p, a["id"], "supervisor:TKT-1", "plan", tickets.stuck(a, 3))
+    ticket_failures.diagnosed(p, a["id"], "supervisor:TKT-1", "plan", ticket_failures.stuck(a, 3))
     assert [fail(), fail(), fail()] == ["ready", "ready", "failed"]  # bounded: it never loops
-    assert tickets.failures_counted(a) == 7 + tickets.DIAGNOSED_RUNS
+    assert ticket_failures.failures_counted(a) == 7 + tickets.DIAGNOSED_RUNS
     tickets.hand_over(p, a["id"], "worker-1")
-    assert not tickets.following_diagnosis(a)
+    assert not ticket_failures.following_diagnosis(a)
 
 
 def test_other_tests_failing_in_a_diagnosed_gate_are_progress(p):
     a = tickets.add(p, "S1", "a")
-    tickets.diagnosed(p, a["id"], "supervisor", "plan", ["gate:tests", "t.py::test_x"])
-    assert tickets.diagnosed_before(a, ["gate:tests", "t.py::test_y"]) == []
-    assert tickets.diagnosed_before(a, ["gate:tests", "t.py::test_x"]) == ["t.py::test_x"]
-    assert tickets.diagnosed_before(a, ["gate:tests"]) == ["gate:tests"]
+    ticket_failures.diagnosed(p, a["id"], "supervisor", "plan", ["gate:tests", "t.py::test_x"])
+    assert ticket_failures.diagnosed_before(a, ["gate:tests", "t.py::test_y"]) == []
+    assert ticket_failures.diagnosed_before(a, ["gate:tests", "t.py::test_x"]) == ["t.py::test_x"]
+    assert ticket_failures.diagnosed_before(a, ["gate:tests"]) == ["gate:tests"]
 
 
 def test_the_failure_budget_is_final_for_an_undiagnosed_ticket(p):
@@ -696,7 +696,7 @@ def test_a_stuck_bug_is_diagnosed_before_it_fails(p):
         bug = tickets.file_bug(p, "S1", "gate:tests", "tests fail", GATE_TESTS, [], f"r{n}", 1, 9, True)
         if n < 2:
             tickets.set_status(p, bug["id"], "done", "qa")
-    assert bug["status"] == "ready" and tickets.stuck(bug, 3)
+    assert bug["status"] == "ready" and ticket_failures.stuck(bug, 3)
 
 
 def test_only_the_tickets_the_reviewer_named_go_back(p):
@@ -839,7 +839,7 @@ def test_revive_one_gives_a_failed_ticket_a_new_budget_and_leaves_others_alone()
     p = {"tickets": []}
     a = tickets.add(p, "F1", "a")
     b = tickets.add(p, "F1", "b")
-    tickets.record_failure(a, "run", "No module named 'x'")
+    ticket_failures.record_failure(a, "run", "No module named 'x'")
     tickets.give_up(p, a["id"], "builder", "out of retries")
     tickets.revive_one(p, a["id"], "supervisor:TKT-1", "repaired")
     assert a["status"] == "ready" and a["granted"] == 1 and a["attempts"] == 0
@@ -849,14 +849,14 @@ def test_revive_one_gives_a_failed_ticket_a_new_budget_and_leaves_others_alone()
 
 def test_a_summary_that_names_a_missing_module_keeps_it_as_a_key():
     text = "no progress: finish was refused twice in a row (gate:tests, missing:sqlalchemy, tests/test_db.py)"
-    assert "missing:sqlalchemy" in tickets.failure_keys(text)
-    assert "missing:x" not in tickets.failure_keys("not:missing:x")
+    assert "missing:sqlalchemy" in ticket_failures.failure_keys(text)
+    assert "missing:x" not in ticket_failures.failure_keys("not:missing:x")
 
 
 def test_a_sandbox_whose_playbooks_failed_is_a_failure_key():
-    assert tickets.failure_keys("run: FAIL\nthe playbooks (base+dev) failed (exit 4):\nERROR! couldn't resolve 'npm'") \
+    assert ticket_failures.failure_keys("run: FAIL\nthe playbooks (base+dev) failed (exit 4):\nERROR! couldn't resolve 'npm'") \
         == ["env:playbooks", "gate:run"]
-    assert tickets.failure_keys("no progress (env:playbooks, tests/test_db.py)") == ["env:playbooks"]
+    assert ticket_failures.failure_keys("no progress (env:playbooks, tests/test_db.py)") == ["env:playbooks"]
 
 
 def test_follow_ups_are_one_line_each_or_put_together_from_field_lines():
@@ -1007,32 +1007,32 @@ def test_brief_names_the_other_tickets_that_serve_the_same_requirement(p):
     dropped["status"] = "cancelled"
     tickets.add(p, "F2", "Meal plans", requirements=["REQ-2"])
     crud["status"] = "done"
-    brief = tickets.brief(search, p)
+    brief = ticket_thread.brief(search, p)
     assert "Other tickets build the rest of REQ-1." in brief and "no reason to fail this ticket" in brief
     rows = [line for line in brief.splitlines() if line.startswith("- TKT-")]
     assert rows == [f"- {crud['id']} [done] CRUD", f"- {web['id']} [backlog, F6] Import from the web"]
-    assert "Other tickets" not in tickets.brief(search)  # without the project there is nothing to name
+    assert "Other tickets" not in ticket_thread.brief(search)  # without the project there is nothing to name
     alone = tickets.add(p, "F3", "Alone", requirements=[])
-    assert "Other tickets" not in tickets.brief(alone, p)
+    assert "Other tickets" not in ticket_thread.brief(alone, p)
 
 
 def test_brief_names_at_most_a_dozen_other_tickets(p):
     mine = tickets.add(p, "F1", "Mine", requirements=["REQ-1"])
     for i in range(15):
         tickets.add(p, "F6", f"Import {i}", requirements=["REQ-1"])
-    lines = tickets.brief(mine, p).splitlines()
+    lines = ticket_thread.brief(mine, p).splitlines()
     assert len([line for line in lines if line.startswith("- TKT-")]) == 12 and "- and 3 more" in lines
 
 
 def test_the_thread_shows_only_the_newest_finding_diagnosis_and_report_in_full(p):
     """A ticket that failed QA five times read five findings and a stale diagnosis again in every run."""
     t = tickets.add(p, "F1", "Search", requirements=["REQ-1"])
-    tickets.comment(p, t["id"], "qa", "FAIL. " + "imports are missing " * 30, kind="finding")
-    tickets.comment(p, t["id"], "builder", "Report: built", kind="report")
-    tickets.comment(p, t["id"], "user", "search only, please")
-    tickets.comment(p, t["id"], "supervisor", "Diagnosis: build the imports", kind="diagnosis")
-    tickets.comment(p, t["id"], "qa", "FAIL. the filter ignores tags", kind="finding")
-    head, *rows = tickets.thread_text(t).splitlines()
+    ticket_thread.comment(p, t["id"], "qa", "FAIL. " + "imports are missing " * 30, kind="finding")
+    ticket_thread.comment(p, t["id"], "builder", "Report: built", kind="report")
+    ticket_thread.comment(p, t["id"], "user", "search only, please")
+    ticket_thread.comment(p, t["id"], "supervisor", "Diagnosis: build the imports", kind="diagnosis")
+    ticket_thread.comment(p, t["id"], "qa", "FAIL. the filter ignores tags", kind="finding")
+    head, *rows = ticket_thread.thread_text(t).splitlines()
     assert "a later comment outranks an earlier one" in head and "the user outranks them all" in head
     assert rows[0].startswith("[1] qa (finding): FAIL. imports are missing") and rows[0].endswith("… (replaced by [5])")
     assert len(rows[0]) < 260
@@ -1045,34 +1045,34 @@ def test_a_remark_of_the_user_outranks_the_diagnosis_and_checkpoint_before_it(p)
     """The search ticket's workers kept building another feature's imports: the diagnosis and their own checkpoints
     said so, and a correction in the thread was one comment among twelve."""
     t = tickets.add(p, "F1", "Search", requirements=["REQ-1"])
-    assert tickets.latest_remark(t) == ""
-    tickets.diagnosed(p, t["id"], "supervisor", "Diagnosis (code): build the imports")
-    tickets.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. imports", kind="checkpoint")
-    assert tickets.latest_diagnosis(t).startswith("Diagnosis") and tickets.latest_checkpoint(t)
-    tickets.comment(p, t["id"], "user", "search only: the imports are TKT-52's")
-    assert tickets.latest_remark(t) == "search only: the imports are TKT-52's"
-    assert tickets.latest_diagnosis(t) == "" and tickets.latest_checkpoint(t) == ""
-    tickets.comment(p, t["id"], "builder:TKT-1", "a worker's remark")  # not the user's
-    assert tickets.latest_remark(t) == "search only: the imports are TKT-52's"
-    tickets.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. filter by tag", kind="checkpoint")
-    assert tickets.latest_remark(t) == "" and tickets.latest_checkpoint(t) == "Next steps:\n1. filter by tag"
+    assert ticket_thread.latest_remark(t) == ""
+    ticket_failures.diagnosed(p, t["id"], "supervisor", "Diagnosis (code): build the imports")
+    ticket_thread.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. imports", kind="checkpoint")
+    assert ticket_thread.latest_diagnosis(t).startswith("Diagnosis") and ticket_thread.latest_checkpoint(t)
+    ticket_thread.comment(p, t["id"], "user", "search only: the imports are TKT-52's")
+    assert ticket_thread.latest_remark(t) == "search only: the imports are TKT-52's"
+    assert ticket_thread.latest_diagnosis(t) == "" and ticket_thread.latest_checkpoint(t) == ""
+    ticket_thread.comment(p, t["id"], "builder:TKT-1", "a worker's remark")  # not the user's
+    assert ticket_thread.latest_remark(t) == "search only: the imports are TKT-52's"
+    ticket_thread.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. filter by tag", kind="checkpoint")
+    assert ticket_thread.latest_remark(t) == "" and ticket_thread.latest_checkpoint(t) == "Next steps:\n1. filter by tag"
 
 
 def test_a_remark_made_while_a_run_is_in_flight_stands_for_the_next_run(p):
     """The recipe manager's TKT-137: the note came five minutes into a run, and that run's checkpoint retired it."""
     t = tickets.add(p, "F1", "REQ-1 fails QA", "bug")
     t["history"] = [{"t": 50.0, "status": "backlog", "by": "qa"}, {"t": 100.0, "status": "in_progress", "by": "w"}]
-    said = tickets.comment(p, t["id"], "user", "three causes: the request model first")
+    said = ticket_thread.comment(p, t["id"], "user", "three causes: the request model first")
     said["t"] = 200.0
-    tickets.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. the repository", kind="checkpoint")
-    tickets.comment(p, t["id"], "qa", "QA: FAIL", kind="finding")
+    ticket_thread.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. the repository", kind="checkpoint")
+    ticket_thread.comment(p, t["id"], "qa", "QA: FAIL", kind="finding")
     t["history"].append({"t": 300.0, "status": "in_progress", "by": "builder:TKT-1"})  # the next run starts
-    assert tickets.latest_remark(t) == "three causes: the request model first"  # the first run to be given it
-    tickets.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. the route", kind="checkpoint")
+    assert ticket_thread.latest_remark(t) == "three causes: the request model first"  # the first run to be given it
+    ticket_thread.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. the route", kind="checkpoint")
     t["history"].append({"t": 400.0, "status": "in_progress", "by": "builder:TKT-1"})
-    assert tickets.latest_remark(t) == ""  # it was given and worked on: what came after it counts again
-    again = tickets.comment(p, t["id"], "user", "the route, not the repository")
-    assert tickets.latest_remark(t) == "the route, not the repository" and again["t"] > 400.0
+    assert ticket_thread.latest_remark(t) == ""  # it was given and worked on: what came after it counts again
+    again = ticket_thread.comment(p, t["id"], "user", "the route, not the repository")
+    assert ticket_thread.latest_remark(t) == "the route, not the repository" and again["t"] > 400.0
 
 
 def test_open_tickets_of_a_feature_are_pointed_to_where_the_code_is(p):
@@ -1211,14 +1211,14 @@ def test_a_ticket_that_keeps_failing_lets_the_others_go_first(p):
     for t, n in ((stuck, 3), (once, 1)):
         t["priority"] = "A"
         for _ in range(n):
-            tickets.record_failure(t, "run", "FAILED tests/test_x.py::test_x")
+            ticket_failures.record_failure(t, "run", "FAILED tests/test_x.py::test_x")
     assert [t["title"] for t in tickets.ready(p, "S1")] == ["once", "bug", "fresh", "stuck"]
     took = tickets.take_many(p, "S1", [], 3, "builder")
     assert [t["title"] for t in took] == ["once", "bug", "fresh"]
     budgets.grant(stuck, "user", "try again")  # a new budget: it counts as fresh, and its priority puts it first
     assert [t["title"] for t in tickets.ready(p, "S1")] == ["stuck"]
-    tickets.record_failure(stuck, "run", "x")
-    tickets.record_failure(stuck, "run", "x")
+    ticket_failures.record_failure(stuck, "run", "x")
+    ticket_failures.record_failure(stuck, "run", "x")
     assert budgets.since_grant(stuck, "failures") == tickets.KEEPS_FAILING
 
 
@@ -1261,7 +1261,7 @@ def test_a_ticket_reopened_after_it_was_done_starts_its_ladder_again(p):
     a = _built_with_failures(p)
     tickets.qa_fail(p, a["id"], ["REQ-1 fails"], "S1 QA round 2")
     assert a["status"] == "ready" and budgets.since_grant(a, "failures") == 1 and a["qa_fails"] == 1
-    assert ladder.step(a) == "leaf_again" and tickets.failures_counted(a) == 1 and len(a["failures"]) == 3
+    assert ladder.step(a) == "leaf_again" and ticket_failures.failures_counted(a) == 1 and len(a["failures"]) == 3
     assert a["budget"]["grants"][0]["why"].startswith("reopened after it was done (S1 QA round 2)")
     tickets.qa_pass(p, a["id"], "QA")
     tickets.qa_fail(p, a["id"], ["REQ-1 fails"], "S1 QA round 3")  # once: sent back again it counts on
@@ -1283,9 +1283,9 @@ def test_migrate_grants_tickets_reopened_before_the_rule_and_takes_back_the_ladd
     a, b, c = _built_with_failures(p), _built_with_failures(p), _built_with_failures(p, runs=0)
     for t in (a, b, c):  # as the data was written before the rule: reopened without a grant
         t["status"] = "backlog"
-        tickets.record_failure(t, "qa", "REQ-1 fails")
+        ticket_failures.record_failure(t, "qa", "REQ-1 fails")
         t["history"].append({"t": t["failures"][-1]["t"], "status": "backlog", "by": "qa", "note": "FAIL"})
-    tickets.record_failure(a, "run", "finish refused")
+    ticket_failures.record_failure(a, "run", "finish refused")
     tickets.give_up(p, a["id"], "scrum-master", ladder.why_user(a))
     assert a["status"] == "failed" and ladder.step(b) == "diagnose"
     tickets.migrate(p)

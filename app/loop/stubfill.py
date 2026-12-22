@@ -98,7 +98,7 @@ def take_design(pid: str, system: str, story: str, links: dict[str, list[str]], 
 
 
 def tested(pid: str, name: str, check: str) -> None:
-    store.mutate(pid, lambda p: _plan(p)["stubs"][name].update(check=check, proved=True))
+    store.mutate(pid, lambda p: _plan(p)["stubs"][name].update(check=check))
 
 
 def red_first(ws: Path, name: str) -> Callable[[str], str]:
@@ -127,43 +127,21 @@ def counts(pid: str, ws: Path, name: str, check: dict | None) -> dict | None:
     return check
 
 
-def unproven(pid: str) -> list[str]:
-    """Repair, before a story's stubs are tested and filled. A stub recorded as filled whose body is still empty is
-    unfilled again, and a test that proves nothing on the empty stub (stubgate.proves_nothing) is dropped: the
-    Verifier writes it again, and the stub's ladder starts over (its tries were judged by a test that failed every
-    real body). Each test is tried once. Returns the stubs that changed."""
-    ws = store.workspace(pid)
-    plan = store.load(pid).get("stub_plan") or stub_plan.new()
-    empty = {f.name for f in stubs.read(ws) if f.empty}
-    mine = {n: s for n, s in plan["stubs"].items() if n in empty}
-    back = sorted(n for n, s in mine.items() if s["state"] == stub_plan.FILLED)
-    tried = {n: bool(red_first(ws, n)(s["check"])) for n, s in sorted(mine.items())
-             if s["check"] and not s.get("proved")}
-    void = [n for n, green in tried.items() if green]
-    if not back and not tried:
-        return []
+def set_apart(pid: str) -> None:
+    """Code that existed before the project has functions that are empty on purpose (an abstract method): they are no
+    stubs, whatever reaches them. Noted once, before the first design."""
+    found = stubs.read(store.workspace(pid))
 
     def change(p: dict) -> None:
-        stubs_ = _plan(p)["stubs"]
-        for n in back:
-            stub_plan.reject(_plan(p), n, stubgate.EMPTY.format(name=n))
-        for n, green in tried.items():
-            stubs_[n].update({"check": "", "step": 0, "failure": ""} if green else {"proved": True})
+        _plan(p).setdefault("apart", sorted(f.name for f in found if f.empty))
     store.mutate(pid, change)
-    if back:
-        store.emit(pid, "warn", f"Recorded as filled, but the body is still a stub; unfilled again: "
-                                f"{', '.join(back)}")
-    if void:
-        store.emit(pid, "warn", f"Locked test(s) that say nothing about a body (they pass on the empty stub, or "
-                                f"expect its NotImplementedError) are dropped and written again: {', '.join(void)}")
-    return sorted({*back, *void})
 
 
 def _brief(ws: Path, name: str, check: str) -> Stub:
     """What whoever fills the stub gets: the stub as it stands, the system's signatures, its tests."""
     file, symbol = name.split(":")
     return Stub(name, file, stubs.source((ws / file).read_text(errors="replace"), symbol),
-                stubs.signatures(stubs.read(ws)), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
+                stubs.signatures(stubs.read(ws), name), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
 
 
 def _tests_of(ws: Path, check: str) -> str:
@@ -487,7 +465,7 @@ def worker_disputes(pid: str,
         except (OSError, ValueError):
             return f"error: {name} is not in {file} any more. Put it back first (undo_changes), then dispute its test."
         clones.sync_checks(pid)
-        check, said = ContractVerifier(pid, name, source, stubs.signatures(stubs.read(ws)),
+        check, said = ContractVerifier(pid, name, source, stubs.signatures(stubs.read(ws), name),
                                        check={"command": s["check"]}, unbuilt=asked(ws, name),
                                        should_stop=should_stop).review_dispute(reason)
         check = counts(pid, ws, name, check)

@@ -30,10 +30,8 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                     "slots=1. "
                     "Each model call goes to the least busy server that takes its role; an unreachable one is skipped "
                     "for a minute. Roles: requirements, planning, builder, leaf, tests, review, ask"),
-    "REVIEW_MODEL": ("Models per role", "Legacy: reviewer + test-writer model", "str", "",
-                     "superseded by the per-role models below"),
-    "MODEL_REQUIREMENTS": ("Models per role", "Thinker + Realist (concept, user stories, chat)", "str", "", "empty = default model"),
-    "MODEL_PLANNING": ("Models per role", "Planning (plan, contract, feature planning)", "str", "",
+    "MODEL_REQUIREMENTS": ("Models per role", "Requirements agent", "str", "", "empty = default model"),
+    "MODEL_PLANNING": ("Models per role", "Planning and design (plan, stubs, systems)", "str", "",
                        "few calls: use your strongest model"),
     "MODEL_BUILDER": ("Models per role", "Builder (build, fix, build chats)", "str", "", "most tokens go here: fast + good at code"),
     "LLM_SWAP": ("Model", "One model at a time on the default server", "bool", False,
@@ -45,11 +43,8 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "SWAP_LINGER": ("Model", "Model turn grace (s)", "int", 20,
                     "with one model at a time: a model that just went idle keeps its turn this long, for the next "
                     "ticket of a lane"),
-    "MODEL_LEAF": ("Models per role", "Leaf worker (small specified tickets)", "str", "",
+    "MODEL_LEAF": ("Models per role", "Stub filler (one body per call)", "str", "",
                    "a fast 7-8B coder that fits the GPU; empty = the builder model"),
-    "LEAF_SKIP_FAILING": ("Models per role", "Skip a leaf model that keeps failing", "bool", True,
-                          "while the leaf model finished at most 1 of 8 of its runs in the last 3 hours, tickets start "
-                          "on the builder model; after that it is tried again"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
     "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "", "ideally a different model than the builder"),
     "MODEL_ASK": ("Models per role", "Ask chats", "str", "", "anything fast"),
@@ -68,43 +63,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "MODEL_HOST_URL": ("Model host", "Model host URL", "str", "", "e.g. http://gpu-pc:8079 — enables downloads"),
     "MODEL_HOST_TOKEN": ("Model host", "Model host token", "secret", "", "the --token of model_host.py"),
     "OLLAMA_URL": ("Model host", "Ollama URL", "str", "", "e.g. http://gpu-pc:11434 — alternative to the model host"),
-    "STORY_SCORING": ("Stories", "Scoring weights", "str",
-                      "business_value:3, user_impact:2, clarity:1, risk:-1, complexity:-1",
-                      "criteria the Realist scores 1-5 and their weights; the score orders the backlog"),
-    "STORY_MIN_CLARITY": ("Stories", "Minimum clarity", "int", 3,
-                          "stories with a lower clarity score are flagged for clarification"),
-    "STORY_GATE": ("Stories", "Completeness gate", "select", "warn",
-                   "warn = build anyway and list incomplete stories; block = only build when every story is ready",
-                   ["warn", "block"]),
-    "DEFINITION_OF_DONE": ("Stories", "Definition of Done", "text",
-                           "All acceptance criteria verified (locked acceptance test or reviewer)\n"
-                           "Unit tests added or updated, and passing\n"
-                           "No new lint, type or structure findings\n"
-                           "README updated when behaviour changes",
-                           "applies to every story, one item per line"),
-    "APPROVE_CONCEPT": ("Approvals", "Approve the product concept", "bool", False,
-                        "the loop waits for you before building from the Thinker's concept"),
-    "APPROVE_REQUIREMENTS": ("Approvals", "Approve the user stories", "bool", False,
-                             "the loop waits for you before planning"),
-    "APPROVE_ARCHITECTURE": ("Approvals", "Approve the architecture", "bool", False,
-                             "the loop waits after planning: contract, stack and features"),
-    "APPROVE_SCOPE": ("Approvals", "Approve scope changes", "bool", False,
-                      "user stories added after planning need your approval before they are built"),
-    "APPROVE_ACCEPTANCE": ("Approvals", "Accept the final implementation", "bool", False,
-                           "a verified project waits for your acceptance before it is completed"),
     "WORKERS": ("Queue", "Workers", "int", 3,
                 "how many queue items (chat turns and loop tasks) run at once; chats are picked first and one worker "
                 "is always kept free for them"),
-    "LEAF_PARALLEL": ("Queue", "Leaves at once", "int", 1,
-                      "specified leaves of one feature built side by side, each in a clone of its own "
-                      "(docs/parallel-leaves.md); 1 = one at a time. Workers must be at least this + 1 (one stays "
-                      "free for chats)"),
-    "LEAF_SHARED_FILES": ("Queue", "Files leaves never share", "text", "",
-                          "one glob per line: a leaf that names one of them runs alone (a name without / matches in "
-                          "any folder, dir/** everything under it); empty = dependency manifests and lock files "
-                          "(requirements*.txt, pyproject.toml, setup.py/cfg, package.json, package-lock.json, "
-                          "yarn.lock, pnpm-lock.yaml, Cargo.toml/lock, go.mod/sum), __init__.py, migrations/**, "
-                          "alembic/**"),
     "LLM_PARALLEL": ("Queue", "Model calls at once", "int", 1,
                      "on the default model server; calls beyond this (and beyond the slots of the other model "
                      "servers) wait, chats first; raise it when the server serves several requests at once "
@@ -117,14 +78,6 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "AGENT_STEP_ROUNDS": ("Loop", "Step-limit rounds per worker run", "int", 3,
                           "at the step limit a worker writes a checkpoint (changes, next steps), its conversation is "
                           "compacted to it and it gets the step limit again; after this many rounds it must report"),
-    "PLAN_AHEAD": ("Features", "Features planned ahead", "int", 2,
-                   "with one model at a time: the Scrum Master plans the features that may start now and at most this "
-                   "many after them; the next one is planned when a feature ends"),
-    "BUILD_MODE": ("Features", "Build mode", "select", "features",
-                   "features = the architecture (F0) for the whole system, then feature by feature, every ticket "
-                   "checked by QA; all_at_once = build every task, then verify and fix everything. Applies to new "
-                   "plans.",
-                   ["features", "all_at_once"]),
     "TASK_MAX_RETRIES": ("Features", "Retries per ticket", "int", 1,
                          "a worker run that does not finish goes back to READY this many times, then FAILED"),
     "TICKET_QA_MAX_FAILS": ("Features", "QA failures per ticket", "int", 3,
@@ -149,19 +102,8 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                                "checks, missing modules or gate) gets a supervisor's diagnosis before its next worker "
                                "run; a stuck ticket about to be FAILED gets one first. Workers get 3 runs to follow a "
                                "diagnosis, even past the other limits (0 = never)"),
-    "LANE_HALT_AFTER": ("Features", "Halt a lane when tickets share a failure", "int", 2,
-                        "when this many tickets of one feature that are not done fail for the same reason (the same "
-                        "missing module, failing test or broken app), the feature's lane halts: its running leaves "
-                        "stop, the supervisor diagnoses the shared cause once, and DevOps (environment), the plan's "
-                        "repair or a repair ticket on the builder model brings the project back to a working state "
-                        "before the lane goes on (0 = never)"),
     "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
                               "a worker writes a short status update to its ticket at least this often (0 = off)"),
-    "FEATURE_ON_FAIL": ("Features", "When a feature fails QA", "select", "stop",
-                       "stop = the loop stops after the feature's QA rounds, or when its requirements pass but a "
-                       "ticket is not done, and asks you (continue = more rounds, or "
-                       "skip the feature); carry_over = move on to the next feature automatically",
-                       ["stop", "carry_over"]),
     "FEATURE_MAX_ITERATIONS": ("Features", "QA rounds per feature", "int", 3,
                               "after this many rounds of feature-wide QA its failing requirements are carried over"),
     "EXPLOITER": ("Exploiter", "Attack the app before delivery", "select", "features",
@@ -224,7 +166,7 @@ GUIDANCE_KEYS = list(GUIDANCE_FIELDS)
 SECTIONS: dict[str, tuple[str, list[str]]] = {
     "Models": ("Which models the agents use and where they run.", ["Model", "Models per role", "Model host"]),
     "Workflow": ("How the loop plans, builds and verifies, and where it waits for you.",
-                 ["Loop", "Queue", "Features", "Exploiter", "Stories", "Approvals"]),
+                 ["Loop", "Queue", "Features", "Exploiter"]),
     "Development guidance": ("Defaults for every project: how code is structured, tested, checked and run. "
                              "Each project can override them in its Guidance tab.",
                              ["Guidance · Structure", "Guidance · Test", "Guidance · Quality", "Guidance · Run"]),
@@ -268,30 +210,16 @@ def _overrides() -> dict:
         return _cache["data"]
 
 
-# Settings renamed when sprints became features: a value saved or set under the old name still applies.
-RENAMED = {"FEATURE_ON_FAIL": "SPRINT_ON_FAIL", "FEATURE_MAX_ITERATIONS": "SPRINT_MAX_ITERATIONS"}
-OLD_VALUES = {"BUILD_MODE": {"sprints": "features"}}
-
-
 def _raw(key: str):
-    """The value saved on the Settings page, else the environment's, under the key or its old name; None if unset."""
+    """The value saved on the Settings page, else the environment's; None if unset."""
     o = _overrides()
-    for k in (key, RENAMED.get(key)):
-        if k and k in o:
-            return o[k]
-    for k in (key, RENAMED.get(key)):
-        if k and k in os.environ:
-            return os.environ[k]
-    return None
+    return o[key] if key in o else os.environ.get(key)
 
 
 def value(key: str):
     kind, default = FIELDS[key][2], FIELDS[key][3]
     v = _raw(key)
-    if v is None:
-        return default
-    v = _cast(kind, v)
-    return OLD_VALUES.get(key, {}).get(v, v)
+    return default if v is None else _cast(kind, v)
 
 
 HIDDEN = "********"
@@ -330,9 +258,8 @@ def public() -> list[dict]:
         spec = FIELDS[k]
         group, label, kind, default, help_ = spec[:5]
         v = hide_keys(value(k)) if k == "LLM_WORKERS" else value(k)
-        old = RENAMED.get(k, "")
-        source = "settings" if k in _overrides() or old in _overrides() else (
-            "env" if k in os.environ or old in os.environ else "default")
+        source = "settings" if k in _overrides() else (
+            "env" if k in os.environ else "default")
         secret = kind == "secret"
         row = {"key": k, "section": section_of(group), "group": group, "label": label, "type": kind, "help": help_,
                "source": source,
@@ -352,7 +279,6 @@ def update(changes: dict) -> None:
             if k not in FIELDS or v is None:
                 continue
             kind = FIELDS[k][2]
-            data.pop(RENAMED.get(k, ""), None)  # the new name replaces a value saved under the old one
             if v == "" and kind not in ("secret", "text"):
                 data.pop(k, None)
                 continue
@@ -387,38 +313,29 @@ def reset(key: str) -> None:
     with _lock:
         data = json.loads(SETTINGS_FILE.read_text() or "{}") if SETTINGS_FILE.exists() else {}
         data.pop(key, None)
-        data.pop(RENAMED.get(key, ""), None)
         SETTINGS_FILE.write_text(json.dumps(data, indent=2))
         _cache["mtime"] = None
 
 
-ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_REQUIREMENTS",
-             "chat-realist": "MODEL_REQUIREMENTS",
-             "thinker": "MODEL_REQUIREMENTS", "realist": "MODEL_REQUIREMENTS",
-             "chat-requirement-files": "MODEL_REQUIREMENTS",
-             "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "devops": "MODEL_BUILDER",
-             "chat-systems": "MODEL_PLANNING", "designer": "MODEL_PLANNING", "leaf": "MODEL_BUILDER",
-             "merger": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
-             "chat-build": "MODEL_BUILDER", "leaf": "MODEL_LEAF",
+ROLE_KEYS = {"chat-requirements": "MODEL_REQUIREMENTS", "planning": "MODEL_PLANNING",
+             "chat-systems": "MODEL_PLANNING", "designer": "MODEL_PLANNING", "devops": "MODEL_BUILDER",
+             "merger": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "chat-build": "MODEL_BUILDER", "leaf": "MODEL_LEAF",
              "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW", "qa": "MODEL_REVIEW", "supervisor": "MODEL_REVIEW",
-             "exploiter": "MODEL_REVIEW",
-             "chat-ask": "MODEL_ASK"}
-ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),
-         ("MODEL_LEAF", "Leaf worker"), ("MODEL_TESTS", "Test-writer"), ("MODEL_REVIEW", "Reviewer"),
-         ("MODEL_ASK", "Ask chats")]
+             "exploiter": "MODEL_REVIEW", "chat-ask": "MODEL_ASK"}
+ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning and design"),
+         ("MODEL_BUILDER", "Builder"), ("MODEL_LEAF", "Stub filler"), ("MODEL_TESTS", "Test-writer"),
+         ("MODEL_REVIEW", "Reviewer"), ("MODEL_ASK", "Ask chats")]
 
 
 def model_for(role: str | None) -> str:
-    """Model for an agent role like 'builder:T3' or 'chat-requirements'; falls back to the default model. A leaf
-    worker without a model of its own gets the builder's."""
+    """Model for an agent role like 'builder:T3' or 'chat-requirements'; falls back to the default model. Whoever
+    fills stubs gets the builder's without one of its own."""
     phase = (role or "").split(":")[0]
     key = ROLE_KEYS.get(phase)
     if key and value(key):
         return value(key)
     if key == "MODEL_LEAF" and value("MODEL_BUILDER"):
         return value("MODEL_BUILDER")
-    if phase in ("verifier", "reviewer", "qa", "supervisor", "exploiter") and value("REVIEW_MODEL"):  # legacy setting
-        return value("REVIEW_MODEL")
     return value("LLM_MODEL")
 
 
@@ -442,8 +359,6 @@ def mark_setup_done(done: bool = True) -> None:
 def __getattr__(name):
     if name in FIELDS:
         v = value(name)
-        if name == "REVIEW_MODEL":
-            return v or value("LLM_MODEL")
         if name == "LLM_BASE_URL":
             return v.rstrip("/")
         return v

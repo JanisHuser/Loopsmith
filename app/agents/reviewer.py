@@ -2,7 +2,6 @@
 NEEDS REVIEW), with evidence and fix instructions for the builder."""
 from ..domain import checks, criteria
 from ..project import feature_plan, tickets
-from . import access
 from .briefs import req_brief
 from .judge import Judge
 

@@ -166,12 +166,7 @@ def collect(pid: str, sid: str, branch: str) -> bool:
 
 
 def close(pid: str, sid: str) -> None:
-    """Throw the feature's clone and its sandbox away (its work is in main once collected), and the clones and
-    sandboxes of its leaves left over (app/workspace/leafclones.py)."""
-    leaves = store.feature_dir(pid, sid) / "leaves"
-    for leaf in sorted(leaves.iterdir()) if leaves.exists() else []:
-        sandbox.remove_feature(pid, sandbox.leaf_box(sid, leaf.name))
-        leases.forget(pid, sandbox.leaf_box(sid, leaf.name))
+    """Throw the story's clone and its sandbox away (its work is in main once collected)."""
     sandbox.remove_feature(pid, sid)
     leases.forget(pid, sid)
     shutil.rmtree(store.feature_dir(pid, sid), ignore_errors=True)

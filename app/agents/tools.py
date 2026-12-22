@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import config
-from ..workspace import (deps, leafclones, longrun, phases, playbooks, routes, sandbox, structure, syntax, ticketwork,
+from ..workspace import (deps, longrun, phases, playbooks, routes, sandbox, structure, syntax, ticketwork,
                          treeguard)
 from ..workspace.shell import IGNORE_DIRS, PROTECTED, run_shell
 from ..project.skills import Skill
@@ -129,11 +129,6 @@ DEFS = {
     "undo_changes": _fn("undo_changes",
                         "Put files back as they were before your ticket's first run.",
                         {"paths": _lines("files")}, ["paths"]),
-    "split_ticket": _fn("split_ticket", "Keep a part of your ticket; the rest becomes follow-up tickets.",
-                        {"keep": _lines("this ticket's new 'done when' notes"),
-                         "rest": _lines("follow-up tickets in build order, one line each: 'Title: what to do, in "
-                                        "which files'")},
-                        ["keep", "rest"]),
     "submit_diagnosis": _fn(
         "submit_diagnosis", "Submit why the ticket keeps failing. The next worker follows it.",
         {"cause": {"type": "string", "description": "root cause: files, functions, tests"},
@@ -157,26 +152,6 @@ DEFS = {
                           {"req_id": {"type": "string"},
                            "command": {"type": "string", "description": "run from the workspace root"},
                            "description": {"type": "string"}}, ["req_id", "command"]),
-    "create_ticket": _fn("create_ticket", "Add a ticket to this feature's backlog. Returns its id.",
-                         {"title": {"type": "string"},
-                          "type": {"type": "string", "enum": ["story", "task", "chore"]},
-                          "description": {"type": "string",
-                                          "description": "what to build and where: files, functions, contract parts"},
-                          "acceptance": _lines("Done when ... (observable outcomes)"),
-                          "story": {"type": "string", "description": "REQUIRED: the user story it serves (US-n); a "
-                                                                     "sub-task may omit it to take its parent's"},
-                          "requirements": _ids("requirement ids it serves"),
-                          "depends_on": _ids("REQUIRED when it needs another ticket's work: its DIRECT "
-                                             "prerequisites only"),
-                          "parent": {"type": "string", "description": "ticket id this is a sub-task of"},
-                          "criteria": _ids("a leaf: the criterion ids of this feature it delivers (REQ-1.3), 1-3"),
-                          "files": _ids("a leaf: the files it creates or changes, workspace-relative, at most 3 "
-                                        "(tests not counted); a parent gives none"),
-                          "interface": {"type": "string",
-                                        "description": "a leaf: the signatures it implements, copied from the "
-                                                       "contract"},
-                          "done_when": _lines("a leaf: 1-3 unit tests it writes first, as path::test_name")},
-                         ["title", "type", "description"]),
     "read_task": _fn("read_task", "Read a ticket: description, done-when criteria, user stories, parent and "
                      "sub-tasks.",
                      {"ticket": {"type": "string", "description": "TKT-n, default yours"}}, []),
@@ -192,7 +167,6 @@ DEFS = {
                             {"content": {"type": "string", "description": "the whole script"}}, ["content"]),
     "save_analysis": _fn("save_analysis", "Save your analysis. Every later agent reads it.",
                          {"content": {"type": "string", "description": "markdown, every section"}}, ["content"]),
-    "list_tickets": _fn("list_tickets", "List this feature's tickets with their status.", {}, []),
     "submit_verdict": _fn("submit_verdict",
                           "Submit PASS (passed=true), FAIL (passed=false) or NEEDS REVIEW (needs_review=true: you "
                           "cannot verify it for lack of information or environment).",
@@ -248,59 +222,11 @@ DEFS.update({
 })
 
 DEFS.update({
-    "list_requirements": _fn("list_requirements", "Show the user stories and requirements.", {}, []),
-    "upsert_requirement": _fn(
-        "upsert_requirement",
-        "Create a requirement, a verifiable fact (omit id), or update one (fields you omit stay).",
-        {"id": {"type": "string", "description": "e.g. REQ-3"},
-         "title": {"type": "string"}, "description": {"type": "string"},
-         "acceptance_criteria": _lines("concrete, observable criteria"),
-         "verification": {"type": "string", "enum": ["automated", "review"]},
-         "priority": {"type": "string", "enum": ["must", "should", "could"]},
-         "kind": {"type": "string", "enum": ["functional", "non_functional"]}},
-        []),
-    "delete_requirement": _fn("delete_requirement", "Delete a requirement.",
-                              {"id": {"type": "string"}}, ["id"]),
-    "upsert_story": _fn("upsert_story", "Create a user story (omit id) or update one (fields you omit stay).",
-                        {"id": {"type": "string", "description": "e.g. US-2"},
-                         "title": {"type": "string"}, "as_a": {"type": "string"}, "i_want": {"type": "string"},
-                         "so_that": {"type": "string"},
-                         "requirements": _ids("existing requirement ids it delivers"),
-                         "acceptance_criteria": _lines("creates a new linked requirement with these"),
-                         "edge_cases": _lines()},
-                        []),
-    "hand_over_to_realist": _fn("hand_over_to_realist",
-                                "Let the Realist turn the concept into scored user stories. Only after the user "
-                                "agreed that discovery is done.",
-                                {"note": {"type": "string",
-                                          "description": "what the user agreed, e.g. open questions they accept"}},
-                                []),
-    "resolve_concern": _fn("resolve_concern",
-                           "Resolve a Realist's concern; the resolution becomes a decision of the concept. Only with "
-                           "the user's decision.",
-                           {"number": {"type": "integer", "description": "from 1"},
-                            "resolution": {"type": "string", "description": "what the user decided"}},
-                           ["number", "resolution"]),
-    "raise_concern": _fn("raise_concern",
-                         "Add a concern the user must decide on: something risky, unrealistic, ambiguous or "
-                         "conflicting.",
-                         {"concern": {"type": "string", "description": "one or two sentences"}},
-                         ["concern"]),
-    "rescore_stories": _fn("rescore_stories",
-                           "Let the Realist rewrite and rescore all stories and requirements and replace the "
-                           "concerns. Only when the user agreed.",
-                           {"note": {"type": "string", "description": "what the user agreed"}},
-                           []),
     "start_implementation": _fn("start_implementation",
                                 "Start the build loop; its progress goes to a new Implementation chat. Only when the "
                                 "user asked to start.",
                                 {"note": {"type": "string", "description": "what the user asked for"}},
                                 []),
-    "update_concept": _fn("update_concept", "Update the product concept: given fields are replaced, others stay.",
-                          {"problem": {"type": "string"},
-                           **{k: _lines() for k in ("goals", "functionality", "constraints", "open_questions",
-                                                    "decisions")}},
-                          []),
     "ask_user": _fn("ask_user",
                     "Ask the user questions as a card. Ends your turn; the answers are their next message. One "
                     "question per line with its input: [one: A | B] radio buttons, [many: A | B] checkboxes, [text] "
@@ -372,29 +298,6 @@ UNDO_FIRST = ("not undone yet: undo_changes puts {rel} back as it was BEFORE YOU
               "and correct it with edit_file or replace_lines. If the whole file has to go back, call undo_changes "
               "again with the same path.")
 UNDO_HINT = " To take back all your ticket changed in it, call undo_changes."
-# The recipe manager's leaf model replaced the app's main.py (543 lines) with 21 of its own, three tickets in two
-# days, each with a reason ("requires adding the get_preferences function"): the app no longer started in its clone,
-# and two of the tickets ended FAILED for the user.
-# The recipe manager's TKT-83 on the leaf model: its ticket named recipes/import_service.py, the app's is
-# src/app/services/import_service.py (335 lines). Refused once, it wrote the second one: 15 lines that nothing
-# imports, with a name it never defined. Its own test passed on them, QA passed it, the ticket was done.
-TWIN_NOT_HERE = ("error: not written. {path} would be a second module named like {twin}: the app imports {twin}, so "
-                 "nothing would use the new one. This run does not create it. Read {twin} and add what your ticket "
-                 "needs to it with edit_file (a function, a method, an import; to add after its last line, replace "
-                 "that line with itself plus the new lines), and import it from there in your test.")
-# The recipe manager's TKT-66 is done by recipes/test_import_service.py::test_partial_import_failure. Its worker moved
-# that file to tests/unit/ ("the correct location for unit tests", allowed with a reason) and worked 80 minutes on the
-# copy: every finish was refused, "recipes/test_import_service.py does not exist", and the ticket was FAILED for the
-# user.
-TEST_STAYS = ("error: undone: {files} stays where it is. This ticket is done by {tests}, and QA runs it at that "
-              "path: a test of that name in another file does not count. Change what is in the file with edit_file; "
-              "a test file of your own elsewhere is fine beside it.")
-STAYS_NOTE = (" {files} stays at its path whatever is in it: this ticket is done by {tests}, QA runs it there (a "
-              "command that moves or deletes the file is undone).")
-NOT_YOUR_FILE = ("error: not allowed. {files}: not a file of this ticket (its files: {own}), so it is not this "
-                 "ticket's to rewrite or delete. Other tickets' code is in it. Keep it as it is and add only what "
-                 "your ticket needs there with edit_file (an import, a route, a line of wiring): a small edit needs "
-                 "no permission. To take back what you changed in it, call undo_changes.")
 
 
 # Reviewers never change the repository's state; the files a command changed are put back (ToolBox guard).
@@ -505,8 +408,6 @@ class ToolBox:
         self.started: set[str] = set()  # the skills in its system prompt (start_with)
         self.loaded: dict[str, Skill] = {}  # the ones it loaded on the way
         self.rewrites: dict[str, str] = {}  # existing files it may rewrite or delete -> the reason (allow_rewrite)
-        self.own: set[str] | None = None  # a leaf model's run: its leaf's files, the only ones it may rewrite
-        self.done_by: dict[str, list[str]] = {}  # a leaf's own tests by their file: it is never moved or deleted
         self.on_rewrite: Callable[[list[str], str], None] | None = None
         self.ticket = ""  # builder on a ticket: its id, and the commit it started from (ticketwork.start)
         self.ticket_start = ""
@@ -607,7 +508,6 @@ class ToolBox:
         rewrite code that was there when the run started, unless it said why (allow_rewrite)."""
         touched = touched | {self._moved[p] for p in touched if p in self._moved}
         bad: dict[str, str] = {}
-        stays: list[str] = []
         undo: set[str] = set()
         whole = treeguard.changes(self.root, self._start or "", after)
         added = {c.path: treeguard.read(self.root, after, c.path) or "" for c in whole
@@ -615,10 +515,6 @@ class ToolBox:
             if any(c.kind == "D" for c in whole) else {}
         for c in whole:
             rel = c.old or c.path
-            if c.kind in ("D", "R") and c.paths & touched and rel in self.done_by:
-                stays.append(rel)
-                undo |= c.paths
-                continue
             if c.kind == "A" or not c.paths & touched or Path(rel).suffix not in structure.SOURCE_EXT:
                 continue
             original = treeguard.read(self.root, self._start or "", rel) or ""
@@ -640,21 +536,12 @@ class ToolBox:
             else:
                 continue
             undo |= c.paths | {p for p in touched if self._moved.get(p) == rel}
-        if not bad and not stays:
+        if not bad:
             return ""
         treeguard.restore(self.root, before, undo)
-        out = "\n" + self._stays(TEST_STAYS, stays) if stays else ""
-        if bad:
-            out += ("\nerror: undone, this command may not do that to existing code: "
-                    + ", ".join(f"{rel} ({what})" for rel, what in bad.items())
-                    + f". {REWRITE_HINT}{UNDO_HINT if self.ticket_start else ''}")
-        return out
-
-    def _stays(self, text: str, rels: list[str]) -> str:
-        """`text` for the files of this ticket's own tests among `rels`, '' when none is."""
-        mine = [r for r in rels if r in self.done_by]
-        tests = ", ".join(t for r in mine for t in self.done_by[r])
-        return text.format(files=", ".join(mine), tests=tests) if mine else ""
+        return ("\nerror: undone, this command may not do that to existing code: "
+                + ", ".join(f"{rel} ({what})" for rel, what in bad.items())
+                + f". {REWRITE_HINT}{UNDO_HINT if self.ticket_start else ''}")
 
     def _rewrites(self, rel: str, original: str, now: str, result: str) -> bool:
         """Whether a change from `now` to `result` leaves too little of `original`, the text when the run started.
@@ -752,12 +639,10 @@ class ToolBox:
             rels.append(self._rel(full))
         if not rels:
             return "error: give the files you will rewrite or delete"
-        if self.own is not None and (others := [r for r in rels if r not in self.own]):
-            return NOT_YOUR_FILE.format(files=", ".join(others), own=", ".join(sorted(self.own)) or "none")
         self.rewrites.update(dict.fromkeys(rels, str(reason).strip()))
         if self.on_rewrite is not None:
             self.on_rewrite(rels, str(reason).strip())
-        return f"noted for QA: you may now rewrite or delete {', '.join(rels)}{self._stays(STAYS_NOTE, rels)}"
+        return f"noted for QA: you may now rewrite or delete {', '.join(rels)}"
 
     def t_undo_changes(self, paths):
         rels = []
@@ -773,11 +658,7 @@ class ToolBox:
         return "\n".join(out)
 
     def _undo(self, rel: str) -> str:
-        """One file back as it was before the ticket; a leaf's playbook as the feature branch has it (its playbooks
-        may have been fixed since the leaf started, and going back to the start would lose that)."""
-        if rel.startswith(f"{playbooks.PLAYBOOK_DIR}/") and leafclones.is_leaf(self.root):
-            done = leafclones.from_feature(self.root, [rel])
-            return f"{rel}: " + ("back as" if done else "already as") + " the feature branch has it"
+        """One file back as it was before the ticket."""
         if rel in self._originals and rel not in self.undo_told:  # this run edited it: is the last edit meant?
             self.undo_told.add(rel)
             if (n := ticketwork.lost(self.root, self.ticket_start, rel)) >= UNDO_ASKS:
@@ -825,9 +706,6 @@ class ToolBox:
         if full.is_dir():
             return f"error: {path} is a directory. list_files(path=\"{path}\") shows what is in it."
         rel = self._rel(full)
-        if rel in self.done_by:
-            return (f"error: {rel} does not exist. It is where this ticket's own test goes "
-                    f"({', '.join(self.done_by[rel])}): write it there with write_file.")
         return f"error: {path} does not exist. list_files shows what does; search without path looks everywhere."
 
     def t_write_file(self, path: str, content: str):
@@ -870,10 +748,7 @@ class ToolBox:
 
     def _twin(self, rel: str) -> str:
         """A new source file with the name of an existing module, or in a top-level directory the project has no
-        code in, is refused once in a run (structure.misplaced); written again, it is meant. A leaf model's run
-        does not write a second module at all (TWIN_NOT_HERE)."""
-        if self.own is not None and (found := structure.twins(structure.list_files(self.root), rel)):
-            return TWIN_NOT_HERE.format(path=rel, twin=found[0])
+        code in, is refused once in a run (structure.misplaced); written again, it is meant."""
         if rel in self.twins_told or not (why := structure.misplaced(structure.list_files(self.root), rel)):
             return ""
         self.twins_told.add(rel)

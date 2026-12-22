@@ -6,7 +6,7 @@ import pytest
 
 from app.core import store
 from app.loop import actions, attack, features, pipeline, ticket_qa, verify
-from app.project import exploits, tickets
+from app.project import exploits, ticket_failures, tickets
 from app.workspace import arena
 from app.workspace.arena import Shot
 
@@ -237,7 +237,7 @@ def test_ticket_qa_fires_the_exploit_again(pid, world, monkeypatch):
     world["works"] = {"idor"}
     passed, findings = ticket_qa.check(pid, EV(), tid, [])
     assert not passed and "X-1 still works" in findings[0]
-    assert tickets.failure_keys(findings[0]) == ["attack:X-1"]
+    assert ticket_failures.failure_keys(findings[0]) == ["attack:X-1"]
     world["works"] = set()
     assert ticket_qa.check(pid, EV(), tid, []) == (True, [])
 

@@ -21,11 +21,8 @@ from .report import GATES
 
 
 def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = True,
-           label: str = "", later: set[str] | None = None, review: bool = True) -> tuple[list[dict], dict]:
+           label: str = "") -> tuple[list[dict], dict]:
     """`scope` limits the round to those requirements (a feature); the gates always cover the whole project.
-    `later`: criteria a later feature delivers, not held in this round (feature_plan.later_criteria).
-    review=False: the checks and gates decide, no reviewer is asked and no requirement's verdict is changed (the QA
-    of a specified leaf: its parent and its feature are reviewed).
     Returns (per-requirement results, project-level gates)."""
     p = store.load(pid)
     reqs = [r for r in p["requirements"] if scope is None or r["id"] in scope]
@@ -36,7 +33,7 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     clones.sync_checks(pid)  # in a feature's clone: the locked checks, whatever a command did to them
     acceptance.run_setup(pid)
     quality.write_configs(store.lsdir(pid), g)
-    checks = _run_checks(pid, stop_ev, p, reqs, later or set())
+    checks = _run_checks(pid, stop_ev, p, reqs)
     runner.step(pid, "unit_tests", f"Iteration {p['iteration']}: unit tests and coverage")
     tests = phases.run_tests(ws, p["plan"], timeout=900, coverage=True)
     store.emit(pid, "gate", phases.summary("tests", tests).split("\n")[0], gate="tests", passed=tests["passed"])
@@ -54,14 +51,7 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     for req in reqs:
         runner.check(stop_ev)
         runner.step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
-        held = {**req, "later_criteria": sorted(set(criteria.ids(req)) & (later or set()))}
-        if not review:
-            c = checks.get(req["id"])
-            ok = c is None or c["passed"]
-            results.append({"id": req["id"], "passed": ok, "check": c, "verdict": None,
-                            "outcome": "PASS" if ok else "FAIL", "code": ""})
-            continue
-        result = _judge(pid, stop_ev, p, held, checks.get(req["id"]), round_info, req_code(ws, p, req["id"], whole),
+        result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info, req_code(ws, p, req["id"], whole),
                         broken=broken)
         results.append({"id": req["id"], **result})
     def record(p: dict) -> None:
@@ -75,14 +65,14 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     return results, gates
 
 
-def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict], later: set[str]) -> dict[str, dict]:
+def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict]) -> dict[str, dict]:
     """TEST: the locked acceptance checks."""
     checks: dict[str, dict] = {}
     for req in reqs:
         runner.check(stop_ev)
         if (req.get("check") or {}).get("command"):
             runner.step(pid, "acceptance_tests", f"Iteration {p['iteration']}: acceptance test of {req['id']}")
-            c = run_check(store.workspace(pid), req, later, p.get("plan"))
+            c = run_check(store.workspace(pid), req, p.get("plan"))
             if c.get("void"):  # judged by review this round; acceptance.ensure_checks has it written again
                 store.emit(pid, "warn", f"{req['id']} check not run, it says nothing about the code:\n"
                                         f"{checkrules.note(c['void'])}", req=req["id"])
@@ -190,9 +180,8 @@ def _with_app(ws: Path, cmd: str, plan: dict) -> tuple[int, str, str] | str:
     return int(code.strip()) if code.strip().lstrip("-").isdigit() else 1, body, str(r.get("log") or "")
 
 
-def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | None = None) -> dict:
-    """The requirement's check, judged by its criteria (domain/checks.py): those in `later` are not held. plan: the
-    project's plan; a check that talks to the app over HTTP is run with the plan's app started.
+def run_check(ws: Path, req: dict, plan: dict | None = None) -> dict:
+    """The requirement's check, judged by its examples (domain/checks.py). plan: the project's plan; a check that talks to the app over HTTP is run with the plan's app started.
     {exit, passed, output, criteria, summary}. A check that breaks the rules of a check (project/checkrules.py: it
     starts the app itself, it is written for a framework the project does not have, ...) is not run: its result
     says why in `void`, and whoever asked treats the requirement as one without a check. The recipe manager's REQ-4
@@ -200,10 +189,10 @@ def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | N
     cmd = criteria_checks.command(req["check"]["command"])
     plan = plan or {}
     found = [why] if (why := checkrules.hollow(cmd, ws)) else checkrules.flaws(
-        req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws), later=later)
+        req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws))
     if found:
         return {"exit": -1, "passed": False, "void": found, "output": VOID.format(why=checkrules.note(found)),
-                "criteria": {"passed": False, "by": "exit", "criteria": {}, "later": []},
+                "criteria": {"passed": False, "by": "exit", "criteria": {}},
                 "summary": "not run: the check says nothing about the code as it is"}
     can_start = bool(((plan.get("run") or {}).get("start") or "").strip())
     served: tuple[int, str, str] | str | None = None
@@ -222,8 +211,7 @@ def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | N
         # recipe manager's REQ-10 check failed on "no such table: recipes" for a ticket whose file was a view; its
         # workers and the supervisor went after the status code of another route, six runs long.
         app = "\n".join(x for x in (app, f"What the check's output says about the app:\n{hint}") if x)
-    ids = criteria.ids(req)
-    v = criteria_checks.verdict(out, code, ids, set(ids) - later if later and set(ids) & later else None)
+    v = criteria_checks.verdict(out, code, criteria.ids(req))
     return {"exit": code, "passed": v["passed"], "criteria": v, "summary": criteria_checks.summary(v), "app": app,
             "output": "\n".join(x for x in (note, phases.digest(out, 4000), app) if x)}
 

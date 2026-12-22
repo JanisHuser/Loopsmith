@@ -5,7 +5,7 @@ import pytest
 from app.agents import builder, supervisor
 from app.core import config, store, workers
 from app.loop import supervision
-from app.project import tickets
+from app.project import ticket_thread, tickets
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def test_a_stuck_ticket_gets_a_diagnosis_its_next_worker_reads(project, monkeypa
     assert calls == [["tests/test_v.py::test_get"]]
     t = tickets.get(store.load(pid), tid)
     assert t["comments"][-1]["kind"] == "diagnosis" and t["comments"][-1]["by"] == f"supervisor:{tid}"
-    assert "Root cause: c" in tickets.latest_diagnosis(t)
+    assert "Root cause: c" in ticket_thread.latest_diagnosis(t)
     assert supervision.before_work(pid, threading.Event(), tid) is True and len(calls) == 1  # not again right away
 
 
@@ -138,7 +138,7 @@ def test_a_leaf_stuck_on_its_own_playbooks_gets_the_features_back_without_a_supe
     with store.in_leaf(pid, "F1", tid):
         assert supervision.before_work(pid, threading.Event(), tid) is True
     assert back == [("F1", tid)] and calls == []  # put back, no supervisor run
-    note = tickets.latest_diagnosis(tickets.get(store.load(pid), tid))
+    note = ticket_thread.latest_diagnosis(tickets.get(store.load(pid), tid))
     assert "ansible/base.yml" in note and "put them back" in note
     with store.in_feature(pid, "F1"):
         assert supervision.before_work(pid, threading.Event(), other) is True

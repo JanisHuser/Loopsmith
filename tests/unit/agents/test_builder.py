@@ -3,7 +3,7 @@ import pytest
 
 from app.agents import base, builder, devops
 from app.core import store
-from app.project import tickets
+from app.project import ticket_failures, tickets
 
 RUN = {"start": "uvicorn app.main:app --port 8000", "ready": "curl -sf http://localhost:8000/health",
        "smoke": "curl -sf http://localhost:8000/api/projects"}
@@ -135,7 +135,7 @@ def test_a_package_installed_by_hand_and_declared_nowhere_refuses_the_finish(tic
     tb.hand_installed = ["httpx", "psycopg2_binary"]
     out = tb.execute("finish", {"summary": "done"})[0]
     assert "dependencies: FAIL" in out and "httpx" in out and "psycopg2" not in out.split("FAIL", 1)[1]
-    assert tickets.failure_keys(out) == ["gate:dependencies"]
+    assert ticket_failures.failure_keys(out) == ["gate:dependencies"]
     (ws / "requirements.txt").write_text("fastapi==0.115.0\npsycopg2-binary==2.9.9\nhttpx>=0.27\n")
     assert tb.execute("finish", {"summary": "done"})[0] == "done"
 

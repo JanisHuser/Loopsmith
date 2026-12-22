@@ -32,8 +32,6 @@ def start(pid: str) -> dict:
     p = store.load(pid)
     if runner.is_running(pid):
         raise RuntimeError("a job is already running for this project; wait for it or stop it first")
-    if not p.get("stories") and not p.get("requirements"):
-        raise RuntimeError("there are no user stories or requirements yet; write them before implementing")
     s = store.create_session(pid, MODE, TITLE)
     s["messages"].append({"role": "assistant", "content": INTRO})
     store.save_session(pid, s)

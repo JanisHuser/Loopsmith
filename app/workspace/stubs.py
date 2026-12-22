@@ -166,8 +166,29 @@ def source(text: str, symbol: str) -> str:
     return "\n".join(rows[_top(node, rows) - 1:node.end_lineno])
 
 
-def signatures(found: list[Found]) -> str:
-    """The signatures of a system, file by file: what a body may call. The same text whatever stub is being filled."""
+SIGNATURES_MAX = 24_000  # characters of signatures a call gets; a small project's all fit
+
+
+def signatures(found: list[Found], near: str = "") -> str:
+    """The signatures of a system, file by file: what a body may call. The same text whatever stub is being filled, as
+    long as they all fit (SIGNATURES_MAX). In a larger project those around the stub `near`: its own file, what it
+    calls, and the files of what it calls."""
+    text = _said(found)
+    if len(text) <= SIGNATURES_MAX or not near:
+        return text
+    me = next((f for f in found if f.name == near), None)
+    called = {n for n in (me.calls if me else ())}
+    files_ = {near.split(":")[0], *(n.split(":")[0] for n in called)}
+    first = [f for f in found if f.name in called or f.file == near.split(":")[0]]
+    around = [f for f in found if f.file in files_]
+    for part in (around, first):
+        if len(text := _said(part)) <= SIGNATURES_MAX:
+            break
+    return (f"{text[:SIGNATURES_MAX]}\n# (of {len(found)} functions only those around this one are shown; name any "
+            f"other in your answer when the body needs it)")
+
+
+def _said(found: list[Found]) -> str:
     out, file = [], ""
     for f in found:
         if f.file != file:

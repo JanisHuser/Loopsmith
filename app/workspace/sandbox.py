@@ -191,27 +191,10 @@ def _disconnect(c) -> None:
         raise SandboxError(f"{c.name} could not be taken off the network: {', '.join(_networks(c))}")
 
 
-LEAF_SEP = "."  # a leaf's workspace is "F1.TKT-7": feature ids and ticket ids never hold a dot
-
-
-def leaf_box(sid: str, tid: str) -> str:
-    """The workspace of leaf `tid` of feature `sid` built in a clone of its own (app/workspace/leafclones.py)."""
-    return f"{sid}{LEAF_SEP}{tid}"
-
-
-def split_leaf(box: str) -> tuple[str, str] | None:
-    """(feature, leaf) of a leaf's workspace, None for any other."""
-    sid, sep, tid = box.partition(LEAF_SEP)
-    return (sid, tid) if sep and sid and tid else None
-
-
 def _rel(sid: str) -> str:
-    """The workspace's folder inside the project's data: main, the user's demo, an arena, a feature's clone or the
-    clone of one of its leaves."""
+    """The workspace's folder inside the project's data: main, the user's demo, an arena or a story's clone."""
     if is_arena(sid):
         return f"{ARENA}/{sid}/workspace"
-    if parts := split_leaf(sid):
-        return f"features/{parts[0]}/leaves/{parts[1]}/workspace"
     return "workspace" if not sid else "demo/workspace" if sid == DEMO else f"features/{sid}/workspace"
 
 
@@ -238,7 +221,7 @@ def uses_terraform() -> bool:
 
 def key_for(cwd: Path) -> tuple[str, str] | None:
     """(project id, feature id) of the workspace cwd is in: feature '' for the main workspace, DEMO for the user's
-    demo, arena_box(...) for the exploiter's, leaf_box(...) for a leaf's clone; None outside one."""
+    demo, arena_box(...) for the exploiter's; None outside one."""
     from ..core import store
     try:
         rel = Path(cwd).resolve().relative_to(Path(store.PROJECTS_DIR).resolve())
@@ -249,8 +232,6 @@ def key_for(cwd: Path) -> tuple[str, str] | None:
         return parts[0], ""
     if len(parts) >= 3 and parts[1] == DEMO and parts[2] == "workspace":
         return parts[0], DEMO
-    if len(parts) >= 6 and parts[1] == "features" and parts[3] == "leaves" and parts[5] == "workspace":
-        return parts[0], leaf_box(parts[2], parts[4])
     if len(parts) >= 4 and parts[1] in ("features", ARENA) and parts[3] == "workspace":
         return parts[0], parts[2]
     return None

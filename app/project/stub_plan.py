@@ -12,8 +12,7 @@ A stub's state changes only along ALLOWED (move):
 
 A failing stub climbs a ladder of six steps, each once: one call, one more call with the gate's output, the big model,
 a run with tools, a dispute, the user. Its step is never set back: a stub that was filled at step 2 and fails again
-later goes on at step 3. A ticket is an unfilled stub; nobody plans them. The one exception is a story that had to be
-designed again (start_over): the tries before were made in a design no body could pass in.
+later goes on at step 3. A ticket is an unfilled stub; nobody plans them.
 """
 import time
 from collections.abc import Iterable
@@ -57,7 +56,8 @@ def sync(plan: dict, found: Iterable[Found], system: str = "", story: str = "", 
     (the first story that reaches a stub fills it); with only_linked, only when an entry point of the plan reaches
     it: an empty function nobody links yet is a later story's. Returns the filled stubs that are unfilled again: their
     signature changed, one they call changed its signature, or their body is gone."""
-    found = list(found)
+    apart = set(plan.get("apart") or [])  # empty before the project began: unfinished on purpose
+    found = [f for f in found if f.name not in apart]
     plan["calls"] = {f.name: list(f.calls) for f in found}
     linked = {n for e in plan["links"] for n in _closure(plan, e)} if only_linked else None
     stubs, seen, reopened, changed = plan["stubs"], set(), [], set()
@@ -236,17 +236,6 @@ def say_left_out(name: str, story: str) -> str:
             f"reaches it, so nobody writes its body and whatever calls it cannot pass a test. Give it its typed "
             f"signature and its docstring, and name it in a contract line above the stub that calls it "
             f"(`# @calls {name.split(':')[1]}`). Delete it when the story does not need it")
-
-
-def start_over(plan: dict, story: str) -> list[str]:
-    """The stubs of a story that are not filled start their ladder again: the story was designed again, and their
-    tries so far were made in a design no body could pass in. Returns them."""
-    out = []
-    for name, s in sorted(plan["stubs"].items()):
-        if s["story"] == story and s["state"] != FILLED and s["step"]:
-            s.update(step=0, failure="")
-            out.append(name)
-    return out
 
 
 # ---- what is measured

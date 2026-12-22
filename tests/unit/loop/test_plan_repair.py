@@ -7,7 +7,7 @@ import pytest
 from app.agents.architect import PlanRepair, validate_commands
 from app.core import store
 from app.loop import pipeline, plan_repair, supervision
-from app.project import plan_commands, tickets
+from app.project import plan_commands, ticket_failures, ticket_thread, tickets
 from app.workspace import phases, plancheck
 
 BAD_SETUP, GOOD_SETUP = "pip install fastapi sqlite3", "pip install fastapi"
@@ -54,7 +54,7 @@ def test_a_plan_that_cannot_work_is_corrected_and_its_ticket_goes_back_to_the_wo
     assert commands(pid)["setup"] == GOOD_SETUP and commands(pid)["start"] == GOOD_START
     assert "No matching distribution" in seen[0]["failure"] and "never starts the app" in seen[1]["failure"]
     t = tickets.get(store.load(pid), tid)
-    assert t["status"] == "ready" and t["attempts"] == 0 and tickets.failures_counted(t) == 0
+    assert t["status"] == "ready" and t["attempts"] == 0 and ticket_failures.failures_counted(t) == 0
     assert any("plan commands corrected" in d["text"] for d in store.load(pid)["decisions"])
 
 
@@ -103,7 +103,7 @@ def test_a_ticket_stuck_on_the_run_gate_has_its_plan_checked_before_a_supervisor
     answers(monkeypatch, {"setup": GOOD_SETUP, "start": GOOD_START})
     assert supervision.before_work(pid, threading.Event(), tid) is True
     t = tickets.get(store.load(pid), tid)
-    assert "the plan was wrong, not the code" in tickets.latest_diagnosis(t) and commands(pid)["setup"] == GOOD_SETUP
+    assert "the plan was wrong, not the code" in ticket_thread.latest_diagnosis(t) and commands(pid)["setup"] == GOOD_SETUP
 
 
 def test_the_build_checks_the_plan_before_anyone_builds_on_it(project, monkeypatch):

@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from ..core import config, llm, store, swap, usage, workers
 from ..domain import runs
-from ..project import tickets
+from ..project import ticket_failures
 from ..workspace import leases
 from .tools import ToolBox
 
@@ -145,7 +145,7 @@ class Progress:
         refusals = int(getattr(tools, "refusals", 0) or 0)
         if name == "finish" and refusals > self.refusals:
             refused = str(getattr(tools, "refused", "") or out)
-            keys = tickets.failure_keys(refused)
+            keys = ticket_failures.failure_keys(refused)
             if keys and keys == self.refused_keys:
                 return (f"finish was refused twice in a row for the same reason ({', '.join(keys)}). Last "
                         f"refusal:\n{refused[-3000:]}")

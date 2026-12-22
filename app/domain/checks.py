@@ -52,17 +52,14 @@ def criteria_results(output: str) -> dict[str, bool]:
     return out
 
 
-def verdict(output: str, code: int, criteria: list[str], scope: set[str] | None = None) -> dict:
-    """The check of one requirement whose criteria are `criteria` (ids), held to those in `scope` (None: all of them).
-    {"passed", "by": "criteria" | "exit", "criteria": {id: True | False | None (not found)}, "later": [ids out of
-    scope]}"""
+def verdict(output: str, code: int, criteria: list[str]) -> dict:
+    """The check of one requirement whose criteria are `criteria` (ids).
+    {"passed", "by": "criteria" | "exit", "criteria": {id: True | False | None (not found)}}"""
     named = {c: ok for c, ok in criteria_results(output).items() if c in criteria}
-    later = [c for c in criteria if scope is not None and c not in scope]
     if not named:
-        return {"passed": code == 0, "by": "exit", "criteria": {}, "later": later}
-    held = {c: named.get(c) for c in criteria if c not in later}
-    passed = all(v is True for v in held.values()) and (code == 0 or scope is not None)
-    return {"passed": passed, "by": "criteria", "criteria": held, "later": later}
+        return {"passed": code == 0, "by": "exit", "criteria": {}}
+    held = {c: named.get(c) for c in criteria}
+    return {"passed": all(v is True for v in held.values()) and code == 0, "by": "criteria", "criteria": held}
 
 
 def command(cmd: str) -> str:
@@ -74,15 +71,12 @@ def command(cmd: str) -> str:
 
 
 def summary(v: dict) -> str:
-    """One line for the people and agents reading a result: which criteria failed, which come later."""
+    """One line for the people and agents reading a result: which criteria failed."""
     if v["by"] == "exit":
         return ""
     bad = [c for c, ok in v["criteria"].items() if ok is not True]
-    parts = [f"criteria failing: {', '.join(f'{c} (not found)' if v['criteria'][c] is None else c for c in bad)}"
-             if bad else f"criteria passing: {len(v['criteria'])}"]
-    if v["later"]:
-        parts.append(f"delivered by a later feature, not held now: {', '.join(v['later'])}")
-    return "; ".join(parts)
+    return (f"criteria failing: {', '.join(f'{c} (not found)' if v['criteria'][c] is None else c for c in bad)}"
+            if bad else f"criteria passing: {len(v['criteria'])}")
 
 
 _TALLY = re.compile(r"\s*\d+ (?:passed|failed|errors?|skipped)\b")  # pytest -q ends without a ruler

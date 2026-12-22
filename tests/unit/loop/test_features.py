@@ -13,7 +13,7 @@ from app.loop import actions
 from app.loop import build
 from app.agents import builder as builder_agent
 from app.loop import ticket_qa
-from app.project import tickets
+from app.project import ticket_failures, ticket_thread, tickets
 from app.agents import base
 from app.loop import verify
 from app.workspace import clones, github
@@ -144,7 +144,7 @@ def test_a_feature_with_a_failed_ticket_waits_for_the_user_and_so_do_the_feature
     features.start(project)  # the user continues: the ticket is built again, F2 still waits
     assert launched == ["F1"]
     t = tickets.get(store.load(project), a["id"])
-    assert (t["status"], t["priority"], tickets.failures_counted(t)) == ("ready", "A", 0)
+    assert (t["status"], t["priority"], ticket_failures.failures_counted(t)) == ("ready", "A", 0)
     assert features.run_feature(project, threading.Event(), "F1") is True
     assert [r[0] for r in runs] == [f"builder:{a['id']}", f"builder:{b['id']}"]
     assert store.load(project)["plan"]["features"][1]["status"] == "done"
@@ -297,7 +297,7 @@ def test_a_ticket_from_before_brings_its_own_branch_onto_the_feature_branch(proj
 def test_a_failing_story_sends_its_done_ticket_back_to_its_worker(project, monkeypatch):
     p = store.load(project)
     story = tickets.add(p, "F1", "story 2", "story", requirements=["REQ-2"])
-    tickets.comment(p, story["id"], "user", "mind negative numbers")
+    ticket_thread.comment(p, story["id"], "user", "mind negative numbers")
     tickets.set_status(p, story["id"], "done", "qa")
     store.save(p)
     scripted_verify(monkeypatch, [["REQ-2"], []])
@@ -617,7 +617,7 @@ def test_reopen_a_carried_feature(project, monkeypatch):
     p = store.load(project)
     assert [s["status"] for s in p["plan"]["features"]] == ["active", "todo"]
     assert [(t["status"], t["priority"]) for t in p["tickets"]] == [("ready", "A"), ("ready", "A")]
-    assert [tickets.failures_counted(t) for t in p["tickets"]] == [0, 0]  # else the next stumble fails them again
+    assert [ticket_failures.failures_counted(t) for t in p["tickets"]] == [0, 0]  # else the next stumble fails them again
     assert p["decisions"][-1]["text"].startswith("Feature F0 reopened")
     with pytest.raises(RuntimeError, match="not a finished feature"):
         actions.reopen_feature(project, "F1")
@@ -643,7 +643,7 @@ def test_a_ticket_given_to_the_worker_is_built_on_its_feature_branch_and_qa_chec
     runs, checks = scripted_workers(monkeypatch)
     p = store.load(project)
     t = tickets.add(p, "F1", "x", requirements=["REQ-1"])
-    tickets.comment(p, t["id"], "user", "keep it small")
+    ticket_thread.comment(p, t["id"], "user", "keep it small")
     tickets.hand_over(p, t["id"], "worker-1")
     p["status"] = "stopped"
     store.save(p)
@@ -722,7 +722,7 @@ def test_a_ticket_without_a_qa_verdict_waits_for_the_user_and_costs_no_attempt(p
     t = store.mutate(project, built)
     assert features._qa(project, threading.Event(), t, []) is False
     t = tickets.get(store.load(project), t["id"])
-    assert t["status"] == "blocked" and t["waiting_on"] and tickets.failures_counted(t) == 0 and not t["reopens"]
+    assert t["status"] == "blocked" and t["waiting_on"] and ticket_failures.failures_counted(t) == 0 and not t["reopens"]
 
 
 def test_a_feature_is_planned_before_its_checks_are_written_and_built(project, monkeypatch):
@@ -977,9 +977,9 @@ def test_a_remark_of_the_user_reaches_the_next_worker_before_the_old_checkpoint(
     monkeypatch.setenv("TICKET_SUPERVISE_AFTER", "0")
     p = store.load(project)
     t = tickets.add(p, "F1", "search", "story", requirements=["REQ-1"])
-    tickets.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. implement the imports",
+    ticket_thread.comment(p, t["id"], "builder:TKT-1", "Checkpoint:\nNext steps:\n1. implement the imports",
                     kind="checkpoint")
-    tickets.comment(p, t["id"], "user", "search only, the imports are TKT-52's")
+    ticket_thread.comment(p, t["id"], "user", "search only, the imports are TKT-52's")
     store.save(p)
     pipeline.to_development(project)
     features.work_tickets(project, threading.Event(), "F1", "Feature F1", "development")

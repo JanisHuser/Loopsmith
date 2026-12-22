@@ -9,7 +9,7 @@ The answer is attached to the ticket (description) or the story (clarifications,
 import time
 from typing import Any
 
-from . import lifecycle, tickets
+from . import decisions, tickets
 
 
 def _now() -> float:
@@ -41,9 +41,9 @@ def ask(p: dict, kind: str, ref: str, question: str, by: str, assumption: str = 
          "answer": "", "asked": _now(), "answered": None}
     all_(p).append(c)
     if assumption:
-        lifecycle.log(p, "assumption", f"{ref}: {question} → assumed: {assumption}", by, c["id"])
+        decisions.log(p, "assumption", f"{ref}: {question} → assumed: {assumption}", by, c["id"])
     else:
-        lifecycle.log(p, "clarification", f"{ref}: {question}", by, c["id"])
+        decisions.log(p, "clarification", f"{ref}: {question}", by, c["id"])
         if kind == "ticket" and tickets.get(p, ref):
             t = tickets.set_status(p, ref, "blocked", by, f"waiting for {c['id']}: {question[:200]}")
             t["waiting_on"] = c["id"]
@@ -71,7 +71,7 @@ def answer(p: dict, cid: str, text: str, by: str = "user") -> dict:
             if r["id"] == c["ref"]:
                 r.setdefault("clarifications", []).append({"q": c["question"], "a": text})
                 r["passed_review"] = False  # judge it again with the answer
-    lifecycle.log(p, "clarification", f"{c['ref']}: answered {cid}: {text[:300]}", by, cid)
+    decisions.log(p, "clarification", f"{c['ref']}: answered {cid}: {text[:300]}", by, cid)
     return c
 
 
@@ -84,7 +84,7 @@ def withdraw(p: dict, cid: str, why: str, by: str = "qa") -> dict:
     if c["status"] != "open":
         return c
     c.update(status="withdrawn", answer=why.strip()[:1000], answered=_now())
-    lifecycle.log(p, "clarification", f"{c['ref']}: {cid} withdrawn: {why[:300]}", by, cid)
+    decisions.log(p, "clarification", f"{c['ref']}: {cid} withdrawn: {why[:300]}", by, cid)
     return c
 
 

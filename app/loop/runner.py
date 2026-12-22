@@ -11,7 +11,7 @@ from . import workqueue
 
 _on_finish: list = []  # fn(pid), called after every job ends (chats send what waited for it)
 
-STEPS = ("analysis", "thinker", "realist", "architect", "feature_planning", "write_tests", "setup", "unit_tests",
+STEPS = ("analysis", "architect", "feature_planning", "write_tests", "setup", "unit_tests",
          "acceptance_tests", "static_analysis", "prod_check", "run_app", "review", "worker", "dispute", "merge")
 
 
