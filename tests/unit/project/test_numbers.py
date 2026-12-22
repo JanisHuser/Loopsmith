@@ -25,7 +25,7 @@ def test_a_story_says_how_far_its_stubs_went_and_where_its_time_went():
             call("leaf:m.py:b", "F1"), call("builder:m.py:b", "F1"), call("planning", "")]
     out = numbers.of(project(), rows)
     skeleton, story = out["stories"]
-    assert (story["filled"], story["stubs"], story["per_minute"]) == (2, 3, 0.2)
+    assert (story["filled"], story["stubs"], story["per_minute"]) == (2, 3, 0.1)
     assert (story["first_call"], story["at_step"][3], story["disputes"], story["changed"]) == (50, 1, 2, 1)
     assert story["per_hour"] == 0.5  # one requirement done, two hours after it was agreed
     assert (story["kinds"]["Design"]["minutes"], story["kinds"]["Tests"]["minutes"]) == (4.0, 9.0)

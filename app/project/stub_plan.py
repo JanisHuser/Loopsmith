@@ -11,10 +11,16 @@ A stub's state changes only along ALLOWED (move):
   filled   → unfilled    its signature or one it calls changed, or its gate fails later
 
 A failing stub climbs a ladder of six steps, each once: one call, one more call with the gate's output, the big model,
-a run with tools, a dispute, the user. Its step is never set back by itself: a stub that was filled at step 2 and
-fails again later goes on at step 3. Only the user, who goes on with a story, gives its stubs the ladder again
-(again). A ticket is an unfilled stub; nobody plans them.
+a run with tools, a dispute, the user. Failing never sets its step back: a stub that was filled at step 2 and fails
+again later goes on at step 3. Two things start the ladder over: the user goes on with a story (again), or the design
+of a story asks something new of the stub (sync, anew), which is new work and no failure. (An entry point every story
+changes, the `main` of a command line, was at the user's step with the sixth story, whatever its bodies did.)
+A ticket is an unfilled stub; nobody plans them.
+
+The plan is that of one workspace at a time: the development branch, and the story that is built on it. What the design
+of an unfinished story did is set aside while another one is built (set_aside, take_up).
 """
+import re
 import time
 from collections.abc import Iterable
 
@@ -28,7 +34,7 @@ PLACEHOLDER = "not implemented yet ({story})"  # what the skeleton leaves of a s
 
 
 def new() -> dict:
-    return {"stubs": {}, "links": {}, "calls": {}, "typecheck": ""}
+    return {"stubs": {}, "links": {}, "calls": {}, "typecheck": "", "aside": {}}
 
 
 def move(plan: dict, name: str, to: str, why: str = "") -> None:
@@ -52,11 +58,22 @@ def same_signature(a: str, b: str) -> bool:
     return [row.rstrip() for row in a.rstrip().split("\n")] == [row.rstrip() for row in b.rstrip().split("\n")]
 
 
-def sync(plan: dict, found: Iterable[Found], system: str = "", story: str = "", only_linked: bool = False) -> list[str]:
+_SERVES = re.compile(r"\s*\W{1,3}\s*@serves\b")
+
+
+def _promise(signature: str) -> str:
+    """What a signature asks of its body: all but the lines that say which requirements it serves."""
+    return "\n".join(row for row in signature.split("\n") if not _SERVES.match(row))
+
+
+def sync(plan: dict, found: Iterable[Found], system: str = "", story: str = "", only_linked: bool = False,
+         anew: bool = False) -> list[str]:
     """Bring the plan in line with the code. A function is taken up when it is found empty, for `system` and `story`
     (the first story that reaches a stub fills it); with only_linked, only when an entry point of the plan reaches
-    it: an empty function nobody links yet is a later story's. Returns the filled stubs that are unfilled again: their
-    signature changed, one they call changed its signature, or their body is gone."""
+    it: an empty function nobody links yet is a later story's. anew: the design of a story did it. A changed signature
+    then needs a new test, and what is unfilled again starts its ladder from the first step. Returns the filled stubs
+    that are unfilled again: their signature changed, one they call changed its signature, or their body is gone. One
+    more requirement that an entry point serves changes nothing for its body."""
     apart = set(plan.get("apart") or [])  # empty before the project began: unfinished on purpose
     found = [f for f in found if f.name not in apart]
     plan["calls"] = {f.name: list(f.calls) for f in found}
@@ -71,9 +88,12 @@ def sync(plan: dict, found: Iterable[Found], system: str = "", story: str = "", 
             s = stubs[f.name] = {"file": f.file, "state": UNFILLED, "why": "", "step": 0, "signature": f.signature,
                                  "system": system, "story": story, "check": "", "failure": "", "disputes": 0,
                                  "changed": 0, "started": 0.0, "filled_at": 0.0, "filled_step": 0}
-        if not same_signature(s["signature"], f.signature):
+        before = s["signature"]
+        if not same_signature(before, f.signature):
             s["signature"] = f.signature
+        if not same_signature(_promise(before), _promise(f.signature)):
             changed.add(f.name)
+            s["check"] = "" if anew else s["check"]
             reopened += [f.name] * _reopen(plan, f.name, "its signature changed")
         elif f.empty:
             reopened += [f.name] * _reopen(plan, f.name, "its body is gone")
@@ -84,6 +104,8 @@ def sync(plan: dict, found: Iterable[Found], system: str = "", story: str = "", 
         s["calls"] = [c for c in s["calls"] if c in stubs]
         if changed & set(s["calls"]):
             reopened += [name] * _reopen(plan, name, "a signature it calls changed")
+    for name in reopened if anew else ():
+        stubs[name].update(step=0, started=0.0, failure="", body="")
     settle(plan)
     return reopened
 
@@ -130,10 +152,11 @@ def waiting(plan: dict) -> list[str]:
 
 
 def again(plan: dict, story: str) -> list[str]:
-    """The user goes on with a story: its stubs that went through every step climb the ladder again. Returns them."""
-    out = [n for n in waiting(plan) if plan["stubs"][n]["story"] == story]
-    for n in out:
-        plan["stubs"][n]["step"] = 0
+    """The user goes on with a story: the stubs that went through every step climb the ladder again, also one an
+    earlier story made and this one changed. Returns them."""
+    mine = plan.get("aside", {}).get(story) or plan
+    for n in (out := waiting(mine)):
+        mine["stubs"][n]["step"] = 0
     return out
 
 
@@ -156,6 +179,7 @@ def not_counted(plan: dict, name: str, on: Iterable[str]) -> None:
     """Its tests reached empty stubs: no failed try. It waits for them, whatever its docstring said it calls."""
     s = plan["stubs"][name]
     s["step"] = max(s["step"] - 1, 0)
+    s["started"] = s["started"] if s["step"] else 0.0
     s["calls"] = list(dict.fromkeys([*s["calls"], *(c for c in on if c in plan["stubs"])]))
     settle(plan)
 
@@ -235,29 +259,68 @@ def say_left_out(name: str, story: str) -> str:
             f"(`# @calls {name.split(':')[1]}`). Delete it when the story does not need it")
 
 
-def drop_story(plan: dict, story: str, requirements: set[str], found: Iterable[Found]) -> list[str]:
-    """The design of a story is thrown away: its stubs and its entry points go (requirements: every name the links know
-    its requirements by). A stub of another story is again as the development branch has it (`found`), filled, whatever
-    this design did to it. Returns the checks nobody runs any more."""
-    stubs, now = plan["stubs"], {f.name: f for f in found}
-    gone = [stubs.pop(n)["check"] for n in [n for n, s in stubs.items() if s["story"] == story or n not in now]]
-    for name, s in stubs.items():
-        s.update(signature=now[name].signature, calls=[c for c in now[name].calls if c in stubs], state=FILLED, why="")
+def set_aside(plan: dict, story: str, requirements: set[str], found: Iterable[Found]) -> None:
+    """The plan is the development branch's again (`found`): what the design of an unfinished story did leaves it, its
+    stubs, its entry points and what it changed about the stubs of earlier stories, and waits in `aside`.
+    requirements: every name the links know the story's requirements by.
+    (With one plan for all, designing the next story removed the stubs of a skipped one, which its own clone still
+    had: reopened, nobody filled them.)"""
+    stubs, now, mine = plan["stubs"], {f.name: f for f in found}, {}
+    for name in list(stubs):
+        s, f = stubs[name], now.get(name)
+        if s["story"] == story or f is None:
+            mine[name] = stubs.pop(name)
+        elif s["state"] != FILLED or not same_signature(s["signature"], f.signature):
+            mine[name] = dict(s)
+            if not same_signature(_promise(s["signature"]), _promise(f.signature)):
+                s["check"] = ""  # its test was written again for the new signature
+            s.update(signature=f.signature, calls=list(f.calls), state=UNFILLED if f.empty else FILLED, why="")
+    for s in stubs.values():
+        s["calls"] = [c for c in s["calls"] if c in stubs]
+    links = {e: [r for r in reqs if r in requirements] for e, reqs in plan["links"].items()}
     left = {e: [r for r in reqs if r not in requirements] for e, reqs in plan["links"].items()}
     plan["links"] = {e: reqs for e, reqs in left.items() if reqs}
     plan["calls"] = {n: list(f.calls) for n, f in now.items()}
-    kept = {s["check"] for s in stubs.values()}
-    return [c for c in gone if c and c not in kept]
+    plan.setdefault("aside", {})[story] = {"stubs": mine, "links": {e: reqs for e, reqs in links.items() if reqs}}
+
+
+def take_up(plan: dict, story: str, found: Iterable[Found]) -> list[str]:
+    """What was set aside of a story is in the plan again, in line with its workspace (`found`). A test that another
+    story wrote again meanwhile is not this one's. Returns the filled stubs that are unfilled again."""
+    aside = plan.get("aside", {}).pop(story, None)
+    if aside is None:
+        return []
+    stubs = plan["stubs"]
+    for name, s in aside["stubs"].items():
+        now = stubs.get(name, {}).get("check") or s["check"]
+        stubs[name] = s | {"check": s["check"] if now == s["check"] else ""}
+    link(plan, aside["links"])
+    return sync(plan, found, "", story, only_linked=True, anew=True)
+
+
+def drop_story(plan: dict, story: str, requirements: set[str], found: Iterable[Found]) -> list[str]:
+    """The design of a story is thrown away, and the plan is as the development branch has it. Returns the checks
+    nobody runs any more."""
+    if story not in plan.get("aside", {}):
+        set_aside(plan, story, requirements, found)
+    kept = {s["check"] for s in plan["stubs"].values()}
+    return [s["check"] for s in plan["aside"].pop(story)["stubs"].values() if s["check"] and s["check"] not in kept]
 
 
 # ---- what is measured
 
+def everywhere(plan: dict) -> dict[str, dict]:
+    """Every stub, those of the stories set aside as well."""
+    aside = {n: s for a in plan.get("aside", {}).values() for n, s in a["stubs"].items()}
+    return aside | plan["stubs"]
+
+
 def measures(plan: dict, story: str = "") -> dict:
-    """Stubs filled per minute (from the first try to the last fill), how far the stubs went, and the disputes; of one
-    story, or of the project."""
-    rows = [s for s in plan["stubs"].values() if not story or s["story"] == story]
+    """Stubs filled per minute (from the first try of each to its fill), how far the stubs went, and the disputes; of
+    one story, or of the project."""
+    rows = [s for s in everywhere(plan).values() if not story or s["story"] == story]
     done = [s for s in rows if s["state"] == FILLED and s["filled_at"]]
-    minutes = (max(s["filled_at"] for s in done) - min(s["started"] for s in done)) / 60 if done else 0.0
+    minutes = sum(s["filled_at"] - s["started"] for s in done) / 60
     return {"stubs": len(rows), "filled": len(done),
             "per_minute": round(len(done) / minutes, 2) if minutes > 0 else 0.0,
             "at_step": {step: sum(s["filled_step"] == step for s in done) for step in range(LEAF, USER)},

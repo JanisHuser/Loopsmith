@@ -68,6 +68,8 @@ Every module says in its docstring what it is for. Layers, top to bottom: `docs/
 ```
 
 - Every module of `app/` has tests in `tests/unit/<package>/test_<module>.py`: fast, offline, no model, no Docker.
+- `tests/unit/loop/test_whole_build.py` runs whole builds: real git, clones, gates and commands, the answers of the models
+  written down. It finds what breaks between the parts. It says nothing about whether a model can do the work.
 - Never weaken a test to make it pass. A test of behaviour that is gone is deleted with it.
 - `tests/unit/api/test_contract.py` pins what every GET route answers on a fixed project (keys and types), the UI's contract.
   After a deliberate change: `CONTRACT_RECORD=1 .venv/bin/python -m pytest -q tests/unit/api/test_contract.py`.

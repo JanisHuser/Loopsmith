@@ -523,11 +523,13 @@ def test_a_done_story_is_reopened_with_what_is_to_change(project):
 def test_a_stub_no_step_filled_climbs_again_when_the_user_goes_on(project, monkeypatch):
     monkeypatch.setattr(features, "_launch", lambda pid, sid: None)
     stub = {"state": "unfilled", "step": stub_plan.USER, "story": "F1"}
-    store.mutate(project, lambda p: p.update(halted="F1", stub_plan={"stubs": {"a.py:x": stub, "a.py:y": {
-        **stub, "story": "F2"}}}))
+    plan = {"stubs": {"a.py:x": stub, "a.py:y": {**stub, "story": "F0"}},  # y: an earlier story's, changed by this one
+            "aside": {"F2": {"stubs": {"a.py:z": {**stub, "story": "F2"}}, "links": {}}}}
+    store.mutate(project, lambda p: p.update(halted="F1", stub_plan=plan))
     features.start(project)
     p = store.load(project)
-    assert [s["step"] for s in p["stub_plan"]["stubs"].values()] == [0, stub_plan.USER] and "halted" not in p
+    assert [s["step"] for s in p["stub_plan"]["stubs"].values()] == [0, 0] and "halted" not in p
+    assert p["stub_plan"]["aside"]["F2"]["stubs"]["a.py:z"]["step"] == stub_plan.USER
 
 
 def test_workers_use_the_task_tools_on_their_ticket(project, monkeypatch):

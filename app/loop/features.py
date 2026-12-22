@@ -134,6 +134,7 @@ def run_feature(pid: str, stop_ev, sid: str) -> bool:
     with store.in_feature(pid, sid):
         build.remirror(pid, f"bookkeeping on {branch}")
         clones.refresh(pid, sid)  # taken up again: the stories built meanwhile
+        stubstory.take_up(pid, sid)
         try:
             ok = _run_feature(pid, stop_ev, sid)
         except stubstory.Withdrawn as e:
@@ -351,6 +352,7 @@ def _work_in_feature(pid: str, stop_ev, sid: str, t: dict, branch: str, open_: b
         if not open_:
             store.git_commit(pid, f"save before {tid}")
             clones.refresh(pid, sid)  # a done story's branch: bring development in first
+        stubstory.take_up(pid, sid)
         _work(pid, stop_ev, sid, t, f"{tid} (given by you)", branch)
         if not open_:
             delivery.end_feature(pid, branch, f"{tid} (given by you)")

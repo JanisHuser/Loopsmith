@@ -83,7 +83,7 @@ def take_design(pid: str, system: str, story: str, links: dict[str, list[str]], 
         plan = _plan(p)
         stub_plan.link(plan, links)
         plan["typecheck"] = typecheck or plan["typecheck"]
-        return stub_plan.sync(plan, found, system, story, only_linked=True)
+        return stub_plan.sync(plan, found, system, story, only_linked=True, anew=True)
     reopened = store.mutate(pid, change)
     stubs.mark(ws, set(store.load(pid)["stub_plan"]["stubs"]))
     return reopened
@@ -407,7 +407,7 @@ def kept(pid: str, changed: list[str]) -> list[str]:
             out.append(f"the signature of {name} changed. The design says:\n{s['signature']}\nPut it back. If "
                        f"the designed signature is wrong, dispute it afterwards: dispute_signature (skill "
                        f"`designed-code`).")
-        elif s["state"] == stub_plan.FILLED and s["file"] in changed:
+        elif s["state"] == stub_plan.FILLED and s["check"] and s["file"] in changed:
             res = stubgate.run(ws, name, s["check"], plan["typecheck"])
             if not res.passed:
                 out.append(f"{name} fails its own tests (`{s['check']}`):\n{res.output[-OUTPUT_TAIL:]}\nFix its "
@@ -445,6 +445,8 @@ def worker_disputes(pid: str,
             stubs.mark(ws, set(store.load(pid)["stub_plan"]["stubs"]))
         after, _ = record(name)
         changed = after is None or after["signature"] != s["signature"]
+        if after and changed:
+            tested(pid, name, "")  # its test was written for the old one: the story writes it again
         store.emit(pid, "dispute", f"{name}: signature disputed by a ticket's worker: "
                    + ("changed" if changed else "kept"), stub=name)
         return (f"{said}\n\n" + ("The signature changed: read the file again." if changed

@@ -188,9 +188,9 @@ def renamed(p: dict, old: str, new: str) -> None:
         if x.get(FOLDER):
             x[FOLDER] = to(x[FOLDER])
     p["agreed"] = {to(name): at for name, at in (p.get("agreed") or {}).items()}
-    links = (p.get("stub_plan") or {}).get("links") or {}
-    for entry in links:
-        links[entry] = [to(r) for r in links[entry]]
+    plan = p.get("stub_plan") or {}
+    for part in (plan, *plan.get("aside", {}).values()):
+        part["links"] = {entry: [to(r) for r in reqs] for entry, reqs in (part.get("links") or {}).items()}
 
 
 def said(report: dict) -> str:

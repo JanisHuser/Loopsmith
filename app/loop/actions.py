@@ -2,10 +2,10 @@
 hand a ticket to a worker, dismiss an exploit, discard the plan."""
 from ..agents.briefs import existing_code
 from ..core import store
-from ..project import (attack_plan, board, clarify, decisions, exploits, feature_plan, filed, stub_plan, ticket_thread,
+from ..project import (attack_plan, board, clarify, decisions, exploits, feature_plan, stub_plan, ticket_thread,
                        tickets)
 from ..workspace import clones, stubs
-from . import analysis, audit, environment, features, runner, stubfill
+from . import analysis, audit, environment, features, runner, stubfill, stubstory
 
 
 def analyse_codebase(pid: str) -> None:
@@ -135,7 +135,7 @@ def restart_feature(pid: str, sid: str) -> dict:
         raise RuntimeError(f"{sid} is done and in the development branch: reopen it and say what is to change")
     clones.discard(pid, sid, features.feature_branch(story))
     found = stubs.read(store.main_workspace(pid))
-    names = {n for r in p["requirements"] if r["id"] in story["requirements"] for n in (r["id"], r.get(filed.FILE))}
+    names = stubstory.names(p, story)
 
     def restart(p: dict) -> list[str]:
         tickets.discard(p, sid)

@@ -75,6 +75,32 @@ def go_on(pid: str, stop_ev, sid: str) -> None:
                         f"draft. Agree the story again to go on, or continue without it.")
 
 
+def names(p: dict, feature: dict) -> set[str]:
+    """Every name the entry points know the requirements of a story by."""
+    mine = [r for r in p["requirements"] if r["id"] in feature["requirements"]]
+    return {n for r in mine for n in (r["id"], r.get(filed.FILE)) if n}
+
+
+def take_up(pid: str, sid: str = "") -> None:
+    """The stub plan is that of the story about to be worked on, in its workspace: what the designs of other unfinished
+    stories did is set aside, and what was set aside of this one comes back. sid "": no story, the development branch
+    alone."""
+    here = stubs.read(store.workspace(pid))
+    dev = stubs.read(store.main_workspace(pid))
+
+    def change(p: dict) -> list[str]:
+        plan = p.get("stub_plan")
+        if not plan:
+            return []
+        for f in p["plan"]["features"]:
+            if f["id"] != sid and f.get("designed") and f["status"] != "done" and f["id"] not in plan.get("aside", {}):
+                stub_plan.set_aside(plan, f["id"], names(p, f), dev)
+        return stub_plan.take_up(plan, sid, here)
+    if reopened := store.mutate(pid, change):
+        store.emit(pid, "feature", f"Story {sid} is taken up again · unfilled again: {', '.join(reopened)}",
+                   feature=sid)
+
+
 SKELETON_TITLE = "Project skeleton"
 SKELETON_TICKET = ("Set the project up so that its stories can be designed into it: the package and its modules as the "
                    "plan's layout says, the plan's setup command and test command working, one test that imports the "
@@ -245,5 +271,6 @@ def fill(pid: str, stop_ev, sid: str, label: str) -> None:
 
 def refill(pid: str, stop_ev, sid: str, label: str) -> None:
     """After the story's tickets: fill what they left unfilled again (a signature the designer changed for a worker)."""
+    _write_tests(pid, stop_ev, sid, label)
     if stub_plan.ready(store.load(pid).get("stub_plan") or stub_plan.new()):
         fill(pid, stop_ev, sid, label)

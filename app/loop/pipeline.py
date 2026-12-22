@@ -12,7 +12,7 @@ from ..core import config, guidance, store
 from ..project import exploits, feature_plan, filed, system_files
 from ..workspace import branches
 from . import (acceptance, analysis, attack, audit, build, delivery, environment, features, plan_repair, planning,
-               report, runner, verify)
+               report, runner, stubstory, verify)
 
 
 def start_build(pid: str) -> None:
@@ -88,6 +88,7 @@ def after_features(pid: str, stop_ev) -> None:
     """Everything after the last story: the checks that are still missing, then the whole project is verified."""
     acceptance.ensure_checks(pid, stop_ev, only=feature_plan.delivered(store.load(pid)["plan"]))
     to_development(pid)
+    stubstory.take_up(pid)  # a skipped story's design is no part of what is checked
     harden(pid, stop_ev)
 
 

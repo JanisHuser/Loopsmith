@@ -40,7 +40,7 @@ def _row(p: dict, rows: list[dict], story: dict | None = None) -> dict:
 
 def of(p: dict, rows: list[dict]) -> dict:
     """{"project", "stories", "stubs"}. rows: the project's model calls."""
-    stubs = (p.get("stub_plan") or stub_plan.new())["stubs"]
+    stubs = stub_plan.everywhere(p.get("stub_plan") or stub_plan.new())
     by_ref: dict[str, list[dict]] = {}
     for r in rows:
         by_ref.setdefault(str(r.get("role") or "").partition(":")[2], []).append(r)

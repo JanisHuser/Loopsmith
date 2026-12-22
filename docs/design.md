@@ -90,7 +90,11 @@ filled   → unfilled    its signature or one it calls changed, or its gate fail
 ```
 
 The ladder, each step once: one call; a second call with what failed; the big model; a run with tools; a dispute; the
-user. Its step is never set back by itself.
+user. Failing never sets the step back. It starts over when the user goes on with the story, or when the design of a later
+story changes the stub: that is new work, with a new locked test.
+
+The plan of the stubs is that of one workspace at a time. What the design of an unfinished story did (its stubs, its entry
+points, what it changed about earlier stubs) is set aside while another story is built, and comes back with it.
 
 ## System files
 
