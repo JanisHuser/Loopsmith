@@ -184,6 +184,6 @@ class ContractVerifier(Verifier):
 
     def task(self) -> str:
         return (f"Project: {self.project['name']}\n\nSIGNATURES:\n{self.signatures}\n\nWrite the locked tests of "
-                f"{self.req['id']}:\n\n{self.subject}{self.extra}{notes.context(self.pid)}\n\n"
+                f"{self.req['id']}:\n\n{self.subject}{self.extra}{notes.context(self.pid)}{user_notes(self.project)}\n\n"
                 f"REMINDER: write ONLY tests under {PROTECTED}/acceptance/, run them once, register_check for "
                 f"{self.req['id']}, then finish.")

@@ -82,3 +82,15 @@ def test_withdraw_takes_an_open_request_off_the_users_list():
     clarify.withdraw(p, c["id"], "QA judged the story again")
     assert c["status"] == "withdrawn" and clarify.pending(p) == [] and clarify.open_for(p, "story", "REQ-1") is None
     assert clarify.withdraw(p, c["id"], "again")["answer"] == "QA judged the story again"
+
+
+def test_a_corrected_assumption_opens_what_was_built_on_it_again():
+    p = {"requirements": [], "plan": {"features": [{"id": "F1", "status": "done"}]}}
+    t = tickets.add(p, "F1", "scale")
+    c = clarify.ask(p, "ticket", t["id"], "Round up?", "builder", assumption="no")
+    for status in ("in_progress", "review", "done"):
+        tickets.set_status(p, t["id"], status, "builder")
+    clarify.answer(p, c["id"], "yes, to whole grams")
+    assert (t["status"], t["priority"], p["plan"]["features"][0]["status"]) == ("ready", "A", "active")
+    assert "yes, to whole grams" in t["description"]
+    assert clarify.decided(p) == "\n\nDecided by the user (holds everywhere):\n- Round up? → yes, to whole grams"

@@ -19,12 +19,11 @@ import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from ..agents.briefs import req_brief
 from ..agents.designer import Designer
 from ..agents.stubs import LeafBuilder, Stub, StubWorker
 from ..agents.verifier import ContractVerifier
 from ..core import config, store
-from ..project import filed, stub_plan, system_files
+from ..project import filed, stub_plan
 from ..workspace import clones, stubgate, stubs
 from ..workspace.shell import PROTECTED
 
@@ -54,31 +53,20 @@ EXISTS = ("\n\nThe skeleton of the system exists. A function this story needs th
           "`raise NotImplementedError` as its body. Leave the placeholders of other features as they are.")
 
 
-def design_brief(p: dict, feature: dict, systems: list[dict] | None = None) -> str:
-    """What the designer designs from when the story is not a folder of requirement files: the systems the user
-    agreed (without them, the plan as the system), and the story's requirements in full."""
+def plan_as_system(p: dict) -> str:
+    """What describes the system while the user agreed no system file: the Architect's plan."""
     plan = p["plan"]
-    reqs = [r for r in p["requirements"] if r["id"] in feature["requirements"]]
     layout = ", ".join((plan.get("structure") or {}).get("layout") or []) or "-"
-    agreed = "".join(f"--- {system_files.ROOT}/{s['name']}.md\n{s['text']}\n\n" for s in systems or [])
-    return (f"THE SYSTEM:\n{agreed}Stack: {plan.get('stack', '')}\nLayout: {layout}\n"
-            f"CONTRACT:\n{plan.get('contract', '')}\n\n"
-            f"THE STORY ({feature['id']}): {feature.get('goal', '')}\n\nITS REQUIREMENTS (link entry points to these "
-            f"ids):\n" + "\n\n".join(req_brief(r) for r in reqs))
+    return f"Stack: {plan.get('stack', '')}\nLayout: {layout}\nCONTRACT:\n{plan.get('contract', '')}"
 
 
 def _designer(pid: str, s: dict, **kw) -> Designer:
-    """The designer of a stub's story, as the story was designed (stubstory._runs): from its requirement files and
-    its system's file, or from the story's requirements as the project has them."""
+    """The designer of a stub's story, with what the story was designed from."""
     p = store.load(pid)
-    feature = next((f for f in (p.get("plan") or {}).get("features") or [] if f["id"] == s["story"]), None)
-    if feature is None:
-        return Designer(pid, s["system"], s["story"], **kw)
-    systems = system_files.agreed(store.workspace(pid))
-    if feature.get(filed.FOLDER) and any(x["name"] == s["system"] for x in systems):
-        return Designer(pid, s["system"], feature[filed.FOLDER], **kw)
-    return Designer(pid, s["system"], s["story"], brief=design_brief(p, feature, systems),
-                    known=set(feature["requirements"]), **kw)
+    features = (p.get("plan") or {}).get("features") or []
+    feature: dict = next((f for f in features if f["id"] == s["story"]), {})
+    return Designer(pid, s["system"], feature.get(filed.FOLDER) or s["story"],
+                    plan=plan_as_system(p) if feature else "", **kw)
 
 
 def take_design(pid: str, system: str, story: str, links: dict[str, list[str]], typecheck: str = "") -> list[str]:

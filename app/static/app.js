@@ -1206,8 +1206,12 @@ $("#publish-form").onsubmit = guard(async (e) => {
   e.preventDefault();
   $("#publish-go").disabled = true;
   try {
-    const r = await api(`/api/projects/${state.pid}/git/publish`, { method: "POST",
-      body: { name: $("#publish-name").value.trim(), private: $("#publish-private").checked } });
+    const publish = (reuse) => api(`/api/projects/${state.pid}/git/publish`, { method: "POST",
+      body: { name: $("#publish-name").value.trim(), private: $("#publish-private").checked, reuse } });
+    const r = await publish(false).catch((e) => {
+      if (!/exists already/.test(e.message) || !confirm(`${e.message}.\n\nConnect the project to that repository?`)) throw e;
+      return publish(true);
+    });
     $("#git-out").hidden = false; $("#git-out").textContent = r.output || "";
     toast(r.ok ? `Pushed to ${r.repo_url.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "")}` : "Repository connected, but the push failed", !r.ok);
     state.project = await api(`/api/projects/${state.pid}`);

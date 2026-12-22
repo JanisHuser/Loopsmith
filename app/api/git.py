@@ -49,15 +49,17 @@ def git_push(pid: str):
 class PublishIn(BaseModel):
     name: str = ""  # repo name without the loopsmith- prefix; empty = project name
     private: bool = True
+    reuse: bool = False  # a repository of that name exists, and the user wants this one
 
 
 @router.post("/api/projects/{pid}/git/publish")
 def git_publish(pid: str, body: PublishIn):
-    """Give a local project a GitHub remote: reuse loopsmith-<name> if it exists, else create it; then push."""
+    """Give a local project a GitHub remote, loopsmith-<name>, and push."""
     p = store.load(pid)
     if p["repo"].get("url"):
         raise HTTPException(400, "project already has a remote repository")
-    url, created = guard(github.ensure_repo, body.name.strip() or p["name"], body.private, p.get("description", ""))
+    url, created = guard(github.ensure_repo, body.name.strip() or p["name"], body.private, p.get("description", ""),
+                         body.reuse)
     ws = store.workspace(pid)
     github.set_remote(ws, url)
     p["repo"].update(mode="new", url=url)

@@ -26,10 +26,10 @@ def all_reqs(p: dict) -> str:
 
 
 def user_notes(p: dict) -> str:
-    """The user's standing guidance for every agent."""
-    if not p.get("notes"):
-        return ""
-    return "\n\nGuidance from the user (always follow):\n" + "\n".join(f"- {n}" for n in p["notes"])
+    """The user's standing guidance and answers, for every agent."""
+    told = "\n\nGuidance from the user (always follow):\n" + "\n".join(f"- {n}" for n in p["notes"]) \
+        if p.get("notes") else ""
+    return told + clarify.decided(p)
 
 
 def commands(plan: dict) -> str:

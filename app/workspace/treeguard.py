@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import branches
 from .shell import IGNORE_DIRS, PROTECTED
 
 PATHS = [".", *(f":(exclude){d}" for d in (PROTECTED, "docs/notes", "docs/mockups")),
@@ -119,8 +120,7 @@ def lost_share(original: str, now: str) -> float:
 
 # Loopsmith's own folder: what it keeps at the top level. Commands may read it, but what they add there is no part of
 # the project: copies of plan.json left by one worker sent the next one, and QA, looking for a fault that was gone.
-KEPT = {"requirements.json", "REQUIREMENTS.md", "tickets.json", "DECISIONS.md", "CONCEPT.md", "plan.json",
-        "CONTRACT.md", "guidance.json", "REPORT.md"}
+KEPT = {Path(f).name for f in branches.REGENERATED}
 PLAN = "plan.json"
 
 

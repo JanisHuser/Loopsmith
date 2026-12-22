@@ -22,6 +22,7 @@ ADD = '''def add(a: int, b: int) -> int:
 
 
 '''
+SERVES = "# @serves add-in-the-shell/add-two-numbers\n"
 MAIN = '''def main(argv: list[str]) -> int:
     """Run the command."""
     return add(int(argv[0]), int(argv[1]))
@@ -29,6 +30,16 @@ MAIN = '''def main(argv: list[str]) -> int:
 
 
 CHECK = 'python3 -c "import calc; assert calc.add(2, 3) == 5"'
+
+
+STORY_MD = "---\ntitle: Add in the shell\n---\nA shell user wants to add integers without another program.\n"
+ADD_MD = ("---\ntitle: Add two numbers\nstatus: agreed\n---\nThe calculator prints the sum of two integers.\n\n"
+          "## Examples\n- `add 2 3` → prints 5\n")
+SYSTEM_MD = "---\ntitle: Calculator\nstatus: {status}\n---\nAdds integers on the command line.\n\n## Stack\nPython\n"
+
+
+FILES = {"docs/requirements/add-in-the-shell/story.md": STORY_MD,
+         "docs/requirements/add-in-the-shell/add-two-numbers.md": ADD_MD}
 
 
 class Go:
@@ -41,16 +52,25 @@ def pid(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
     p = store.create_project("calc", "a calculator")
     p["requirements"] = [{"id": r, "title": r, "description": "adds", "acceptance_criteria": ["2 + 3 is 5"],
-                          "verification": kind, "priority": "must"}
-                         for r, kind in (("REQ-1", "automated"), ("REQ-2", "review"))]
+                          "verification": kind, "file": file}
+                         for r, kind, file in (("REQ-1", "automated", "add-in-the-shell/add-two-numbers"),
+                                               ("REQ-2", "review", "read-about-it/show-the-usage"))]
     p["plan"] = {"stack": "Python 3", "contract": "calc.py: main(argv)", "tasks": [],
                  "structure": {"preset": "custom", "layout": ["calc.py"]},
-                 "features": [{"id": "F1", "goal": "add", "requirements": ["REQ-1"]},
+                 "features": [{"id": "F1", "goal": "add", "requirements": ["REQ-1"], "folder": "add-in-the-shell"},
                               {"id": "F2", "goal": "docs", "requirements": ["REQ-2"]}]}
     plans.fill(p["plan"], ["REQ-1", "REQ-2"])
     store.save(p)
-    (store.workspace(p["id"]) / "calc.py").write_text(CALC)
+    for name, text in {"calc.py": CALC, **FILES}.items():
+        (store.workspace(p["id"]) / name).parent.mkdir(parents=True, exist_ok=True)
+        (store.workspace(p["id"]) / name).write_text(text)
     return p["id"]
+
+
+def system(pid, status):
+    """The project has one system file."""
+    (store.workspace(pid) / "docs/architecture").mkdir()
+    (store.workspace(pid) / "docs/architecture/calculator.md").write_text(SYSTEM_MD.format(status=status))
 
 
 def feature(pid, sid="F1"):
@@ -65,12 +85,11 @@ def team(monkeypatch, gaps_first=False):
         runs.append(role)
         path = tb.root / "calc.py"
         if role.startswith("designer:"):
-            assert "ITS REQUIREMENTS" in task and "REQ-1" in task and "REQ-2" not in task
-            path.write_text(ADD + path.read_text().replace(CALC.split("\n\n\n")[0] + "\n", MAIN))
+            assert "THE STORY AND ITS REQUIREMENTS" in task and "`add 2 3` → prints 5" in task
+            if "def add" not in path.read_text():
+                path.write_text(ADD + path.read_text().replace(CALC.split("\n\n\n")[0] + "\n", MAIN))
             if not (gaps_first and runs.count(role) == 1):
-                assert tb.execute("link_entry_point", {"entry": "calc.py:main", "requirements": "REQ-9"})[0] \
-                    .startswith("error: REQ-9 is no requirement of this story")
-                tb.execute("link_entry_point", {"entry": "calc.py:main", "requirements": "REQ-1"})
+                path.write_text(path.read_text().replace("def main", SERVES + "def main"))
             return {"ok": True, "result": "add is a stub"}
         name = role.partition(":")[2]
         tb.execute("register_check", {"req_id": name, "command": CHECK})
@@ -130,7 +149,7 @@ def test_a_story_is_designed_once_and_every_stub_it_reaches_gets_a_test(pid, mon
     assert '"stub: calc.py:add"' in text and '"not implemented yet (F2)"' in text
     s = plan["stubs"]["calc.py:add"]
     assert (s["story"], s["state"]) == ("F1", "unfilled") and "calc.add(2, 3)" in s["check"]
-    assert plan["links"] == {"calc.py:main": ["REQ-1"]} and "{file}" in plan["typecheck"]
+    assert plan["links"] == {"calc.py:main": ["add-in-the-shell/add-two-numbers"]} and "{file}" in plan["typecheck"]
     assert feature(pid)["designed"] and runs == ["designer:" + pid, "verifier:calc.py:add"]
     stubstory.design(pid, Go(), feature(pid), "Feature F1")
     assert len(runs) == 2  # neither designed nor tested again
@@ -140,7 +159,7 @@ def test_a_design_with_gaps_goes_back_to_the_designer_once(pid, monkeypatch):
     runs = team(monkeypatch, gaps_first=True)
     stubstory.design(pid, Go(), feature(pid), "Feature F1")
     assert [r.split(":")[0] for r in runs] == ["designer", "designer", "verifier"]
-    assert store.load(pid)["stub_plan"]["links"] == {"calc.py:main": ["REQ-1"]}
+    assert store.load(pid)["stub_plan"]["links"] == {"calc.py:main": ["add-in-the-shell/add-two-numbers"]}
 
 
 HELPER = '''def parse(text: str) -> int:
@@ -169,7 +188,6 @@ def leaves_out(monkeypatch, closes_at=2):
         if runs.count(role) >= closes_at:
             calls = '"""Return a + b.\n\n    Calls: parse\n    """'
             path.write_text(path.read_text().replace('"""Return a + b."""', calls))
-        tb.execute("link_entry_point", {"entry": "calc.py:main", "requirements": "REQ-1"})
         return {"ok": True, "result": "designed"}
 
     monkeypatch.setattr(base, "run_agent", agent)
@@ -234,40 +252,15 @@ def test_a_stop_ends_the_filling(pid, monkeypatch):
         stubstory.fill(pid, Stop(), "F1", "Feature F1")
 
 
-STORY_MD = "---\ntitle: Add in the shell\n---\nA shell user wants to add integers without another program.\n"
-ADD_MD = ("---\ntitle: Add two numbers\nstatus: agreed\n---\nThe calculator prints the sum of two integers.\n\n"
-          "## Examples\n- `add 2 3` → prints 5\n")
-SYSTEM_MD = "---\ntitle: Calculator\nstatus: {status}\n---\nAdds integers on the command line.\n\n## Stack\nPython\n"
-
-
-def filed_story(pid, system="agreed"):
-    """The project's F1 is the story `add-in-the-shell`, a folder of requirement files, with one system file."""
-    ws = store.workspace(pid)
-    (ws / "docs/requirements/add-in-the-shell").mkdir(parents=True)
-    (ws / "docs/requirements/add-in-the-shell/story.md").write_text(STORY_MD)
-    (ws / "docs/requirements/add-in-the-shell/add-two-numbers.md").write_text(ADD_MD)
-    (ws / "docs/architecture").mkdir()
-    (ws / "docs/architecture/calculator.md").write_text(SYSTEM_MD.format(status=system))
-
-    def change(p):
-        p["requirements"][0]["file"] = "add-in-the-shell/add-two-numbers"
-        next(f for f in p["plan"]["features"] if f["id"] == "F1")["folder"] = "add-in-the-shell"
-    store.mutate(pid, change)
-
-
-def test_a_story_of_requirement_files_is_designed_from_its_files_for_each_agreed_system(pid, monkeypatch):
-    filed_story(pid)
+def test_a_story_is_designed_from_its_files_for_each_agreed_system(pid, monkeypatch):
+    system(pid, "agreed")
     tasks = []
 
-    def agent(pid, role, system, task, tb, **kw):
+    def agent(pid, role, prompt, task, tb, **kw):
         if role.startswith("designer:"):
             tasks.append((role, task))
             path = tb.root / "calc.py"
-            path.write_text(ADD + path.read_text().replace(CALC.split("\n\n\n")[0] + "\n", MAIN))
-            link = {"entry": "calc.py:main", "requirements": "add-in-the-shell/nope"}
-            assert tb.execute("link_entry_point", link)[0].startswith(
-                "error: there is no requirement add-in-the-shell/nope")
-            tb.execute("link_entry_point", {**link, "requirements": "add-in-the-shell/add-two-numbers"})
+            path.write_text(ADD + path.read_text().replace(CALC.split("\n\n\n")[0] + "\n", SERVES + MAIN))
             return {"ok": True, "result": "add is a stub"}
         tb.execute("register_check", {"req_id": role.partition(":")[2], "command": CHECK})
         return {"ok": True, "result": "tested"}
@@ -276,7 +269,7 @@ def test_a_story_of_requirement_files_is_designed_from_its_files_for_each_agreed
     stubstory.design(pid, Go(), feature(pid), "Feature F1")
     ((role, task),) = tasks
     assert role == "designer:calculator" and "THE SYSTEM (calculator):" in task
-    assert "Adds integers on the command" in task and "ITS REQUIREMENTS (link" not in task
+    assert "Adds integers on the command" in task and "CONTRACT:" not in task
     assert "THE STORY AND ITS REQUIREMENTS" in task and "`add 2 3` → prints 5" in task
     assert "The skeleton of the system exists" in task
     plan = store.load(pid)["stub_plan"]
@@ -286,11 +279,11 @@ def test_a_story_of_requirement_files_is_designed_from_its_files_for_each_agreed
 
 
 def test_without_an_agreed_system_the_story_is_designed_from_the_plan(pid, monkeypatch):
-    filed_story(pid, system="draft")
+    system(pid, "draft")
     runs = team(monkeypatch)
     stubstory.design(pid, Go(), feature(pid), "Feature F1")
     assert runs == ["designer:" + pid, "verifier:calc.py:add"]
-    assert store.load(pid)["stub_plan"]["links"] == {"calc.py:main": ["REQ-1"]}
+    assert store.load(pid)["stub_plan"]["links"] == {"calc.py:main": ["add-in-the-shell/add-two-numbers"]}
 
 
 def test_what_the_designer_implemented_itself_is_a_stub_again(pid, monkeypatch):
@@ -303,8 +296,7 @@ def test_what_the_designer_implemented_itself_is_a_stub_again(pid, monkeypatch):
             needs.append(tb.finish_gate()[1])
             path = tb.root / "calc.py"
             path.write_text(ADD.replace("    raise NotImplementedError\n", body)
-                            + path.read_text().replace(CALC.split("\n\n\n")[0] + "\n", MAIN))
-            tb.execute("link_entry_point", {"entry": "calc.py:main", "requirements": "REQ-1"})
+                            + path.read_text().replace(CALC.split("\n\n\n")[0] + "\n", SERVES + MAIN))
             assert "calc.py:add has a body of 6 lines" in tb.finish_gate()[1]
             return {"ok": False, "result": "finish refused 3 times"}
         tb.execute("register_check", {"req_id": role.partition(":")[2], "command": CHECK})
@@ -312,7 +304,8 @@ def test_what_the_designer_implemented_itself_is_a_stub_again(pid, monkeypatch):
 
     monkeypatch.setattr(base, "run_agent", agent)
     stubstory.design(pid, Go(), feature(pid), "Feature F1")
-    assert "the requirement REQ-1 has no entry point" in needs[0]  # what the run must serve is its finish gate's
+    # what the run must serve is its finish gate's
+    assert "the requirement add-in-the-shell/add-two-numbers has no entry point" in needs[0]
     text = (store.workspace(pid) / "calc.py").read_text()
     assert 'raise NotImplementedError("stub: calc.py:add")' in text and "total = x + y" not in text
     assert '"""Return a + b."""' in text and "return add(int(argv[0]), int(argv[1]))" in text  # wiring stays
@@ -329,8 +322,7 @@ def test_a_test_that_passes_on_the_empty_stub_is_refused_and_never_taken(pid, mo
     def agent(pid, role, system, task, tb, **kw):
         path = tb.root / "calc.py"
         if role.startswith("designer:"):
-            path.write_text(ADD + path.read_text().replace(CALC.split("\n\n\n")[0] + "\n", MAIN))
-            tb.execute("link_entry_point", {"entry": "calc.py:main", "requirements": "REQ-1"})
+            path.write_text(ADD + path.read_text().replace(CALC.split("\n\n\n")[0] + "\n", SERVES + MAIN))
             return {"ok": True, "result": "add is a stub"}
         for _ in range(2):
             told.append(tb.execute("register_check", {"req_id": role.partition(":")[2],

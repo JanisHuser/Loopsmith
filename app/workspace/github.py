@@ -88,14 +88,16 @@ def create_repo(name: str, private: bool = True, description: str = "") -> str:
     return _create(config.GITHUB_OWNER or me, repo_name(name), private, description, me)
 
 
-def ensure_repo(name: str, private: bool = True, description: str = "") -> tuple[str, bool]:
-    """The repo loopsmith-<name> under GITHUB_OWNER (or the token's user): reused if it exists, else created.
-    Returns (clone URL, created)."""
+def ensure_repo(name: str, private: bool = True, description: str = "", reuse: bool = False) -> tuple[str, bool]:
+    """The repo loopsmith-<name> under GITHUB_OWNER (or the token's user), created now. One that exists is somebody's:
+    it is used only when the user said so (reuse). Returns (clone URL, created)."""
     if not config.GITHUB_TOKEN:
         raise RuntimeError("no GitHub token: set GITHUB_TOKEN in Settings")
     me = _login()
     owner, name = config.GITHUB_OWNER or me, repo_name(name)
     url = _find_repo(owner, name)
+    if url and not reuse:
+        raise RuntimeError(f"{owner}/{name} exists already: pick another name, or connect it on purpose")
     return (url, False) if url else (_create(owner, name, private, description, me), True)
 
 

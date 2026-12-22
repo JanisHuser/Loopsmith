@@ -141,18 +141,12 @@ def _layers(pid: str) -> list[str]:
                                          ws, system["layers"])]
 
 
-def _runs(p: dict, ws: Path, feature: dict) -> tuple[list[tuple[str, str, set[str] | None]], list[str]]:
-    """The designer's runs for a story, each (system, brief, the ids an entry point may be linked to), and the
-    requirements every one of which needs an entry point. A story that is a folder of requirement files is designed
-    from its files, once per system the user agreed (the designer reads both, and links entry points to
-    `<story>/<name>`). A project without them is designed from the plan and the story's requirements as text."""
-    reqs = automated(p, feature)
-    systems = system_files.agreed(ws)
-    if feature.get(filed.FOLDER) and systems:
-        files = [r[filed.FILE] for r in p["requirements"] if r["id"] in reqs and r.get(filed.FILE)]
-        return [(s["name"], "", None) for s in systems], files
-    brief = stubfill.design_brief(p, {**feature, "requirements": reqs}, systems)
-    return [(_system(p), brief, set(reqs))], reqs
+def _runs(p: dict, ws: Path, feature: dict) -> tuple[list[str], list[str]]:
+    """The systems the designer runs for, once each: those the user agreed, else the project as its plan describes it.
+    And the requirements of the story that need an entry point (`<story>/<name>`): those a test checks."""
+    mine = set(automated(p, feature))
+    return ([s["name"] for s in system_files.agreed(ws)] or [_system(p)],
+            [r[filed.FILE] for r in p["requirements"] if r["id"] in mine])
 
 
 GAPS = "\n\nYOUR DESIGN HAS GAPS. Close them, then finish:\n"
@@ -167,15 +161,14 @@ def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
     reopened: list[str] = []
     for _ in range(2):
         p = store.load(pid)
-        runs, reqs = _runs(p, store.workspace(pid), feature)
-        story = feature.get(filed.FOLDER) or sid
-        for i, (system, brief, known) in enumerate(runs):
+        systems, reqs = _runs(p, store.workspace(pid), feature)
+        for i, system in enumerate(systems):
             runner.phase(pid, "planning", f"{label} · design")
             runner.step(pid, "feature_planning", f"Designer: the stubs of {sid}"
-                        + (f" in {system}" if len(runs) > 1 else ""))
+                        + (f" in {system}" if len(systems) > 1 else ""))
             linked = {r for rs in store.load(pid).get("stub_plan", {}).get("links", {}).values() for r in rs}
-            last = i == len(runs) - 1  # what no system served so far is the last one's to serve
-            designer = Designer(pid, system, story, extra, brief=brief, known=known,
+            last = i == len(systems) - 1  # what no system served so far is the last one's to serve
+            designer = Designer(pid, system, feature[filed.FOLDER], extra, plan=stubfill.plan_as_system(p),
                                 needs=[r for r in reqs if r not in linked] if last else (),
                                 feature=sid if last else "", should_stop=stop_ev.is_set, meter=runner.meter(p))
             made = designer.design()

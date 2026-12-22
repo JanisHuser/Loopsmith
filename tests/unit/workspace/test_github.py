@@ -77,9 +77,11 @@ def test_ensure_repo_creates_a_missing_repo(gh):
     assert gh["created"] == [("me", "loopsmith-calc", False)]
 
 
-def test_ensure_repo_reuses_an_existing_repo(gh):
+def test_ensure_repo_takes_an_existing_repo_only_on_purpose(gh):
     gh["repos"].add("me/loopsmith-calc")
-    assert github.ensure_repo("calc") == ("https://github.com/me/loopsmith-calc.git", False)
+    with pytest.raises(RuntimeError, match="exists already"):
+        github.ensure_repo("calc")
+    assert github.ensure_repo("calc", reuse=True) == ("https://github.com/me/loopsmith-calc.git", False)
     assert gh["created"] == []
 
 

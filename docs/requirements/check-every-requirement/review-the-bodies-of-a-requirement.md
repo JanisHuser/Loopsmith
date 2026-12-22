@@ -5,6 +5,6 @@ status: draft
 The Reviewer reads every body that serves a requirement before the requirement is done.
 
 ## Examples
-- a body returns the values its tests expect without computing them → the Reviewer fails it, the stub is unfilled again
+- a body returns the values its tests expect without computing them → the Reviewer fails it, a builder gets it back
 - every body does what its docstring says → the Reviewer passes
-- a failed body → the finding is on the requirement and in the next call for that stub
+- a failed body → the finding is on the requirement and in the task of the builder who corrects it

@@ -8,20 +8,13 @@ def test_the_task_holds_the_system_the_story_and_its_requirements(recipes):
     assert "--- docs/requirements/cook/story.md" in text and "- 4 → 6: 300 g" in text and "recipes/" in text
 
 
-def test_an_entry_point_is_linked_to_agreed_requirements_only(recipes):
-    d = Designer(recipes, "recipe-api", "cook")
-    assert d.link_entry_point("recipes/scale.py:scale", "cook/scale-a-recipe") == \
-        "linked recipes/scale.py:scale to cook/scale-a-recipe"
-    missing = d.link_entry_point("recipes/scale.py:scale", "cook/no-such")
-    assert missing.startswith("error: there is no requirement cook/no-such") and "<story>/<name>" in missing
-    draft = d.link_entry_point("recipes/scale.py:round", "cook/round-quantities")
-    assert draft.startswith("error: cook/round-quantities is still a draft") and "agreed requirements only" in draft
-    assert d.link_entry_point("", "cook/scale-a-recipe").startswith("error: give the entry point")
-    assert d.links == {"recipes/scale.py:scale": ["cook/scale-a-recipe"]}
-    for path in ("docs/requirements/cook/scale-a-recipe.md", "cook/scale-a-recipe.md"):  # its file says the same
-        assert d.link_entry_point("recipes/scale.py:other", path) == \
-            "linked recipes/scale.py:other to cook/scale-a-recipe"
-    assert d.links["recipes/scale.py:other"] == ["cook/scale-a-recipe"]
+def test_the_task_holds_the_plan_when_no_system_file_exists_and_what_the_user_decided(recipes):
+    from app.core import store
+    store.mutate(recipes, lambda p: p.update(notes=["Write in German"], clarifications=[
+        {"id": "CLR-1", "status": "answered", "question": "Which unit?", "answer": "always grams"}]))
+    text = Designer(recipes, "recipes", "cook", plan="Stack: Python\nCONTRACT:\nscale(recipe)").task()
+    assert "THE SYSTEM (recipes):\nStack: Python" in text and "- Write in German" in text
+    assert "- Which unit? → always grams" in text
 
 
 def test_it_writes_stubs_and_nothing_else(recipes, monkeypatch):
@@ -30,7 +23,8 @@ def test_it_writes_stubs_and_nothing_else(recipes, monkeypatch):
         assert tb.execute("write_file", {"path": "recipes/units.py", "content": "x = 1\n"})[0].startswith("wrote")
         assert "Verifier" in tb.execute("write_file", {"path": "tests/test_units.py", "content": "x\n"})[0]
         assert "error" in tb.execute("write_file", {"path": "docs/requirements/cook/new.md", "content": "x\n"})[0]
-        tb.execute("link_entry_point", {"entry": "recipes/scale.py:scale", "requirements": "cook/scale-a-recipe"})
+        path = tb.root / "recipes/scale.py"
+        path.write_text(path.read_text().replace("def scale(", "# @serves cook/scale-a-recipe\ndef scale("))
         return {"ok": True, "result": "added units"}
 
     monkeypatch.setattr(base, "run_agent", agent)
@@ -64,11 +58,8 @@ def test_finish_is_refused_while_the_design_is_no_contract(recipes):
     assert "recipes/units.py:convert has a body of 7 lines" in refused and "raise NotImplementedError" in refused
     assert "has no entry point: write the contract line `# @serves cook/scale-a-recipe` directly above" in refused
     assert "api_scale" not in refused and d.bodies() == {"recipes/units.py:convert": 7}
-    d.link_entry_point("recipes/nope.py:scale", "cook/scale-a-recipe")
-    assert "the entry point recipes/nope.py:scale is no function of the project" in tb.execute(
-        "finish", {"summary": "done"})[0]
-    d.links.clear()
-    d.link_entry_point("recipes/api.py:api_scale", "cook/scale-a-recipe")
+    served = "# @serves cook/scale-a-recipe\n" + ROUTE
+    (ws / "recipes/api.py").write_text("from recipes.scale import scale\n\n\n" + served)
     (ws / "recipes/units.py").write_text(BODY.split("    table")[0] + "    raise NotImplementedError\n")
     assert tb.execute("finish", {"summary": "a contract"})[0] == "a contract" and d.bodies() == {}
 
@@ -90,7 +81,8 @@ def test_a_body_that_was_there_before_the_run_stays(recipes):
 SERVICE = ('def store_recipe(name: str) -> int:\n    """Store it."""\n'
            '    raise NotImplementedError("not implemented yet (F1)")\n\n\n'
            'def plan_week(day: str) -> int:\n    raise NotImplementedError("not implemented yet (F2)")\n')
-ENTRY = 'def api_store(name: str) -> int:\n    """The endpoint."""\n    raise NotImplementedError\n'
+ENTRY = ('# @serves cook/scale-a-recipe\ndef api_store(name: str) -> int:\n    """The endpoint."""\n'
+         '    raise NotImplementedError\n')
 
 
 def test_finish_is_refused_while_a_function_of_the_story_is_reached_from_no_entry_point(recipes):
@@ -100,7 +92,6 @@ def test_finish_is_refused_while_a_function_of_the_story_is_reached_from_no_entr
     tb, ws = d.toolbox, d.workspace()
     (ws / "recipes/service.py").write_text(SERVICE)
     (ws / "recipes/api.py").write_text(ENTRY)
-    d.link_entry_point("recipes/api.py:api_store", "cook/scale-a-recipe")
     refused = tb.execute("finish", {"summary": "done"})[0]
     assert refused.startswith("error: finish refused, the design is not a contract yet")
     assert 'recipes/service.py:store_recipe still says "not implemented yet (F1)"' in refused
@@ -120,7 +111,7 @@ def test_the_links_are_read_from_the_serves_lines(recipes, monkeypatch):
     d = Designer(recipes, "recipe-api", "cook", needs=["cook/scale-a-recipe"])
     tb, ws = d.toolbox, d.workspace()
     (ws / "recipes/api.py").write_text(SERVED)
-    assert tb.execute("finish", {"summary": "a contract"})[0] == "a contract"  # no link_entry_point was called
+    assert tb.execute("finish", {"summary": "a contract"})[0] == "a contract"
     assert d.links == {"recipes/api.py:api_scale": ["cook/scale-a-recipe"]}
     monkeypatch.setattr(base, "run_agent", lambda *a, **kw: {"ok": True, "result": "designed"})
     fresh = Designer(recipes, "recipe-api", "cook")

@@ -322,10 +322,22 @@ def _current(c, env_tag: str) -> bool:
                for k in ("loopsmith.mounts", "loopsmith.desktop", "loopsmith.image", "loopsmith.env"))
 
 
+def _limit_processes(sandbox_name: str, pid: str) -> None:
+    """MAX_PROCESSES for a sandbox Terraform made: its Docker provider has no such field, the Docker API has."""
+    from ..core import store
+    try:
+        api = _docker().api
+        api._raise_for_status(api._post_json(api._url("/containers/{0}/update", sandbox_name),
+                                             data={"PidsLimit": MAX_PROCESSES}))
+    except Exception as e:  # the sandbox works without it
+        store.emit(pid, "warn", f"sandbox {sandbox_name}: the number of its processes could not be limited: {e}")
+
+
 def _create(s: provision.SandboxSpec, pid: str) -> None:
     """Create the sandbox: with Terraform when it is installed, else with the Docker SDK."""
     if uses_terraform():
         tf.apply(provision.get(), s, state_root(pid))
+        _limit_processes(s.name, pid)
         return
     m = s.mounts[0]
     mount: dict[str, object] = {"Type": m["type"], "Source": m["source"], "Target": m["target"]}

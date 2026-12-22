@@ -59,6 +59,7 @@ def answer(p: dict, cid: str, text: str, by: str = "user") -> dict:
     text = text.strip()
     if not text:
         raise ValueError("the answer is empty")
+    corrected = c["status"] == "assumed"
     c.update(status="answered", answer=text[:4000], answered=_now())
     note = f"Q: {c['question']}\nA: {text}"
     if c["kind"] == "ticket" and (t := tickets.get(p, c["ref"])):
@@ -66,6 +67,12 @@ def answer(p: dict, cid: str, text: str, by: str = "user") -> dict:
         if t.get("waiting_on") == cid:
             t["waiting_on"] = ""
             tickets.set_status(p, t["id"], "ready", by, f"{cid} answered")
+        elif corrected and t["status"] == "done":  # what was built on the assumption is built again
+            tickets.set_status(p, t["id"], "ready", by, f"the assumption {cid} was corrected")
+            t["priority"] = "A"
+            for f in (p.get("plan") or {}).get("features") or []:
+                if f["id"] == t["feature"] and f["status"] == "done":
+                    f["status"] = "active"
     elif c["kind"] == "story":
         for r in p["requirements"]:
             if r["id"] == c["ref"]:
@@ -86,6 +93,15 @@ def withdraw(p: dict, cid: str, why: str, by: str = "qa") -> dict:
     c.update(status="withdrawn", answer=why.strip()[:1000], answered=_now())
     decisions.log(p, "clarification", f"{c['ref']}: {cid} withdrawn: {why[:300]}", by, cid)
     return c
+
+
+DECIDED = 15  # of the user's answers, every run is told the latest
+
+
+def decided(p: dict) -> str:
+    """What the user answered so far, for every agent: an answer to one ticket holds for the others too."""
+    rows = [f"- {c['question']} → {c['answer']}" for c in all_(p) if c["status"] == "answered"][-DECIDED:]
+    return "\n\nDecided by the user (holds everywhere):\n" + "\n".join(rows) if rows else ""
 
 
 def story_lines(r: dict) -> str:

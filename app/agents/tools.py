@@ -247,12 +247,6 @@ DEFS.update({
 
 # The tools of the runs that design and fill stubs (handlers in designer.py and stubs.py).
 DEFS.update({
-    "link_entry_point": _fn("link_entry_point",
-                            "Say which requirements an entry point serves (an endpoint, a command, a public function "
-                            "the user reaches). The link is kept by Loopsmith, never written into the code.",
-                            {"entry": {"type": "string", "description": "file and name, e.g. api/recipes.py:scale"},
-                             "requirements": _lines("the requirements it serves, as <story>/<name>")},
-                            ["entry", "requirements"]),
     "dispute_signature": _fn("dispute_signature",
                              "ONLY when your stub cannot be filled because of its signature or types. The designer "
                              "answers right away: changed, or kept with the reason.",
