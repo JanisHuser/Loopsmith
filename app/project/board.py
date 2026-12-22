@@ -28,11 +28,12 @@ def _story(p: dict, feature: str) -> str:
     return str(active[0])
 
 
-def add_ticket(pid: str, title: str, kind: str = "task", description: str = "", feature: str = "") -> dict:
+def add_ticket(pid: str, title: str, kind: str = "task", description: str = "", feature: str = "",
+               acceptance: list[str] | None = None) -> dict:
     if not title.strip():
         raise ValueError("a ticket needs a title")
     return commit_edit(pid, f"ticket added: {title.strip()[:60]}", lambda p: tickets.add(
-        p, _story(p, feature), title, kind, description, by="user", priority="A"))
+        p, _story(p, feature), title, kind, description, acceptance, by="user", priority="A"))
 
 
 def edit_ticket(pid: str, tid: str, title: str | None = None, description: str | None = None,

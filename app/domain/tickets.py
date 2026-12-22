@@ -14,8 +14,8 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     "qa": frozenset({"done", "ready", "blocked", "failed", "cancelled"}),
     # answered; given to a worker by hand
     "blocked": frozenset({"ready", "in_progress", "failed", "cancelled", "done"}),
-    # the story's gates send it back; the user gives it to a worker again
-    "done": frozenset({"ready", "failed", "in_progress", "blocked"}),
+    # the story's gates send it back; the user gives it to a worker again; the story's design is thrown away
+    "done": frozenset({"ready", "failed", "in_progress", "blocked", "cancelled"}),
     # a new budget; what it was for passes after all
     "failed": frozenset({"ready", "in_progress", "done", "cancelled", "blocked"}),
     "cancelled": frozenset(),

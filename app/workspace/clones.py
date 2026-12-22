@@ -234,6 +234,27 @@ def publish_checks(pid: str, message: str) -> None:
             store.git_commit(pid, message)
 
 
+def forget_checks(pid: str, files: set[str]) -> None:
+    """Locked tests nobody asks for any more (workspace-relative) leave the authoritative copy and main."""
+    gone = {f.removeprefix(f"{CHECKS}/") for f in files if f.startswith(f"{CHECKS}/")}
+    with merge_lock(pid):
+        with _checks_lock(pid):
+            for d in (checks_dir(pid), store.main_workspace(pid) / CHECKS):
+                _put(d, {}, gone)
+        with store.on_main(pid):
+            store.git_commit(pid, "tests of a discarded design removed")
+
+
+def discard(pid: str, sid: str, branch: str) -> None:
+    """Throw away what a story built: its clone, its sandbox and its branch."""
+    close(pid, sid)
+    main = store.main_workspace(pid)
+    with merge_lock(pid):
+        branches.ensure_dev(main)
+        if branches.exists(main, branch):
+            _ok(main, "branch", "-D", branch)
+
+
 def checks_mark(pid: str) -> str:
     """A fingerprint of the locked checks as they are now: it changes when one is written, revised or deleted."""
     with _checks_lock(pid):

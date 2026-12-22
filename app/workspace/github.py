@@ -171,8 +171,9 @@ def push_or_create(ws: Path, url: str, branch: str, private: bool = True,
     return code, f"Created {owner}/{name} on GitHub.\n{out}", True
 
 
-def pull(ws: Path, branch: str) -> tuple[int, str]:
-    return git(ws, "pull", "--rebase", "--autostash", "origin", branch, timeout=300)
+def fetch(ws: Path, branch: str) -> bool:
+    """Bring origin/<branch> up to date. False when the remote has no such branch or does not answer."""
+    return git(ws, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}", timeout=300)[0] == 0
 
 
 def _owner_repo(url: str) -> tuple[str, str]:
@@ -189,6 +190,7 @@ def default_branch(url: str) -> str:
 
 
 def open_pr(url: str, branch: str, base: str, title: str, body: str) -> str:
+    """The pull request of `branch`: a new one, or the open one with this title and body."""
     owner, repo = _owner_repo(url)
     r = httpx.post(f"{API}/repos/{owner}/{repo}/pulls", headers=_headers(), timeout=30,
                    json={"title": title, "head": branch, "base": base, "body": body})
@@ -196,7 +198,7 @@ def open_pr(url: str, branch: str, base: str, title: str, body: str) -> str:
         r2 = httpx.get(f"{API}/repos/{owner}/{repo}/pulls", headers=_headers(),
                        params={"head": f"{owner}:{branch}", "state": "open"}, timeout=10)
         if r2.status_code == 200 and r2.json():
-            return r2.json()[0]["html_url"]
+            r = httpx.patch(r2.json()[0]["url"], headers=_headers(), timeout=30, json={"title": title, "body": body})
     if r.status_code not in (200, 201):
         raise RuntimeError(f"GitHub PR failed: {r.status_code} {r.text[:300]}")
     return r.json()["html_url"]

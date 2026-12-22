@@ -16,13 +16,16 @@ from .config import PROJECTS_DIR
 _lock = threading.Lock()
 
 
-def record(meter: dict, *, model: str, prompt: int, completion: int, ms: int, estimated: bool) -> None:
+def record(meter: dict, *, model: str, prompt: int, completion: int, ms: int, estimated: bool,
+           failed: bool = False) -> None:
     pid = meter.get("pid")
     if not pid:
         return
     row = {"t": time.time(), "model": model, "prompt": prompt, "completion": completion, "ms": ms,
            "estimated": estimated, "role": meter.get("role", ""), "session": meter.get("session", ""),
            "story": store.lane(pid), "iteration": meter.get("iteration")}
+    if failed:
+        row["failed"] = True
     if meter.get("context"):
         row["context"] = meter["context"]
     _append(pid, "usage.jsonl", row)
@@ -135,6 +138,7 @@ def summary(pid: str) -> dict:
         "pricing": {"input_per_m": config.PRICE_INPUT_PER_M, "output_per_m": config.PRICE_OUTPUT_PER_M,
                     "gpu_watts": config.GPU_WATTS, "kwh_price": config.KWH_PRICE},
         "estimated_calls": sum(1 for r in rows if r.get("estimated")),
+        "failed_calls": sum(1 for r in rows if r.get("failed")),
         "total": total,
         "by_phase": agg(lambda r: _phase(r["role"])),
         "by_story": agg(lambda r: r.get("story") or None),

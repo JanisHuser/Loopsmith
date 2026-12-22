@@ -80,7 +80,7 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "MAX_ITERATIONS": ("Loop", "Rounds of the last check", "int", 6,
                        "after the last story the whole project is checked; what fails goes back to the workers, this "
                        "often at most"),
-    "RESUME_ON_START": ("Loop", "Continue interrupted builds when Loopsmith starts", "bool", False,
+    "RESUME_ON_START": ("Loop", "Continue interrupted builds when Loopsmith starts", "bool", True,
                         "a build that was running when Loopsmith stopped (a restart, a reboot, a new version) is "
                         "queued again by itself, at most 3 times an hour; off = it waits for Continue loop"),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),

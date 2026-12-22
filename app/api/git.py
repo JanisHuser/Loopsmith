@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..core import store
-from ..loop import runner
+from ..loop import delivery, report, runner
 from ..workspace import branches, clones, github, gitview
 from .deps import guard
 
@@ -75,9 +75,8 @@ def git_pull(pid: str):
         raise HTTPException(400, "project has no remote repository")
     if runner.is_running(pid):
         raise HTTPException(400, "stop the build loop first")
-    store.git_commit(pid, "save before pull")
-    code, out = github.pull(store.workspace(pid), p["repo"]["branch"])
-    return {"ok": code == 0, "output": out[-2000:]}
+    came = guard(delivery.take_in, pid)
+    return {"ok": True, "output": f"Merged {came} into {branches.DEV_BRANCH}" if came else "Nothing new"}
 
 
 @router.post("/api/projects/{pid}/git/pr")
@@ -91,6 +90,6 @@ def git_pr(pid: str):
     code, out = github.push(ws, repo["branch"], branches.published(ws))
     if code != 0:
         raise HTTPException(400, f"push failed: {out[-500:]}")
-    body = (store.lsdir(pid) / "REPORT.md").read_text() if (store.lsdir(pid) / "REPORT.md").exists() else ""
-    url = guard(github.open_pr, repo["url"], repo["branch"], repo["base"], f"Loopsmith: {p['name']}", body)
+    url = guard(github.open_pr, repo["url"], repo["branch"], repo["base"], f"Loopsmith: {p['name']}",
+                report.proposal(p))
     return {"url": url}

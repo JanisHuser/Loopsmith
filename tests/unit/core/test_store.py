@@ -187,7 +187,9 @@ def test_one_damaged_project_or_chat_does_not_take_the_others_away(monkeypatch, 
     monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
     good, bad = store.create_project("good", "test"), store.create_project("bad", "test")
     (store.project_dir(bad["id"]) / "project.json").write_text('{"id": "bad", "na')
-    assert [r["id"] for r in store.list_projects()] == [good["id"]]
+    rows = {r["id"]: r for r in store.list_projects()}
+    assert rows[good["id"]]["status"] == "draft" and rows[bad["id"]]["status"] == "damaged"
+    assert "cannot be read" in rows[bad["id"]]["lines"][0]["text"]
     s = store.create_session(good["id"], "requirements")
     d = store.main_workspace(good["id"]) / store.LS / "sessions"
     (d / "zz-torn.json").write_text('{"id": "zz-torn", "mess')

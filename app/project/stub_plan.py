@@ -235,6 +235,21 @@ def say_left_out(name: str, story: str) -> str:
             f"(`# @calls {name.split(':')[1]}`). Delete it when the story does not need it")
 
 
+def drop_story(plan: dict, story: str, requirements: set[str], found: Iterable[Found]) -> list[str]:
+    """The design of a story is thrown away: its stubs and its entry points go (requirements: every name the links know
+    its requirements by). A stub of another story is again as the development branch has it (`found`), filled, whatever
+    this design did to it. Returns the checks nobody runs any more."""
+    stubs, now = plan["stubs"], {f.name: f for f in found}
+    gone = [stubs.pop(n)["check"] for n in [n for n, s in stubs.items() if s["story"] == story or n not in now]]
+    for name, s in stubs.items():
+        s.update(signature=now[name].signature, calls=[c for c in now[name].calls if c in stubs], state=FILLED, why="")
+    left = {e: [r for r in reqs if r not in requirements] for e, reqs in plan["links"].items()}
+    plan["links"] = {e: reqs for e, reqs in left.items() if reqs}
+    plan["calls"] = {n: list(f.calls) for n, f in now.items()}
+    kept = {s["check"] for s in stubs.values()}
+    return [c for c in gone if c and c not in kept]
+
+
 # ---- what is measured
 
 def measures(plan: dict, story: str = "") -> dict:

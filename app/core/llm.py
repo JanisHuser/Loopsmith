@@ -199,6 +199,9 @@ def _call(body: dict, w: workers.Worker, meter: dict | None, ntools: int) -> dic
         data = _complete(body, w, live)
     except Exception as e:
         livecalls.end(live, error=str(e)[:500])
+        if meter:  # it took its time and brought nothing
+            usage.record(meter, model=model, prompt=0, completion=0, ms=int((time.time() - t0) * 1000),
+                         estimated=False, failed=True)
         raise
     workers.mark_up(w)
     u = data.get("usage") or {}

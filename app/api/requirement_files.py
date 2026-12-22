@@ -1,6 +1,6 @@
 """Requirement files and system files (docs/requirements/, docs/architecture/): what is there, and the one thing only
 the user does: agreeing. Agents write drafts; what the user agreed is what the loop builds (project/filed.py)."""
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..core import store
@@ -45,6 +45,25 @@ def agree(pid: str, body: NameIn):
     if not runner.is_running(pid):
         pipeline.read_files(pid)
     return {**project(pid), "agreed": agreed}
+
+
+class RenameIn(BaseModel):
+    name: str
+    title: str
+
+
+@router.post("/api/projects/{pid}/requirement-files/rename")
+def rename(pid: str, body: RenameIn):
+    """The user renames a requirement or a story; whatever refers to it follows. Refused while a build runs: a story in
+    work has a copy of the files."""
+    guard(store.load, pid)
+    if runner.is_running(pid):
+        raise HTTPException(400, "stop the build first: a story in work has a copy of the files")
+    name = guard(requirement_files.rename, store.main_workspace(pid), body.name, body.title)
+    store.mutate(pid, lambda p: filed.renamed(p, body.name.strip("/"), name))
+    store.git_commit(pid, f"renamed: {body.name} is {name}")
+    pipeline.read_files(pid)
+    return {**project(pid), "name": name}
 
 
 @router.post("/api/projects/{pid}/systems/agree")

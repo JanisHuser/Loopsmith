@@ -1,4 +1,4 @@
-"""Requirement and story files: their format (docs/requirements/requirement-files.md, story-files.md), checked where
+"""Requirement and story files: their format (docs/requirements/README.md), checked where
 one is saved. Pure functions, no LLM.
 
     docs/requirements/<story>/story.md     title; one sentence: who wants what, and why
@@ -15,6 +15,7 @@ STORY = "story.md"
 STATUSES = ("draft", "agreed", "done")
 MAX_EXAMPLES = 5
 ARROW = "→"
+CODE = (".py", ".js", ".mjs", ".jsx", ".ts", ".tsx")  # files that may hold contract lines
 _HEADER = re.compile(r"\A---\n(.*?)\n---\n?(.*)\Z", re.S)
 _SENTENCE_END = re.compile(r"[.!?][\"'`)]?\s+(?=[A-Z\"'`(])")
 
@@ -243,6 +244,42 @@ def agree(root: Path, name: str) -> list[str]:
     for f in drafts:
         f.write_text(with_status(f.read_text(errors="replace"), "agreed"))
     return [f"{story}/{f.stem}" for f in drafts]
+
+
+def rename(root: Path, name: str, title: str) -> str:
+    """The user gives a requirement (`<story>/<name>`) or a story (`<story>`) another title: its file or folder moves to
+    the name of the title, and every contract line (`@serves`) that names it follows. Its status stays: what it says is
+    the same. Returns the new name; ValueError when it cannot be, and nothing is changed."""
+    story, _, one = name.strip("/").partition("/")
+    old = root / ROOT / story / (f"{one}.md" if one else "")
+    if not story or not old.exists():
+        raise ValueError(f"there is no requirement or story {name!r} in {ROOT}/")
+    fresh = slug(title)
+    if not fresh:
+        raise ValueError("a title needs at least one letter or digit")
+    new = old.with_name(f"{fresh}.md") if one else old.with_name(fresh)
+    if new != old and new.exists():
+        raise ValueError(f"not renamed: {new.relative_to(root)} is there already")
+    text = (old if one else old / STORY).read_text(errors="replace")
+    (old if one else old / STORY).write_text(re.sub(r"^title:.*$", lambda _: f"title: {title.strip()}", text, count=1,
+                                                    flags=re.M))
+    old.rename(new)
+    to = f"{story}/{fresh}" if one else fresh
+    _follow(root, name.strip("/"), to, whole=bool(one))
+    return to
+
+
+def _follow(root: Path, old: str, new: str, whole: bool) -> None:
+    """Every `@serves` line that names the requirement `old` (whole), or one in the story `old`, names the new one."""
+    named = re.compile(rf"(?<![\w/-]){re.escape(old)}" + (r"(?![\w-])" if whole else r"(?=/)"))
+    for f in root.rglob("*"):
+        rel = f.relative_to(root).parts
+        if not f.is_file() or rel[0].startswith(".") or "node_modules" in rel or f.suffix not in CODE:
+            continue
+        lines = f.read_text(errors="replace").splitlines(keepends=True)
+        told = [named.sub(new, ln) if "@serves" in ln else ln for ln in lines]
+        if told != lines:
+            f.write_text("".join(told))
 
 
 def status(story: dict) -> str:

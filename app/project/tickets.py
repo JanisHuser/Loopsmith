@@ -373,6 +373,14 @@ def close_feature(p: dict, sid: str) -> list[str]:
     return out
 
 
+def discard(p: dict, sid: str) -> None:
+    """The user throws the design of a story away: what its tickets were for is made anew."""
+    for t in for_feature(p, sid):
+        if t["status"] != "cancelled":
+            set_status(p, t["id"], "cancelled", "user", "the story is designed anew")
+        t["key"] = ""
+
+
 def listing(p: dict, sid: str | None = None) -> str:
     """One line per ticket."""
     return "\n".join(f"{t['id']} [{t['status']}] {t['type']}: {t['title']}"

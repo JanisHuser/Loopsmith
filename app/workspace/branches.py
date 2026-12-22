@@ -31,9 +31,8 @@ PREFIX = "loopsmith-ai"
 # Loopsmith's bookkeeping mirror: rewritten from the project state (outside the repo) on every save
 # (app/core/store.py), so a merge conflict in these is settled by writing them again. The first two are no longer
 # written (store.GONE): a branch from before may still bring them, and the next save removes them.
-REGENERATED = frozenset(f".loopsmith/{n}" for n in (
-    "requirements.json", "REQUIREMENTS.md", "tickets.json", "DECISIONS.md", "CONCEPT.md", "plan.json", "CONTRACT.md",
-    "guidance.json", "REPORT.md"))  # REPORT.md: written again at every QA (a merge agent spent minutes on it)
+REGENERATED = frozenset(f".loopsmith/{n}" for n in (  # REPORT.md too: written again at every round
+    "tickets.json", "DECISIONS.md", "decisions.json", "plan.json", "CONTRACT.md", "guidance.json", "REPORT.md"))
 SESSIONS = ".loopsmith/sessions/"  # chats: a conflict keeps the side saved last (its "updated" time)
 MARKER = re.compile(r"^(<{7}|>{7})( |$)", re.M)
 
@@ -149,7 +148,8 @@ def _take(ws: Path, path: str, data: bytes | None) -> None:
 
 
 # A Python test file: a story and a chat add their tests to the same one (tests/test_repositories.py held every
-# repository's), so a conflict in it is mostly two sides adding tests; the merge agent spent 18 minutes on one and left markers
+# repository's), so a conflict in it is mostly two sides adding tests; the merge agent spent 18 minutes on one and left
+# markers
 _PY_TEST = re.compile(r"(?:^|/)(?:tests?/.*|test_[^/]*|[^/]*_test)\.py$")
 
 

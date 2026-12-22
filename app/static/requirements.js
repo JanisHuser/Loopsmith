@@ -111,6 +111,18 @@ function rvFail(p, r, c) {
     t ? `<button class="rd-tk" data-ticket="${esc(t.id)}" data-feature="${esc(t.feature)}" title="${esc(t.title)}">${esc(t.id)}</button>` : ""}`;
   return c.more ? `<details class="rd-fail"><summary class="rd-check bad" title="Show the output">${line}</summary><pre>${esc(c.more)}</pre></details>` : `<div class="rd-check bad">${line}</div>`;
 }
+// The stubs that serve a requirement: what its entry points (the plan's links) reach over their calls.
+function reqStubs(p, r) {
+  const { stubs = {}, links = {}, calls = {} } = p.stub_plan || {}, names = [r.id, r.file], seen = new Set();
+  const todo = Object.keys(links).filter((e) => links[e].some((x) => names.includes(x)));
+  while (todo.length) { const n = todo.pop(); if (seen.has(n)) continue; seen.add(n); todo.push(...(calls[n] || [])); }
+  return [...seen].filter((n) => stubs[n]).sort().map((name) => ({ name, ...stubs[name] }));
+}
+function rvStubs(p, r) {
+  const all = reqStubs(p, r), filled = all.filter((s) => s.state === "filled").length;
+  return all.length ? `<div class="rd-sec"><div class="cap-row"><span class="cap">Signatures</span><span class="rd-sum"><b class="ok">${filled}</b> of ${all.length} filled</span></div>
+      ${all.map((s) => `<details class="rd-good"><summary><span class="mono">${esc(stubShort(s.name))}</span> <em>${esc(s.state)}</em></summary><pre>${esc(s.signature)}</pre></details>`).join("")}</div>` : "";
+}
 function rvPaneHtml(p, r) {
   const st = reqStanding(p, r), c = reqChecks(r), tone = { fail: "fail", pass: "pass", running: "working" }[st.kind] || "open";
   const lanes = lanesOfReq(p, r.id).map((f) => {
@@ -121,7 +133,7 @@ function rvPaneHtml(p, r) {
   const locked = r.check?.command ? `<span class="rd-lock" title="Checks are locked: the Builder cannot change them">${LOCK_ICON}Locked by QA</span>` : "";
   return paneHead(r.id, r.title, tone, st.text, r.description ? `<p>${esc(r.description)}</p>` : "", locked)
     + `<div class="rd-sec"><span class="cap">Examples</span><ul class="rd-crit">${(r.acceptance_criteria || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
-    <div class="rd-sec"><span class="cap">In lane</span>${lanes}</div>
+    <div class="rd-sec"><span class="cap">In lane</span>${lanes}</div>${rvStubs(p, r)}
     <div class="rd-sec"><div class="cap-row"><span class="cap">Acceptance checks</span>${c.total ? `<span class="rd-sum"><b class="ok">${c.ok}</b> pass · <b class="bad">${c.bad}</b> fail</span>` : ""}</div>
       ${c.fails.map((x) => rvFail(p, r, x)).join("")}
       ${c.ok ? `<details class="rd-good"><summary>${RV_TICK}${c.ok} passing check${c.ok === 1 ? "" : "s"}</summary><ul>${c.passes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}

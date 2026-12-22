@@ -20,7 +20,8 @@ def projects(monkeypatch, tmp_path):
     return ids, started
 
 
-def test_without_the_setting_an_interrupted_project_waits_for_continue(projects):
+def test_without_the_setting_an_interrupted_project_waits_for_continue(projects, monkeypatch):
+    monkeypatch.setenv("RESUME_ON_START", "false")
     ids, started = projects
     assert resume.recover() == [] and started == []
     assert store.load(ids["built"])["status"] == "stopped"

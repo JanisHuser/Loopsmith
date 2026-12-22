@@ -180,7 +180,7 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
         "status": "draft", "phase_detail": "", "requirements": [], "plan": imported.get("plan"),
         "built": bool(imported.get("plan")), "iteration": 0, "max_iterations": None,
         "history": [], "notes": [], "repo": repo_state,
-        "guidance": imported.get("guidance", {}), "gates": {},
+        "guidance": imported.get("guidance", {}), "decisions": imported.get("decisions", []), "gates": {},
         "created": time.time(), "updated": time.time(),
     }
     save(p)
@@ -189,16 +189,13 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
 
 
 def _import_from_repo(ws: Path) -> dict:
-    """Pick up the plan and the guidance when cloning a repo Loopsmith worked on before. Its requirements are its
-    requirement files (docs/requirements/): the project follows them at its first look (project/filed.py, which
+    """Pick up the plan, the guidance and the decisions when cloning a repo Loopsmith worked on before. Its requirements
+    are its requirement files (docs/requirements/): the project follows them at its first look (project/filed.py, which
     the route that creates a project calls)."""
     out = {}
-    f = ws / LS / "plan.json"
-    if f.exists():
-        out["plan"] = json.loads(f.read_text())
-    f = ws / LS / "guidance.json"
-    if f.exists():
-        out["guidance"] = json.loads(f.read_text())
+    for name in ("plan", "guidance", "decisions"):
+        if (f := ws / LS / f"{name}.json").exists():
+            out[name] = json.loads(f.read_text())
     return out
 
 
@@ -240,6 +237,7 @@ def _mirror(p: dict) -> None:
     if p.get("decisions"):
         from ..project.decisions import markdown
         (d / "DECISIONS.md").write_text(markdown(p))
+        (d / "decisions.json").write_text(json.dumps(p["decisions"], indent=2))
     if p.get("plan"):
         (d / "plan.json").write_text(json.dumps(p["plan"], indent=2))
         plan = p["plan"]
@@ -286,7 +284,10 @@ def list_projects(busy: Mapping[str, str] | None = None, extra: Callable[[dict],
         if f.exists():
             try:
                 p = json.loads(f.read_text())
-            except (OSError, ValueError):  # one damaged project does not take the list (and the engine's start) away
+            except (OSError, ValueError) as e:  # one damaged project does not take the others away
+                out.append({"id": d.name, "name": d.name, "status": "damaged", "iteration": 0, "updated": 0,
+                            "archived": False, "total": 0, "passed": 0, "waiting": 0, "lanes": 0,
+                            "lines": [{"tone": "bad", "by": "", "text": f"Its project.json cannot be read: {e}"}]})
                 continue
             row = {k: p.get(k) for k in ("id", "name", "status", "iteration", "updated")}
             row["archived"] = bool(p.get("archived"))

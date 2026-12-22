@@ -155,6 +155,13 @@ const atChip = (at) => `<span class="lp-at ${at.tone} ${at.agent ? `ag-${at.agen
 // An ended lane can be taken up again for the tickets that are open in it.
 const isEnded = (f) => ["done", "skipped"].includes(f.status);
 const reopenButton = (f) => isEnded(f) ? `<button class="hbtn" data-lp="reopen:${esc(f.id)}" title="Take this story up again: what is open in it is built and checked">Reopen</button>` : "";
+// A story that is not done can be designed anew: what was built of it is thrown away.
+const restartButton = (f) => !["done", "todo"].includes(f.status) && f.id !== "F0" ? `<button class="hbtn" data-lp="restart:${esc(f.id)}" title="Throw the design of this story away. Its requirements stay">Design anew</button>` : "";
+async function restartLane(id) {
+  if (!confirm(`Design ${id} anew? Everything built for it is thrown away: its branch, its stubs, their tests and its tickets. Its requirements stay.`)) return;
+  state.project = await api(`/api/projects/${state.pid}/features/${encodeURIComponent(id)}/restart`, { method: "POST" });
+  toast(`${id} is designed anew with the next build`); refreshProject(true);
+}
 async function reopenLane(id) {
   const done = featuresOf(state.project).find((f) => f.id === id)?.status === "done";
   const remark = prompt(done ? `What is to change in ${id}? It becomes a ticket of the story, built and checked before the stories after it.`
@@ -189,7 +196,7 @@ function lanePanel(p, f) {
       ${sec(mine.length ? `Tickets · ${done.length} of ${mine.length} done` : "Tickets", mine.length
         ? `<div class="lp-rows">${rows.slice(0, LP_ROWS).map((t) => ticketRowLp(p, t)).join("")}</div>${rows.length > LP_ROWS ? `<p class="lp-more">+ ${rows.length - LP_ROWS} more in the full view</p>` : ""}`
         : `<p class="lp-none">None: tickets are only for what no stub can stand for, and for what the gates find.</p>`)}</div>
-    <footer class="lp-foot">${w ? `<button class="hbtn" data-lp="watch:${esc(f.id)}">Watch sandbox</button><button class="hbtn" data-lp="pause:${esc(f.id)}">Pause lane</button>` : reopenButton(f)}
+    <footer class="lp-foot">${w ? `<button class="hbtn" data-lp="watch:${esc(f.id)}">Watch sandbox</button><button class="hbtn" data-lp="pause:${esc(f.id)}">Pause lane</button>` : reopenButton(f) + restartButton(f)}
       <span class="spacer"></span><button class="hbtn primary" data-lp="full:${esc(f.id)}">Open full view</button></footer>`;
 }
 
@@ -240,7 +247,7 @@ function laneFull(p, f) {
     return `<button class="lf-tk ${at.tone} ${at.agent ? `ag-${at.agent}` : ""}" data-lp="ticket:${esc(x.id)}" aria-pressed="${x.id === t?.id}"><span class="lp-line">${at.agent ? agentAvatar(at.agent, "sm") : ""}<b class="mono">${esc(x.id)}</b>${typeTag(x.type)}</span><strong>${esc(x.title)}</strong><small>${esc(at.note)}</small></button>`; };
   const groups = LF_GROUPS.filter(([k]) => lt[k].length).map(([k, name, tone]) =>
     `<section><h4 class="cap"><span class="ov-dot ${tone || "run"}"></span>${name} · ${lt[k].length}</h4>${lt[k].map(card).join("")}</section>`).join("");
-  const actions = w ? `<div class="lf-do"><button class="hbtn" data-lp="watch:${esc(f.id)}">Watch sandbox</button><button class="hbtn" data-lp="pause:${esc(f.id)}">Pause lane</button></div>` : isEnded(f) ? `<div class="lf-do">${reopenButton(f)}</div>` : "";
+  const actions = w ? `<div class="lf-do"><button class="hbtn" data-lp="watch:${esc(f.id)}">Watch sandbox</button><button class="hbtn" data-lp="pause:${esc(f.id)}">Pause lane</button></div>` : `<div class="lf-do">${reopenButton(f)}${restartButton(f)}</div>`;
   return `<header class="lf-head"><div class="lp-line"><button class="hbtn small" data-lp="map">${svgIcon(IC.back, 2.6)}All lanes</button><b class="mono">${esc(f.id)}</b><h2 title="${esc(f.goal)}">${esc(laneName(f))}</h2>${laneReqs(p, f)}<span class="spacer"></span>${laneSwitch(p, f)}</div>
       ${stagesHtml(p, f, st, true)}</header>
     <div class="lf-cols"><div class="lf-main">${nowHtml(p, f, st, actions)}${stubsHtml(p, f)}${t ? ticketArticle(p, f, t, current) : ""}</div>
@@ -300,6 +307,7 @@ const LP_DO = {
   answer: (id) => openAsk(id),
   pause: (id) => pauseLane(id),
   reopen: (id) => reopenLane(id),
+  restart: (id) => restartLane(id),
   ask: (id) => { const t = state.project.tickets.find((x) => x.id === id); return askAbout(`About ${id} (${t?.title || ""}): `); },
   watch: (id) => { switchTab("demo"); demo.sel = `${id}:dev`; loadDemo(); },
   diff: (id) => { const f = featuresOf(state.project).find((x) => x.id === id);  // an ended lane's code is in the main workspace

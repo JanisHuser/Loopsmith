@@ -25,13 +25,18 @@ from . import requirement_files, stories
 from .feature_plan import FINISHED
 
 FILE, FOLDER = "file", "folder"
-SAID = ("title", "description", "acceptance_criteria")
+SAID = ("description", "acceptance_criteria")
 
 
 def _agreed(story: dict) -> bool:
     reqs = story["requirements"]
     return bool(story["has_story"] and reqs and requirement_files.status(story) in ("agreed", "done")
                 and all(r["sound"] for r in reqs))
+
+
+def agreed(root: Path, folder: str) -> bool:
+    """Whether the user still agrees the whole story."""
+    return any(s["name"] == folder and _agreed(s) for s in requirement_files.read(root))
 
 
 def agreed_stories(p: dict, root: Path, now: float | None = None) -> list[dict]:
@@ -88,7 +93,7 @@ def _requirements(p: dict, live: list[dict], report: dict) -> dict[str, str]:
             said = {"title": q["title"], "description": q["sentence"], "acceptance_criteria": q["examples"]}
             prev = by_file.get(q["name"])
             if prev and all(prev.get(k) == said[k] for k in SAID):
-                rec = prev
+                rec = {**prev, "title": said["title"]}
             else:
                 if not prev:
                     n += 1
@@ -169,6 +174,23 @@ def sync(p: dict, root: Path, now: float | None = None) -> dict:
         r["stories"] = [s["id"] for s in p["stories"] if r["id"] in s["requirements"]]
     _features(p, live, built, report)
     return report
+
+
+def renamed(p: dict, old: str, new: str) -> None:
+    """A requirement file or a story's folder has another name: the project goes on with the same requirements, stories
+    and entry points under it."""
+    def to(name: str) -> str:
+        return new + name[len(old):] if name == old or name.startswith(f"{old}/") else name
+    for r in p.get("requirements") or []:
+        if r.get(FILE):
+            r[FILE] = to(r[FILE])
+    for x in [*(p.get("stories") or []), *((p.get("plan") or {}).get("features") or [])]:
+        if x.get(FOLDER):
+            x[FOLDER] = to(x[FOLDER])
+    p["agreed"] = {to(name): at for name, at in (p.get("agreed") or {}).items()}
+    links = (p.get("stub_plan") or {}).get("links") or {}
+    for entry in links:
+        links[entry] = [to(r) for r in links[entry]]
 
 
 def said(report: dict) -> str:

@@ -831,3 +831,63 @@ def test_what_a_round_judges_includes_whether_it_reviews_and_where_the_tickets_s
     assert second != first and second == features._judged(project, store.load(project), {"REQ-2"}, "F1")
     store.mutate(project, lambda p: tickets.get(p, t["id"]).update(status="failed"))
     assert features._judged(project, store.load(project), {"REQ-2"}, "F1") != second
+
+
+DRAFT = "docs/requirements/a/req-1.md"
+
+
+def test_a_story_that_is_a_draft_again_stops_and_the_ones_after_it_go_on(project, monkeypatch):
+    p = store.load(project)
+    for _ in range(2):
+        tickets.add(p, "F1", "x", requirements=["REQ-1"])
+    p["plan"]["features"][0]["status"] = "done"
+    store.save(p)
+    pipeline.to_development(project)
+    ws = store.workspace(project)
+    runs, _ = scripted_workers(monkeypatch)
+    worked = build.run_builder
+
+    def builder(*a, **k):  # the user takes a requirement back while the first ticket is built
+        (ws / DRAFT).write_text((ws / DRAFT).read_text().replace("status: agreed", "status: draft"))
+        return worked(*a, **k)
+    monkeypatch.setattr(build, "run_builder", builder)
+    monkeypatch.setattr(features.acceptance, "ensure_checks", lambda *a, **k: None)
+    monkeypatch.setattr(features.stubstory, "applies", lambda *a: False)
+    assert features.run_feature(project, threading.Event(), "F1") is False
+    p = store.load(project)
+    assert len(runs) == 1 and p["halted"] == "F1" and "is a draft again" in p["phase_detail"]
+    assert features._buildable(project, p["plan"]) == []  # continuing goes on without it
+    (ws / DRAFT).write_text((ws / DRAFT).read_text().replace("status: draft", "status: agreed"))
+    assert [f["id"] for f in features._buildable(project, p["plan"])] == ["F1"]
+
+
+def test_a_story_is_designed_anew(project, monkeypatch):
+    pipeline.to_development(project)
+    p = store.load(project)
+    branch = branches.feature_branch(1, "a")
+    clone = clones.ensure(project, "F1", branch)
+    (clone / "half.py").write_text("x = 1\n")
+    old, new = tickets.add(p, "F1", "built", key="build:REQ-1"), tickets.add(p, "F1", "open")
+    old["status"] = "done"
+    check = ".loopsmith/acceptance/test_add.py"
+    for d in (clones.checks_dir(project), store.workspace(project) / clones.CHECKS):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "test_add.py").write_text("def test_add(): ...\n")
+    stub = {"story": "F1", "state": "filled", "check": f"python -m pytest {check}", "calls": [], "signature": ""}
+    p["stub_plan"] = {"stubs": {"calc.py:add": stub}, "links": {"calc.py:add": ["REQ-1"]}, "calls": {}}
+    p["requirements"][0]["check"] = {"command": "x"}
+    p["plan"]["features"][1].update(status="active", designed=True, branch=branch, rounds=2)
+    p["halted"] = "F1"
+    store.save(p)
+    actions.restart_feature(project, "F1")
+    p = store.load(project)
+    f = p["plan"]["features"][1]
+    assert (f["status"], f["designed"], f["rounds"], f["requirements"]) == ("todo", False, 0, REQS)
+    assert "halted" not in p
+    assert [(t["status"], t["key"]) for t in p["tickets"]] == [("cancelled", ""), ("cancelled", "")] and new["id"]
+    assert p["stub_plan"]["stubs"] == {} and p["stub_plan"]["links"] == {} and p["requirements"][0]["check"] is None
+    assert not clones.exists(project, "F1") and not branches.exists(store.workspace(project), branch)
+    assert not (clones.checks_dir(project) / "test_add.py").exists()
+    store.mutate(project, lambda p: p["plan"]["features"][1].update(status="done"))
+    with pytest.raises(RuntimeError, match="reopen it"):
+        actions.restart_feature(project, "F1")

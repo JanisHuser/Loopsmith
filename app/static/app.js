@@ -89,7 +89,7 @@ async function loadProjects() {
     `<li data-id="${esc(p.id)}" class="${p.id === state.pid ? "active" : ""}" title="${esc(`${p.name} · ${p.status}`)}">
        <b class="pini">${esc(p.name.trim()[0] || "?")}</b><span class="sdot ${p.waiting ? "wait" : statusTone(p.status)}"></span><span class="pname">${esc(p.name)}</span>
        <small class="project-meta" title="${p.waiting ? `${p.waiting} thing(s) waiting for your input` : esc(p.total ? `${p.passed} of ${p.total} requirements verified` : p.status)}">${
-         p.waiting || ["needs_attention", "error"].includes(p.status) ? "needs you"
+         p.status === "damaged" ? "cannot be read" : p.waiting || ["needs_attention", "error"].includes(p.status) ? "needs you"
            : statusTone(p.status) === "run" ? "running" : esc((STATUS_LABEL[p.status] || p.status).toLowerCase())}</small></li>`).join("")
     || `<li class="muted small">${archived.length ? "No active projects" : "No projects yet"}</li>`;
   $$("#project-list li[data-id]").forEach((li) => li.onclick = () => openProject(li.dataset.id));
@@ -1112,7 +1112,8 @@ function renderUsage() {
         <p>Pricing: input ${pr.input_per_m}/M, output ${pr.output_per_m}/M, energy ${pr.gpu_watts} W × ${pr.kwh_price} ${esc(cur)}/kWh
           (API ${t.cost.api.toFixed(4)} + energy ${t.cost.energy.toFixed(4)} ${esc(cur)}). Configure PRICE_INPUT_PER_M, PRICE_OUTPUT_PER_M,
           GPU_WATTS and KWH_PRICE in <a href="#" data-goto="settings">Settings → Cost</a>.
-          ${u.estimated_calls ? `${u.estimated_calls} call(s) had no usage data from the server and were estimated.` : ""}</p></details>
+          ${u.estimated_calls ? `${u.estimated_calls} call(s) had no usage data from the server and were estimated.` : ""}
+          ${u.failed_calls ? `${u.failed_calls} call(s) failed: their time counts, their tokens are not known.` : ""}</p></details>
     </section>`);
   $$("#usage [data-usage-view]").forEach((b) => b.onclick = () => { usageView.cur = b.dataset.usageView; renderUsage(); });
   const pick = $("#usage-agent");

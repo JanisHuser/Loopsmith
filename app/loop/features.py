@@ -73,6 +73,12 @@ def go_on(p: dict, sid: str, why: str) -> None:
     stub_plan.again(p.get("stub_plan") or stub_plan.new(), sid)
 
 
+def _buildable(pid: str, plan: dict) -> list[dict]:
+    """The stories left to build. One the user no longer agrees waits; those after it go on."""
+    root = store.main_workspace(pid)
+    return [s for s in pending(plan) if not s.get(filed.FOLDER) or filed.agreed(root, s[filed.FOLDER])]
+
+
 def schedule(pid: str) -> str:
     """Launch the next story, one at a time in the order they were agreed; when none is left and none runs, the last
     check of the whole project. Nothing starts while a story waits for the user. Returns the story launched, "" for
@@ -83,7 +89,7 @@ def schedule(pid: str) -> str:
         p = store.load(pid)
         if p.get("halted") or runner.lanes_running(pid):
             return ""
-        if todo := pending(p["plan"]):
+        if todo := _buildable(pid, p["plan"]):
             sid = str(todo[0]["id"])
             _launch(pid, sid)
             store.update(pid, status="building", phase_detail=f"Building {sid}: {todo[0]['goal']}")
@@ -122,12 +128,16 @@ def run_feature(pid: str, stop_ev, sid: str) -> bool:
     the user."""
     feature = _feature(store.load(pid), sid)
     branch = feature_branch(feature)
+    delivery.take_in(pid)
     clones.ensure(pid, sid, branch)
     _save_feature(pid, sid, branch=branch)
     with store.in_feature(pid, sid):
         build.remirror(pid, f"bookkeeping on {branch}")
         clones.refresh(pid, sid)  # taken up again: the stories built meanwhile
-        ok = _run_feature(pid, stop_ev, sid)
+        try:
+            ok = _run_feature(pid, stop_ev, sid)
+        except stubstory.Withdrawn as e:
+            ok = _ends(pid, sid, _feature(store.load(pid), sid).get("rounds") or 0, str(e))
     if not ok:
         label = f"Story {sid}"
         store.mutate(pid, lambda p: p.update(halted=sid, status="needs_attention",
@@ -180,7 +190,10 @@ def work_tickets(pid: str, stop_ev, sid: str, label: str, branch: str) -> int:
     checked by QA before the next one starts. Returns how many ran."""
     store.mutate(pid, lambda p: tickets.requeue_orphans(p, sid))  # a resumed run: nobody works on those any more
     n = 0
-    while (t := store.mutate(pid, lambda p: tickets.take(p, sid, worker(sid)))) is not None:
+    while True:
+        stubstory.go_on(pid, stop_ev, sid)
+        if (t := store.mutate(pid, lambda p: tickets.take(p, sid, worker(sid)))) is None:
+            break
         _work(pid, stop_ev, sid, t, label, branch)
         n += 1
     store.git_commit(pid, f"feature {sid}: tickets worked")
@@ -458,6 +471,7 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
     seen = ""  # what the round before judged, when it failed
     what: list[str] = []  # what failed in it
     for round_no in range(1, budget + 1):
+        stubstory.go_on(pid, stop_ev, sid)
         p = store.load(pid)
         pipeline.between_iterations(pid, stop_ev, f"before round {round_no} of feature {sid}",
                                     only=scope(p["plan"], _feature(p, sid)))

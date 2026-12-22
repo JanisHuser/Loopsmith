@@ -25,7 +25,7 @@ def recover_interrupted():
     queued again by themselves (RESUME_ON_START, loop/resume.py)."""
     access.key()  # made now when there is none, so that its first log line shows it
     resume.recover()
-    for row in store.list_projects():
+    for row in (r for r in store.list_projects() if r["status"] != "damaged"):
         chat.drain_project(row["id"])  # messages queued for a loop or a turn the restart ended
     webui.start()  # the demo's web UI, on a port of its own
     idle.start()  # idle sandboxes are removed from now on

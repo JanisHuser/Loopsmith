@@ -17,7 +17,7 @@ from ..agents.verifier import ContractVerifier
 from ..core import store
 from ..project import filed, stub_plan, system_files, tickets
 from ..project.feature_plan import ARCH_ID
-from ..workspace import clones, stubs
+from ..workspace import clones, layers, stubs
 from . import runner, stubfill
 
 # var-annotated is off: a local the typecheck cannot infer (`seen = defaultdict(float)`) breaks no contract, and
@@ -59,6 +59,20 @@ def automated(p: dict, feature: dict) -> list[str]:
 def applies(p: dict, feature: dict) -> bool:
     """A story with a requirement checked by a test is designed as stubs."""
     return on(p) and bool(automated(p, feature))
+
+
+class Withdrawn(Exception):
+    """The user no longer agrees the story that is being built."""
+
+
+def go_on(pid: str, stop_ev, sid: str) -> None:
+    """Asked before each step of a story: it ends when the user stopped it, and when one of its requirements is a draft
+    again, since nothing is built from a draft."""
+    runner.check(stop_ev)
+    folder = next((f.get(filed.FOLDER) for f in store.load(pid)["plan"]["features"] if f["id"] == sid), None)
+    if folder and not filed.agreed(store.main_workspace(pid), folder):
+        raise Withdrawn(f"Story {sid} stopped: a requirement in {folder} is a draft again, and nothing is built from a "
+                        f"draft. Agree the story again to go on, or continue without it.")
 
 
 SKELETON_TITLE = "Project skeleton"
@@ -119,6 +133,14 @@ def _left_out(pid: str, sid: str) -> list[str]:
     return stub_plan.left_out(stubs.read(store.workspace(pid)), plan["links"], sid)
 
 
+def _layers(pid: str) -> list[str]:
+    """What the stubs of each agreed system do against the layers of its file."""
+    ws, plan = store.workspace(pid), store.load(pid)["stub_plan"]
+    return [found for system in system_files.agreed(ws)
+            for found in layers.problems([s["file"] for s in plan["stubs"].values() if s["system"] == system["name"]],
+                                         ws, system["layers"])]
+
+
 def _runs(p: dict, ws: Path, feature: dict) -> tuple[list[tuple[str, str, set[str] | None]], list[str]]:
     """The designer's runs for a story, each (system, brief, the ids an entry point may be linked to), and the
     requirements every one of which needs an entry point. A story that is a folder of requirement files is designed
@@ -161,7 +183,7 @@ def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
             stubfill.emptied(pid, designer.bodies())  # refused at its finish, and still there
             reopened += stubfill.take_design(pid, system, sid, made["links"], TYPECHECK)
         gaps = [*stub_plan.gaps(store.load(pid)["stub_plan"], reqs),
-                *(stub_plan.say_left_out(n, sid) for n in _left_out(pid, sid))]
+                *(stub_plan.say_left_out(n, sid) for n in _left_out(pid, sid)), *_layers(pid)]
         if not gaps:
             break
         extra = existing_note(first) + stubfill.EXISTS + GAPS + "\n".join(f"- {g}" for g in gaps)
@@ -210,7 +232,7 @@ def fill(pid: str, stop_ev, sid: str, label: str) -> None:
     while ready := stub_plan.ready(store.load(pid)["stub_plan"]):
         before = filled
         for name in ready:
-            runner.check(stop_ev)
+            go_on(pid, stop_ev, sid)
             runner.phase(pid, "building", f"{label} · {name}")
             runner.step(pid, "tickets", f"Filling {name}")
             if stubfill.fill(pid, name, stop_ev.is_set) == "filled":

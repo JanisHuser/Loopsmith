@@ -24,6 +24,28 @@ def end_feature(pid: str, branch: str, label: str) -> None:
     clones.close(pid, sid)
 
 
+def take_in(pid: str) -> str:
+    """What others pushed comes into development before a story starts: the project's branch on the remote and the one
+    it was started from. A conflict is resolved as any other; whether the result works, the story's gates decide.
+    Returns what came in, "" when nothing did."""
+    repo = store.load(pid).get("repo") or {}
+    if not repo.get("url"):
+        return ""
+    ws, came = store.main_workspace(pid), []
+    with clones.merge_lock(pid), store.on_main(pid):
+        store.git_commit(pid, "save before taking in the remote")
+        branches.ensure_dev(ws)
+        for branch in dict.fromkeys(b for b in (repo.get("branch"), repo.get("base")) if b):
+            if not github.fetch(ws, branch):
+                continue  # not there yet, or the remote cannot be reached: the push says so
+            if not branches.merged(ws, f"origin/{branch}", branches.DEV_BRANCH):
+                branches.merge(ws, f"origin/{branch}", f"Merge origin/{branch} into {branches.DEV_BRANCH}")
+                came.append(branch)
+    if came:
+        store.emit(pid, "info", f"Took in what others pushed to {' and '.join(came)}")
+    return " and ".join(came)
+
+
 def deliver(pid: str, label: str) -> bool:
     """Push the development branch to the project's remote branch (when it has a remote and auto-push is on).
     True when it was pushed."""

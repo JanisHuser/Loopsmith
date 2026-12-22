@@ -4,7 +4,7 @@ from app.core import store
 from app.loop import delivery
 from app.workspace import branches, clones, github
 
-from ..gitrepo import git
+from ..gitrepo import commit, git
 
 
 @pytest.fixture
@@ -63,3 +63,26 @@ def test_a_failed_push_is_reported(project, monkeypatch):
     monkeypatch.setattr(store, "emit", lambda pid, kind, text, **kw: warned.append((kind, text)))
     assert delivery.deliver(project, "Feature F1") is False
     assert warned == [("warn", "Feature F1: git push of development failed: rejected")]
+
+
+def test_what_others_pushed_is_in_development_before_the_next_story(project, tmp_path):
+    ws, other = store.workspace(project), tmp_path / "remote"
+    branches.ensure_dev(ws)
+    git(tmp_path, "clone", "-q", "--bare", str(ws), str(other))
+    git(ws, "remote", "add", "origin", str(other))
+    store.mutate(project, lambda p: p["repo"].update(url=str(other), branch="work", base="main"))
+    assert delivery.take_in(project) == ""  # `work` is not there yet, and `main` says nothing new
+    colleague = tmp_path / "colleague"
+    git(tmp_path, "clone", "-q", "-b", "main", str(other), str(colleague))
+    git(colleague, "config", "user.email", "c@localhost")
+    git(colleague, "config", "user.name", "C")
+    commit(colleague, {"fix.py": "x = 1\n"}, "a fix")
+    git(colleague, "push", "-q", "origin", "main")
+    (ws / "ours.py").write_text("y = 2\n")
+    assert delivery.take_in(project) == "main"
+    assert (ws / "fix.py").exists() and (ws / "ours.py").exists() and branches.current_branch(ws) == "development"
+    assert delivery.take_in(project) == ""
+
+
+def test_without_a_remote_nothing_is_taken_in(project):
+    assert delivery.take_in(project) == ""

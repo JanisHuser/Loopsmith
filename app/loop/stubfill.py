@@ -11,7 +11,8 @@ their states are kept by project/stub_plan.py.
   kept          what a ticket worker's changes did to the design (the finish gate asks)
   worker_disputes  the designer's and the Verifier's answers for a worker on a ticket
 
-stub_plan.ready(plan) names the stubs that may be filled now. Two bodies for one file never collide: code puts each into the file as it is then, under the file's lock.
+stub_plan.ready(plan) names the stubs that may be filled now. Two bodies for one file never collide: code puts each
+into the file as it is then, under the file's lock.
 """
 import re
 import threading
@@ -143,9 +144,14 @@ def _brief(ws: Path, name: str, check: str) -> Stub:
                 stubs.signatures(stubs.read(ws), name), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
 
 
+def tests(check: str | None) -> list[str]:
+    """The locked test files a check runs."""
+    return list(dict.fromkeys(_TESTS.findall(check or "")))
+
+
 def _tests_of(ws: Path, check: str | None) -> str:
     """The locked test files a check runs, each under its path."""
-    files = dict.fromkeys(_TESTS.findall(check or ""))
+    files = tests(check)
     return "\n\n".join(f"{t}:\n{(ws / t).read_text(errors='replace')}" for t in files if (ws / t).is_file())
 
 

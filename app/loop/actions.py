@@ -2,8 +2,10 @@
 hand a ticket to a worker, dismiss an exploit, discard the plan."""
 from ..agents.briefs import existing_code
 from ..core import store
-from ..project import attack_plan, board, clarify, decisions, exploits, feature_plan, ticket_thread, tickets
-from . import analysis, audit, environment, features, runner
+from ..project import (attack_plan, board, clarify, decisions, exploits, feature_plan, filed, stub_plan, ticket_thread,
+                       tickets)
+from ..workspace import clones, stubs
+from . import analysis, audit, environment, features, runner, stubfill
 
 
 def analyse_codebase(pid: str) -> None:
@@ -117,6 +119,38 @@ def reopen_feature(pid: str, sid: str, remark: str = "") -> dict:
     store.mutate(pid, reopen)
     store.git_commit(pid, f"story {sid} reopened")
     store.emit(pid, "feature", f"Story {sid} reopened by you" + (f": {remark[:300]}" if remark else ""), feature=sid)
+    return store.load(pid)
+
+
+def restart_feature(pid: str, sid: str) -> dict:
+    """The user throws the design of a story away: its clone, its branch, its stubs with their tests and its tickets go.
+    Its agreed requirements stay, and the next build designs it anew. What other stories built is in development."""
+    if runner.is_running(pid):
+        raise RuntimeError("stop the running job first")
+    p = store.load(pid)
+    story = _story(p, sid)
+    if not story or sid == feature_plan.ARCH_ID:
+        raise RuntimeError(f"{sid} is not a story")
+    if story["status"] == "done":
+        raise RuntimeError(f"{sid} is done and in the development branch: reopen it and say what is to change")
+    clones.discard(pid, sid, features.feature_branch(story))
+    found = stubs.read(store.main_workspace(pid))
+    names = {n for r in p["requirements"] if r["id"] in story["requirements"] for n in (r["id"], r.get(filed.FILE))}
+
+    def restart(p: dict) -> list[str]:
+        tickets.discard(p, sid)
+        for r in p["requirements"]:
+            if r["id"] in story["requirements"]:
+                r.update(check=None, result=None, passed_review=False, fail_streak=0)
+        _story(p, sid).update(status="todo", designed=False, rounds=0)
+        if p.get("halted") == sid:
+            p.pop("halted")
+        decisions.log(p, "decision", f"Story {sid} is designed anew: its first design was thrown away", "user")
+        return stub_plan.drop_story(p["stub_plan"], sid, names, found) if p.get("stub_plan") else []
+    checks = store.mutate(pid, restart)
+    clones.forget_checks(pid, {f for c in checks for f in stubfill.tests(c)})
+    store.git_commit(pid, f"story {sid} is designed anew")
+    store.emit(pid, "feature", f"Story {sid} is designed anew: you threw its design away", feature=sid)
     return store.load(pid)
 
 

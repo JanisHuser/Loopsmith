@@ -201,3 +201,22 @@ def test_set_upstream_adds_a_fetch_only_remote(tmp_path):
     github.set_upstream(tmp_path, "https://github.com/octo/calc.git")
     assert github.git(tmp_path, "remote", "get-url", "upstream")[1].strip() == "https://github.com/octo/calc.git"
     assert github.git(tmp_path, "remote", "get-url", "--push", "upstream")[1].strip() == "no-push"
+
+
+def test_a_second_request_for_review_updates_the_open_one(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(github.httpx, "post", lambda url, **kw: Reply(422, {}, "A pull request already exists"))
+    monkeypatch.setattr(github.httpx, "get", lambda url, **kw: Reply(200, [{"url": "https://api/pulls/7"}]))
+    monkeypatch.setattr(github.httpx, "patch", lambda url, **kw: sent.update({url: kw["json"]}) or Reply(
+        200, {"html_url": "https://github.com/o/r/pull/7"}))
+    got = github.open_pr("https://github.com/o/r", "work", "main", "Loopsmith: r", "## Add\n- Add two numbers\n")
+    assert got.endswith("/pull/7")
+    assert sent == {"https://api/pulls/7": {"title": "Loopsmith: r", "body": "## Add\n- Add two numbers\n"}}
+
+
+class Reply:
+    def __init__(self, status, data, text=""):
+        self.status_code, self._data, self.text = status, data, text
+
+    def json(self):
+        return self._data

@@ -145,6 +145,12 @@ def reconfigure_environment(pid: str):
     return {"ok": True}
 
 
+@router.post("/api/projects/{pid}/features/{sid}/restart")
+def restart_feature(pid: str, sid: str):
+    """Throw the story's design away; the next build designs it anew."""
+    return guard(actions.restart_feature, pid, sid)
+
+
 class ReopenIn(BaseModel):
     remark: str = ""
 
@@ -158,6 +164,7 @@ class TicketIn(BaseModel):
     title: str
     type: str = "task"
     description: str = ""
+    acceptance: list[str] = []  # what must be true at the end
     feature: str = ""
 
 
@@ -174,7 +181,7 @@ class CommentIn(BaseModel):
 
 @router.post("/api/projects/{pid}/tickets")
 def add_ticket(pid: str, body: TicketIn):
-    guard(board.add_ticket, pid, body.title, body.type, body.description, body.feature)
+    guard(board.add_ticket, pid, body.title, body.type, body.description, body.feature, body.acceptance)
     return project(pid)
 
 

@@ -180,3 +180,13 @@ def test_a_failed_try_keeps_its_body():
     assert (p["stubs"][B]["failure"], p["stubs"][B]["body"]) == ("assert 1 == 2", "return 1")
     sp.failed(p, B, "refused: no body")
     assert p["stubs"][B]["body"] == ""
+
+
+def test_a_thrown_away_design_leaves_the_stubs_of_other_stories_as_development_has_them():
+    p = plan(F(A), F(B, calls=(A,)))
+    p["stubs"][A].update(story="F1", check="pytest a.py", state=sp.UNFILLED, signature="changed by F2")
+    p["stubs"][B].update(story="F2", check="pytest b.py")
+    p["links"] = {B: ["REQ-2"], A: ["REQ-1", "REQ-2"]}
+    assert sp.drop_story(p, "F2", {"REQ-2"}, [F(A, False)]) == ["pytest b.py"]
+    assert list(p["stubs"]) == [A] and p["links"] == {A: ["REQ-1"]}
+    assert (p["stubs"][A]["state"], p["stubs"][A]["signature"]) == (sp.FILLED, F(A, False).signature)

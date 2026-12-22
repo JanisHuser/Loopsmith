@@ -75,3 +75,41 @@ def test_while_the_loop_runs_the_project_follows_at_its_next_boundary(client, mo
     assert r.json()["agreed"] == ["calculate-in-the-shell/add-two-numbers"] and store.load(pid)["requirements"] == []
     story = c.get(f"/api/projects/{pid}/requirement-files").json()["stories"][0]
     assert story["status"] == "agreed" and story["requirements"][0]["id"] == ""
+
+
+def test_a_rename_takes_every_reference_along(client):
+    c, pid = client
+    c.post(f"/api/projects/{pid}/requirement-files/agree", json={"name": "calculate-in-the-shell"})
+    ws = store.main_workspace(pid)
+    line = "# @serves calculate-in-the-shell/add-two-numbers\ndef main(): ...\n"
+    (ws / "calc.py").write_text(line + "# calculate-in-the-shell/add-two-numbers in a comment of ours\n")
+    store.mutate(pid, lambda p: p.update(stub_plan={"links": {
+        "calc.py:main": ["calculate-in-the-shell/add-two-numbers"]}, "stubs": {}, "calls": {}}))
+    url = f"/api/projects/{pid}/requirement-files/rename"
+    old = store.load(pid)
+    got = c.post(url, json={"name": "calculate-in-the-shell/add-two-numbers", "title": "Print a sum"})
+    assert got.status_code == 200 and got.json()["name"] == "calculate-in-the-shell/print-a-sum"
+    p = store.load(pid)
+    (r,) = p["requirements"]
+    assert (r["id"], r["file"], r["title"]) == ("REQ-1", "calculate-in-the-shell/print-a-sum", "Print a sum")
+    assert p["stub_plan"]["links"]["calc.py:main"] == [r["file"]] and list(p["agreed"]) == [r["file"]]
+    assert p["agreed"][r["file"]] == old["agreed"]["calculate-in-the-shell/add-two-numbers"]
+    text = (ws / "docs/requirements/calculate-in-the-shell/print-a-sum.md").read_text()
+    assert "title: Print a sum" in text and "status: agreed" in text
+    assert (ws / "calc.py").read_text().splitlines()[0] == "# @serves calculate-in-the-shell/print-a-sum"
+    got = c.post(url, json={"name": "calculate-in-the-shell", "title": "Use the shell"})
+    assert got.json()["name"] == "use-the-shell"
+    p = store.load(pid)
+    assert p["stories"][0]["folder"] == "use-the-shell" and p["requirements"][0]["file"] == "use-the-shell/print-a-sum"
+    assert "use-the-shell/print-a-sum" in (ws / "calc.py").read_text()
+
+
+def test_a_rename_to_a_name_that_is_taken_changes_nothing(client):
+    c, pid = client
+    folder = store.main_workspace(pid) / "docs/requirements/calculate-in-the-shell"
+    (folder / "print-a-sum.md").write_text(ADD.replace("Add two numbers", "Print a sum").replace("2 3", "4 5"))
+    url = f"/api/projects/{pid}/requirement-files/rename"
+    got = c.post(url, json={"name": "calculate-in-the-shell/add-two-numbers", "title": "Print a sum"})
+    assert got.status_code == 400 and "is there already" in got.json()["detail"]
+    assert (folder / "add-two-numbers.md").read_text() == ADD
+    assert c.post(url, json={"name": "calculate-in-the-shell/nope", "title": "X"}).status_code == 400
