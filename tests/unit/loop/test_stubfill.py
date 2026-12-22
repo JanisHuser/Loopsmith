@@ -4,7 +4,7 @@ from app.agents import base
 from app.core import config, llm, store
 from app.loop import stubfill
 from app.project import stub_plan
-from app.workspace import stubgate
+from app.workspace import clones, stubgate
 
 MOD = '''def double(x: int) -> int:
     """Twice x."""
@@ -296,6 +296,42 @@ def test_when_test_and_signature_stay_a_worker_with_tools_goes_on(pid, monkeypat
     assert stubfill.step(pid, DOUBLE) == "filled"
     assert asked == ["verifier", "designer", "builder"]
     assert plan(pid)["stubs"][DOUBLE]["filled_step"] == stub_plan.DISPUTE
+
+
+def test_a_revision_of_a_test_that_is_not_registered_does_not_stay_in_its_place(pid, monkeypatch):
+    """RecipeManager2: in a dispute the Verifier emptied four cases of its test. register_check refused that four
+    times, the file stayed as it was left, and the gate filled the stub against it."""
+    test = store.workspace(pid) / ".loopsmith/acceptance/test_double.py"
+    locked = "import mod\n\nassert mod.double(3) == 6\n"
+    test.write_text(locked)
+    stubfill.tested(pid, DOUBLE, "PYTHONPATH=. python3 .loopsmith/acceptance/test_double.py")
+    clones.publish_checks(pid, "tests of the stubs")
+    store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(step=4, failure="assert 5 == 6"))
+    asked = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        asked.append(role.split(":")[0])
+        if role.startswith("verifier:"):
+            test.write_text("import mod\n")  # it asserts nothing any more, and nothing is registered
+        return {"ok": True, "result": "both are right"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    answers(monkeypatch, "return x + 2")  # passes only what the Verifier left
+    assert stubfill.step(pid, DOUBLE) == "failed" and test.read_text() == locked
+    assert asked == ["verifier", "designer", "builder"]  # the test stays, so the signature is looked at
+    s = plan(pid)["stubs"][DOUBLE]
+    assert s["state"] == "unfilled" and "still a stub" in s["failure"]  # the worker after it wrote no body
+
+
+def test_the_gate_of_a_stub_runs_its_test_as_it_was_registered(pid, monkeypatch):
+    test = store.workspace(pid) / ".loopsmith/acceptance/test_double.py"
+    test.write_text("import mod\n\nassert mod.double(3) == 6\n")
+    stubfill.tested(pid, DOUBLE, "PYTHONPATH=. python3 .loopsmith/acceptance/test_double.py")
+    clones.publish_checks(pid, "tests of the stubs")
+    test.write_text("import mod\n")  # whatever wrote it: a worker's command, a run that was cut
+    answers(monkeypatch, "return x + 2", "return x * 2")
+    assert stubfill.step(pid, DOUBLE) == "failed" and "assert mod.double(3) == 6" in test.read_text()
+    assert stubfill.step(pid, DOUBLE) == "filled"
 
 
 def test_a_try_the_engine_was_stopped_in_is_made_again(pid, monkeypatch):

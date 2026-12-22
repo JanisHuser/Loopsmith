@@ -260,10 +260,13 @@ def _disputes(pid: str, ws: Path, stub: Stub, before: list[str]) -> dict[str, Ca
     def test(reason: str) -> str:
         s, check = open_("test"), None
         try:
+            clones.sync_checks(pid)
             check, said = ContractVerifier(pid, name, stub.source, stub.signatures, check={"command": s["check"]},
                                            unbuilt=asked(ws, name)).review_dispute(reason)
             check = counts(pid, ws, name, check)
         finally:
+            if not check:
+                clones.sync_checks(pid)  # a revision that is not taken does not stay on disk either: see _gate
             close(None, s, (check or {}).get("command", ""))
         if check:
             clones.publish_checks(pid, f"{name}: test revised after a dispute")
@@ -307,10 +310,14 @@ def step(pid: str, name: str, should_stop: Callable[[], bool] = lambda: False) -
 
 def _gate(pid: str, ws: Path, name: str) -> stubgate.Result | None:
     """The stub's gate, None when the stub is gone. A typecheck that fails only for an import it names is repaired by
-    code, once: the import goes to the top of the file, and the gate runs again."""
+    code, once: the import goes to the top of the file, and the gate runs again.
+    It runs the locked tests as they were registered (clones.sync_checks), whatever a run wrote in their place. (In
+    a dispute the Verifier of RecipeService.create_recipe emptied four cases of its test; register_check refused
+    that four times, the file stayed, and the stub was filled against it.)"""
     plan = store.load(pid)["stub_plan"]
     if name not in plan["stubs"]:
         return None
+    clones.sync_checks(pid)
     check, typecheck, limit = plan["stubs"][name]["check"], plan["typecheck"], int(config.COMMAND_TIMEOUT)
     res = stubgate.run(ws, name, check, typecheck, limit)
     if not res.passed and not res.blocked and (need := stubgate.missing_imports(res.output)):
@@ -517,6 +524,8 @@ def worker_disputes(pid: str,
         if check and check.get("command"):
             tested(pid, name, check["command"])
             clones.publish_checks(pid, f"{name}: test revised after a dispute")
+        else:
+            clones.sync_checks(pid)  # what the Verifier wrote and did not get registered is not the test
         store.emit(pid, "dispute", f"{name}: test disputed by a ticket's worker: "
                    + ("revised" if check else "kept"), stub=name)
         return f"{said}\n\n" + ("The test changed: run it again." if check else "The test stays as it is.")
