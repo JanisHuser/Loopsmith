@@ -75,6 +75,10 @@ def test_the_imports_a_typecheck_asks_for_are_read_from_its_output():
            'm.py:32: error: Name "Dict" is not defined  [name-defined]\n')
     assert stubgate.missing_imports(out) == ["from typing import Dict", "import re"]  # to_grams is the project's own
     assert stubgate.missing_imports("m.py:3: error: Incompatible return value type") == []
+    tests = ("pantry/merge.py:10: in merge_recipes\n    seen = defaultdict(float)\n"
+             "E   NameError: name 'defaultdict' is not defined\nE   NameError: name 'math' is not defined\n"
+             "E   NameError: name 'helper' is not defined\n")
+    assert stubgate.missing_imports(tests) == ["from collections import defaultdict", "import math"]
 
 
 def test_a_failure_is_said_once_not_again_in_a_summary(ws):

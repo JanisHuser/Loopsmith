@@ -21,16 +21,29 @@ _AT = re.compile(r"^(?:\./)?(.+?\.py):(\d+):", re.M)  # mypy and pyright: file:l
 
 
 _SUGGESTED = re.compile(r'Suggestion: "((?:from [\w.]+ )?import [\w., ]+)"')  # mypy, for a name of the standard library
-_UNDEFINED = re.compile(r'Name "(\w+)" is not defined')
+_UNDEFINED = re.compile(r"""Name "(\w+)" is not defined|NameError: name '(\w+)' is not defined""")  # mypy, Python
+# The names of the standard library a body uses without importing them, by where they come from.
+_FROM = {"collections": "defaultdict Counter OrderedDict deque namedtuple ChainMap",
+         "typing": "Any Callable Dict Iterable Iterator List Optional Sequence Set Tuple Union Mapping",
+         "decimal": "Decimal ROUND_HALF_UP", "fractions": "Fraction", "datetime": "date timedelta timezone",
+         "pathlib": "Path", "dataclasses": "dataclass field", "functools": "reduce lru_cache partial",
+         "itertools": "chain groupby product", "enum": "Enum"}
+_HOME = {name: module for module, names in _FROM.items() for name in names.split()}
 
 
 def missing_imports(output: str) -> list[str]:
-    """The import statements a typecheck's output asks for: the ones it suggests, and `import x` for an undefined name
-    that is a module of the standard library. Code adds them: a body is all its builder may write."""
+    """The import statements a gate's output asks for: the ones the typecheck suggests, and for a name that is not
+    defined (the typecheck's finding, or a NameError of the tests) the import of the standard library it comes from.
+    Code adds them: a body is all its builder may write. A name of the project's own is not guessed."""
     found = _SUGGESTED.findall(output)
     named = {m for line in found for m in re.findall(r"\w+", line.split("import", 1)[1])}
-    found += [f"import {name}" for name in _UNDEFINED.findall(output)
-              if name in sys.stdlib_module_names and name not in named]
+    for name in dict.fromkeys(a or b for a, b in _UNDEFINED.findall(output)):
+        if name in named:
+            continue
+        if name in _HOME:
+            found.append(f"from {_HOME[name]} import {name}")
+        elif name in sys.stdlib_module_names:
+            found.append(f"import {name}")
     return list(dict.fromkeys(found))
 
 

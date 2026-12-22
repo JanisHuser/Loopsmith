@@ -135,6 +135,14 @@ def test_an_import_the_typecheck_names_is_added_by_code_and_the_gate_runs_again(
     assert plan(pid)["stubs"][DOUBLE]["filled_step"] == stub_plan.LEAF
 
 
+def test_a_name_the_tests_miss_is_imported_by_code_too(pid, monkeypatch):
+    """The 8B's first body of merge_recipes with the real models: `defaultdict(float)`, and the tests failed on the
+    name before the typecheck ran."""
+    answers(monkeypatch, "seen = defaultdict(int)\nseen[x] += x * 2\nreturn seen[x]")
+    assert stubfill.step(pid, DOUBLE) == "filled"
+    assert (store.workspace(pid) / "mod.py").read_text().startswith("from collections import defaultdict\n")
+
+
 def test_a_disputed_test_is_answered_in_the_run_and_the_new_test_gates_it(pid, monkeypatch):
     store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(
         step=3, check='python3 -c "import mod; assert mod.double(3) == 7"'))
