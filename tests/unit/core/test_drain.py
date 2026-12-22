@@ -50,6 +50,32 @@ def test_no_run_starts_while_a_restart_is_announced_and_the_one_in_flight_goes_o
     assert started.is_set() and drain.state() == {"draining": False, "since": None, "active": [], "waiting": []}
 
 
+def test_a_run_that_a_run_in_flight_starts_does_not_wait():
+    """The recipe manager's TKT-137 disputed a test while a restart was announced: the Verifier it asked was held
+    back, the worker waited for the Verifier, and the drain for the worker."""
+    told = []
+    with drain.run("p1", "builder:TKT-137"):
+        drain.begin()
+        with drain.run("p1", "verifier:calc.py:add", on_hold=lambda: told.append("held")):
+            s = drain.state()
+            assert [r["role"] for r in s["active"]] == ["builder:TKT-137", "verifier:calc.py:add"]
+            assert s["waiting"] == [] and told == []
+        assert [r["role"] for r in drain.state()["active"]] == ["builder:TKT-137"]
+    assert drain.state()["active"] == []
+    started = threading.Event()  # the thread's next run is no longer inside one: it waits
+
+    def later():
+        with drain.run("p1", "builder:TKT-2"):
+            started.set()
+    t = threading.Thread(target=later)
+    t.start()
+    time.sleep(0.05)
+    assert not started.is_set() and [r["role"] for r in drain.state()["waiting"]] == ["builder:TKT-2"]
+    drain.end()
+    t.join(2)
+    assert started.is_set()
+
+
 def test_a_stopped_job_does_not_wait_for_the_restart():
     drain.begin()
     with drain.run("p1", "builder:TKT-1", should_stop=lambda: True):

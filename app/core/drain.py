@@ -8,7 +8,9 @@ build: every update stopped them, 11 runs and 2.7 hours of them in two days.
 The state is the engine's memory only: a restart ends a drain, and so does MAX_SECONDS, so that a drain nobody ends
 cannot hold a build for good. So does IDLE_SECONDS with nothing in flight: the restart was due and did not come (the
 first drained update's script failed one line before it, and five runs waited until someone looked). Chats do not
-wait (HOLD is the caller's), they are only counted as in flight.
+wait (HOLD is the caller's), they are only counted as in flight. Nor does a run that a run in flight starts itself
+(a worker's dispute asks the Verifier, in the worker's thread): the worker cannot end before it, so holding it back
+would hold the drain. The recipe manager's TKT-137 and the Verifier it had asked waited for each other.
 """
 import itertools
 import threading
@@ -26,6 +28,7 @@ _idle: float | None = None  # since when nothing is in flight, while a drain is 
 _active: dict[int, dict] = {}
 _waiting: dict[int, dict] = {}
 _ids = itertools.count(1)
+_here = threading.local()  # depth: how many runs this thread is inside of
 
 
 def begin() -> dict:
@@ -70,10 +73,12 @@ def state() -> dict:
 def run(pid: str, role: str, should_stop: Callable[[], bool] | None = None, hold: bool = True,
         on_hold: Callable[[], None] | None = None) -> Iterator[None]:
     """Around one agent run: it is in flight while the block runs. With `hold`, it first waits while a drain is on
-    (until the drain ends or `should_stop` says so); `on_hold` is called once when it starts to wait."""
+    (until the drain ends or `should_stop` says so); `on_hold` is called once when it starts to wait. A run started
+    inside a run of the same thread never waits."""
     key = next(_ids)
     entry = {"pid": pid, "role": role, "since": time.time()}
-    if hold and draining():
+    depth = getattr(_here, "depth", 0)
+    if hold and not depth and draining():
         with _lock:
             _waiting[key] = entry
         try:
@@ -86,8 +91,10 @@ def run(pid: str, role: str, should_stop: Callable[[], bool] | None = None, hold
                 _waiting.pop(key, None)
     with _lock:
         _active[key] = {**entry, "since": time.time()}
+    _here.depth = depth + 1
     try:
         yield
     finally:
+        _here.depth = depth
         with _lock:
             _active.pop(key, None)
