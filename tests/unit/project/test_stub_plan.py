@@ -101,7 +101,8 @@ def test_entry_points_requirements_and_the_gaps_of_a_design():
     assert sp.reached(p, A) == [A, B] and sp.serving(p, "cook/scale-a-recipe") == [A, B]
     assert sp.serving(p, "cook/other") == []
     assert sp.gaps(p, ["cook/scale-a-recipe", "cook/round"]) == [
-        "the requirement cook/round has no entry point: link one with link_entry_point",
+        "the requirement cook/round has no entry point: write `# @serves cook/round` above the function that serves "
+        "it",
         f"no entry point reaches the stub {C}: link the entry point that needs it, or remove it"]
     sp.link(p, {C: ["cook/round"]})
     assert sp.gaps(p, ["cook/scale-a-recipe", "cook/round"]) == []
@@ -172,7 +173,7 @@ def test_a_function_of_the_story_that_no_entry_point_reaches_is_left_out():
     assert sp.left_out(found, ["api.py:create", "svc.py:Service.create", "api.py:read"], "F1") == []
     assert sp.left_out(found, [], "F3") == []
     said = sp.say_left_out("svc.py:Service.create", "F1")
-    assert '"not implemented yet (F1)"' in said and "`Calls: Service.create`" in said and "Delete it" in said
+    assert '"not implemented yet (F1)"' in said and "`# @calls Service.create`" in said and "Delete it" in said
 
 
 def test_the_unfilled_stubs_of_a_story_designed_again_start_their_ladder_over():

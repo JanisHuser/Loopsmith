@@ -87,6 +87,8 @@ decided, not built).
 | Their agents, and what each may write | `app/agents/`: `authors.py`, `designer.py`, `stubs.py`, `ContractVerifier`, `BodyReviewer`, `access.py` |
 | Reading stubs from the code, putting a body into a file | `app/workspace/stubs.py` |
 | The gate of one stub | `app/workspace/stubgate.py` |
+| Contract lines above a function: reading them, in any language | `app/workspace/contracts.py` |
+| Holding a body to them while its tests run: the watcher per language, and judging its report | `app/workspace/watchers/<language>/` (Python: a pytest plugin), `app/workspace/contractwatch.py` |
 | The stub plan: states, order, entry points, measures | `app/project/stub_plan.py` |
 | The ladder, disputes, the Reviewer's verdict | `app/loop/stubfill.py` |
 | A story built from stubs, in the feature loop | `app/loop/stubstory.py` |
@@ -107,6 +109,12 @@ page still drafts requirements into `project.json` instead of opening the `@requ
 cannot be renamed (the path is its identity: a renamed file is a new requirement); the layers and `Talks to` of a
 system file are not held against the stubs by code; stubs are filled one at a time; the Reviewer of bodies
 (`BodyReviewer`) is not called (today's Reviewer still judges each requirement).
+
+Contract lines (`contracts.md`): built for Python. A design is refused over a line that is no contract, a `Calls:` line in a
+new stub's docstring and a refusal a requirement asks for that no line states; a stub's test is refused when it
+expects a refusal no line states; the gate fails a body that calls or refuses what its lines do not say. A stub
+without contract lines is held to none. Not built: a watcher for another language, the report that a story's
+contracts were not watched, and showing the lines on the Requirements page. Not measured yet on the instance.
 
 Not built: the check of a system file's format, agreeing and renaming a requirement, the stub rules of a system
 file (layers, `Talks to`), TypeScript stubs, the gates and the order of stories, filling stubs side by side through

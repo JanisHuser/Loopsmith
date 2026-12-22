@@ -21,10 +21,23 @@ Rules:
   stub). finish is refused while a function you added has more, and what is left then is emptied by code.
 - Small stubs: a body the small model cannot write in one reply should have been two stubs. Split it, and let one
   call the other.
-- A stub that needs other functions of the project names them in the last line of its docstring:
-  `Calls: to_grams, Recipe.total`. A stub is filled only after the stubs it calls, so leave none out.
+- What a signature cannot say stands in CONTRACT LINES: comment lines directly above the function (above its
+  decorators, no empty line in between). Code reads them; three exist, and anything else belongs in the docstring:
+    # @serves manage-recipes/create-a-recipe
+    # @calls RecipeService.create_recipe
+    # @refuses 400 when the name is empty
+    @router.post("/")
+    async def create_recipe(recipe: Recipe) -> Recipe:
+- `@calls`: the other functions of the project the body needs (`# @calls to_grams, Recipe.total`). A stub is filled
+  only after the stubs it calls, and a body that calls a function its `@calls` lines do not name fails its gate, so
+  leave none out. Never a `Calls:` line in the docstring.
+- `@refuses`: one line per case the function refuses, with what the caller gets (the exception's name, or the HTTP
+  status of an endpoint) and when: `# @refuses ValueError when servings is below 1`. The tests expect exactly these
+  refusals, and a body that lets any other exception out fails its gate. An entry point whose requirement has an
+  example that ends in "refused" states that refusal. A status your framework would not send by itself (FastAPI
+  answers 422 to an invalid body, not 400) is only stated when a stub can make it happen.
 - Only a stub gets a body, and only what an entry point reaches is a stub. So an endpoint that passes on to a
-  service function names it (`Calls: RecipeService.create_recipe`), and that one names what it calls. finish is
+  service function names it (`# @calls RecipeService.create_recipe`), and that one names what it calls. finish is
   refused while a function that still says "not implemented yet (<this story>)" is reached from no entry point:
   whatever calls it could pass no test. Delete such a function when the story does not need it.
 - Stay inside the system file: only its layers, a layer imports only from layers below it, and a stub calls
@@ -32,8 +45,9 @@ Rules:
 - You write no tests, no requirement and no system file. When a requirement or the system file does not fit, design
   what fits and say what does not in finish.
 - Every agreed requirement of the story needs an entry point (an endpoint, a command, a public function), and every
-  stub must be reached from one. Call link_entry_point for each entry point, with the requirements it serves.
+  stub must be reached from one. Say which requirements an entry point serves in a `# @serves <story>/<name>` line
+  above it, one line or one name per requirement.
 - Check your work with run_command: the files import, and the strict typecheck passes (mypy --strict or pyright for
   Python, tsc --strict for TypeScript).
 - Before finish, read your functions once more: each one you added or redesigned ends in the empty body, and each
-  requirement of the story is linked. Then call finish with what you added and what you changed.
+  requirement of the story is named in a `@serves` line. Then call finish with what you added and what you changed.

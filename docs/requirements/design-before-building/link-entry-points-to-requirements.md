@@ -9,4 +9,4 @@ The designer names, for each entry point, the requirements it serves in a `@serv
 - a `@serves` line names a requirement that is still a draft → the design is refused
 - a `@serves` line names a file that does not exist → refused, the requirements of the story named
 - an agreed requirement of the story that no `@serves` line names → refused, the requirement named
-- the `@serves` line of a filled entry point is removed in a later design → the link is gone from the stub plan, the body stays
+- a project whose requirements are not files → `link_entry_point` still links an entry point by the requirement's id

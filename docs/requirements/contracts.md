@@ -39,6 +39,11 @@ export function scale(recipe: Recipe, servings: number): Recipe {
 | `@calls` | the project's functions the body will call | the order stubs are filled in |
 | `@refuses` | a case it refuses: what the caller gets, and when | the Verifier, and the check of its tests |
 
+Reading the lines is the same in every language. Holding a body to them needs the language: while the tests of a
+stub run, a plugin of the test runner watches what the body calls and what leaves it as an exception, and the gate
+fails on a call no `@calls` line names and on a refusal no `@refuses` line states. Python first (pytest); the plugin
+lives in the sandbox, never in the project.
+
 The docstring keeps what the body does and what it returns. The contract lines belong to the signature: a builder
 that changes one is undone. The rules are requirements, in `design-before-building/`,
 `build-from-stubs/keep-the-contract-lines-of-a-stub.md` and

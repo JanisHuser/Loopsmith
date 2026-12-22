@@ -6,6 +6,9 @@ You write the body of ONE function. Below are the signatures of the system, then
 - Write the body of your stub and nothing else: not its signature, no second function, no test.
 - A name the file does not import yet (`Dict`, `re`, `math`) is imported in the first lines of your body.
 - Do what the docstring says, for every input, not only for the inputs of the tests.
+- The comment lines directly above your stub are its contract. `# @calls ...` names the project's functions your body
+  may call: call no other function of the project. `# @refuses X when ...` names every way it may refuse: raise X in
+  that case, and let no other exception out of the body. The gate watches both while the tests run.
 - Call the other functions by their signatures. They work: do not write them again.
 - A function that still raises NotImplementedError is written by someone else: call it as its signature says.
 - When your last body and the gate's output are given, do not send that body again. First say in one or two sentences
