@@ -1,0 +1,10 @@
+---
+title: Correct a wrong command of the project
+status: draft
+---
+A command for setup, test or start that cannot work is corrected and tried before anyone builds on it.
+
+## Examples
+- the setup installs a package that does not exist → a corrected command is tried in a fresh sandbox and kept because it gets further
+- no correction gets further → the old command stays, the user is asked
+- a check asks for an address the app does not serve → the check is corrected, not the app
