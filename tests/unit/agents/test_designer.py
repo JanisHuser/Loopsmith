@@ -18,6 +18,10 @@ def test_an_entry_point_is_linked_to_agreed_requirements_only(recipes):
     assert draft.startswith("error: cook/round-quantities is still a draft") and "agreed requirements only" in draft
     assert d.link_entry_point("", "cook/scale-a-recipe").startswith("error: give the entry point")
     assert d.links == {"recipes/scale.py:scale": ["cook/scale-a-recipe"]}
+    for path in ("docs/requirements/cook/scale-a-recipe.md", "cook/scale-a-recipe.md"):  # its file says the same
+        assert d.link_entry_point("recipes/scale.py:other", path) == \
+            "linked recipes/scale.py:other to cook/scale-a-recipe"
+    assert d.links["recipes/scale.py:other"] == ["cook/scale-a-recipe"]
 
 
 def test_it_writes_stubs_and_nothing_else(recipes, monkeypatch):

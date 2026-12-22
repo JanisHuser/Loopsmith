@@ -81,7 +81,8 @@ class Designer(ToolAgent):
                        + "\n".join(f"- {x}" for x in found) + "\nCorrect that, then call finish again.")
 
     def link_entry_point(self, entry, requirements) -> str:
-        names = lines(requirements)
+        # a requirement is named <story>/<name>; the path of its file says the same
+        names = [re.sub(rf"^(\./)?{access.REQUIREMENTS}/|\.md$", "", n.strip()) for n in lines(requirements)]
         if not str(entry).strip() or not names:
             return "error: give the entry point (file and name) and at least one requirement (<story>/<name>)"
         if self.known is not None:
@@ -96,8 +97,9 @@ class Designer(ToolAgent):
                         f"<story>/<name>; the requirements of your story are in the task.")
             if not _AGREED.search(file.read_text(errors="replace")):
                 return f"error: {name} is still a draft: nothing is designed for it. Link the agreed requirements only."
-        self.links[str(entry).strip()] = lines(requirements)
-        return f"linked {entry} to {', '.join(lines(requirements))}"
+        named = names or lines(requirements)  # by id, for a project whose requirements are not files
+        self.links[str(entry).strip()] = named
+        return f"linked {entry} to {', '.join(named)}"
 
     def task(self) -> str:
         if self.brief:

@@ -31,4 +31,5 @@ Rules:
   stub must be reached from one. Call link_entry_point for each entry point, with the requirements it serves.
 - Check your work with run_command: the files import, and the strict typecheck passes (mypy --strict or pyright for
   Python, tsc --strict for TypeScript).
-- Call finish with what you added and what you changed.
+- Before finish, read your functions once more: each one you added or redesigned ends in the empty body, and each
+  requirement of the story is linked. Then call finish with what you added and what you changed.

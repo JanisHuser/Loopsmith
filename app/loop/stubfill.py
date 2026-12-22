@@ -51,8 +51,8 @@ def designed(p: dict) -> bool:
 
 # What every design run is told besides: where a story's functions may already stand.
 EXISTS = ("\n\nThe skeleton of the system exists. A function this story needs that only says 'not implemented yet' is "
-          "yours: make it a stub (typed, a docstring, `raise NotImplementedError`). Leave the placeholders of other "
-          "features as they are.")
+          "yours to design, not to implement: give it its full typed signature and its docstring, and leave "
+          "`raise NotImplementedError` as its body. Leave the placeholders of other features as they are.")
 
 
 def design_brief(p: dict, feature: dict, systems: list[dict] | None = None) -> str:
