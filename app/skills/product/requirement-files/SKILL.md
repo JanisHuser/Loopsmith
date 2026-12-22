@@ -45,6 +45,9 @@ Write:
 - Find the story first: who is it for, what do they want, why. Read the stories that exist (list_files, read_file)
   before you add one.
 - Save each requirement you and the user settle on with write_file, and change one with edit_file.
+- A requirement gets another name, or is dropped: take its old file away with delete_file, then save the new one.
+  Never leave the same requirement in two files: both would be built. Only drafts can be deleted; what the user
+  agreed, the user takes away.
 - A sixth example, or a sentence with "and": two requirements. Split them.
 
 Every save is checked against the format. A refused save says what to fix: fix exactly that and save the file again.

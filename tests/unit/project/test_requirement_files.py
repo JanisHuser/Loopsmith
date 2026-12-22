@@ -3,6 +3,7 @@ from app.project import requirement_files as rf
 STORY = "---\ntitle: Cook for more people\n---\nA cook with guests wants the quantities for any number of servings.\n"
 REQ = ("---\ntitle: Scale a recipe\nstatus: draft\n---\nQuantities follow the number of servings.\n\n"
        "## Examples\n- 4 servings, 200 g flour → 6 servings: 300 g flour\n- 4 servings → 0 servings: refused\n")
+OTHER = REQ.replace("4 servings", "8 servings")  # the same requirement with examples of its own
 S, R = "docs/requirements/cook-for-more-people/story.md", "docs/requirements/cook-for-more-people/scale-a-recipe.md"
 
 
@@ -65,7 +66,7 @@ def test_an_agent_s_save_is_refused_until_the_story_has_its_file(tmp_path):
 
 def test_the_files_of_a_workspace_are_read_listed_and_checked(tmp_path):
     assert rf.read(tmp_path) == [] and rf.listing(tmp_path) == "(none yet)" and rf.tree_problems(tmp_path) == []
-    for rel, text in ((S, STORY), (R, REQ), ("docs/requirements/shop/buy.md", REQ.replace("draft", "agreed")),
+    for rel, text in ((S, STORY), (R, REQ), ("docs/requirements/shop/buy.md", OTHER.replace("draft", "agreed")),
                       ("docs/requirements/harness.md", "# Notes beside the stories\n")):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text)
@@ -129,3 +130,26 @@ def test_what_cannot_be_agreed_is_refused_with_the_reason_and_nothing_changes(tm
     (folder / "story.md").unlink()
     with pytest.raises(ValueError, match="has no story.md"):
         rf.agree(tmp_path, "cook-for-more-people/scale-a-recipe")
+
+
+def test_no_example_stands_in_two_requirements_and_only_a_draft_is_deleted(tmp_path):
+    """RecipeManager2: a renamed requirement was left under both names, each with the same four examples."""
+    folder = tree(tmp_path)
+    rel = "docs/requirements/cook-for-more-people/resize-a-recipe.md"
+    again = REQ.replace("Scale a recipe", "Resize a recipe")
+    refused = rf.refusal(tmp_path, rel, again)
+    assert "stands in docs/requirements/cook-for-more-people/scale-a-recipe.md too" in refused
+    assert "delete_file" in refused and refused.count("stands in docs/") == 1
+    assert rf.twice(tmp_path, "docs/requirements/cook-for-more-people/scale-a-recipe.md", REQ) == []  # itself
+    assert rf.refusal(tmp_path, rel, again.replace("4 servings", "8 servings")) == ""
+    assert rf.tree_problems(tmp_path) == []
+    (folder / "resize-a-recipe.md").write_text(again.replace("4 servings, 200", "4  Servings, 200"))  # the same example
+    assert len(rf.tree_problems(tmp_path)) == 2 and "stands in" in rf.tree_problems(tmp_path)[0]
+    assert rf.kept(tmp_path, rel) == ""
+    assert "still has requirements" in rf.kept(tmp_path, "docs/requirements/cook-for-more-people/story.md")
+    (folder / "resize-a-recipe.md").write_text(again.replace("draft", "done"))
+    assert "is done, and only the user" in rf.kept(tmp_path, rel)
+    (folder / "resize-a-recipe.md").unlink()
+    (folder / "scale-a-recipe.md").unlink()
+    assert rf.kept(tmp_path, "docs/requirements/cook-for-more-people/story.md") == ""
+

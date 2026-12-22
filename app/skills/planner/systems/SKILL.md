@@ -42,4 +42,5 @@ How to work:
 - As few systems as the requirements need: one is normal. A second one needs a reason the user can follow (another
   runtime, another place it is deployed).
 - Prefer the stack the user asked for. Ask with ask_user what you cannot decide from the requirements.
-- Save with write_file, change with edit_file. Then say which files you wrote and what the user is to agree.
+- Save with write_file, change with edit_file. A system that gets another name: delete_file its old draft, then
+  save the new file. Then say which files you wrote and what the user is to agree.

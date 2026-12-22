@@ -101,6 +101,15 @@ def refusal(root: Path, rel: str, text: str) -> str:
     return f"not saved, {rel} breaks the format: " + "; ".join(found) + ". Correct that and save it again."
 
 
+def kept(root: Path, rel: str) -> str:
+    """Why an agent may not delete the system file `rel`, "" when it may: a draft. An agreed system only the user
+    takes away."""
+    if content((root / rel).read_text(errors="replace"))["status"] == "agreed":
+        return (f"not deleted: {rel} is agreed, and only the user takes away what they agreed. Leave the file, and "
+                f"say in your answer that the user can delete it and why.")
+    return ""
+
+
 def read(root: Path) -> list[dict]:
     """The systems of a workspace by name, each with what its file says, its text and whether it keeps the format."""
     known = names(root)

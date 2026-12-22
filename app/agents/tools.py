@@ -64,6 +64,8 @@ DEFS = {
     "write_file": _fn("write_file", "Create a file. Change existing ones with edit_file; replacing most of one needs "
                       "allow_rewrite first.",
                       {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
+    "delete_file": _fn("delete_file", "Delete a draft file you wrote: the old file of a rename, a requirement that "
+                       "is dropped.", {"path": {"type": "string"}}, ["path"]),
     "edit_file": _fn("edit_file", "Replace an exact, unique snippet of a file you have read. To insert, repeat an "
                      "anchor line in `new`. Keep edits small.",
                      {"path": {"type": "string"}, "old": {"type": "string", "description": "exact text to replace"},
@@ -848,6 +850,23 @@ class ToolBox:
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""
         rel = self._rel(full)
         return f"wrote {rel} ({len(content.splitlines())} lines){warn}{self._broken(rel, content)}"
+
+    def t_delete_file(self, path: str):
+        """Takes a file away, where the run's access says it may (access.DELETES): the authors' drafts. A folder the
+        file leaves empty goes with it, a story is its folder."""
+        full = self._path(path)
+        self._check_write(full)
+        rel = self._rel(full).replace("\\", "/")
+        if not full.is_file():
+            return f"error: {rel} does not exist: nothing to delete. list_files shows what does."
+        if why := access.undeletable(self.mode, self.root, rel):
+            return f"error: {why}"
+        before = full.read_text(errors="replace")
+        full.unlink()
+        if not any(full.parent.iterdir()):
+            full.parent.rmdir()
+        self._changed(rel, before, "")
+        return f"deleted {rel}"
 
     def _twin(self, rel: str) -> str:
         """A new source file with the name of an existing module, or in a top-level directory the project has no

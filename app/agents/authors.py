@@ -12,7 +12,7 @@ class RequirementsChat(ChatAgent):
     handle, mode = "requirements", "requirement-files"
     does = "writes and challenges the requirements with you, one short file each"
     skills = ("requirement-files",)
-    tools = ("write_file", "edit_file")
+    tools = ("write_file", "edit_file", "delete_file")
     access = "requirements"
 
     def task(self) -> str:
@@ -24,7 +24,7 @@ class ArchitectChat(ChatAgent):
     handle, mode = "architect", "systems"
     does = "describes the systems of the project with you: stack, layers, who talks to whom"
     skills = ("systems",)
-    tools = ("write_file", "edit_file")
+    tools = ("write_file", "edit_file", "delete_file")
     access = "architect"
 
     def task(self) -> str:

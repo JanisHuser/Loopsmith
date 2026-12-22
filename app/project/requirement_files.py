@@ -139,9 +139,51 @@ def refusal(root: Path, rel: str, text: str) -> str:
     if not is_story(rel) and not (root / folder / STORY).is_file():
         found.insert(0, f"the story `{folder.name}` has no {STORY} yet: save {folder}/{STORY} first (its title and one "
                         f"sentence: who wants what, and why)")
+    found += twice(root, rel, text)
     if not found:
         return ""
     return f"not saved, {rel} breaks the format: " + "; ".join(found) + ". Correct that and save it again."
+
+
+def _same(example: str) -> str:
+    return " ".join(example.lower().split())
+
+
+def twice(root: Path, rel: str, text: str) -> list[str]:
+    """The examples of the requirement `rel` (with this text) that stand in another requirement of the workspace
+    too, each with that file: no example stands in two requirements. (A chat asked to rename a requirement wrote the
+    new file and left the old one: the same four examples in two files, which would have been built twice.)"""
+    if is_story(rel):
+        return []
+    mine = {_same(e): e for e in content(text)["examples"]}
+    out = []
+    for file in sorted((root / ROOT).glob("*/*.md")):
+        other = f"{ROOT}/{file.parent.name}/{file.name}"
+        if other == rel or file.name == STORY:
+            continue
+        shared = [mine[k] for k in map(_same, content(file.read_text(errors="replace"))["examples"]) if k in mine]
+        if shared:
+            out.append(f"the example `{shared[0]}` stands in {other} too, and no example stands in two requirements: "
+                       f"write another example here, or, if {other} is this requirement under its old name, take "
+                       f"that file away first with delete_file")
+    return out
+
+
+def kept(root: Path, rel: str) -> str:
+    """Why an agent may not delete the requirement or story file `rel`, "" when it may: a draft, or a story that has
+    no requirement left. What the user agreed, and what is built, only the user takes away."""
+    file = root / rel
+    if is_story(rel):
+        left = sorted(f.name for f in file.parent.glob("*.md") if f.name != STORY)
+        if left:
+            return (f"not deleted: the story `{file.parent.name}` still has requirements ({', '.join(left)}). Delete "
+                    f"those first, or move them: save each under its new story, then delete it here.")
+        return ""
+    status = content(file.read_text(errors="replace"))["status"]
+    if status in ("agreed", "done"):
+        return (f"not deleted: {rel} is {status}, and only the user takes away what they agreed. Leave the file, and "
+                f"say in your answer that the user can delete it and why.")
+    return ""
 
 
 def content(text: str) -> dict:
@@ -221,6 +263,8 @@ def tree_problems(root: Path) -> list[str]:
         for file in sorted(folder.glob("*.md")):
             text = file.read_text(errors="replace")
             out += [f"{rel}/{file.name}: {why}" for why in problems(f"{rel}/{file.name}", text)]
+            out += [f"{rel}/{file.name}: {why.split(': write another')[0]}"
+                    for why in twice(root, f"{rel}/{file.name}", text)]
     return out
 
 

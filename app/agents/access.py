@@ -92,3 +92,16 @@ def malformed(mode: str, root: Path, rel: str, text: str) -> str:
     writes, checked at every save."""
     check = FORMATS.get(mode)
     return check(root, rel, text) if check else ""
+
+
+# What a run may delete with delete_file, per kind of access: (workspace, path) -> "" or the refusal. The authors
+# only: a rename is the new file and the old one gone, and every other run that deletes has a shell.
+DELETES: dict[str, Callable[[Path, str], str]] = {"requirements": requirement_files.kept,
+                                                  "architect": system_files.kept}
+
+
+def undeletable(mode: str, root: Path, rel: str) -> str:
+    """Why a run with this access may not delete the file `rel`, "" when it may."""
+    check = DELETES.get(mode)
+    return check(root, rel) if check else f"not deleted: this run deletes no files. Change {rel} with edit_file."
+
