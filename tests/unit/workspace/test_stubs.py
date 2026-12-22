@@ -115,7 +115,6 @@ def test_an_empty_body_is_read_with_what_it_says(tmp_path):
         "not implemented yet (F1)", "", ""]
 
 
-
 CONTRACTED = '''def to_grams(x: float) -> float:
     """Grams."""
     raise NotImplementedError
@@ -157,3 +156,75 @@ def test_what_is_no_contract_line_is_named_with_its_place(tmp_path):
     assert tag.startswith("mod.py:f: `@returns` is no contract line") and "does not say when" in when
     (tmp_path / "mod.py").write_text(CONTRACTED)
     assert stubs.contract_problems(tmp_path) == []
+
+
+MODELS = '''from pydantic import BaseModel, validator
+
+
+class Recipe(BaseModel):
+    """A recipe."""
+    id: str | None = None
+    servings: int
+
+    @validator("servings")
+    def at_least_one(cls, v):
+        if v < 1:
+            raise ValueError("servings must be at least 1")
+        return v
+
+    class Config:
+        extra = "forbid"
+
+
+class RecipeService:
+    def __init__(self):
+        self.recipes = {}
+        self.next_id = 1
+
+    def create_recipe(self, recipe: Recipe) -> Recipe:
+        """Create it."""
+        raise NotImplementedError("stub: app/models.py:RecipeService.create_recipe")
+
+    def count(self) -> int:
+        return len(self.recipes)
+
+    @property
+    def later(self) -> int:
+        """Not written yet."""
+        raise NotImplementedError
+
+
+class Bare:
+    def run(self) -> None:
+        return None
+'''
+
+
+def test_the_classes_of_a_system_are_shown_with_their_fields_init_and_validators(tmp_path):
+    """RecipeManager2: three single calls for RecipeService.create_recipe each used `self._generate_id()` and
+    `recipe.validate()`, which nobody had written; the builder saw neither `self.next_id` nor the fields of Recipe."""
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/models.py").write_text(MODELS)
+    (tmp_path / "app/broken.py").write_text("class Broken(:\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_models.py").write_text("class TestRecipe:\n    x = 1\n")
+    shown = stubs.classes(tmp_path)
+    assert shown.startswith("# app/models.py\nclass Recipe(BaseModel):\n    \"\"\"A recipe.\"\"\"\n    id: str | None")
+    for row in ("    servings: int", '    @validator("servings")', '            raise ValueError("servings must be at',
+                "    class Config:", '        extra = "forbid"', "class RecipeService:", "        self.next_id = 1"):
+        assert row in shown
+    assert "def create_recipe" not in shown and "def count" not in shown  # those are in the signatures
+    assert "def later" not in shown  # an empty stub shows nothing a body could use
+    assert shown.endswith("class Bare:\n    ...") and "Broken" not in shown and "TestRecipe" not in shown
+    whole = stubs.context(tmp_path)
+    assert whole.startswith("# app/models.py\n") and "def create_recipe(self, recipe: Recipe) -> Recipe:" in whole
+    assert whole.endswith(f"CLASSES OF THE SYSTEM:\n{shown}")
+
+
+def test_a_long_class_is_cut_and_a_system_without_classes_adds_nothing(tmp_path):
+    (tmp_path / "big.py").write_text("class Table:\n" + "".join(f"    row{n} = {n}\n" for n in range(200)))
+    shown = stubs.classes(tmp_path).split("\n")
+    assert len(shown) == 1 + stubs.SHAPE + 1 and shown[-1] == "    ..." and shown[-2] == "    row58 = 58"
+    (tmp_path / "big.py").write_text("def f():\n    return 1\n")
+    assert stubs.classes(tmp_path) == "" and stubs.context(tmp_path) == stubs.signatures(stubs.read(tmp_path))
+

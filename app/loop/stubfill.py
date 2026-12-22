@@ -165,7 +165,7 @@ def _brief(ws: Path, name: str, check: str) -> Stub:
     """What whoever fills the stub gets: the stub as it stands, the system's signatures, its tests."""
     file, symbol = name.split(":")
     return Stub(name, file, stubs.source((ws / file).read_text(errors="replace"), symbol),
-                stubs.signatures(stubs.read(ws)), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
+                stubs.context(ws), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
 
 
 def _tests_of(ws: Path, check: str) -> str:
@@ -517,7 +517,7 @@ def worker_disputes(pid: str,
         except (OSError, ValueError):
             return f"error: {name} is not in {file} any more. Put it back first (undo_changes), then dispute its test."
         clones.sync_checks(pid)
-        check, said = ContractVerifier(pid, name, source, stubs.signatures(stubs.read(ws)),
+        check, said = ContractVerifier(pid, name, source, stubs.context(ws),
                                        check={"command": s["check"]}, unbuilt=asked(ws, name),
                                        should_stop=should_stop).review_dispute(reason)
         check = counts(pid, ws, name, check)

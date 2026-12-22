@@ -23,7 +23,7 @@ Rules:
   computing it.
 - A test that needs another stub calls it for real: no mocks of the project's own code.
 - On the empty stub a case fails for one reason only: the stub raises NotImplementedError. Build every argument as
-  the signatures and classes of the project allow. A value a class refuses when it is built (a model with
+  the signatures and classes of the project allow: the classes are shown with their fields and validators. A value a class refuses when it is built (a model with
   validators) never reaches the stub: assert that refusal where it happens, with `pytest.raises` around the
   construction. register_check refuses a case that fails before it reaches a stub, and names it.
 - A signature that cannot be tested, or that contradicts a requirement, is the designer's: say so in finish, and
