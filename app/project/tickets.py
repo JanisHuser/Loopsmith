@@ -1199,10 +1199,26 @@ def _is_remark(c: dict) -> bool:
 
 def latest_remark(t: dict) -> str:
     """The user's newest remark on the ticket when no finding, diagnosis or checkpoint came after it: what the next
-    worker is held to before anything older in the thread. '' otherwise (it was read and worked on since)."""
-    c = next((c for c in reversed(t.get("comments") or [])
+    worker is held to before anything older in the thread. '' otherwise (it was read and worked on since).
+    Asked for the run that has just started (features._instruction). A remark made while a run was in flight is not
+    worked on by what that run writes after it: it stands for the first run that starts after it. The recipe
+    manager's TKT-137 got the three causes of its ten failing tests as a note five minutes into a run; that run's
+    checkpoint came after the note, so the next run's task did not carry it, and after 240 steps two of the three
+    causes were untouched."""
+    thread = t.get("comments") or []
+    c = next((c for c in reversed(thread)
               if _is_remark(c) or c.get("kind") in ("finding", "diagnosis", "checkpoint")), None)
-    return c["text"] if c and _is_remark(c) else ""
+    if c and _is_remark(c):
+        return c["text"]
+    remark = next((c for c in reversed(thread) if _is_remark(c)), None)
+    if remark is None:
+        return ""
+    at = float(remark.get("t") or 0)
+    history = t.get("history") or []
+    before = [h for h in history if float(h.get("t") or 0) < at]  # in the same tenth of a second: not in flight
+    in_flight = bool(before) and before[-1].get("status") == "in_progress"
+    started = sum(h.get("status") == "in_progress" and float(h.get("t") or 0) > at for h in history)
+    return remark["text"] if in_flight and started <= 1 else ""
 
 
 # --------------------------------------------------------------------------- QA
