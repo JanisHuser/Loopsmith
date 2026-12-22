@@ -14,6 +14,36 @@ In the language of the project, not in a language of their own:
 
 The signature belongs to the designer, the body to the builder. Code checks the boundary.
 
+What a signature cannot say stands in comment lines directly above the function, where code reads it. A comment
+needs no import and no file of the project, and one parser reads it in every language:
+
+```python
+# @serves manage-recipes/create-a-recipe
+# @calls RecipeService.create_recipe
+# @refuses 400 when the name is empty, the servings are below 1 or a quantity is not above 0
+@router.post("/", status_code=201)
+async def create_recipe(recipe: Recipe) -> Recipe:
+    """Store the recipe and return it with its new id."""
+    raise NotImplementedError
+```
+
+```typescript
+// @calls toGrams
+// @refuses RangeError when servings is below 1
+export function scale(recipe: Recipe, servings: number): Recipe {
+```
+
+| Line | States | Read by |
+|---|---|---|
+| `@serves` | the requirements an entry point serves | the stub plan's links, the design gate |
+| `@calls` | the project's functions the body will call | the order stubs are filled in |
+| `@refuses` | a case it refuses: what the caller gets, and when | the Verifier, and the check of its tests |
+
+The docstring keeps what the body does and what it returns. The contract lines belong to the signature: a builder
+that changes one is undone. The rules are requirements, in `design-before-building/`,
+`build-from-stubs/keep-the-contract-lines-of-a-stub.md` and
+`check-every-requirement/test-a-refusal-only-as-the-contract-states-it.md`.
+
 Decided:
 
 - Python and TypeScript only at first: Loopsmith has to generate and read stubs reliably.
@@ -23,6 +53,11 @@ Decided:
 - Not Rattle: a research preview from December 2026, unmaintained, and small models have never seen it. Proofs are
   harder to write than the code they prove.
 - Not a Loopsmith runtime library: every built project would depend on it.
+- Comment lines, not decorators: a decorator needs a module in every built project and exists in Python only. A
+  comment costs the project nothing, and what it says is not there while the project runs; nothing needs it then.
+- Comment lines, not a `Calls:` line and prose in the docstring: code can read and compare a tagged line, a
+  sentence it cannot. The first run of RecipeManager2 (22 Dec) had a test that expected a status no stub stated.
+- The parser reads the lines in any language. Finding the functions and their empty bodies is still Python only.
 - Stories run one after another, in the order they were agreed. A stub that several stories reach is filled by
   the first of them. That is accepted, as long as the leaf builder gets faster.
 - The designer does not design the whole project once: it runs again for each story that becomes agreed and adds
