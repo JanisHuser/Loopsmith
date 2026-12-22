@@ -61,22 +61,3 @@ class Reviewer(Judge):
                 f"{req_brief(self.req)}{others}{self.built_by()}\n\n"
                 f"Automated check result:\n{self.check_out or '(no automated check)'}"
                 f"\n\nTHIS ROUND (test / run):\n{self.round_info or '(not available)'}{self.rules()}")
-
-
-class BodyReviewer(Judge):
-    """Its verdict on the bodies that serve one requirement. requirement: its path (<story>/<name>); stubs: file and
-    name of each. The verdict names the failed stubs in `tickets`."""
-    name = "reviewer"
-    skills = ("review-bodies",)
-    tools = ("list_files", "read_file", "search", "run_command", "run_tests", "submit_verdict")
-
-    def __init__(self, pid: str, requirement: str, stubs: list[str], **kw):
-        super().__init__(pid, **kw)
-        self.role = f"{self.name}:{requirement}"
-        self.requirement, self.stubs = requirement, stubs
-
-    def task(self) -> str:
-        file = self.workspace() / access.REQUIREMENTS / f"{self.requirement}.md"
-        return (f"Project: {self.project['name']}\n\nREQUIREMENT ({self.requirement}):\n"
-                f"{file.read_text(errors='replace').strip()}\n\nSTUBS THAT SERVE IT:\n"
-                + "\n".join(f"- {s}" for s in self.stubs) + self.rules())

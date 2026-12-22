@@ -8,7 +8,6 @@ their states are kept by project/stub_plan.py.
                 stub, no try counted) or "user" (every step is used up). A worker with tools may dispute from its
                 first run; at the dispute step code asks the Verifier and the designer itself, before the worker
   fill          steps until the stub is filled or cannot go on by itself
-  reviewed      the Reviewer's verdict on the bodies of a requirement
   kept          what a ticket worker's changes did to the design (the finish gate asks)
   worker_disputes  the designer's and the Verifier's answers for a worker on a ticket
 
@@ -411,27 +410,6 @@ def fill(pid: str, name: str, should_stop: Callable[[], bool] = lambda: False) -
         if (out := step(pid, name, should_stop)) != "failed":
             return out
     return "stopped"
-
-
-def reviewed(pid: str, requirement: str, verdict: dict) -> list[str]:
-    """The Reviewer's verdict on the bodies of a requirement. Returns the stubs that are unfilled again: those it
-    named, or every stub of the requirement when it failed without naming one."""
-    if verdict.get("passed"):
-        return []
-    ws = store.workspace(pid)
-    plan = store.load(pid)["stub_plan"]
-    serving = stub_plan.serving(plan, requirement)
-    named = [n for n in serving if n in str(verdict.get("tickets") or "")] or serving
-    back = [n for n in named if plan["stubs"][n]["state"] == stub_plan.FILLED]
-    finding = f"THE REVIEWER REJECTED YOUR LAST BODY:\n{verdict.get('fix_instructions') or verdict.get('evidence')}"
-    for n in back:
-        _put(ws, n, stubs.empty_body(n))
-
-    def change(p: dict) -> None:
-        for n in back:
-            stub_plan.reject(_plan(p), n, finding)
-    store.mutate(pid, change)
-    return back
 
 
 OUTPUT_TAIL = 1500

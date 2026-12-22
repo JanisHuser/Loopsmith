@@ -303,19 +303,6 @@ def test_after_every_step_the_stub_waits_for_the_user(pid, monkeypatch):
     assert stubfill.fill(pid, DOUBLE, should_stop=lambda: True) == "stopped"
 
 
-def test_a_body_the_reviewer_rejects_is_a_stub_again_with_the_finding(pid, monkeypatch):
-    answers(monkeypatch, "return x * 2", "return 8", "return double(double(x))")
-    assert [stubfill.fill(pid, n) for n in (DOUBLE, QUAD)] == ["filled", "filled"]
-    assert stubfill.reviewed(pid, "cook/quadruple", {"passed": True}) == []
-    verdict = {"passed": False, "tickets": QUAD, "fix_instructions": "quad returns 8 without computing it"}
-    assert stubfill.reviewed(pid, "cook/quadruple", verdict) == [QUAD]
-    s = plan(pid)["stubs"]
-    assert (s[QUAD]["state"], s[DOUBLE]["state"]) == ("unfilled", "filled")
-    assert "without computing it" in s[QUAD]["failure"]
-    assert f'"stub: {QUAD}"' in (store.workspace(pid) / "mod.py").read_text()
-    assert stubfill.step(pid, QUAD) == "filled" and plan(pid)["stubs"][QUAD]["filled_step"] == 2
-
-
 def filled(pid, monkeypatch):
     plan(pid)
     answers(monkeypatch, "return x * 2", "return double(double(x))")

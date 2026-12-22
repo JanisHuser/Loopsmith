@@ -496,11 +496,6 @@ def unlink(p: dict, tid: str, kind: str, other: str) -> dict:
     return t
 
 
-def incoming(p: dict, tid: str) -> list[dict]:
-    """Links other tickets have to this one: [{type, ticket}] with ticket = the other ticket."""
-    return [{"type": x["type"], "ticket": t["id"]} for t in all_(p) for x in t.get("links") or [] if x["ticket"] == tid]
-
-
 # --------------------------------------------------------------------------- edits
 def edit(p: dict, tid: str, by: str, title: str | None = None, description: str | None = None,
          acceptance: list[str] | None = None, kind: str | None = None, story: str | None = None) -> dict:

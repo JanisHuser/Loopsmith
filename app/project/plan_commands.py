@@ -47,12 +47,6 @@ def _installs(part: str) -> tuple[str, list[str], list[str]]:
     return m.group(1), keep, gone
 
 
-def not_packages(command: str) -> list[str]:
-    """What a command installs with pip that is part of Python itself (sqlite3, json): no such package exists, so the
-    command fails. (RecipeManager2's plan: `pip install fastapi uvicorn sqlite3 pytest coverage`, exit 1.)"""
-    return [name for part in _PARTS.split(command) for name in _installs(part)[2]]
-
-
 def cleaned(command: str) -> str:
     """The command without the standard-library modules its pip installs name; an install that names nothing else
     goes with them. For a plan as it is saved (the Architect's): one that has such a command already is corrected by

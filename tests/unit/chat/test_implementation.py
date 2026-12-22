@@ -140,7 +140,7 @@ def test_chats_queue_beside_the_loop_and_writers_wait_for_it(project, builds, mo
         time.sleep(0.01)
     assert set(ran) == {s["id"], ask["id"]}
     assert chat.busy(req["id"]) == "queued" and chat.queue_note(req["id"]) == "waits for the build loop"
-    assert runner.is_running(project) and not runner.is_queued(project)
+    assert runner.is_running(project)
     loop_go.set()
     assert workqueue.wait_idle(pid=project) and ran[-1] == req["id"]
     names = [x["function"]["name"] for x in chat_agent.CHATS["implementation"](project).toolbox.schemas]

@@ -94,7 +94,7 @@ def test_runner_jobs_are_queue_tasks(project, monkeypatch):
     gate = threading.Event()
     workqueue.submit(project, CHAT, "a chat", lambda ev: gate.wait(5))
     runner.launch(project, lambda pid, ev: None)
-    assert runner.is_running(project) and runner.is_queued(project)
+    assert runner.is_running(project)
     assert runner.queue_note(project) == "waits for a chat"  # a chat that writes to the project
     with pytest.raises(RuntimeError, match="already running"):
         runner.launch(project, lambda pid, ev: None)

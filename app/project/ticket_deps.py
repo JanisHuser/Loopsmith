@@ -1,7 +1,7 @@
 """Ticket dependencies (`depends_on`): pure graph rules over the ticket list, no I/O.
 
 A ticket lists only its DIRECT prerequisites: when TKT-10 needs TKT-9 and TKT-9 needs TKT-8, TKT-10 depends on
-TKT-9 only. Indirect ones are dropped (`direct`), cycles are refused (`would_cycle`). A dependency is met once the
+TKT-9 only. Indirect ones are dropped (`direct`), cycles are refused (`closes`). A dependency is met once the
 ticket it names is DONE (it passed QA and is merged into its feature); a worker never starts a ticket before that.
 A dependency on a ticket that does not exist (any more) is dropped when the project loads (app/project/tickets.py).
 Cycles in data written before these rules or by hand are found by `on_cycle`: those tickets can never start.
@@ -155,11 +155,6 @@ def closes(tickets: list[dict], tid: str, deps: list[str] | None = None, parent:
     return _path(graph, tid if tid in new else min(new, key=_number))
 
 
-def would_cycle(tickets: list[dict], tid: str, deps: list[str]) -> bool:
-    """Whether `tid` depending on `deps` closes a circle."""
-    return bool(closes(tickets, tid, deps=deps))
-
-
 def cut(tickets: list[dict]) -> tuple[str, str, list[str]] | None:
     """The dependency to drop so that one circle opens: (the ticket whose depends_on names it, the dependency, the
     circle). Of a circle's dependencies it is the one on the ticket created last, seen from the ticket that names
@@ -186,8 +181,3 @@ def broken(tickets: list[dict], t: dict) -> list[str]:
     """Dependencies that can never be met: failed or cancelled."""
     status = {x["id"]: x["status"] for x in tickets}
     return [d for d in t.get("depends_on") or [] if status.get(d) in BROKEN]
-
-
-def dependents(tickets: list[dict], tid: str) -> list[str]:
-    """Tickets that depend directly on `tid`."""
-    return [t["id"] for t in tickets if tid in (t.get("depends_on") or [])]

@@ -42,17 +42,17 @@ def test_changed_leaves_the_original_and_everything_else_alone():
     assert pc.diff(pc.of(PLAN), pc.of(new)).startswith("setup: `pip install fastapi sqlite3` -> `pip install fastapi`")
 
 
-@pytest.mark.parametrize("command, gone, left", [
-    ("pip install fastapi uvicorn sqlite3 pytest coverage", ["sqlite3"], "pip install fastapi uvicorn pytest coverage"),
-    ("cd /workspace && pip install -r requirements.txt sqlite3; pip install json", ["sqlite3", "json"],
+@pytest.mark.parametrize("command, left", [
+    ("pip install fastapi uvicorn sqlite3 pytest coverage", "pip install fastapi uvicorn pytest coverage"),
+    ("cd /workspace && pip install -r requirements.txt sqlite3; pip install json",
      "cd /workspace && pip install -r requirements.txt"),
-    ("pip install 'fastapi[all]==0.1' -t sqlite3", [], "pip install 'fastapi[all]==0.1' -t sqlite3"),
-    ("pip install sqlite3 json", ["sqlite3", "json"], ""),
-    ("pip install -r requirements.txt && npm ci", [], "pip install -r requirements.txt && npm ci"),
+    ("pip install 'fastapi[all]==0.1' -t sqlite3", "pip install 'fastapi[all]==0.1' -t sqlite3"),
+    ("pip install sqlite3 json", ""),
+    ("pip install -r requirements.txt && npm ci", "pip install -r requirements.txt && npm ci"),
 ])
-def test_a_module_of_python_itself_is_no_package_to_install(command, gone, left):
+def test_a_module_of_python_itself_is_no_package_to_install(command, left):
     """RecipeManager2's plan: `pip install fastapi uvicorn sqlite3 pytest coverage`, which exits 1."""
-    assert pc.not_packages(command) == gone and pc.cleaned(command) == left
+    assert pc.cleaned(command) == left
 
 
 def test_the_architects_plan_is_saved_without_them():

@@ -33,12 +33,6 @@ def lanes_running(pid: str) -> set[str]:
     return {i.lane.split("/")[0] for i in workqueue.find_all(pid, kind=workqueue.TASK) if i.lane}
 
 
-def is_queued(pid: str) -> bool:
-    """A job of this project waits in the queue (it has not started yet)."""
-    job = _job(pid)
-    return bool(job and job.state == "queued")
-
-
 def queue_note(pid: str) -> str:
     """Why the project's job waits, or '' when there is none or it runs."""
     job = _job(pid)
