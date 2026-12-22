@@ -1,5 +1,5 @@
-"""The merge engineer: resolves the conflicts git leaves when one branch is merged into another (a feature into
-development, development into a feature, a fix branch back into its base). Runs only for conflicts the automatic
+"""The merge engineer: resolves the conflicts git leaves when one branch is merged into another (a story into
+development, development into a story, what others pushed). Runs only for conflicts the automatic
 rules in app/workspace/branches.py do not settle; it edits nothing but the conflicted files and never commits (the
 caller does, once no conflict marker is left)."""
 import subprocess

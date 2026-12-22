@@ -1,9 +1,9 @@
 """Workers: the base agent (app/agents/base.py) with the skill `implement`, for tickets, plan tasks and fixes.
 
 A worker tests and runs its work with the same phases the verify loop uses. What blocks it, it solves in the same run
-with the skill for it: a missing package (environment), a wrong check (disputed-check, the verifier answers at once),
-a wrong command of the plan, a ticket that is too big (split-ticket). It is never sent away with a refusal that does
-not name what it can do next. app/loop/build.py commits each run.
+with the skill for it: a missing package (environment), a wrong check (disputed-check, the verifier answers at once), a
+wrong command of the plan. It is never sent away with a refusal that does not name what it can do next.
+app/loop/build.py commits each run.
 """
 import re
 from collections import Counter
@@ -178,7 +178,7 @@ def run_commands_hook(pid: str, role: str, run_app):
 
 # The skill a ticket's worker starts with, next to `implement`: by the supervisor's diagnosis, by the gate the ticket
 # or fix is about, else debugging once QA sent the ticket back twice.
-DIAGNOSED = {"environment": "environment", "too_big": "split-ticket", "code": "debugging", "tests": "debugging",
+DIAGNOSED = {"environment": "environment", "code": "debugging", "tests": "debugging",
              "plan": "run-commands"}
 GATES = {"run": "run-commands", "quality": "quality", "structure": "quality", "tests": "debugging"}
 
@@ -217,13 +217,11 @@ def skill_tools(pid: str, role: str) -> dict[str, Callable[..., str]]:
     return out
 
 
-def context(p: dict, focus: list[str] | None = None, later: set[str] | None = None) -> str:
-    """Full text for the requirements this task serves; one-line titles for the rest (they are still verified).
-    later: criteria a later feature delivers, marked as such (feature_plan.later_criteria)."""
+def context(p: dict, focus: list[str] | None = None) -> str:
+    """Full text for the requirements this task serves; one-line titles for the rest (they are still verified)."""
     wanted = set(focus or [])
     if wanted:
-        full = "\n\n".join(req_brief({**r, "later_criteria": sorted(later or ())}) for r in p["requirements"]
-                           if r["id"] in wanted)
+        full = "\n\n".join(req_brief(r) for r in p["requirements"] if r["id"] in wanted)
         others = "\n".join(f"- {r['id']}: {r['title']}" for r in p["requirements"] if r["id"] not in wanted)
         reqs = f"REQUIREMENTS FOR THIS TASK:\n{full}\n\nOTHER REQUIREMENTS (do not break them):\n{others or '-'}"
     else:

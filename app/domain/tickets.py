@@ -20,7 +20,8 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     "failed": frozenset({"ready", "in_progress", "done", "cancelled", "blocked"}),
     "cancelled": frozenset(),
 }
-STATES = tuple(TRANSITIONS)
+
+
 ENDED = ("done", "failed", "cancelled")
 WAITING = ("ready", "blocked", "failed")  # nobody works on it: the user may edit it
 

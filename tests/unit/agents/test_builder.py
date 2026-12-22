@@ -177,7 +177,7 @@ def test_a_repeated_refusal_brings_the_debugging_skill(ticket):
     ({}, []),
     ({"reopens": 2}, ["debugging"]),
     ({"key": "gate:run"}, ["run-commands"]),
-    ({"comments": [{"kind": "diagnosis", "text": "Diagnosis (too_big): x"}]}, ["split-ticket"])])
+    ({"comments": [{"kind": "diagnosis", "text": "Diagnosis (plan): x"}]}, ["run-commands"])])
 def test_the_skills_a_worker_starts_with(ticket, change, skills):
     pid, tid = ticket
     p = store.load(pid)

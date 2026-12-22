@@ -199,21 +199,14 @@ class EnvironmentSetup(DevOps):
     tools = ("list_files", "read_file", "edit_file", "write_file", "run_command", "write_playbook", "finish")
     max_steps = 40
 
-    def __init__(self, pid: str, problem: str = "", **kw):
-        super().__init__(pid, **kw)
-        self.problem = problem  # what is broken (a lane halted on it, app/loop/lanehalt.py); "" for a plain setup
-
     def skill_values(self) -> dict[str, str]:
         return {"apply_dev": apply_command(("base", "dev")), "apply_prod": apply_command(("base", "prod"))}
 
     def task(self) -> str:
         p, plan = self.project, self.project["plan"]
-        broken = (f"\n\nWHAT IS BROKEN: workers' tickets fail on the environment, and their lane waits for you. "
-                  f"The supervisor's diagnosis:\n{self.problem}\nFix the playbooks so this works, apply them and "
-                  f"check it with run_command before you finish." if self.problem else "")
         return (f"Project: {p['name']}\n{p['description']}\n\nStack: {plan.get('stack')}\n"
                 f"Setup command: {plan.get('setup_command') or '(none)'}\n{commands(plan)}\n\n"
-                f"Existing playbooks:\n{self.books()}{broken}")
+                f"Existing playbooks:\n{self.books()}")
 
 
 class ProdRepair(DevOps):

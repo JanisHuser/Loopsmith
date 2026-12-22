@@ -212,14 +212,13 @@ def _union(ws: Path, path: str) -> bytes | None:
     return None if both is None else both.encode("utf-8")
 
 
-def _settle(ws: Path, conflicted: list[str], incoming_wins: tuple[str, ...] = ()) -> list[str]:
+def _settle(ws: Path, conflicted: list[str]) -> list[str]:
     """Settle the conflicts Loopsmith knows how to: the bookkeeping mirror takes the incoming side (the caller writes
-    it again), a chat keeps the side saved last, a file under one of `incoming_wins` (path prefixes the caller says
-    the incoming side owns) takes the incoming side, a Python test file keeps both sides when that still parses (the
-    tests run after the merge). Returns the files still in conflict."""
+    it again), a chat keeps the side saved last, a Python test file keeps both sides when that still parses
+    (the tests run after the merge). Returns the files still in conflict."""
     rest = []
     for f in conflicted:
-        if f in REGENERATED or f.startswith(incoming_wins):
+        if f in REGENERATED:
             theirs = _side(ws, f, 3)
             _take(ws, f, theirs if theirs is not None else _side(ws, f, 2))
         elif f.startswith(SESSIONS):
@@ -245,7 +244,7 @@ def unresolved(ws: Path, files: list[str]) -> list[str]:
     return out
 
 
-def _merge(ws: Path, source: str, message: str, incoming_wins: tuple[str, ...] = ()) -> None:
+def merge(ws: Path, source: str, message: str) -> None:
     """Merge `source` into the checked-out branch. Conflicts are settled as the module docstring says; when any is
     left the merge is aborted and RuntimeError (or the resolver's own error) raised."""
     r = _git(ws, "merge", "--no-ff", "-m", message, source)
@@ -255,7 +254,7 @@ def _merge(ws: Path, source: str, message: str, incoming_wins: tuple[str, ...] =
     if not conflicted:  # not a content conflict (e.g. local changes in the way)
         _git(ws, "merge", "--abort")
         raise RuntimeError(f"merging {source} into {current_branch(ws)} failed: {(r.stdout + r.stderr)[-400:]}")
-    rest = _settle(ws, conflicted, incoming_wins)
+    rest = _settle(ws, conflicted)
     resolver = _resolver.get()
     if rest and resolver:
         _resolving.add(ws.resolve())
@@ -278,12 +277,6 @@ def _merge(ws: Path, source: str, message: str, incoming_wins: tuple[str, ...] =
         raise RuntimeError(f"merging {source} into {target} failed: conflicts left in {', '.join(rest)}; "
                            f"{(r.stdout + r.stderr)[-300:]}")
     _ok(ws, "commit", "-q", "--no-edit", "-m", message)
-
-
-def merge(ws: Path, source: str, message: str, incoming_wins: tuple[str, ...] = ()) -> None:
-    """Merge `source` (a branch or ref) into the checked-out branch; conflicts are settled as for every merge, and
-    those in files under `incoming_wins` (path prefixes) take the incoming side."""
-    _merge(ws, source, message, incoming_wins)
 
 
 def keep_empty_dirs(ws: Path) -> list[str]:
@@ -328,7 +321,7 @@ def ensure_dev(ws: Path) -> None:
         return
     source = cur or _ok(ws, "rev-parse", "HEAD@{1}")
     if not merged(ws, source, DEV_BRANCH):
-        _merge(ws, source, f"Merge {cur or source[:10]} into {DEV_BRANCH}")
+        merge(ws, source, f"Merge {cur or source[:10]} into {DEV_BRANCH}")
 
 
 def finish(ws: Path, name: str) -> bool:
@@ -336,7 +329,7 @@ def finish(ws: Path, name: str) -> bool:
     _ok(ws, "checkout", "-q", DEV_BRANCH)
     if merged(ws, name, DEV_BRANCH):
         return False
-    _merge(ws, name, f"Merge {name} into {DEV_BRANCH}")
+    merge(ws, name, f"Merge {name} into {DEV_BRANCH}")
     return True
 
 

@@ -230,8 +230,8 @@ def _work_ticket(pid: str, stop_ev, sid: str, t: dict, label: str, branch: str) 
 
 
 def _qa_was_due(pid: str, stop_ev, tid: str, label: str) -> bool:
-    """A ticket whose worker had finished when a stop came before QA's verdict (tickets.requeue_orphans: a restart,
-    a halted lane): QA follows now, without another worker run. Whether it was one."""
+    """A ticket whose worker had finished when a stop came before QA's verdict (tickets.requeue_orphans): QA follows
+    now, without another worker run. Whether it was one."""
     if not (tickets.get(store.load(pid), tid) or {}).get("qa_due"):
         return False
     cur = store.mutate(pid, lambda p: tickets.qa_resume(p, tid))

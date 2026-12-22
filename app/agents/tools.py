@@ -51,7 +51,7 @@ def _fn(name, description, props, required):
         "type": "object", "properties": props, "required": required}}}
 
 
-DIAGNOSIS_CATEGORIES = ("code", "tests", "environment", "requirement", "too_big", "plan",
+DIAGNOSIS_CATEGORIES = ("code", "tests", "environment", "requirement", "plan",
                         "needs_user")
 
 DEFS = {
@@ -132,12 +132,12 @@ DEFS = {
     "submit_diagnosis": _fn(
         "submit_diagnosis", "Submit why the ticket keeps failing. The next worker follows it.",
         {"cause": {"type": "string", "description": "root cause: files, functions, tests"},
-         "category": {"type": "string", "enum": ["code", "tests", "environment", "requirement", "too_big",
-                                                 "plan", "needs_user"],
+         "category": {"type": "string", "enum": ["code", "tests", "environment", "requirement", "plan",
+                                                 "needs_user"],
                       "description": "code: implementation wrong; tests: unit tests contradict each other or the "
                                      "contract; environment: package or tool missing; requirement: the ticket "
-                                     "contradicts the contract; too_big: not doable in one run; plan: a command "
-                                     "of the plan is wrong; needs_user: only the user can decide"},
+                                     "contradicts the contract; plan: a command of the plan is wrong; "
+                                     "needs_user: only the user can decide"},
          "plan": {"type": "string", "description": "numbered steps: what to change where, what to leave alone"},
          "evidence": {"type": "string", "description": "what you ran or read that shows it"},
          "question": {"type": "string", "description": "needs_user only: what the user must answer"}},
@@ -392,7 +392,6 @@ class ToolBox:
         self.guard = guard
         self.offered: dict[str, Skill] = {}  # the skills this run may load (base.ToolAgent)
         self.grants: set[str] = set()  # the tools those may bring along
-        self.withheld: dict[str, str] = {}  # tools this run is not offered, with what it does instead when it asks
         self.locked: dict[str, str] = {}  # files this run does not write (relative), with what it does instead
         self.after: Callable[[str, str], str] | None = None  # what the role adds to a tool's answer (name, answer)
         self.started: set[str] = set()  # the skills in its system prompt (start_with)
@@ -550,8 +549,6 @@ class ToolBox:
             skill = next((s for s in self.offered.values() if name in s.tools), None)
             if skill is not None:
                 self._load(skill)
-        if name not in self.names and name in self.withheld:
-            return self.withheld[name], False
         if name not in self.names:
             return f"error: unknown tool {name}. Available: {', '.join(self.names)}", False
         if cut := [k for k, v in args.items() if isinstance(v, str) and ELIDED.match(v)]:
@@ -609,8 +606,6 @@ class ToolBox:
             return (f"The skill {key!r} is loaded already: its instructions are above in this conversation and its "
                     f"tools are yours to call ({', '.join(self.loaded[key].tools) or 'it brings none'}). Loading it "
                     f"again changes nothing: take the next step it describes.")
-        if skill is None and (told := next((v for k, v in self.withheld.items() if k.replace("_", "-") == key), "")):
-            return told
         if skill is None:
             return f"error: no skill {name!r}. Available: {', '.join(sorted(self.offered)) or '(none)'}"
         new = self._load(skill)

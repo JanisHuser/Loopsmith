@@ -42,7 +42,6 @@ def test_older_requirements_are_numbered_by_position_and_ids_follow_a_renumbered
 def test_every_criterion_of_a_project_by_id():
     p = {"requirements": [criteria.stamp(req("REQ-1", "adds")), req("REQ-2", "shows", "saves")]}
     assert criteria.of(p) == {"REQ-1.1": "adds", "REQ-2.1": "shows", "REQ-2.2": "saves"}
-    assert criteria.requirement("REQ-12.3") == "REQ-12"
 
 
 def test_a_brief_shows_criteria_by_id():

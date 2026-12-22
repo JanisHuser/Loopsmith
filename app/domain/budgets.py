@@ -28,12 +28,10 @@ def spend(t: dict, kind: str) -> int:
     return b[kind]
 
 
-def grant(t: dict, by: str, why: str, stood: dict | None = None) -> dict:
-    """The ticket may go on: its limits count again from here. Recorded, never a silent reset. stood: where the
-    counters stood when the grant applied, for one that is recorded later (never above what they are now)."""
+def grant(t: dict, by: str, why: str) -> dict:
+    """The ticket may go on: its limits count again from here. Recorded, never a silent reset."""
     b = ledger(t)
-    at = {k: min(b[k], int((stood or b).get(k) or 0)) for k in KINDS}
-    g = {"t": time.time(), "by": by, "why": why[:300], **at}
+    g = {"t": time.time(), "by": by, "why": why[:300], **{k: b[k] for k in KINDS}}
     b["grants"].append(g)
     return g
 

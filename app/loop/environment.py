@@ -49,15 +49,14 @@ def needed(p: dict) -> bool:
                 and env.get("fingerprint") == fingerprint(p["plan"], store.workspace(p["id"])))
 
 
-def configure(pid: str, stop_ev, meter: dict | None = None, force: bool = False, problem: str = "") -> dict:
-    """Run the DevOps agent (when needed, or forced). problem: what is broken, for DevOps to fix (a halted lane).
-    Returns the environment record."""
+def configure(pid: str, stop_ev, meter: dict | None = None, force: bool = False) -> dict:
+    """Run the DevOps agent (when needed, or forced). Returns the environment record."""
     p = store.load(pid)
     if not force and not needed(p):
         return p.get("environment") or {}
     runner.phase(pid, "planning", "DevOps: setting up the sandbox for the plan")  # status, not a stale "stopped"
     runner.step(pid, "environment", "DevOps: setting up the sandbox for the plan")
-    res, written = devops.EnvironmentSetup(pid, problem, should_stop=stop_ev.is_set, meter=meter).work()
+    res, written = devops.EnvironmentSetup(pid, should_stop=stop_ev.is_set, meter=meter).work()
     runner.check(stop_ev)
     ws = store.workspace(pid)
     books = playbooks(ws)
