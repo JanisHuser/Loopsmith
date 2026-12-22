@@ -396,7 +396,7 @@ def _asked(pid: str, ws: Path, name: str) -> str:
         store.mutate(pid, lambda p: stub_plan.not_counted(_plan(p), name, blocked))
         return "blocked"
     why = f"YOUR LAST BODY:\n{body}\n\n{res.output}\n\nSINCE THE DISPUTE:\n{answer}"
-    store.mutate(pid, lambda p: stub_plan.failed(_plan(p), name, why))
+    store.mutate(pid, lambda p: stub_plan.so_far(_plan(p), name, why))  # the step goes on with a worker with tools
     return ""
 
 

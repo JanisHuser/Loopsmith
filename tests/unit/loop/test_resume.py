@@ -101,3 +101,18 @@ def test_a_building_project_without_a_plan_or_a_job_is_not_started(projects, mon
     ids, started = projects
     store.mutate(ids["built"], lambda p: p.pop("job"))
     assert resume.recover(now=1000.0) == [] and started == []
+
+
+def test_a_dispute_the_restart_cut_is_closed_so_the_stub_goes_on(projects, monkeypatch):
+    ids, _ = projects
+    stub = {"state": "disputed", "why": "test", "calls": [], "check": "pytest x", "step": 5, "trying": True}
+    store.update(ids["built"], stub_plan={"stubs": {"m.py:a": stub}, "links": {}, "calls": {}, "typecheck": ""})
+    said = []
+    emit = store.emit
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text="", **kw: (said.append(text), emit(pid, kind, text))[1])
+    resume.recover(now=1000.0)
+    now = store.load(ids["built"])["stub_plan"]["stubs"]["m.py:a"]
+    assert (now["state"], now["step"], now["trying"]) == ("unfilled", 5, True)  # begin makes the step again
+    assert any("cut a dispute about m.py:a" in t for t in said)
+    assert "stub_plan" not in store.load(ids["stopped"]) or not store.load(ids["stopped"])["stub_plan"].get("stubs")
+

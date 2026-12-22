@@ -298,6 +298,27 @@ def test_when_test_and_signature_stay_a_worker_with_tools_goes_on(pid, monkeypat
     assert plan(pid)["stubs"][DOUBLE]["filled_step"] == stub_plan.DISPUTE
 
 
+def test_a_try_the_engine_was_stopped_in_is_made_again(pid, monkeypatch):
+    """The shutdown at night, a new version: the step it cut is no failed try."""
+    store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(step=4, failure="assert 5 == 6"))
+    asked = []
+
+    def killed(pid, role, system, task, tb, **kw):
+        asked.append(role.split(":")[0])
+        raise KeyboardInterrupt  # the engine goes down in the Verifier's run
+
+    monkeypatch.setattr(base, "run_agent", killed)
+    with pytest.raises(KeyboardInterrupt):
+        stubfill.step(pid, DOUBLE)
+    s = plan(pid)["stubs"][DOUBLE]
+    assert (s["step"], s["trying"]) == (stub_plan.DISPUTE, True)
+    monkeypatch.setattr(base, "run_agent", lambda pid, role, system, task, tb, **kw: (
+        asked.append(role.split(":")[0]), {"ok": True, "result": "both are right"})[1])
+    answers(monkeypatch, "return x * 2")
+    assert stubfill.step(pid, DOUBLE) == "filled"  # the dispute step again, not "waits for you"
+    assert asked == ["verifier", "verifier", "designer"] and plan(pid)["stubs"][DOUBLE]["trying"] is False
+
+
 def test_after_every_step_the_stub_waits_for_the_user(pid, monkeypatch):
     store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(step=5))
     assert stubfill.fill(pid, DOUBLE) == "user" and stub_plan.waiting(plan(pid)) == [DOUBLE]

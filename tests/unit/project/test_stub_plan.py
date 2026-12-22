@@ -76,14 +76,23 @@ def test_the_plan_follows_the_code():
     assert C not in p["stubs"] and p["stubs"][B]["why"] == "its body is gone"
 
 
+def tried(p, name, times, now=None):
+    """The steps of this many tries that each ended with a body that failed."""
+    out = []
+    for _ in range(times):
+        out.append(sp.begin(p, name, now=now))
+        sp.failed(p, name, "assert 5 == 6")
+    return out
+
+
 def test_a_failing_stub_climbs_each_step_once_and_never_starts_again():
     p = plan(F(A))
-    assert [sp.begin(p, A, now=5.0) for _ in range(2)] == [sp.LEAF, sp.AGAIN]
+    assert [*tried(p, A, 1, now=5.0), sp.begin(p, A, now=5.0)] == [sp.LEAF, sp.AGAIN]
     sp.fill(p, A, now=65.0)
     assert p["stubs"][A]["filled_step"] == 2
     sp.reject(p, A, "returns the expected values without computing them")
     assert states(p)[A] == "unfilled" and "without computing" in p["stubs"][A]["failure"]
-    assert [sp.begin(p, A) for _ in range(5)] == [sp.BIG, sp.TOOLS, sp.DISPUTE, sp.USER, sp.USER]
+    assert tried(p, A, 5) == [sp.BIG, sp.TOOLS, sp.DISPUTE, sp.USER, sp.USER]
     assert sp.ready(p) == [] and sp.waiting(p) == [A] and p["stubs"][A]["started"] == 5.0
 
 
@@ -113,8 +122,10 @@ def test_what_is_measured():
     p["stubs"][C]["story"] = "shop"
     assert sp.measures(p)["per_minute"] == 0.0 and sp.measures(p)["first_call"] == 0
     for name, start, end, steps in ((A, 100.0, 130.0, 1), (B, 100.0, 220.0, 3)):
-        for _ in range(steps):
+        for n in range(steps):
             sp.begin(p, name, now=start)
+            if n < steps - 1:
+                sp.failed(p, name, "assert 5 == 6")  # each try but the last ended with a body that failed
         sp.fill(p, name, now=end)
     sp.dispute(p, C, "test")
     m = sp.measures(p, "cook")
@@ -193,4 +204,42 @@ def test_a_failed_try_keeps_its_body():
     assert (p["stubs"][B]["failure"], p["stubs"][B]["body"]) == ("assert 1 == 2", "return 1")
     sp.failed(p, B, "refused: no body")
     assert p["stubs"][B]["body"] == ""
+
+
+def test_a_try_that_never_ended_is_made_again_at_the_same_step():
+    """A restart in the dispute step sent a stub to the user: the step counted, and nothing of it had been tried."""
+    p = plan(F(A))
+    assert [sp.begin(p, A) for _ in range(3)] == [sp.LEAF] * 3  # cut each time: no result was recorded
+    sp.failed(p, A, "assert 5 == 6")
+    assert sp.begin(p, A) == sp.AGAIN
+    sp.so_far(p, A, "the verifier keeps its test")  # the step goes on
+    assert sp.begin(p, A) == sp.AGAIN and p["stubs"][A]["failure"] == "the verifier keeps its test"
+    sp.failed(p, A, "")
+    for step in (sp.BIG, sp.TOOLS, sp.DISPUTE):
+        assert sp.begin(p, A) == sp.begin(p, A) == step
+        sp.failed(p, A, "")
+    assert sp.begin(p, A) == sp.USER == sp.begin(p, A) and sp.waiting(p) == [A]
+
+
+def test_a_try_ends_when_the_stub_is_filled_or_waits_for_another():
+    p = plan(F(A), F(B))
+    assert sp.begin(p, A) == 1
+    sp.not_counted(p, A, [B])
+    assert sp.begin(p, B) == 1
+    sp.fill(p, B)
+    assert states(p)[A] == "unfilled" and sp.begin(p, A) == 1  # the try that waited did not count, this one does
+    sp.failed(p, A, "")
+    assert sp.begin(p, A) == 2
+    p["stubs"][A].update(step=0)  # its ladder starts over (a new design, a test written again)
+    assert sp.begin(p, A) == 1
+
+
+def test_a_dispute_a_killed_engine_left_open_is_closed():
+    p = plan()
+    sp.begin(p, B)
+    sp.dispute(p, B, "test")
+    assert sp.ready(p) == [C] and sp.waiting(p) == []  # in no list: nothing would ever go on with it
+    assert sp.cut(p) == [B] and states(p) == {A: "blocked", B: "unfilled", C: "unfilled"}
+    assert sp.ready(p) == [B, C] and sp.begin(p, B) == 1 and p["stubs"][B]["disputes"] == 1
+    assert sp.cut(p) == []
 

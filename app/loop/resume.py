@@ -4,6 +4,9 @@ A restart ends every running job. A project that was in the middle of one is mar
 "Continue loop" instead of looking busy. With RESUME_ON_START its build is queued again right away: an instance
 nobody watches (a reboot at night, an update of the host, a new version) otherwise stands still until somebody looks.
 
+A stub's dispute the killed engine had open is closed (stub_plan.cut): its run would have closed it, and a stub left
+disputed is in no list, neither to fill nor waiting for the user.
+
 Only a build is continued, the job "Continue loop" starts (runner.launch notes the project's last job as `job`),
 never a draft of the requirements or an analysis. And at most RESUMES times within WINDOW seconds per project: an
 engine that dies of the build itself must not start it for ever. A project the user stopped is not in a running
@@ -12,6 +15,7 @@ status and stays stopped.
 import time
 
 from ..core import config, store
+from ..project import stub_plan
 from . import pipeline
 
 RUNNING = ("requirements", "planning", "testing", "building", "verifying")  # a job was in the middle of it
@@ -53,6 +57,14 @@ def _resume(pid: str, now: float, was: str = "") -> bool:
     return True
 
 
+def _close_disputes(pid: str) -> None:
+    open_: list[str] = []
+    store.mutate(pid, lambda p: open_.extend(stub_plan.cut(p["stub_plan"])) if p.get("stub_plan") else None)
+    if open_:
+        store.emit(pid, "info", f"The restart cut a dispute about {', '.join(open_)}: the stub goes on, the step of "
+                                f"its ladder is made again")
+
+
 def recover(now: float | None = None) -> list[str]:
     """Called when the engine starts: every project a restart interrupted is marked as stopped and, with
     RESUME_ON_START, its build is queued again. Returns the projects whose build was queued."""
@@ -62,6 +74,7 @@ def recover(now: float | None = None) -> list[str]:
         if row["status"] not in RUNNING:
             continue
         store.update(row["id"], status="stopped", phase_detail=STOPPED, lanes={})  # no lane survived the restart
+        _close_disputes(row["id"])
         if config.RESUME_ON_START and _resume(row["id"], now, row["status"]):
             out.append(row["id"])
     return out
