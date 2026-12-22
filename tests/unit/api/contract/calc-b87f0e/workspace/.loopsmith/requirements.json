@@ -1,0 +1,260 @@
+{
+  "name": "calc",
+  "description": "a calculator",
+  "notes": [],
+  "stories": [
+    {
+      "title": "Calculate",
+      "story": {
+        "as_a": "shell user",
+        "i_want": "to add and subtract numbers",
+        "so_that": "I get results quickly"
+      },
+      "requirements": [
+        "REQ-1",
+        "REQ-2"
+      ],
+      "edge_cases": [
+        "negative numbers"
+      ],
+      "complexity": 2,
+      "scores": {
+        "business_value": 4,
+        "user_impact": 3,
+        "clarity": 4,
+        "risk": 1,
+        "complexity": 1
+      },
+      "id": "US-1",
+      "description": "",
+      "dod": [],
+      "depends_on": [],
+      "priority": "must",
+      "score": 20.0,
+      "missing": [],
+      "ready": true
+    },
+    {
+      "title": "Safe input",
+      "story": {
+        "as_a": "shell user",
+        "i_want": "clear errors for bad input",
+        "so_that": "I notice typos"
+      },
+      "requirements": [
+        "REQ-3"
+      ],
+      "depends_on": [
+        "US-1"
+      ],
+      "complexity": 1,
+      "scores": {
+        "business_value": 4,
+        "user_impact": 3,
+        "clarity": 4,
+        "risk": 1,
+        "complexity": 1
+      },
+      "id": "US-2",
+      "description": "",
+      "edge_cases": [],
+      "dod": [],
+      "priority": "must",
+      "score": 20.0,
+      "missing": [],
+      "ready": true
+    },
+    {
+      "title": "Documentation",
+      "story": {
+        "as_a": "new user",
+        "i_want": "a README with examples",
+        "so_that": "I can start right away"
+      },
+      "requirements": [
+        "REQ-4"
+      ],
+      "complexity": 1,
+      "scores": {
+        "business_value": 4,
+        "user_impact": 3,
+        "clarity": 4,
+        "risk": 1,
+        "complexity": 1
+      },
+      "id": "US-3",
+      "description": "",
+      "edge_cases": [],
+      "dod": [],
+      "depends_on": [],
+      "priority": "must",
+      "score": 20.0,
+      "missing": [],
+      "ready": true
+    }
+  ],
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Add two numbers",
+      "description": "`python3 calc.py add A B` prints A+B",
+      "acceptance_criteria": [
+        "`python3 calc.py add 2 3` prints 5",
+        "works with negatives: add -2 5 prints 3"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": {
+        "command": "bash .loopsmith/acceptance/req_1.sh",
+        "description": "cli check"
+      },
+      "result": {
+        "passed": true,
+        "check": {
+          "exit": 0,
+          "passed": true,
+          "output": ""
+        },
+        "verdict": {
+          "passed": true,
+          "evidence": "Behaviour matches all acceptance criteria.",
+          "fix_instructions": "",
+          "check_is_wrong": false,
+          "outcome": "PASS",
+          "missing": "",
+          "repro_steps": [],
+          "tickets": []
+        },
+        "iteration": 0,
+        "outcome": "PASS",
+        "code": "2c370a67d3efe058264ab7e15becba1bebcd6113b41e62bf678eb9b5d1246e52"
+      },
+      "passed_review": true,
+      "fail_streak": 0,
+      "stories": [
+        "US-1"
+      ],
+      "story_context": "US-1 Calculate: As a shell user, I want to add and subtract numbers, so that I get results quickly."
+    },
+    {
+      "id": "REQ-2",
+      "title": "Subtract two numbers",
+      "description": "`python3 calc.py sub A B` prints A-B",
+      "acceptance_criteria": [
+        "`python3 calc.py sub 7 2` prints 5"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": {
+        "command": "bash .loopsmith/acceptance/req_2.sh",
+        "description": "cli check"
+      },
+      "result": {
+        "passed": true,
+        "check": {
+          "exit": 0,
+          "passed": true,
+          "output": ""
+        },
+        "verdict": {
+          "passed": true,
+          "evidence": "Behaviour matches all acceptance criteria.",
+          "fix_instructions": "",
+          "check_is_wrong": false,
+          "outcome": "PASS",
+          "missing": "",
+          "repro_steps": [],
+          "tickets": []
+        },
+        "iteration": 0,
+        "outcome": "PASS",
+        "code": "2c370a67d3efe058264ab7e15becba1bebcd6113b41e62bf678eb9b5d1246e52"
+      },
+      "passed_review": true,
+      "fail_streak": 0,
+      "stories": [
+        "US-1"
+      ],
+      "story_context": "US-1 Calculate: As a shell user, I want to add and subtract numbers, so that I get results quickly."
+    },
+    {
+      "id": "REQ-3",
+      "title": "Reject invalid input",
+      "description": "Non-numeric input is an error",
+      "acceptance_criteria": [
+        "`python3 calc.py add x 1` exits with code 2 and prints an error to stderr"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": {
+        "command": "bash .loopsmith/acceptance/req_3.sh",
+        "description": "cli check"
+      },
+      "result": {
+        "passed": true,
+        "check": {
+          "exit": 0,
+          "passed": true,
+          "output": ""
+        },
+        "verdict": {
+          "passed": true,
+          "evidence": "Behaviour matches all acceptance criteria.",
+          "fix_instructions": "",
+          "check_is_wrong": false,
+          "outcome": "PASS",
+          "missing": "",
+          "repro_steps": [],
+          "tickets": []
+        },
+        "iteration": 0,
+        "outcome": "PASS",
+        "code": "cc80a1f556273b104096974c0ee24d7301ce250c33249b589c31abdb0f6f46dd"
+      },
+      "passed_review": true,
+      "fail_streak": 0,
+      "stories": [
+        "US-2"
+      ],
+      "story_context": "US-2 Safe input: As a shell user, I want clear errors for bad input, so that I notice typos."
+    },
+    {
+      "id": "REQ-4",
+      "title": "README documents usage",
+      "description": "README explains how to run it",
+      "acceptance_criteria": [
+        "README.md shows the add and sub commands"
+      ],
+      "verification": "review",
+      "priority": "should",
+      "kind": "functional",
+      "check": null,
+      "result": {
+        "passed": true,
+        "check": null,
+        "verdict": {
+          "passed": true,
+          "evidence": "Behaviour matches all acceptance criteria.",
+          "fix_instructions": "",
+          "check_is_wrong": false,
+          "outcome": "PASS",
+          "missing": "",
+          "repro_steps": [],
+          "tickets": []
+        },
+        "iteration": 0,
+        "outcome": "PASS",
+        "code": "82da44652d3e6384286f0371619707c3970a30bfb07c94371456e340bba70529"
+      },
+      "passed_review": true,
+      "fail_streak": 0,
+      "stories": [
+        "US-3"
+      ],
+      "story_context": "US-3 Documentation: As a new user, I want a README with examples, so that I can start right away."
+    }
+  ]
+}

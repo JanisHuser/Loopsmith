@@ -52,3 +52,11 @@ def test_the_files_of_tickets_include_those_merged_from_another_branch(ws):
     assert ticketwork.files(ws, {"TKT-2"}) == {"vendor.py", "new.py", "recipe.py"}
     assert ticketwork.files(ws, {"TKT-7", "TKT-9"}) == {"meal.py"}  # Loopsmith's own are left out
     assert ticketwork.files(ws, set()) == set()
+
+
+def test_what_an_undo_takes_away_is_counted_in_lines(ws):
+    base = ticketwork.start(ws, "TKT-2")
+    assert ticketwork.lost(ws, base, "vendor.py") == 2 and ticketwork.lost(ws, base, "recipe.py") == 1
+    (ws / "recipe.py").write_text("a\nb\n" + "more\n" * 12)  # what is not committed yet counts
+    assert ticketwork.lost(ws, base, "recipe.py") == 13 and ticketwork.lost(ws, base, "new.py") == 1
+    assert ticketwork.lost(ws, "", "recipe.py") == ticketwork.lost(ws, base, "gone.py") == 0

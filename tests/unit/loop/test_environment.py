@@ -61,7 +61,7 @@ def test_configure_writes_the_playbooks_and_records_them(project, monkeypatch, c
     assert (env["status"], env["playbooks"]) == ("ready", books)
     assert store.load(project)["environment"]["playbooks"] == books
     assert seen["role"] == "devops" and "Setup command: pip install flask" in seen["task"]
-    assert "write_file" not in seen["tools"] and "run_command" in seen["tools"]  # no project code
+    assert "write_file" in seen["tools"] and "run_command" in seen["tools"]  # the dependency files only (DEP_FILES)
     assert "write_env_script" not in seen["tools"]
     assert not environment.needed(store.load(project))  # same plan: no second run
     p = store.load(project)

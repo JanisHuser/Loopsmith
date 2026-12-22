@@ -1,0 +1,7269 @@
+{
+ "/": {
+  "status": 200,
+  "type": "text/html"
+ },
+ "/api/chat-agents": {
+  "shape": {
+   "items": {
+    "keys": {
+     "hint": {
+      "types": [
+       "string"
+      ]
+     },
+     "mode": {
+      "types": [
+       "string"
+      ]
+     },
+     "name": {
+      "types": [
+       "string"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/debug/calls/{cid}": {
+  "shape": {
+   "keys": {
+    "active": {
+     "types": [
+      "bool"
+     ]
+    },
+    "completion": {
+     "types": [
+      "number"
+     ]
+    },
+    "elapsed_s": {
+     "types": [
+      "number"
+     ]
+    },
+    "ended": {
+     "types": [
+      "number"
+     ]
+    },
+    "error": {
+     "types": [
+      "string"
+     ]
+    },
+    "id": {
+     "types": [
+      "number"
+     ]
+    },
+    "input": {
+     "items": {
+      "keys": {
+       "content": {
+        "types": [
+         "string"
+        ]
+       },
+       "role": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "input_preview": {
+     "types": [
+      "string"
+     ]
+    },
+    "iteration": {
+     "types": [
+      "null"
+     ]
+    },
+    "messages": {
+     "types": [
+      "number"
+     ]
+    },
+    "messages_total": {
+     "types": [
+      "number"
+     ]
+    },
+    "model": {
+     "types": [
+      "string"
+     ]
+    },
+    "note": {
+     "types": [
+      "string"
+     ]
+    },
+    "out_tokens": {
+     "types": [
+      "number"
+     ]
+    },
+    "output": {
+     "types": [
+      "string"
+     ]
+    },
+    "output_preview": {
+     "types": [
+      "string"
+     ]
+    },
+    "pid": {
+     "types": [
+      "string"
+     ]
+    },
+    "prompt": {
+     "types": [
+      "number"
+     ]
+    },
+    "role": {
+     "types": [
+      "string"
+     ]
+    },
+    "session": {
+     "types": [
+      "string"
+     ]
+    },
+    "started": {
+     "types": [
+      "number"
+     ]
+    },
+    "tok_per_s": {
+     "types": [
+      "number"
+     ]
+    },
+    "tool_calls": {
+     "types": [
+      "list"
+     ]
+    },
+    "tool_names": {
+     "types": [
+      "list"
+     ]
+    },
+    "wait_s": {
+     "types": [
+      "number"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/debug/cost": {
+  "shape": {
+   "keys": {
+    "by_model": {
+     "keys": {
+      "mock": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "by_project": {
+     "keys": {
+      "calc-b87f0e": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "currency": {
+     "types": [
+      "string"
+     ]
+    },
+    "endpoint": {
+     "keys": {
+      "base_url": {
+       "types": [
+        "string"
+       ]
+      },
+      "model": {
+       "types": [
+        "string"
+       ]
+      },
+      "priced": {
+       "types": [
+        "bool"
+       ]
+      },
+      "remote": {
+       "types": [
+        "bool"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "names": {
+     "keys": {
+      "calc-b87f0e": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "pricing": {
+     "keys": {
+      "gpu_watts": {
+       "types": [
+        "number"
+       ]
+      },
+      "input_per_m": {
+       "types": [
+        "number"
+       ]
+      },
+      "kwh_price": {
+       "types": [
+        "number"
+       ]
+      },
+      "output_per_m": {
+       "types": [
+        "number"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "windows": {
+     "keys": {
+      "all": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "day": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "hour": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/debug/live": {
+  "shape": {
+   "keys": {
+    "active": {
+     "types": [
+      "list"
+     ]
+    },
+    "chats": {
+     "types": [
+      "number"
+     ]
+    },
+    "loops": {
+     "types": [
+      "list"
+     ]
+    },
+    "names": {
+     "keys": {
+      "calc-b87f0e": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "queue": {
+     "keys": {
+      "items": {
+       "types": [
+        "list"
+       ]
+      },
+      "model": {
+       "keys": {
+        "busy": {
+         "types": [
+          "number"
+         ]
+        },
+        "chats_waiting": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "servers": {
+       "keys": {
+        "error": {
+         "types": [
+          "string"
+         ]
+        },
+        "workers": {
+         "items": {
+          "keys": {
+           "busy": {
+            "types": [
+             "number"
+            ]
+           },
+           "down": {
+            "types": [
+             "bool"
+            ]
+           },
+           "model": {
+            "types": [
+             "string"
+            ]
+           },
+           "per_model": {
+            "types": [
+             "list"
+            ]
+           },
+           "provider": {
+            "types": [
+             "string"
+            ]
+           },
+           "roles": {
+            "types": [
+             "list"
+            ]
+           },
+           "slots": {
+            "types": [
+             "number"
+            ]
+           },
+           "url": {
+            "types": [
+             "string"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         },
+         "types": [
+          "list"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "workers": {
+       "types": [
+        "number"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "recent": {
+     "items": {
+      "keys": {
+       "active": {
+        "types": [
+         "bool"
+        ]
+       },
+       "completion": {
+        "types": [
+         "number"
+        ]
+       },
+       "elapsed_s": {
+        "types": [
+         "number"
+        ]
+       },
+       "ended": {
+        "types": [
+         "number"
+        ]
+       },
+       "error": {
+        "types": [
+         "string"
+        ]
+       },
+       "id": {
+        "types": [
+         "number"
+        ]
+       },
+       "input_preview": {
+        "types": [
+         "string"
+        ]
+       },
+       "iteration": {
+        "types": [
+         "null"
+        ]
+       },
+       "messages": {
+        "types": [
+         "number"
+        ]
+       },
+       "model": {
+        "types": [
+         "string"
+        ]
+       },
+       "note": {
+        "types": [
+         "string"
+        ]
+       },
+       "out_tokens": {
+        "types": [
+         "number"
+        ]
+       },
+       "output_preview": {
+        "types": [
+         "string"
+        ]
+       },
+       "pid": {
+        "types": [
+         "string"
+        ]
+       },
+       "prompt": {
+        "types": [
+         "number"
+        ]
+       },
+       "role": {
+        "types": [
+         "string"
+        ]
+       },
+       "session": {
+        "types": [
+         "string"
+        ]
+       },
+       "started": {
+        "types": [
+         "number"
+        ]
+       },
+       "tok_per_s": {
+        "types": [
+         "number"
+        ]
+       },
+       "tool_names": {
+        "types": [
+         "list"
+        ]
+       },
+       "wait_s": {
+        "types": [
+         "number"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/debug/resources": {
+  "shape": {
+   "keys": {
+    "endpoint": {
+     "keys": {
+      "base_url": {
+       "types": [
+        "string"
+       ]
+      },
+      "model": {
+       "types": [
+        "string"
+       ]
+      },
+      "priced": {
+       "types": [
+        "bool"
+       ]
+      },
+      "remote": {
+       "types": [
+        "bool"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "local": {
+     "keys": {
+      "cores": {
+       "types": [
+        "number"
+       ]
+      },
+      "cpu": {
+       "types": [
+        "number"
+       ]
+      },
+      "disk": {
+       "keys": {
+        "free": {
+         "types": [
+          "number"
+         ]
+        },
+        "total": {
+         "types": [
+          "number"
+         ]
+        },
+        "used": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "load": {
+       "items": {
+        "types": [
+         "number"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      },
+      "memory": {
+       "keys": {
+        "percent": {
+         "types": [
+          "number"
+         ]
+        },
+        "total": {
+         "types": [
+          "number"
+         ]
+        },
+        "used": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "per_cpu": {
+       "items": {
+        "types": [
+         "number"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      },
+      "process": {
+       "keys": {
+        "cpu": {
+         "types": [
+          "number"
+         ]
+        },
+        "rss": {
+         "types": [
+          "number"
+         ]
+        },
+        "threads": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "model_host": {
+     "types": [
+      "null"
+     ]
+    },
+    "ollama": {
+     "types": [
+      "null"
+     ]
+    },
+    "sandboxes": {
+     "types": [
+      "null"
+     ]
+    },
+    "t": {
+     "types": [
+      "number"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/guidance/presets": {
+  "shape": {
+   "keys": {
+    "auto": {
+     "types": [
+      "string"
+     ]
+    },
+    "custom": {
+     "types": [
+      "string"
+     ]
+    },
+    "fastapi-service": {
+     "types": [
+      "string"
+     ]
+    },
+    "node-ts": {
+     "types": [
+      "string"
+     ]
+    },
+    "python-package": {
+     "types": [
+      "string"
+     ]
+    },
+    "react-vite": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/health": {
+  "shape": {
+   "keys": {
+    "github": {
+     "keys": {
+      "configured": {
+       "types": [
+        "bool"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "llm": {
+     "keys": {
+      "base_url": {
+       "types": [
+        "string"
+       ]
+      },
+      "error": {
+       "types": [
+        "string"
+       ]
+      },
+      "model": {
+       "types": [
+        "string"
+       ]
+      },
+      "ok": {
+       "types": [
+        "bool"
+       ]
+      },
+      "provider": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "sandbox": {
+     "keys": {
+      "enabled": {
+       "types": [
+        "bool"
+       ]
+      },
+      "image": {
+       "types": [
+        "string"
+       ]
+      },
+      "image_status": {
+       "types": [
+        "string"
+       ]
+      },
+      "mode": {
+       "types": [
+        "string"
+       ]
+      },
+      "problem": {
+       "types": [
+        "string"
+       ]
+      },
+      "storage": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/models/roles": {
+  "shape": {
+   "keys": {
+    "default": {
+     "types": [
+      "string"
+     ]
+    },
+    "roles": {
+     "items": {
+      "keys": {
+       "effective": {
+        "types": [
+         "string"
+        ]
+       },
+       "key": {
+        "types": [
+         "string"
+        ]
+       },
+       "label": {
+        "types": [
+         "string"
+        ]
+       },
+       "model": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/models/servers": {
+  "shape": {
+   "keys": {
+    "error": {
+     "types": [
+      "string"
+     ]
+    },
+    "servers": {
+     "items": {
+      "keys": {
+       "available": {
+        "types": [
+         "list"
+        ]
+       },
+       "busy": {
+        "types": [
+         "number"
+        ]
+       },
+       "default": {
+        "types": [
+         "bool"
+        ]
+       },
+       "down": {
+        "types": [
+         "bool"
+        ]
+       },
+       "error": {
+        "types": [
+         "string"
+        ]
+       },
+       "model": {
+        "types": [
+         "string"
+        ]
+       },
+       "models": {
+        "keys": {
+         "ask": {
+          "types": [
+           "string"
+          ]
+         },
+         "builder": {
+          "types": [
+           "string"
+          ]
+         },
+         "leaf": {
+          "types": [
+           "string"
+          ]
+         },
+         "planning": {
+          "types": [
+           "string"
+          ]
+         },
+         "requirements": {
+          "types": [
+           "string"
+          ]
+         },
+         "review": {
+          "types": [
+           "string"
+          ]
+         },
+         "tests": {
+          "types": [
+           "string"
+          ]
+         }
+        },
+        "types": [
+         "object"
+        ]
+       },
+       "ok": {
+        "types": [
+         "bool"
+        ]
+       },
+       "per_model": {
+        "types": [
+         "list"
+        ]
+       },
+       "provider": {
+        "types": [
+         "string"
+        ]
+       },
+       "roles": {
+        "types": [
+         "list"
+        ]
+       },
+       "slots": {
+        "types": [
+         "number"
+        ]
+       },
+       "url": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "swap": {
+     "keys": {
+      "loaded": {
+       "types": [
+        "null"
+       ]
+      },
+      "log": {
+       "types": [
+        "list"
+       ]
+      },
+      "on": {
+       "types": [
+        "bool"
+       ]
+      },
+      "running": {
+       "keys": {},
+       "types": [
+        "object"
+       ]
+      },
+      "since": {
+       "types": [
+        "number"
+       ]
+      },
+      "swaps": {
+       "types": [
+        "number"
+       ]
+      },
+      "waiting": {
+       "keys": {},
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "unserved": {
+     "items": {
+      "types": [
+       "string"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/ollama": {
+  "shape": {
+   "keys": {
+    "detail": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 400,
+  "type": "application/json"
+ },
+ "/api/projects": {
+  "shape": {
+   "items": {
+    "keys": {
+     "archived": {
+      "types": [
+       "bool"
+      ]
+     },
+     "id": {
+      "types": [
+       "string"
+      ]
+     },
+     "iteration": {
+      "types": [
+       "number"
+      ]
+     },
+     "lanes": {
+      "types": [
+       "number"
+      ]
+     },
+     "lines": {
+      "items": {
+       "keys": {
+        "by": {
+         "types": [
+          "string"
+         ]
+        },
+        "text": {
+         "types": [
+          "string"
+         ]
+        },
+        "tone": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "types": [
+       "list"
+      ]
+     },
+     "name": {
+      "types": [
+       "string"
+      ]
+     },
+     "passed": {
+      "types": [
+       "number"
+      ]
+     },
+     "status": {
+      "types": [
+       "string"
+      ]
+     },
+     "total": {
+      "types": [
+       "number"
+      ]
+     },
+     "updated": {
+      "types": [
+       "number"
+      ]
+     },
+     "waiting": {
+      "types": [
+       "number"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}": {
+  "shape": {
+   "keys": {
+    "activity": {
+     "keys": {
+      "builder": {
+       "keys": {
+        "kind": {
+         "types": [
+          "string"
+         ]
+        },
+        "role": {
+         "types": [
+          "string"
+         ]
+        },
+        "t": {
+         "types": [
+          "number"
+         ]
+        },
+        "text": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "merger": {
+       "keys": {
+        "kind": {
+         "types": [
+          "string"
+         ]
+        },
+        "role": {
+         "types": [
+          "string"
+         ]
+        },
+        "t": {
+         "types": [
+          "number"
+         ]
+        },
+        "text": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "qa": {
+       "keys": {
+        "kind": {
+         "types": [
+          "string"
+         ]
+        },
+        "role": {
+         "types": [
+          "string"
+         ]
+        },
+        "t": {
+         "types": [
+          "number"
+         ]
+        },
+        "text": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "reviewer": {
+       "keys": {
+        "kind": {
+         "types": [
+          "string"
+         ]
+        },
+        "role": {
+         "types": [
+          "string"
+         ]
+        },
+        "t": {
+         "types": [
+          "number"
+         ]
+        },
+        "text": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "scrum": {
+       "keys": {
+        "kind": {
+         "types": [
+          "string"
+         ]
+        },
+        "role": {
+         "types": [
+          "string"
+         ]
+        },
+        "t": {
+         "types": [
+          "number"
+         ]
+        },
+        "text": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "verifier": {
+       "keys": {
+        "kind": {
+         "types": [
+          "string"
+         ]
+        },
+        "role": {
+         "types": [
+          "string"
+         ]
+        },
+        "t": {
+         "types": [
+          "number"
+         ]
+        },
+        "text": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "answers": {
+     "types": [
+      "string"
+     ]
+    },
+    "attacks": {
+     "keys": {
+      "F1": {
+       "keys": {
+        "at": {
+         "types": [
+          "number"
+         ]
+        },
+        "code": {
+         "types": [
+          "string"
+         ]
+        },
+        "detail": {
+         "types": [
+          "string"
+         ]
+        },
+        "hunts": {
+         "types": [
+          "number"
+         ]
+        },
+        "lanes": {
+         "keys": {},
+         "types": [
+          "object"
+         ]
+        },
+        "status": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "F2": {
+       "keys": {
+        "at": {
+         "types": [
+          "number"
+         ]
+        },
+        "code": {
+         "types": [
+          "string"
+         ]
+        },
+        "detail": {
+         "types": [
+          "string"
+         ]
+        },
+        "hunts": {
+         "types": [
+          "number"
+         ]
+        },
+        "lanes": {
+         "keys": {},
+         "types": [
+          "object"
+         ]
+        },
+        "status": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "F3": {
+       "keys": {
+        "at": {
+         "types": [
+          "number"
+         ]
+        },
+        "code": {
+         "types": [
+          "string"
+         ]
+        },
+        "detail": {
+         "types": [
+          "string"
+         ]
+        },
+        "hunts": {
+         "types": [
+          "number"
+         ]
+        },
+        "lanes": {
+         "keys": {},
+         "types": [
+          "object"
+         ]
+        },
+        "status": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "main": {
+       "keys": {
+        "at": {
+         "types": [
+          "number"
+         ]
+        },
+        "code": {
+         "types": [
+          "string"
+         ]
+        },
+        "detail": {
+         "types": [
+          "string"
+         ]
+        },
+        "hunts": {
+         "types": [
+          "number"
+         ]
+        },
+        "lanes": {
+         "keys": {},
+         "types": [
+          "object"
+         ]
+        },
+        "status": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "built": {
+     "types": [
+      "bool"
+     ]
+    },
+    "changes": {
+     "types": [
+      "list"
+     ]
+    },
+    "clarifications": {
+     "items": {
+      "keys": {
+       "answer": {
+        "types": [
+         "string"
+        ]
+       },
+       "answered": {
+        "types": [
+         "null"
+        ]
+       },
+       "asked": {
+        "types": [
+         "number"
+        ]
+       },
+       "assumption": {
+        "types": [
+         "string"
+        ]
+       },
+       "by": {
+        "types": [
+         "string"
+        ]
+       },
+       "id": {
+        "types": [
+         "string"
+        ]
+       },
+       "kind": {
+        "types": [
+         "string"
+        ]
+       },
+       "question": {
+        "types": [
+         "string"
+        ]
+       },
+       "ref": {
+        "types": [
+         "string"
+        ]
+       },
+       "status": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "concept": {
+     "keys": {
+      "constraints": {
+       "items": {
+        "types": [
+         "string"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      },
+      "decisions": {
+       "items": {
+        "types": [
+         "string"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      },
+      "functionality": {
+       "items": {
+        "types": [
+         "string"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      },
+      "goals": {
+       "items": {
+        "types": [
+         "string"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      },
+      "open_questions": {
+       "items": {
+        "types": [
+         "string"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      },
+      "problem": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "concerns": {
+     "items": {
+      "types": [
+       "string"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "created": {
+     "types": [
+      "number"
+     ]
+    },
+    "decisions": {
+     "items": {
+      "keys": {
+       "by": {
+        "types": [
+         "string"
+        ]
+       },
+       "kind": {
+        "types": [
+         "string"
+        ]
+       },
+       "ref": {
+        "types": [
+         "string"
+        ]
+       },
+       "stage": {
+        "types": [
+         "string"
+        ]
+       },
+       "t": {
+        "types": [
+         "number"
+        ]
+       },
+       "text": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "description": {
+     "types": [
+      "string"
+     ]
+    },
+    "gates": {
+     "keys": {
+      "iteration": {
+       "types": [
+        "number"
+       ]
+      },
+      "quality": {
+       "keys": {
+        "gate": {
+         "types": [
+          "string"
+         ]
+        },
+        "goals": {
+         "items": {
+          "keys": {
+           "actual": {
+            "types": [
+             "null",
+             "number"
+            ]
+           },
+           "key": {
+            "types": [
+             "string"
+            ]
+           },
+           "label": {
+            "types": [
+             "string"
+            ]
+           },
+           "note": {
+            "types": [
+             "string"
+            ]
+           },
+           "passed": {
+            "types": [
+             "bool"
+            ]
+           },
+           "skipped": {
+            "types": [
+             "bool"
+            ]
+           },
+           "target": {
+            "types": [
+             "string"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         },
+         "types": [
+          "list"
+         ]
+        },
+        "metrics": {
+         "keys": {
+          "coverage": {
+           "types": [
+            "null"
+           ]
+          },
+          "coverage_state": {
+           "types": [
+            "string"
+           ]
+          },
+          "suppressions": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "new": {
+         "types": [
+          "number"
+         ]
+        },
+        "passed": {
+         "types": [
+          "bool"
+         ]
+        },
+        "tools": {
+         "keys": {
+          "gitleaks": {
+           "types": [
+            "string"
+           ]
+          },
+          "jscpd": {
+           "types": [
+            "string"
+           ]
+          },
+          "mypy": {
+           "types": [
+            "string"
+           ]
+          },
+          "ruff": {
+           "types": [
+            "string"
+           ]
+          },
+          "ruff format": {
+           "types": [
+            "string"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "total": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "run": {
+       "keys": {
+        "commands": {
+         "keys": {
+          "ready": {
+           "types": [
+            "string"
+           ]
+          },
+          "smoke": {
+           "types": [
+            "string"
+           ]
+          },
+          "start": {
+           "types": [
+            "string"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "detail": {
+         "types": [
+          "string"
+         ]
+        },
+        "exit": {
+         "types": [
+          "number"
+         ]
+        },
+        "log": {
+         "types": [
+          "string"
+         ]
+        },
+        "output": {
+         "types": [
+          "string"
+         ]
+        },
+        "passed": {
+         "types": [
+          "bool"
+         ]
+        },
+        "skipped": {
+         "types": [
+          "bool"
+         ]
+        },
+        "stage": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "structure": {
+       "keys": {
+        "gate": {
+         "types": [
+          "string"
+         ]
+        },
+        "new": {
+         "types": [
+          "number"
+         ]
+        },
+        "passed": {
+         "types": [
+          "bool"
+         ]
+        },
+        "rules_errors": {
+         "types": [
+          "list"
+         ]
+        },
+        "total": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "tests": {
+       "keys": {
+        "command": {
+         "types": [
+          "string"
+         ]
+        },
+        "output": {
+         "types": [
+          "string"
+         ]
+        },
+        "passed": {
+         "types": [
+          "null"
+         ]
+        },
+        "skipped": {
+         "types": [
+          "bool"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "guidance": {
+     "keys": {},
+     "types": [
+      "object"
+     ]
+    },
+    "history": {
+     "items": {
+      "keys": {
+       "failed": {
+        "types": [
+         "list"
+        ]
+       },
+       "gates": {
+        "keys": {
+         "quality": {
+          "types": [
+           "bool"
+          ]
+         },
+         "run": {
+          "types": [
+           "bool"
+          ]
+         },
+         "structure": {
+          "types": [
+           "bool"
+          ]
+         },
+         "tests": {
+          "types": [
+           "null"
+          ]
+         }
+        },
+        "types": [
+         "object"
+        ]
+       },
+       "iteration": {
+        "types": [
+         "number"
+        ]
+       },
+       "label": {
+        "types": [
+         "string"
+        ]
+       },
+       "passed": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "id": {
+     "types": [
+      "string"
+     ]
+    },
+    "implementation_session": {
+     "types": [
+      "string"
+     ]
+    },
+    "iteration": {
+     "types": [
+      "number"
+     ]
+    },
+    "lanes": {
+     "keys": {},
+     "types": [
+      "object"
+     ]
+    },
+    "max_iterations": {
+     "types": [
+      "number"
+     ]
+    },
+    "name": {
+     "types": [
+      "string"
+     ]
+    },
+    "notes": {
+     "types": [
+      "list"
+     ]
+    },
+    "orch": {
+     "types": [
+      "null"
+     ]
+    },
+    "phase_detail": {
+     "types": [
+      "string"
+     ]
+    },
+    "plan": {
+     "keys": {
+      "contract": {
+       "types": [
+        "string"
+       ]
+      },
+      "features": {
+       "items": {
+        "keys": {
+         "after": {
+          "items": {
+           "types": [
+            "string"
+           ]
+          },
+          "types": [
+           "list"
+          ]
+         },
+         "branch": {
+          "types": [
+           "string"
+          ]
+         },
+         "carried": {
+          "types": [
+           "list"
+          ]
+         },
+         "goal": {
+          "types": [
+           "string"
+          ]
+         },
+         "id": {
+          "types": [
+           "string"
+          ]
+         },
+         "requirements": {
+          "items": {
+           "types": [
+            "string"
+           ]
+          },
+          "types": [
+           "list"
+          ]
+         },
+         "rounds": {
+          "types": [
+           "number"
+          ]
+         },
+         "status": {
+          "types": [
+           "string"
+          ]
+         },
+         "stories": {
+          "items": {
+           "types": [
+            "string"
+           ]
+          },
+          "types": [
+           "list"
+          ]
+         }
+        },
+        "types": [
+         "object"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      },
+      "run": {
+       "keys": {
+        "ready": {
+         "types": [
+          "string"
+         ]
+        },
+        "smoke": {
+         "types": [
+          "string"
+         ]
+        },
+        "start": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "setup_command": {
+       "types": [
+        "string"
+       ]
+      },
+      "stack": {
+       "types": [
+        "string"
+       ]
+      },
+      "structure": {
+       "keys": {
+        "layout": {
+         "items": {
+          "types": [
+           "string"
+          ]
+         },
+         "types": [
+          "list"
+         ]
+        },
+        "preset": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "tasks": {
+       "items": {
+        "keys": {
+         "details": {
+          "types": [
+           "string"
+          ]
+         },
+         "done": {
+          "types": [
+           "bool"
+          ]
+         },
+         "feature": {
+          "types": [
+           "string"
+          ]
+         },
+         "id": {
+          "types": [
+           "string"
+          ]
+         },
+         "requirements": {
+          "items": {
+           "types": [
+            "string"
+           ]
+          },
+          "types": [
+           "list"
+          ]
+         },
+         "title": {
+          "types": [
+           "string"
+          ]
+         }
+        },
+        "types": [
+         "object"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      },
+      "test": {
+       "keys": {
+        "command": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "plan_feedback": {
+     "types": [
+      "string"
+     ]
+    },
+    "plan_reqs": {
+     "items": {
+      "types": [
+       "string"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "questions": {
+     "types": [
+      "list"
+     ]
+    },
+    "queued": {
+     "types": [
+      "string"
+     ]
+    },
+    "queued_lanes": {
+     "keys": {},
+     "types": [
+      "object"
+     ]
+    },
+    "realist_session": {
+     "types": [
+      "string"
+     ]
+    },
+    "repo": {
+     "keys": {
+      "auto_push": {
+       "types": [
+        "bool"
+       ]
+      },
+      "base": {
+       "types": [
+        "string"
+       ]
+      },
+      "branch": {
+       "types": [
+        "string"
+       ]
+      },
+      "mode": {
+       "types": [
+        "string"
+       ]
+      },
+      "url": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "requirements": {
+     "items": {
+      "keys": {
+       "acceptance_criteria": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "check": {
+        "keys": {
+         "command": {
+          "types": [
+           "string"
+          ]
+         },
+         "description": {
+          "types": [
+           "string"
+          ]
+         }
+        },
+        "types": [
+         "null",
+         "object"
+        ]
+       },
+       "description": {
+        "types": [
+         "string"
+        ]
+       },
+       "fail_streak": {
+        "types": [
+         "number"
+        ]
+       },
+       "id": {
+        "types": [
+         "string"
+        ]
+       },
+       "kind": {
+        "types": [
+         "string"
+        ]
+       },
+       "passed_review": {
+        "types": [
+         "bool"
+        ]
+       },
+       "priority": {
+        "types": [
+         "string"
+        ]
+       },
+       "result": {
+        "keys": {
+         "check": {
+          "keys": {
+           "exit": {
+            "types": [
+             "number"
+            ]
+           },
+           "output": {
+            "types": [
+             "string"
+            ]
+           },
+           "passed": {
+            "types": [
+             "bool"
+            ]
+           }
+          },
+          "types": [
+           "null",
+           "object"
+          ]
+         },
+         "code": {
+          "types": [
+           "string"
+          ]
+         },
+         "iteration": {
+          "types": [
+           "number"
+          ]
+         },
+         "outcome": {
+          "types": [
+           "string"
+          ]
+         },
+         "passed": {
+          "types": [
+           "bool"
+          ]
+         },
+         "verdict": {
+          "keys": {
+           "check_is_wrong": {
+            "types": [
+             "bool"
+            ]
+           },
+           "evidence": {
+            "types": [
+             "string"
+            ]
+           },
+           "fix_instructions": {
+            "types": [
+             "string"
+            ]
+           },
+           "missing": {
+            "types": [
+             "string"
+            ]
+           },
+           "outcome": {
+            "types": [
+             "string"
+            ]
+           },
+           "passed": {
+            "types": [
+             "bool"
+            ]
+           },
+           "repro_steps": {
+            "types": [
+             "list"
+            ]
+           },
+           "tickets": {
+            "types": [
+             "list"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         }
+        },
+        "types": [
+         "object"
+        ]
+       },
+       "stories": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "story_context": {
+        "types": [
+         "string"
+        ]
+       },
+       "title": {
+        "types": [
+         "string"
+        ]
+       },
+       "verification": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "running": {
+     "types": [
+      "bool"
+     ]
+    },
+    "stage": {
+     "types": [
+      "string"
+     ]
+    },
+    "status": {
+     "types": [
+      "string"
+     ]
+    },
+    "stories": {
+     "items": {
+      "keys": {
+       "complexity": {
+        "types": [
+         "number"
+        ]
+       },
+       "depends_on": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "description": {
+        "types": [
+         "string"
+        ]
+       },
+       "dod": {
+        "types": [
+         "list"
+        ]
+       },
+       "edge_cases": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "id": {
+        "types": [
+         "string"
+        ]
+       },
+       "missing": {
+        "types": [
+         "list"
+        ]
+       },
+       "priority": {
+        "types": [
+         "string"
+        ]
+       },
+       "ready": {
+        "types": [
+         "bool"
+        ]
+       },
+       "requirements": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "score": {
+        "types": [
+         "number"
+        ]
+       },
+       "scores": {
+        "keys": {
+         "business_value": {
+          "types": [
+           "number"
+          ]
+         },
+         "clarity": {
+          "types": [
+           "number"
+          ]
+         },
+         "complexity": {
+          "types": [
+           "number"
+          ]
+         },
+         "risk": {
+          "types": [
+           "number"
+          ]
+         },
+         "user_impact": {
+          "types": [
+           "number"
+          ]
+         }
+        },
+        "types": [
+         "object"
+        ]
+       },
+       "story": {
+        "keys": {
+         "as_a": {
+          "types": [
+           "string"
+          ]
+         },
+         "i_want": {
+          "types": [
+           "string"
+          ]
+         },
+         "so_that": {
+          "types": [
+           "string"
+          ]
+         }
+        },
+        "types": [
+         "object"
+        ]
+       },
+       "title": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "tickets": {
+     "items": {
+      "keys": {
+       "acceptance": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "assignee": {
+        "types": [
+         "string"
+        ]
+       },
+       "attempts": {
+        "types": [
+         "number"
+        ]
+       },
+       "branch": {
+        "types": [
+         "string"
+        ]
+       },
+       "comments": {
+        "items": {
+         "keys": {
+          "by": {
+           "types": [
+            "string"
+           ]
+          },
+          "id": {
+           "types": [
+            "number"
+           ]
+          },
+          "kind": {
+           "types": [
+            "string"
+           ]
+          },
+          "t": {
+           "types": [
+            "number"
+           ]
+          },
+          "text": {
+           "types": [
+            "string"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "created_by": {
+        "types": [
+         "string"
+        ]
+       },
+       "depends_on": {
+        "types": [
+         "list"
+        ]
+       },
+       "description": {
+        "types": [
+         "string"
+        ]
+       },
+       "feature": {
+        "types": [
+         "string"
+        ]
+       },
+       "gate_baseline": {
+        "keys": {
+         "run": {
+          "types": [
+           "bool",
+           "null"
+          ]
+         },
+         "tests": {
+          "types": [
+           "null"
+          ]
+         }
+        },
+        "types": [
+         "object"
+        ]
+       },
+       "history": {
+        "items": {
+         "keys": {
+          "by": {
+           "types": [
+            "string"
+           ]
+          },
+          "note": {
+           "types": [
+            "string"
+           ]
+          },
+          "status": {
+           "types": [
+            "string"
+           ]
+          },
+          "t": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "id": {
+        "types": [
+         "string"
+        ]
+       },
+       "key": {
+        "types": [
+         "string"
+        ]
+       },
+       "links": {
+        "types": [
+         "list"
+        ]
+       },
+       "parent": {
+        "types": [
+         "string"
+        ]
+       },
+       "priority": {
+        "types": [
+         "string"
+        ]
+       },
+       "qa_fails": {
+        "types": [
+         "number"
+        ]
+       },
+       "reopens": {
+        "types": [
+         "number"
+        ]
+       },
+       "requirements": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "status": {
+        "types": [
+         "string"
+        ]
+       },
+       "story": {
+        "types": [
+         "string"
+        ]
+       },
+       "title": {
+        "types": [
+         "string"
+        ]
+       },
+       "type": {
+        "types": [
+         "string"
+        ]
+       },
+       "waiting_on": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "updated": {
+     "types": [
+      "number"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/app": {
+  "shape": {
+   "keys": {
+    "command": {
+     "types": [
+      "string"
+     ]
+    },
+    "custom": {
+     "types": [
+      "bool"
+     ]
+    },
+    "defaults": {
+     "keys": {
+      "command": {
+       "types": [
+        "string"
+       ]
+      },
+      "ready": {
+       "types": [
+        "string"
+       ]
+      },
+      "url": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "ready": {
+     "types": [
+      "string"
+     ]
+    },
+    "running": {
+     "types": [
+      "bool"
+     ]
+    },
+    "url": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/chat-files": {
+  "shape": {
+   "items": {
+    "keys": {
+     "name": {
+      "types": [
+       "string"
+      ]
+     },
+     "size": {
+      "types": [
+       "number"
+      ]
+     },
+     "type": {
+      "types": [
+       "string"
+      ]
+     },
+     "uploaded": {
+      "types": [
+       "number"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/chat-files/{name}": {
+  "status": 200,
+  "type": "text/plain"
+ },
+ "/api/projects/{pid}/events": {
+  "shape": {
+   "keys": {
+    "events": {
+     "items": {
+      "keys": {
+       "concerns": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "feature": {
+        "types": [
+         "string"
+        ]
+       },
+       "gate": {
+        "types": [
+         "string"
+        ]
+       },
+       "gates": {
+        "types": [
+         "list"
+        ]
+       },
+       "item": {
+        "types": [
+         "string"
+        ]
+       },
+       "kind": {
+        "types": [
+         "string"
+        ]
+       },
+       "passed": {
+        "types": [
+         "bool",
+         "null",
+         "number"
+        ]
+       },
+       "questions": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "queue_kind": {
+        "types": [
+         "string"
+        ]
+       },
+       "req": {
+        "types": [
+         "string"
+        ]
+       },
+       "role": {
+        "types": [
+         "string"
+        ]
+       },
+       "session": {
+        "types": [
+         "string"
+        ]
+       },
+       "status": {
+        "types": [
+         "string"
+        ]
+       },
+       "t": {
+        "types": [
+         "number"
+        ]
+       },
+       "text": {
+        "types": [
+         "string"
+        ]
+       },
+       "tool": {
+        "types": [
+         "string"
+        ]
+       },
+       "total": {
+        "types": [
+         "number"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "offset": {
+     "types": [
+      "number"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/exploitation": {
+  "shape": {
+   "keys": {
+    "app": {
+     "keys": {
+      "ready": {
+       "types": [
+        "string"
+       ]
+      },
+      "setup": {
+       "types": [
+        "string"
+       ]
+      },
+      "start": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "exploits": {
+     "types": [
+      "list"
+     ]
+    },
+    "methods": {
+     "items": {
+      "keys": {
+       "about": {
+        "types": [
+         "string"
+        ]
+       },
+       "id": {
+        "types": [
+         "string"
+        ]
+       },
+       "name": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "mode": {
+     "types": [
+      "string"
+     ]
+    },
+    "mode_default": {
+     "types": [
+      "string"
+     ]
+    },
+    "plan": {
+     "keys": {
+      "methods": {
+       "items": {
+        "types": [
+         "string"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      },
+      "target": {
+       "keys": {},
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "progress": {
+     "items": {
+      "keys": {
+       "at": {
+        "types": [
+         "number"
+        ]
+       },
+       "detail": {
+        "types": [
+         "string"
+        ]
+       },
+       "done": {
+        "types": [
+         "number"
+        ]
+       },
+       "lanes": {
+        "types": [
+         "list"
+        ]
+       },
+       "status": {
+        "types": [
+         "string"
+        ]
+       },
+       "where": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "running": {
+     "types": [
+      "bool"
+     ]
+    },
+    "sandbox": {
+     "keys": {
+      "enabled": {
+       "types": [
+        "bool"
+       ]
+      },
+      "provider": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/file": {
+  "shape": {
+   "keys": {
+    "content": {
+     "types": [
+      "string"
+     ]
+    },
+    "path": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/git": {
+  "shape": {
+   "keys": {
+    "log": {
+     "items": {
+      "keys": {
+       "hash": {
+        "types": [
+         "string"
+        ]
+       },
+       "subject": {
+        "types": [
+         "string"
+        ]
+       },
+       "when": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "repo": {
+     "keys": {
+      "auto_push": {
+       "types": [
+        "bool"
+       ]
+      },
+      "base": {
+       "types": [
+        "string"
+       ]
+      },
+      "branch": {
+       "types": [
+        "string"
+       ]
+      },
+      "mode": {
+       "types": [
+        "string"
+       ]
+      },
+      "url": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/git/branches": {
+  "shape": {
+   "items": {
+    "keys": {
+     "current": {
+      "types": [
+       "bool"
+      ]
+     },
+     "head": {
+      "types": [
+       "string"
+      ]
+     },
+     "name": {
+      "types": [
+       "string"
+      ]
+     },
+     "when": {
+      "types": [
+       "string"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/git/commit/{ref}": {
+  "shape": {
+   "keys": {
+    "add": {
+     "types": [
+      "number"
+     ]
+    },
+    "author": {
+     "types": [
+      "string"
+     ]
+    },
+    "body": {
+     "types": [
+      "string"
+     ]
+    },
+    "date": {
+     "types": [
+      "string"
+     ]
+    },
+    "del": {
+     "types": [
+      "number"
+     ]
+    },
+    "files": {
+     "items": {
+      "keys": {
+       "add": {
+        "types": [
+         "number"
+        ]
+       },
+       "binary": {
+        "types": [
+         "bool"
+        ]
+       },
+       "del": {
+        "types": [
+         "number"
+        ]
+       },
+       "old_path": {
+        "types": [
+         "null"
+        ]
+       },
+       "patch": {
+        "types": [
+         "string"
+        ]
+       },
+       "path": {
+        "types": [
+         "string"
+        ]
+       },
+       "status": {
+        "types": [
+         "string"
+        ]
+       },
+       "truncated": {
+        "types": [
+         "bool"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "hash": {
+     "types": [
+      "string"
+     ]
+    },
+    "merge": {
+     "types": [
+      "bool"
+     ]
+    },
+    "parents": {
+     "items": {
+      "types": [
+       "string"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "subject": {
+     "types": [
+      "string"
+     ]
+    },
+    "when": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/git/log": {
+  "shape": {
+   "items": {
+    "keys": {
+     "author": {
+      "types": [
+       "string"
+      ]
+     },
+     "hash": {
+      "types": [
+       "string"
+      ]
+     },
+     "merge": {
+      "types": [
+       "bool"
+      ]
+     },
+     "parents": {
+      "items": {
+       "types": [
+        "string"
+       ]
+      },
+      "types": [
+       "list"
+      ]
+     },
+     "refs": {
+      "items": {
+       "types": [
+        "string"
+       ]
+      },
+      "types": [
+       "list"
+      ]
+     },
+     "short": {
+      "types": [
+       "string"
+      ]
+     },
+     "subject": {
+      "types": [
+       "string"
+      ]
+     },
+     "t": {
+      "types": [
+       "number"
+      ]
+     },
+     "when": {
+      "types": [
+       "string"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/guidance": {
+  "shape": {
+   "keys": {
+    "fields": {
+     "items": {
+      "keys": {
+       "default": {
+        "types": [
+         "bool",
+         "number",
+         "string"
+        ]
+       },
+       "effective": {
+        "types": [
+         "bool",
+         "number",
+         "string"
+        ]
+       },
+       "group": {
+        "types": [
+         "string"
+        ]
+       },
+       "help": {
+        "types": [
+         "string"
+        ]
+       },
+       "inherited": {
+        "types": [
+         "bool",
+         "number",
+         "string"
+        ]
+       },
+       "is_set": {
+        "types": [
+         "bool"
+        ]
+       },
+       "key": {
+        "types": [
+         "string"
+        ]
+       },
+       "label": {
+        "types": [
+         "string"
+        ]
+       },
+       "options": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "section": {
+        "types": [
+         "string"
+        ]
+       },
+       "source": {
+        "types": [
+         "string"
+        ]
+       },
+       "type": {
+        "types": [
+         "string"
+        ]
+       },
+       "value": {
+        "types": [
+         "bool",
+         "number",
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "overrides": {
+     "keys": {},
+     "types": [
+      "object"
+     ]
+    },
+    "preset": {
+     "types": [
+      "string"
+     ]
+    },
+    "rule_errors": {
+     "types": [
+      "list"
+     ]
+    },
+    "rules": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/knowledge": {
+  "shape": {
+   "items": {
+    "keys": {
+     "name": {
+      "types": [
+       "string"
+      ]
+     },
+     "path": {
+      "types": [
+       "string"
+      ]
+     },
+     "preview": {
+      "types": [
+       "string"
+      ]
+     },
+     "size": {
+      "types": [
+       "number"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/knowledge/{name}": {
+  "shape": {
+   "keys": {
+    "content": {
+     "types": [
+      "string"
+     ]
+    },
+    "name": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/metrics": {
+  "shape": {
+   "keys": {
+    "by_group": {
+     "keys": {
+      "builder": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "finishes": {
+         "types": [
+          "number"
+         ]
+        },
+        "outcomes": {
+         "keys": {
+          "failed": {
+           "types": [
+            "number"
+           ]
+          },
+          "finished": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt_per_call": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused_share": {
+         "types": [
+          "number"
+         ]
+        },
+        "runs": {
+         "types": [
+          "number"
+         ]
+        },
+        "seconds": {
+         "types": [
+          "number"
+         ]
+        },
+        "steps": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "reviewer": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "finishes": {
+         "types": [
+          "number"
+         ]
+        },
+        "outcomes": {
+         "keys": {
+          "finished": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt_per_call": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused_share": {
+         "types": [
+          "number"
+         ]
+        },
+        "runs": {
+         "types": [
+          "number"
+         ]
+        },
+        "seconds": {
+         "types": [
+          "number"
+         ]
+        },
+        "steps": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "by_ticket": {
+     "keys": {
+      "TKT-1": {
+       "keys": {
+        "budget": {
+         "keys": {
+          "failures": {
+           "types": [
+            "number"
+           ]
+          },
+          "grants": {
+           "types": [
+            "number"
+           ]
+          },
+          "runs": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "finishes": {
+         "types": [
+          "number"
+         ]
+        },
+        "outcomes": {
+         "keys": {
+          "failed": {
+           "types": [
+            "number"
+           ]
+          },
+          "finished": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt_per_call": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused": {
+         "types": [
+          "number"
+         ]
+        },
+        "refused_share": {
+         "types": [
+          "number"
+         ]
+        },
+        "runs": {
+         "types": [
+          "number"
+         ]
+        },
+        "seconds": {
+         "types": [
+          "number"
+         ]
+        },
+        "steps": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "total": {
+     "keys": {
+      "calls": {
+       "types": [
+        "number"
+       ]
+      },
+      "completion": {
+       "types": [
+        "number"
+       ]
+      },
+      "finishes": {
+       "types": [
+        "number"
+       ]
+      },
+      "outcomes": {
+       "keys": {
+        "failed": {
+         "types": [
+          "number"
+         ]
+        },
+        "finished": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "prompt": {
+       "types": [
+        "number"
+       ]
+      },
+      "prompt_per_call": {
+       "types": [
+        "number"
+       ]
+      },
+      "refused": {
+       "types": [
+        "number"
+       ]
+      },
+      "refused_share": {
+       "types": [
+        "number"
+       ]
+      },
+      "runs": {
+       "types": [
+        "number"
+       ]
+      },
+      "seconds": {
+       "types": [
+        "number"
+       ]
+      },
+      "steps": {
+       "types": [
+        "number"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/mockups": {
+  "shape": {
+   "items": {
+    "keys": {
+     "name": {
+      "types": [
+       "string"
+      ]
+     },
+     "open": {
+      "types": [
+       "number"
+      ]
+     },
+     "path": {
+      "types": [
+       "string"
+      ]
+     },
+     "review": {
+      "types": [
+       "number"
+      ]
+     },
+     "stories": {
+      "types": [
+       "list"
+      ]
+     },
+     "title": {
+      "types": [
+       "string"
+      ]
+     },
+     "updated": {
+      "types": [
+       "number"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/mockups/{name}": {
+  "shape": {
+   "keys": {
+    "html": {
+     "types": [
+      "string"
+     ]
+    },
+    "markups": {
+     "items": {
+      "keys": {
+       "comment": {
+        "types": [
+         "string"
+        ]
+       },
+       "h": {
+        "types": [
+         "number"
+        ]
+       },
+       "id": {
+        "types": [
+         "number"
+        ]
+       },
+       "returned": {
+        "types": [
+         "number"
+        ]
+       },
+       "status": {
+        "types": [
+         "string"
+        ]
+       },
+       "targets": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "w": {
+        "types": [
+         "number"
+        ]
+       },
+       "x": {
+        "types": [
+         "number"
+        ]
+       },
+       "y": {
+        "types": [
+         "number"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "name": {
+     "types": [
+      "string"
+     ]
+    },
+    "path": {
+     "types": [
+      "string"
+     ]
+    },
+    "session": {
+     "types": [
+      "null"
+     ]
+    },
+    "stories": {
+     "types": [
+      "list"
+     ]
+    },
+    "title": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/mockups/{name}/versions": {
+  "shape": {
+   "items": {
+    "keys": {
+     "ref": {
+      "types": [
+       "string"
+      ]
+     },
+     "subject": {
+      "types": [
+       "string"
+      ]
+     },
+     "when": {
+      "types": [
+       "string"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/mockups/{name}/versions/{ref}": {
+  "shape": {
+   "keys": {
+    "html": {
+     "types": [
+      "string"
+     ]
+    },
+    "ref": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/quality": {
+  "shape": {
+   "keys": {
+    "analysis": {
+     "keys": {
+      "baseline": {
+       "types": [
+        "bool"
+       ]
+      },
+      "quality": {
+       "keys": {
+        "findings": {
+         "types": [
+          "list"
+         ]
+        },
+        "gate": {
+         "types": [
+          "string"
+         ]
+        },
+        "goals": {
+         "items": {
+          "keys": {
+           "actual": {
+            "types": [
+             "null",
+             "number"
+            ]
+           },
+           "key": {
+            "types": [
+             "string"
+            ]
+           },
+           "label": {
+            "types": [
+             "string"
+            ]
+           },
+           "note": {
+            "types": [
+             "string"
+            ]
+           },
+           "passed": {
+            "types": [
+             "bool"
+            ]
+           },
+           "skipped": {
+            "types": [
+             "bool"
+            ]
+           },
+           "target": {
+            "types": [
+             "string"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         },
+         "types": [
+          "list"
+         ]
+        },
+        "metrics": {
+         "keys": {
+          "coverage": {
+           "types": [
+            "null"
+           ]
+          },
+          "coverage_state": {
+           "types": [
+            "string"
+           ]
+          },
+          "suppressions": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "new": {
+         "types": [
+          "number"
+         ]
+        },
+        "passed": {
+         "types": [
+          "bool"
+         ]
+        },
+        "tools": {
+         "keys": {
+          "gitleaks": {
+           "types": [
+            "string"
+           ]
+          },
+          "jscpd": {
+           "types": [
+            "string"
+           ]
+          },
+          "mypy": {
+           "types": [
+            "string"
+           ]
+          },
+          "ruff": {
+           "types": [
+            "string"
+           ]
+          },
+          "ruff format": {
+           "types": [
+            "string"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "total": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "ran_at": {
+       "types": [
+        "number"
+       ]
+      },
+      "structure": {
+       "keys": {
+        "findings": {
+         "types": [
+          "list"
+         ]
+        },
+        "gate": {
+         "types": [
+          "string"
+         ]
+        },
+        "new": {
+         "types": [
+          "number"
+         ]
+        },
+        "passed": {
+         "types": [
+          "bool"
+         ]
+        },
+        "rules_errors": {
+         "types": [
+          "list"
+         ]
+        },
+        "total": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "baseline": {
+     "types": [
+      "bool"
+     ]
+    },
+    "gates": {
+     "keys": {
+      "iteration": {
+       "types": [
+        "number"
+       ]
+      },
+      "quality": {
+       "keys": {
+        "gate": {
+         "types": [
+          "string"
+         ]
+        },
+        "goals": {
+         "items": {
+          "keys": {
+           "actual": {
+            "types": [
+             "null",
+             "number"
+            ]
+           },
+           "key": {
+            "types": [
+             "string"
+            ]
+           },
+           "label": {
+            "types": [
+             "string"
+            ]
+           },
+           "note": {
+            "types": [
+             "string"
+            ]
+           },
+           "passed": {
+            "types": [
+             "bool"
+            ]
+           },
+           "skipped": {
+            "types": [
+             "bool"
+            ]
+           },
+           "target": {
+            "types": [
+             "string"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         },
+         "types": [
+          "list"
+         ]
+        },
+        "metrics": {
+         "keys": {
+          "coverage": {
+           "types": [
+            "null"
+           ]
+          },
+          "coverage_state": {
+           "types": [
+            "string"
+           ]
+          },
+          "suppressions": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "new": {
+         "types": [
+          "number"
+         ]
+        },
+        "passed": {
+         "types": [
+          "bool"
+         ]
+        },
+        "tools": {
+         "keys": {
+          "gitleaks": {
+           "types": [
+            "string"
+           ]
+          },
+          "jscpd": {
+           "types": [
+            "string"
+           ]
+          },
+          "mypy": {
+           "types": [
+            "string"
+           ]
+          },
+          "ruff": {
+           "types": [
+            "string"
+           ]
+          },
+          "ruff format": {
+           "types": [
+            "string"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "total": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "run": {
+       "keys": {
+        "commands": {
+         "keys": {
+          "ready": {
+           "types": [
+            "string"
+           ]
+          },
+          "smoke": {
+           "types": [
+            "string"
+           ]
+          },
+          "start": {
+           "types": [
+            "string"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "detail": {
+         "types": [
+          "string"
+         ]
+        },
+        "exit": {
+         "types": [
+          "number"
+         ]
+        },
+        "log": {
+         "types": [
+          "string"
+         ]
+        },
+        "output": {
+         "types": [
+          "string"
+         ]
+        },
+        "passed": {
+         "types": [
+          "bool"
+         ]
+        },
+        "skipped": {
+         "types": [
+          "bool"
+         ]
+        },
+        "stage": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "structure": {
+       "keys": {
+        "gate": {
+         "types": [
+          "string"
+         ]
+        },
+        "new": {
+         "types": [
+          "number"
+         ]
+        },
+        "passed": {
+         "types": [
+          "bool"
+         ]
+        },
+        "rules_errors": {
+         "types": [
+          "list"
+         ]
+        },
+        "total": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "tests": {
+       "keys": {
+        "command": {
+         "types": [
+          "string"
+         ]
+        },
+        "output": {
+         "types": [
+          "string"
+         ]
+        },
+        "passed": {
+         "types": [
+          "null"
+         ]
+        },
+        "skipped": {
+         "types": [
+          "bool"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/requirement-files": {
+  "shape": {
+   "keys": {
+    "problems": {
+     "types": [
+      "list"
+     ]
+    },
+    "stories": {
+     "items": {
+      "keys": {
+       "has_story": {
+        "types": [
+         "bool"
+        ]
+       },
+       "name": {
+        "types": [
+         "string"
+        ]
+       },
+       "requirements": {
+        "items": {
+         "keys": {
+          "examples": {
+           "items": {
+            "types": [
+             "string"
+            ]
+           },
+           "types": [
+            "list"
+           ]
+          },
+          "id": {
+           "types": [
+            "string"
+           ]
+          },
+          "name": {
+           "types": [
+            "string"
+           ]
+          },
+          "passed": {
+           "types": [
+            "bool"
+           ]
+          },
+          "sentence": {
+           "types": [
+            "string"
+           ]
+          },
+          "sound": {
+           "types": [
+            "bool"
+           ]
+          },
+          "status": {
+           "types": [
+            "string"
+           ]
+          },
+          "title": {
+           "types": [
+            "string"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "sentence": {
+        "types": [
+         "string"
+        ]
+       },
+       "status": {
+        "types": [
+         "string"
+        ]
+       },
+       "title": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "systems": {
+     "items": {
+      "keys": {
+       "layers": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "name": {
+        "types": [
+         "string"
+        ]
+       },
+       "sentence": {
+        "types": [
+         "string"
+        ]
+       },
+       "sound": {
+        "types": [
+         "bool"
+        ]
+       },
+       "stack": {
+        "types": [
+         "string"
+        ]
+       },
+       "status": {
+        "types": [
+         "string"
+        ]
+       },
+       "talks_to": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "text": {
+        "types": [
+         "string"
+        ]
+       },
+       "title": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "waiting": {
+     "items": {
+      "types": [
+       "string"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/sandbox": {
+  "shape": {
+   "keys": {
+    "cpus": {
+     "types": [
+      "number"
+     ]
+    },
+    "image": {
+     "types": [
+      "string"
+     ]
+    },
+    "memory": {
+     "types": [
+      "string"
+     ]
+    },
+    "name": {
+     "types": [
+      "string"
+     ]
+    },
+    "sandboxed": {
+     "types": [
+      "bool"
+     ]
+    },
+    "state": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/sandbox/screenshot": {
+  "shape": {
+   "keys": {
+    "detail": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 409,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/sandboxes": {
+  "shape": {
+   "keys": {
+    "app": {
+     "keys": {
+      "command": {
+       "types": [
+        "string"
+       ]
+      },
+      "custom": {
+       "types": [
+        "bool"
+       ]
+      },
+      "defaults": {
+       "keys": {
+        "command": {
+         "types": [
+          "string"
+         ]
+        },
+        "ready": {
+         "types": [
+          "string"
+         ]
+        },
+        "url": {
+         "types": [
+          "string"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "ready": {
+       "types": [
+        "string"
+       ]
+      },
+      "running": {
+       "types": [
+        "bool"
+       ]
+      },
+      "url": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "boxes": {
+     "items": {
+      "keys": {
+       "box": {
+        "types": [
+         "string"
+        ]
+       },
+       "branch": {
+        "types": [
+         "string"
+        ]
+       },
+       "copyable": {
+        "types": [
+         "bool"
+        ]
+       },
+       "desktop": {
+        "types": [
+         "bool"
+        ]
+       },
+       "doing": {
+        "types": [
+         "string"
+        ]
+       },
+       "history": {
+        "types": [
+         "list"
+        ]
+       },
+       "holders": {
+        "types": [
+         "list"
+        ]
+       },
+       "key": {
+        "types": [
+         "string"
+        ]
+       },
+       "kind": {
+        "types": [
+         "string"
+        ]
+       },
+       "lane": {
+        "types": [
+         "null"
+        ]
+       },
+       "name": {
+        "types": [
+         "string"
+        ]
+       },
+       "profile": {
+        "types": [
+         "string"
+        ]
+       },
+       "state": {
+        "types": [
+         "string"
+        ]
+       },
+       "stoppable": {
+        "types": [
+         "bool"
+        ]
+       },
+       "tag": {
+        "types": [
+         "string"
+        ]
+       },
+       "title": {
+        "types": [
+         "string"
+        ]
+       },
+       "url": {
+        "types": [
+         "string"
+        ]
+       },
+       "waiting": {
+        "types": [
+         "list"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "cpus": {
+     "types": [
+      "number"
+     ]
+    },
+    "demo": {
+     "keys": {},
+     "types": [
+      "object"
+     ]
+    },
+    "demo_ready": {
+     "types": [
+      "bool"
+     ]
+    },
+    "enabled": {
+     "types": [
+      "bool"
+     ]
+    },
+    "idle_minutes": {
+     "types": [
+      "number"
+     ]
+    },
+    "in_use": {
+     "types": [
+      "number"
+     ]
+    },
+    "limit": {
+     "types": [
+      "number"
+     ]
+    },
+    "memory": {
+     "types": [
+      "string"
+     ]
+    },
+    "now": {
+     "types": [
+      "number"
+     ]
+    },
+    "problem": {
+     "types": [
+      "string"
+     ]
+    },
+    "running": {
+     "types": [
+      "bool"
+     ]
+    },
+    "web_port": {
+     "types": [
+      "number"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/sandboxes/console": {
+  "shape": {
+   "keys": {
+    "app": {
+     "types": [
+      "string"
+     ]
+    },
+    "commands": {
+     "types": [
+      "list"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/screenshots/{name}": {
+  "status": 200,
+  "type": "image/png"
+ },
+ "/api/projects/{pid}/sessions": {
+  "shape": {
+   "items": {
+    "keys": {
+     "busy": {
+      "types": [
+       "bool"
+      ]
+     },
+     "count": {
+      "types": [
+       "number"
+      ]
+     },
+     "id": {
+      "types": [
+       "string"
+      ]
+     },
+     "mockup": {
+      "types": [
+       "null"
+      ]
+     },
+     "mode": {
+      "types": [
+       "string"
+      ]
+     },
+     "queued": {
+      "types": [
+       "number"
+      ]
+     },
+     "status": {
+      "types": [
+       "string"
+      ]
+     },
+     "title": {
+      "types": [
+       "string"
+      ]
+     },
+     "updated": {
+      "types": [
+       "number"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/sessions/{sid}": {
+  "shape": {
+   "keys": {
+    "busy": {
+     "types": [
+      "bool"
+     ]
+    },
+    "created": {
+     "types": [
+      "number"
+     ]
+    },
+    "id": {
+     "types": [
+      "string"
+     ]
+    },
+    "messages": {
+     "items": {
+      "keys": {
+       "content": {
+        "types": [
+         "string"
+        ]
+       },
+       "role": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "mode": {
+     "types": [
+      "string"
+     ]
+    },
+    "queue_note": {
+     "types": [
+      "string"
+     ]
+    },
+    "status": {
+     "types": [
+      "string"
+     ]
+    },
+    "title": {
+     "types": [
+      "string"
+     ]
+    },
+    "updated": {
+     "types": [
+      "number"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/tree": {
+  "shape": {
+   "items": {
+    "types": [
+     "string"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/usage": {
+  "shape": {
+   "keys": {
+    "by_iteration": {
+     "keys": {
+      "iteration 0": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "by_model": {
+     "keys": {
+      "mock": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "by_phase": {
+     "keys": {
+      "builder": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "merger": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "planning": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "qa": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "realist": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "reviewer": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "scrum": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "thinker": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "verifier": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "by_requirement": {
+     "keys": {
+      "REQ-1": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "REQ-2": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "REQ-3": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "REQ-4": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "by_session": {
+     "keys": {},
+     "types": [
+      "object"
+     ]
+    },
+    "by_tool": {
+     "items": {
+      "keys": {
+       "agent": {
+        "types": [
+         "string"
+        ]
+       },
+       "calls": {
+        "types": [
+         "number"
+        ]
+       },
+       "errors": {
+        "types": [
+         "number"
+        ]
+       },
+       "ms": {
+        "types": [
+         "number"
+        ]
+       },
+       "output": {
+        "types": [
+         "number"
+        ]
+       },
+       "prompt": {
+        "types": [
+         "number"
+        ]
+       },
+       "tool": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "currency": {
+     "types": [
+      "string"
+     ]
+    },
+    "estimated_calls": {
+     "types": [
+      "number"
+     ]
+    },
+    "phase_wall_s": {
+     "keys": {
+      "builder": {
+       "types": [
+        "number"
+       ]
+      },
+      "merger": {
+       "types": [
+        "number"
+       ]
+      },
+      "planning": {
+       "types": [
+        "number"
+       ]
+      },
+      "qa": {
+       "types": [
+        "number"
+       ]
+      },
+      "realist": {
+       "types": [
+        "number"
+       ]
+      },
+      "reviewer": {
+       "types": [
+        "number"
+       ]
+      },
+      "scrum": {
+       "types": [
+        "number"
+       ]
+      },
+      "thinker": {
+       "types": [
+        "number"
+       ]
+      },
+      "verifier": {
+       "types": [
+        "number"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "pricing": {
+     "keys": {
+      "gpu_watts": {
+       "types": [
+        "number"
+       ]
+      },
+      "input_per_m": {
+       "types": [
+        "number"
+       ]
+      },
+      "kwh_price": {
+       "types": [
+        "number"
+       ]
+      },
+      "output_per_m": {
+       "types": [
+        "number"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "steps": {
+     "items": {
+      "keys": {
+       "calls": {
+        "types": [
+         "number"
+        ]
+       },
+       "completion": {
+        "types": [
+         "number"
+        ]
+       },
+       "end": {
+        "types": [
+         "number"
+        ]
+       },
+       "iteration": {
+        "types": [
+         "null",
+         "number"
+        ]
+       },
+       "label": {
+        "types": [
+         "string"
+        ]
+       },
+       "model": {
+        "types": [
+         "string"
+        ]
+       },
+       "ms": {
+        "types": [
+         "number"
+        ]
+       },
+       "phase": {
+        "types": [
+         "string"
+        ]
+       },
+       "prompt": {
+        "types": [
+         "number"
+        ]
+       },
+       "role": {
+        "types": [
+         "string"
+        ]
+       },
+       "start": {
+        "types": [
+         "number"
+        ]
+       },
+       "target": {
+        "types": [
+         "string"
+        ]
+       },
+       "tokens": {
+        "types": [
+         "number"
+        ]
+       },
+       "wall_s": {
+        "types": [
+         "number"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "total": {
+     "keys": {
+      "calls": {
+       "types": [
+        "number"
+       ]
+      },
+      "completion": {
+       "types": [
+        "number"
+       ]
+      },
+      "cost": {
+       "keys": {
+        "api": {
+         "types": [
+          "number"
+         ]
+        },
+        "energy": {
+         "types": [
+          "number"
+         ]
+        },
+        "total": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "ms": {
+       "types": [
+        "number"
+       ]
+      },
+      "prompt": {
+       "types": [
+        "number"
+       ]
+      },
+      "tok_per_s": {
+       "types": [
+        "number"
+       ]
+      },
+      "tokens": {
+       "types": [
+        "number"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/projects/{pid}/workspaces": {
+  "shape": {
+   "items": {
+    "keys": {
+     "base": {
+      "types": [
+       "string"
+      ]
+     },
+     "branch": {
+      "types": [
+       "string"
+      ]
+     },
+     "feature": {
+      "types": [
+       "bool"
+      ]
+     },
+     "id": {
+      "types": [
+       "string"
+      ]
+     },
+     "label": {
+      "types": [
+       "string"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/queue": {
+  "shape": {
+   "keys": {
+    "items": {
+     "types": [
+      "list"
+     ]
+    },
+    "model": {
+     "keys": {
+      "busy": {
+       "types": [
+        "number"
+       ]
+      },
+      "chats_waiting": {
+       "types": [
+        "number"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "servers": {
+     "keys": {
+      "error": {
+       "types": [
+        "string"
+       ]
+      },
+      "workers": {
+       "items": {
+        "keys": {
+         "busy": {
+          "types": [
+           "number"
+          ]
+         },
+         "down": {
+          "types": [
+           "bool"
+          ]
+         },
+         "model": {
+          "types": [
+           "string"
+          ]
+         },
+         "per_model": {
+          "types": [
+           "list"
+          ]
+         },
+         "provider": {
+          "types": [
+           "string"
+          ]
+         },
+         "roles": {
+          "types": [
+           "list"
+          ]
+         },
+         "slots": {
+          "types": [
+           "number"
+          ]
+         },
+         "url": {
+          "types": [
+           "string"
+          ]
+         }
+        },
+        "types": [
+         "object"
+        ]
+       },
+       "types": [
+        "list"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "workers": {
+     "types": [
+      "number"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/settings": {
+  "shape": {
+   "items": {
+    "keys": {
+     "default": {
+      "types": [
+       "bool",
+       "null",
+       "number",
+       "string"
+      ]
+     },
+     "group": {
+      "types": [
+       "string"
+      ]
+     },
+     "help": {
+      "types": [
+       "string"
+      ]
+     },
+     "is_set": {
+      "types": [
+       "bool"
+      ]
+     },
+     "key": {
+      "types": [
+       "string"
+      ]
+     },
+     "label": {
+      "types": [
+       "string"
+      ]
+     },
+     "options": {
+      "items": {
+       "types": [
+        "string"
+       ]
+      },
+      "types": [
+       "list"
+      ]
+     },
+     "section": {
+      "types": [
+       "string"
+      ]
+     },
+     "source": {
+      "types": [
+       "string"
+      ]
+     },
+     "type": {
+      "types": [
+       "string"
+      ]
+     },
+     "value": {
+      "types": [
+       "bool",
+       "number",
+       "string"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/settings/sections": {
+  "shape": {
+   "items": {
+    "keys": {
+     "description": {
+      "types": [
+       "string"
+      ]
+     },
+     "groups": {
+      "items": {
+       "types": [
+        "string"
+       ]
+      },
+      "types": [
+       "list"
+      ]
+     },
+     "name": {
+      "types": [
+       "string"
+      ]
+     }
+    },
+    "types": [
+     "object"
+    ]
+   },
+   "types": [
+    "list"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/api/setup": {
+  "shape": {
+   "keys": {
+    "done": {
+     "types": [
+      "bool"
+     ]
+    },
+    "github": {
+     "keys": {
+      "configured": {
+       "types": [
+        "bool"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "llm": {
+     "keys": {
+      "base_url": {
+       "types": [
+        "string"
+       ]
+      },
+      "error": {
+       "types": [
+        "string"
+       ]
+      },
+      "model": {
+       "types": [
+        "string"
+       ]
+      },
+      "ok": {
+       "types": [
+        "bool"
+       ]
+      },
+      "provider": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
+     ]
+    },
+    "model_host": {
+     "types": [
+      "bool"
+     ]
+    },
+    "ollama": {
+     "types": [
+      "bool"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
+ "/desktop/{pid}": {
+  "shape": {
+   "keys": {
+    "detail": {
+     "types": [
+      "string"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 404,
+  "type": "application/json"
+ }
+}

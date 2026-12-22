@@ -150,12 +150,12 @@ def test_published_is_development_once_it_exists(ws):
 
 
 def test_a_conflict_only_in_the_bookkeeping_mirror_does_not_stop_a_merge(ws):
-    commit(ws, {".loopsmith/tickets.json": "[]\n"}, "mirror")
+    commit(ws, {".loopsmith/tickets.json": "[]\n", ".loopsmith/REPORT.md": "# r\n"}, "mirror")
     branches.ensure_dev(ws)
     feature = branches.start(ws, branches.feature_branch(1))
-    commit(ws, {".loopsmith/tickets.json": "[1]\n", "s.py": "s\n"}, "feature work")
+    commit(ws, {".loopsmith/tickets.json": "[1]\n", ".loopsmith/REPORT.md": "# r1\n", "s.py": "s\n"}, "feature work")
     git(ws, "checkout", "-q", "development")
-    commit(ws, {".loopsmith/tickets.json": "[2]\n"}, "bookkeeping on development")
+    commit(ws, {".loopsmith/tickets.json": "[2]\n", ".loopsmith/REPORT.md": "# r2\n"}, "bookkeeping on development")
     branches.finish(ws, feature, "development")  # the caller writes the mirror again afterwards
     assert branches.current_branch(ws) == "development" and (ws / "s.py").exists()
     assert not git(ws, "status", "--porcelain")
@@ -170,6 +170,53 @@ def test_a_conflict_in_the_code_aborts_the_merge(ws):
     with pytest.raises(RuntimeError, match="failed"):
         branches.finish(ws, feature, "development")
     assert not git(ws, "status", "--porcelain") and (ws / "app.py").read_text() == "x = 3\n"
+
+
+def test_a_conflict_in_a_python_test_file_keeps_the_tests_of_both_sides(ws):
+    """Each leaf adds its repository's tests to tests/test_repositories.py; the merge agent spent 18 minutes on one
+    such conflict and left markers."""
+    head = "import pytest\n\n\ndef test_base():\n    assert True\n"
+    commit(ws, {"tests/test_repos.py": head}, "base")
+    branches.ensure_dev(ws)
+    feature = branches.start(ws, branches.feature_branch(1))
+    commit(ws, {"tests/test_repos.py": head + "\n\ndef test_shopping():\n    assert 1\n"}, "shopping")
+    git(ws, "checkout", "-q", "development")
+    commit(ws, {"tests/test_repos.py": head + "\n\ndef test_meal_plan():\n    assert 2\n"}, "meal plan")
+    branches.finish(ws, feature, "development")
+    merged = (ws / "tests" / "test_repos.py").read_text()
+    assert "def test_shopping" in merged and "def test_meal_plan" in merged and "def test_base" in merged
+    assert not branches.MARKER.search(merged) and not git(ws, "status", "--porcelain")
+
+
+def test_a_python_union_takes_whole_tests_from_two_rewrites_of_the_same_lines():
+    """TKT-13 turned the recipe tests into shopping list tests, the feature into meal plan tests: a line union
+    interleaved the two dicts and did not parse."""
+    base = "import pytest\n\n\ndef test_recipe():\n    data = {\n        'id': 1,\n    }\n    assert data\n"
+    ours = ('"""Shopping."""\nimport pytest\nfrom app import Shop\n\n\n@pytest.mark.slow\ndef test_shop():\n'
+            "    data = {\n        'items': [],\n    }\n    assert Shop(data)\n\n\nLIMIT = 3\n\n\n"
+            "def test_recipe():\n    assert False  # ours: theirs keeps its own\n")
+    theirs = ("import pytest\nfrom app import Meal\n\n\ndef test_meal():\n    data = {\n        'days': 7,\n    }\n"
+              "    assert Meal(data)\n\n\ndef test_recipe():\n    assert True\n")
+    out = branches.py_union(ours, theirs)
+    assert out is not None and out.startswith(theirs.split("\n\n\n")[0])  # theirs first, its imports kept
+    assert "from app import Shop\n" in out and out.index("from app import Shop") < out.index("def test_meal")
+    assert "@pytest.mark.slow\ndef test_shop():" in out and "LIMIT = 3" in out and '"""Shopping."""' not in out
+    assert "assert True" in out and "assert False" not in out  # a name both have: theirs
+    assert out.count("import pytest") == 1
+    assert branches.py_union(ours, theirs.replace("days': 7,", "days': 7,,")) is None  # a side that does not parse
+    assert branches.py_union(base, base) == base
+
+
+def test_a_test_file_whose_union_does_not_parse_still_aborts_the_merge(ws):
+    commit(ws, {"tests/test_x.py": "def test_a():\n    x = (\n        1,\n    )\n"}, "base")
+    branches.ensure_dev(ws)
+    feature = branches.start(ws, branches.feature_branch(1))
+    commit(ws, {"tests/test_x.py": "def test_a():\n    x = (\n        2,\n    )\n"}, "one")
+    git(ws, "checkout", "-q", "development")
+    commit(ws, {"tests/test_x.py": "def test_a():\n    x = [\n        3,\n    )\n"}, "other")
+    with pytest.raises(RuntimeError, match="failed"):
+        branches.finish(ws, feature, "development")
+    assert not git(ws, "status", "--porcelain")
 
 
 def _session(updated: float, text: str) -> str:
@@ -263,3 +310,29 @@ def test_a_merge_left_half_done_is_aborted_before_the_next_commit(ws):
     assert branches.ready_to_commit(ws)
     assert not (ws / ".git" / "MERGE_HEAD").exists() and git(ws, "rev-parse", "HEAD") == before
     assert (ws / "app.py").read_text() == "x = 3\n"
+
+
+def test_an_empty_directory_gets_a_gitkeep_so_other_clones_have_it(ws):
+    (ws / "docs").mkdir()
+    (ws / "src" / "api" / "v1").mkdir(parents=True)
+    (ws / "src" / "app.py").write_text("x = 1\n")
+    (ws / "build").mkdir()
+    (ws / ".gitignore").write_text("build/\n")
+    (ws / "app.py").write_text("x = 2\n")
+    assert sorted(branches.keep_empty_dirs(ws)) == ["docs", "src/api/v1"]  # an ignored one gets none
+    assert (ws / "docs" / ".gitkeep").exists() and not (ws / "build" / ".gitkeep").exists()
+    assert not (ws / "src" / ".gitkeep").exists()  # it holds a file
+    assert branches.keep_empty_dirs(ws) == []  # once
+
+
+def test_the_code_of_a_branch_stays_the_same_over_a_commit_of_loopsmiths_own_records(ws, tmp_path_factory):
+    """The recipe manager's F6: every "save before leaf/..." commit of tickets.json moved the branch's head, and what
+    is run once per state of the branch (lanehalt) ran four times in three minutes for the same code."""
+    was, head = branches.code(ws), branches.head(ws)
+    commit(ws, {".loopsmith/tickets.json": "[]", ".loopsmith/sessions/a.json": "{}"}, "save before leaf/TKT-1")
+    assert branches.code(ws) == was and branches.head(ws) != head
+    commit(ws, {".loopsmith/acceptance/test_req_1.py": "def test_x(): assert True\n"}, "a check")
+    assert (checked := branches.code(ws)) != was  # a check is not bookkeeping: what runs is another thing now
+    commit(ws, {"app.py": "x = 2\n"}, "code")
+    assert branches.code(ws) not in (was, checked)
+    assert branches.code(init(tmp_path_factory.mktemp("empty"))) == ""  # no commit yet

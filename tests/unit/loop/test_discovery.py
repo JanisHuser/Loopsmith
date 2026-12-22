@@ -133,3 +133,15 @@ def test_one_layer_projects_are_migrated_on_load(project):
     p = store.load(project)
     assert [x["id"] for x in p["stories"]] == ["US-1"] and p["stories"][0]["ready"]
     assert "story" not in p["requirements"][0] and p["requirements"][0]["stories"] == ["US-1"]
+
+
+def test_criteria_keep_their_ids_through_edits(project, model):
+    discovery.draft(project, threading.Event())
+    first = store.load(project)["requirements"][0]
+    assert first["criteria_ids"] == [f"{first['id']}.{i}" for i in range(1, len(first["acceptance_criteria"]) + 1)]
+    reqs = [dict(r) for r in store.load(project)["requirements"]]
+    reqs[0]["acceptance_criteria"] = [*first["acceptance_criteria"][1:], "a new one"]  # the first dropped, one new
+    requirements.set_requirements(project, reqs)
+    r = store.load(project)["requirements"][0]
+    n = len(first["acceptance_criteria"])
+    assert r["criteria_ids"] == [*first["criteria_ids"][1:], f"{first['id']}.{n + 1}"]

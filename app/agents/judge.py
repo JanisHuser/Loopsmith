@@ -11,6 +11,7 @@ from . import task_tools
 from .base import ToolAgent
 from .briefs import user_notes
 from .builder import phase_tool_hooks
+from .tools import CHECK_NAMED
 
 
 RUNS = 2  # how often a judge runs when it gives no verdict
@@ -22,7 +23,14 @@ class Judge(ToolAgent):
     options: ClassVar = {"verdict": True}
 
     def hooks(self) -> dict[str, Callable[..., str]]:
-        return phase_tool_hooks(self.pid)
+        return {**phase_tool_hooks(self.pid), CHECK_NAMED: self.check_by_hand}  # the last one is no tool
+
+    def check_by_hand(self, command: str) -> str:
+        """An acceptance check the judge types into its shell, run as QA runs it (run_command asks). The recipe
+        manager's vendor bug passed its gate with all 14 criteria of REQ-4; its judge ran the test by hand in a
+        sandbox with no app running, read "connection refused", and sent the ticket back: "the app does not start"."""
+        from ..loop import finish_gate  # agents never import the loop at module level
+        return finish_gate.by_hand(self.pid, str(getattr(self, "tid", "")), command)
 
     def rules(self) -> str:
         """What every judge reads after its case: the project's notes, the user's wishes and the guidance."""

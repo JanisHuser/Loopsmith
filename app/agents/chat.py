@@ -1,5 +1,5 @@
 """The chat agents: the Thinker (requirements), the Realist (critical review of stories and requirements), the
-analyst (read-only questions), an interactive builder, the UI designer (app/agents/designer.py), the honeypot's
+analyst (read-only questions), an interactive builder, the UI designer (app/agents/ui_designer.py), the honeypot's
 setup (app/agents/honeypot.py) and the progress reporter of a running build. The user talks to them in one chat
 and addresses one with @name; each is a ChatAgent class with its mode, skills and tools (CHATS).
 app/chat/sessions.py runs the turns.
@@ -12,7 +12,7 @@ from ..core import guidance, store
 from ..project import lifecycle, mockups, notes, stories
 from ..project.concept import CONCEPT_KEYS, concept_text, normalize_concept
 from ..project.requirements import normalize_criteria, set_requirements, set_stories
-from . import builder, designer, honeypot
+from . import builder, honeypot, ui_designer
 from .base import ToolAgent
 from .briefs import all_reqs, all_stories, file_tree, user_notes
 from .tools import ToolBox
@@ -266,6 +266,7 @@ class ChatAgent(ToolAgent):
     "Waiting for you" after a turn unless the agent says nothing is open."""
     handle: ClassVar[str] = ""
     does: ClassVar[str] = ""  # for the user and the other agents
+    waits_for_restart = False  # the user is waiting for the answer; a turn in flight is still waited for
     mode: ClassVar[str] = ""
     job = "chat"
 
@@ -354,7 +355,7 @@ class DesignerChat(ChatAgent):
     def hooks(self) -> dict[str, Callable[..., str]]:
         def bind(name: str) -> None:  # a new mockup chat belongs to the first mockup it saves (sessions._turn)
             self.turn.setdefault("mockup", name)
-        return {**super().hooks(), **designer.tool_hooks(self.pid, on_save=bind),
+        return {**super().hooks(), **ui_designer.tool_hooks(self.pid, on_save=bind),
                 "list_requirements": _story_hooks(self.pid)["list_requirements"]}
 
 
@@ -378,11 +379,16 @@ class ReporterChat(ChatAgent):
 
 CHATS: dict[str, type[ChatAgent]] = {a.mode: a for a in (
     ThinkerChat, RealistChat, AnalystChat, BuilderChat, DesignerChat, HoneypotChat, ReporterChat)}
-_MENTION = re.compile(r"(?<![\w@.])@(" + "|".join(a.handle for a in CHATS.values()) + r")\b", re.IGNORECASE)
+
+
+def offer(*agents: type[ChatAgent]) -> None:
+    """Add chat agents of another module to the ones a chat can address (agents/authors.py offers its own)."""
+    CHATS.update({a.mode: a for a in agents})
 
 
 def addressed(text: str) -> str | None:
     """The mode of the agent a message addresses: its first @mention of a known agent, else None. That agent answers
     until another one is addressed."""
-    m = _MENTION.search(text or "")
+    handles = "|".join(sorted((a.handle for a in CHATS.values()), key=len, reverse=True))
+    m = re.search(r"(?<![\w@.])@(" + handles + r")\b", text or "", re.IGNORECASE)
     return next(a.mode for a in CHATS.values() if a.handle == m.group(1).lower()) if m else None

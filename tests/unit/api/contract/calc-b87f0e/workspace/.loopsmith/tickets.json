@@ -1,0 +1,361 @@
+[
+  {
+    "id": "TKT-1",
+    "feature": "F0",
+    "type": "task",
+    "title": "Create calc.py skeleton",
+    "description": "Implement: Create calc.py skeleton",
+    "acceptance": [
+      "Create calc.py skeleton works"
+    ],
+    "requirements": [],
+    "story": "",
+    "depends_on": [],
+    "status": "done",
+    "key": "",
+    "priority": "B",
+    "parent": "",
+    "links": [],
+    "reopens": 0,
+    "comments": [
+      {
+        "id": 1,
+        "t": 1797615088.5,
+        "by": "builder:TKT-1",
+        "text": "Mock worker: read the thread; nothing to answer."
+      },
+      {
+        "id": 2,
+        "t": 1797615089.1,
+        "by": "builder:TKT-1",
+        "text": "Report: calc.py implemented\n\nTest results: prints 5\nVerified before QA (finish gate):\ntests: skipped (no test command in the plan)\n\nFiles changed:\n- calc.py\n\nTests run:\n- python3 calc.py add 2 3\n\nKnown limitations:\n- integers only",
+        "kind": "report"
+      }
+    ],
+    "created_by": "scrum-master",
+    "assignee": "builder:TKT-1",
+    "attempts": 0,
+    "waiting_on": "",
+    "history": [
+      {
+        "t": 1797615085.6,
+        "status": "backlog",
+        "by": "scrum-master",
+        "note": "created"
+      },
+      {
+        "t": 1797615086.1,
+        "status": "ready",
+        "by": "scrum-master",
+        "note": ""
+      },
+      {
+        "t": 1797615086.1,
+        "status": "assigned",
+        "by": "worker-F0",
+        "note": ""
+      },
+      {
+        "t": 1797615086.1,
+        "status": "in_progress",
+        "by": "builder:TKT-1",
+        "note": ""
+      },
+      {
+        "t": 1797615089.1,
+        "status": "review",
+        "by": "builder:TKT-1",
+        "note": "calc.py implemented"
+      },
+      {
+        "t": 1797615089.1,
+        "status": "qa",
+        "by": "qa",
+        "note": "QA checks the ticket"
+      },
+      {
+        "t": 1797615091.0,
+        "status": "done",
+        "by": "qa",
+        "note": "PASS (QA of TKT-1)"
+      }
+    ],
+    "branch": "loopsmith-ai/feature-0/architecture-calc-py-cli-entry-point",
+    "gate_baseline": {
+      "tests": null,
+      "run": null
+    },
+    "qa_fails": 0
+  },
+  {
+    "id": "TKT-2",
+    "feature": "F1",
+    "type": "story",
+    "title": "Implement calc.py add and sub",
+    "description": "Implement: Implement calc.py add and sub",
+    "acceptance": [
+      "Implement calc.py add and sub works"
+    ],
+    "requirements": [
+      "REQ-1",
+      "REQ-2"
+    ],
+    "story": "US-1",
+    "depends_on": [],
+    "status": "done",
+    "key": "",
+    "priority": "B",
+    "parent": "",
+    "links": [],
+    "reopens": 0,
+    "comments": [
+      {
+        "id": 1,
+        "t": 1797615102.3,
+        "by": "builder:TKT-2",
+        "text": "Mock worker: read the thread; nothing to answer."
+      },
+      {
+        "id": 2,
+        "t": 1797615104.7,
+        "by": "builder:TKT-2",
+        "text": "Report: calc.py implemented\n\nTest results: prints 5\nVerified before QA (finish gate):\nREQ-1 check: PASS (`bash .loopsmith/acceptance/req_1.sh`)\nREQ-2 check: PASS (`bash .loopsmith/acceptance/req_2.sh`)\ntests: skipped (no test command in the plan)\nrun: PASS: smoke passed\n\nFiles changed:\n- calc.py\n\nTests run:\n- python3 calc.py add 2 3\n\nKnown limitations:\n- integers only",
+        "kind": "report"
+      }
+    ],
+    "created_by": "scrum-master",
+    "assignee": "builder:TKT-2",
+    "attempts": 0,
+    "waiting_on": "",
+    "history": [
+      {
+        "t": 1797615092.3,
+        "status": "backlog",
+        "by": "scrum-master",
+        "note": "created"
+      },
+      {
+        "t": 1797615098.5,
+        "status": "ready",
+        "by": "scrum-master",
+        "note": ""
+      },
+      {
+        "t": 1797615098.5,
+        "status": "assigned",
+        "by": "worker-F1",
+        "note": ""
+      },
+      {
+        "t": 1797615098.5,
+        "status": "in_progress",
+        "by": "builder:TKT-2",
+        "note": ""
+      },
+      {
+        "t": 1797615104.7,
+        "status": "review",
+        "by": "builder:TKT-2",
+        "note": "calc.py implemented"
+      },
+      {
+        "t": 1797615104.7,
+        "status": "qa",
+        "by": "qa",
+        "note": "QA checks the ticket"
+      },
+      {
+        "t": 1797615109.3,
+        "status": "done",
+        "by": "qa",
+        "note": "PASS (QA of TKT-2)"
+      }
+    ],
+    "branch": "loopsmith-ai/feature-1/add-and-subtract",
+    "gate_baseline": {
+      "tests": null,
+      "run": true
+    },
+    "qa_fails": 0
+  },
+  {
+    "id": "TKT-3",
+    "feature": "F3",
+    "type": "story",
+    "title": "Write README",
+    "description": "Implement: Write README",
+    "acceptance": [
+      "Write README works"
+    ],
+    "requirements": [
+      "REQ-4"
+    ],
+    "story": "US-3",
+    "depends_on": [],
+    "status": "done",
+    "key": "",
+    "priority": "B",
+    "parent": "",
+    "links": [],
+    "reopens": 0,
+    "comments": [
+      {
+        "id": 1,
+        "t": 1797615097.9,
+        "by": "builder:TKT-3",
+        "text": "Mock worker: read the thread; nothing to answer."
+      },
+      {
+        "id": 2,
+        "t": 1797615099.0,
+        "by": "builder:TKT-3",
+        "text": "Report: README written\n\nTest results: shows add and sub\nVerified before QA (finish gate):\ntests: skipped (no test command in the plan)\nrun: PASS: smoke passed\n\nFiles changed:\n- README.md\n\nTests run:\n- cat README.md\n\nKnown limitations:\n- no installation section",
+        "kind": "report"
+      }
+    ],
+    "created_by": "scrum-master",
+    "assignee": "builder:TKT-3",
+    "attempts": 0,
+    "waiting_on": "",
+    "history": [
+      {
+        "t": 1797615092.7,
+        "status": "backlog",
+        "by": "scrum-master",
+        "note": "created"
+      },
+      {
+        "t": 1797615093.6,
+        "status": "ready",
+        "by": "scrum-master",
+        "note": ""
+      },
+      {
+        "t": 1797615093.6,
+        "status": "assigned",
+        "by": "worker-F3",
+        "note": ""
+      },
+      {
+        "t": 1797615093.6,
+        "status": "in_progress",
+        "by": "builder:TKT-3",
+        "note": ""
+      },
+      {
+        "t": 1797615099.0,
+        "status": "review",
+        "by": "builder:TKT-3",
+        "note": "README written"
+      },
+      {
+        "t": 1797615099.0,
+        "status": "qa",
+        "by": "qa",
+        "note": "QA checks the ticket"
+      },
+      {
+        "t": 1797615103.6,
+        "status": "done",
+        "by": "qa",
+        "note": "PASS (QA of TKT-3)"
+      }
+    ],
+    "branch": "loopsmith-ai/feature-3/documentation",
+    "gate_baseline": {
+      "tests": null,
+      "run": true
+    },
+    "qa_fails": 0
+  },
+  {
+    "id": "TKT-4",
+    "feature": "F2",
+    "type": "story",
+    "title": "Implement calc.py validation",
+    "description": "Implement: Implement calc.py validation",
+    "acceptance": [
+      "Implement calc.py validation works"
+    ],
+    "requirements": [
+      "REQ-3"
+    ],
+    "story": "US-2",
+    "depends_on": [],
+    "status": "done",
+    "key": "",
+    "priority": "B",
+    "parent": "",
+    "links": [],
+    "reopens": 0,
+    "comments": [
+      {
+        "id": 1,
+        "t": 1797615117.6,
+        "by": "builder:TKT-4",
+        "text": "Mock worker: read the thread; nothing to answer."
+      },
+      {
+        "id": 2,
+        "t": 1797615122.3,
+        "by": "builder:TKT-4",
+        "text": "Report: calc.py implemented\n\nTest results: prints 5\nVerified before QA (finish gate):\nREQ-1 check: PASS (`bash .loopsmith/acceptance/req_1.sh`)\nREQ-2 check: PASS (`bash .loopsmith/acceptance/req_2.sh`)\nREQ-3 check: PASS (`bash .loopsmith/acceptance/req_3.sh`)\ntests: skipped (no test command in the plan)\nrun: PASS: smoke passed\n\nTests run:\n- python3 calc.py add 2 3\n\nKnown limitations:\n- integers only",
+        "kind": "report"
+      }
+    ],
+    "created_by": "scrum-master",
+    "assignee": "builder:TKT-4",
+    "attempts": 0,
+    "waiting_on": "",
+    "history": [
+      {
+        "t": 1797615113.4,
+        "status": "backlog",
+        "by": "scrum-master",
+        "note": "created"
+      },
+      {
+        "t": 1797615115.2,
+        "status": "ready",
+        "by": "scrum-master",
+        "note": ""
+      },
+      {
+        "t": 1797615115.2,
+        "status": "assigned",
+        "by": "worker-F2",
+        "note": ""
+      },
+      {
+        "t": 1797615115.2,
+        "status": "in_progress",
+        "by": "builder:TKT-4",
+        "note": ""
+      },
+      {
+        "t": 1797615122.3,
+        "status": "review",
+        "by": "builder:TKT-4",
+        "note": "calc.py implemented"
+      },
+      {
+        "t": 1797615122.3,
+        "status": "qa",
+        "by": "qa",
+        "note": "QA checks the ticket"
+      },
+      {
+        "t": 1797615125.2,
+        "status": "done",
+        "by": "qa",
+        "note": "PASS (QA of TKT-4)"
+      }
+    ],
+    "branch": "loopsmith-ai/feature-2/input-validation",
+    "gate_baseline": {
+      "tests": null,
+      "run": true
+    },
+    "qa_fails": 0
+  }
+]

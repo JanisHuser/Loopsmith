@@ -1,11 +1,21 @@
 """Prompt text about the project that several agents share: requirements, stories, the user's notes, commands."""
+from pathlib import Path
+
 from ..core import store
+from ..domain import criteria
 from ..project import clarify, stories
 from .tools import ToolBox
 
 
+LATER = "(delivered by a later feature: not judged now, and not built for now)"
+
+
 def req_brief(r: dict) -> str:
-    crit = "\n".join(f"    - {c}" for c in r.get("acceptance_criteria", []))
+    """The requirement with its criteria by id (domain/criteria.py); those of a later feature marked as such
+    (`later_criteria`, set for a verification round)."""
+    later = set(r.get("later_criteria") or [])
+    crit = "\n".join(f"    - {cid}: {c}" + (f" {LATER}" if cid in later else "")
+                     for cid, c in zip(criteria.ids(r), r.get("acceptance_criteria", []), strict=True))
     extra = "\n".join(x for x in (stories.requirement_lines(r), clarify.story_lines(r)) if x)
     tag = r.get("priority", "must") + (", non-functional" if r.get("kind") == "non_functional" else "")
     return (f"{r['id']} [{tag}] {r['title']}\n  {r.get('description', '')}\n"
@@ -59,3 +69,10 @@ def existing_note(p: dict) -> str:
 
 def file_tree(pid: str, depth: int = 2) -> str:
     return ToolBox(store.workspace(pid), "reviewer", ["list_files"]).t_list_files(".", depth)
+
+
+def docs(ws: Path, folder: str) -> str:
+    """The markdown files directly in a folder of the workspace, each under its path: the requirement files of a
+    story, the system files. They are short by their format, so they are given whole."""
+    found = sorted((ws / folder).glob("*.md"))
+    return "\n\n".join(f"--- {folder}/{f.name}\n{f.read_text(errors='replace').strip()}" for f in found) or "(none)"

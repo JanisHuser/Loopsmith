@@ -4,7 +4,7 @@ times), features are normalized (ordered by what they need), and the plan is sav
 from ..agents.architect import Architect
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
-from ..project import architecture, lifecycle, feature_plan, plan_commands
+from ..project import architecture, feature_plan, filed, lifecycle, plan_commands
 from ..workspace import structure, survey
 from . import runner
 
@@ -44,13 +44,15 @@ def make_plan(pid: str, stop_ev) -> None:
                                 f"{structure.format_findings(violations, 15)}")
         feedback = (f"\n\nYOUR PREVIOUS PLAN BROKE THESE STRUCTURE OR ARCHITECTURE RULES. Produce the whole plan again "
                     f"and fix the layout, contract and tasks:\n{structure.format_findings(violations, 40)}")
-    if in_features:
-        feature_plan.normalize(plan, [r["id"] for r in p["requirements"]], p.get("stories") or [], existing)
+    if in_features:  # a story that is a folder of requirement files is a feature of its own, made by filed.sync
+        feature_plan.normalize(plan, [r["id"] for r in p["requirements"] if not r.get(filed.FILE)],
+                               [st for st in p.get("stories") or [] if not st.get(filed.FOLDER)], existing)
     else:
-        plan.pop("features", None)
         plan.pop("features", None)
     p = store.load(pid)
     p.update(plan=plan, plan_reqs=[r["id"] for r in p["requirements"]], plan_feedback="")
+    if in_features:
+        filed.sync(p, store.main_workspace(pid))
     lifecycle.set_stage(p, "planning", f"architect planned {len(plan['tasks'])} tasks", "planner")
     store.save(p)
     store.emit(pid, "plan", f"Plan: {plan['stack']} — {len(plan['tasks'])} tasks"

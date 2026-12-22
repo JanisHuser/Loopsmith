@@ -1,0 +1,1188 @@
+{
+  "id": "calc-b87f0e",
+  "name": "calc",
+  "description": "a calculator",
+  "status": "done",
+  "phase_detail": "All 4 requirements verified in iteration 0",
+  "questions": [],
+  "answers": "",
+  "requirements": [
+    {
+      "id": "REQ-1",
+      "title": "Add two numbers",
+      "description": "`python3 calc.py add A B` prints A+B",
+      "acceptance_criteria": [
+        "`python3 calc.py add 2 3` prints 5",
+        "works with negatives: add -2 5 prints 3"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": {
+        "command": "bash .loopsmith/acceptance/req_1.sh",
+        "description": "cli check"
+      },
+      "result": {
+        "passed": true,
+        "check": {
+          "exit": 0,
+          "passed": true,
+          "output": ""
+        },
+        "verdict": {
+          "passed": true,
+          "evidence": "Behaviour matches all acceptance criteria.",
+          "fix_instructions": "",
+          "check_is_wrong": false,
+          "outcome": "PASS",
+          "missing": "",
+          "repro_steps": [],
+          "tickets": []
+        },
+        "iteration": 0,
+        "outcome": "PASS",
+        "code": "2c370a67d3efe058264ab7e15becba1bebcd6113b41e62bf678eb9b5d1246e52"
+      },
+      "passed_review": true,
+      "fail_streak": 0,
+      "stories": [
+        "US-1"
+      ],
+      "story_context": "US-1 Calculate: As a shell user, I want to add and subtract numbers, so that I get results quickly."
+    },
+    {
+      "id": "REQ-2",
+      "title": "Subtract two numbers",
+      "description": "`python3 calc.py sub A B` prints A-B",
+      "acceptance_criteria": [
+        "`python3 calc.py sub 7 2` prints 5"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": {
+        "command": "bash .loopsmith/acceptance/req_2.sh",
+        "description": "cli check"
+      },
+      "result": {
+        "passed": true,
+        "check": {
+          "exit": 0,
+          "passed": true,
+          "output": ""
+        },
+        "verdict": {
+          "passed": true,
+          "evidence": "Behaviour matches all acceptance criteria.",
+          "fix_instructions": "",
+          "check_is_wrong": false,
+          "outcome": "PASS",
+          "missing": "",
+          "repro_steps": [],
+          "tickets": []
+        },
+        "iteration": 0,
+        "outcome": "PASS",
+        "code": "2c370a67d3efe058264ab7e15becba1bebcd6113b41e62bf678eb9b5d1246e52"
+      },
+      "passed_review": true,
+      "fail_streak": 0,
+      "stories": [
+        "US-1"
+      ],
+      "story_context": "US-1 Calculate: As a shell user, I want to add and subtract numbers, so that I get results quickly."
+    },
+    {
+      "id": "REQ-3",
+      "title": "Reject invalid input",
+      "description": "Non-numeric input is an error",
+      "acceptance_criteria": [
+        "`python3 calc.py add x 1` exits with code 2 and prints an error to stderr"
+      ],
+      "verification": "automated",
+      "priority": "must",
+      "kind": "functional",
+      "check": {
+        "command": "bash .loopsmith/acceptance/req_3.sh",
+        "description": "cli check"
+      },
+      "result": {
+        "passed": true,
+        "check": {
+          "exit": 0,
+          "passed": true,
+          "output": ""
+        },
+        "verdict": {
+          "passed": true,
+          "evidence": "Behaviour matches all acceptance criteria.",
+          "fix_instructions": "",
+          "check_is_wrong": false,
+          "outcome": "PASS",
+          "missing": "",
+          "repro_steps": [],
+          "tickets": []
+        },
+        "iteration": 0,
+        "outcome": "PASS",
+        "code": "cc80a1f556273b104096974c0ee24d7301ce250c33249b589c31abdb0f6f46dd"
+      },
+      "passed_review": true,
+      "fail_streak": 0,
+      "stories": [
+        "US-2"
+      ],
+      "story_context": "US-2 Safe input: As a shell user, I want clear errors for bad input, so that I notice typos."
+    },
+    {
+      "id": "REQ-4",
+      "title": "README documents usage",
+      "description": "README explains how to run it",
+      "acceptance_criteria": [
+        "README.md shows the add and sub commands"
+      ],
+      "verification": "review",
+      "priority": "should",
+      "kind": "functional",
+      "check": null,
+      "result": {
+        "passed": true,
+        "check": null,
+        "verdict": {
+          "passed": true,
+          "evidence": "Behaviour matches all acceptance criteria.",
+          "fix_instructions": "",
+          "check_is_wrong": false,
+          "outcome": "PASS",
+          "missing": "",
+          "repro_steps": [],
+          "tickets": []
+        },
+        "iteration": 0,
+        "outcome": "PASS",
+        "code": "82da44652d3e6384286f0371619707c3970a30bfb07c94371456e340bba70529"
+      },
+      "passed_review": true,
+      "fail_streak": 0,
+      "stories": [
+        "US-3"
+      ],
+      "story_context": "US-3 Documentation: As a new user, I want a README with examples, so that I can start right away."
+    }
+  ],
+  "plan": {
+    "stack": "Python 3 standard library",
+    "setup_command": "true",
+    "test": {
+      "command": ""
+    },
+    "run": {
+      "start": "",
+      "ready": "",
+      "smoke": "python3 calc.py add 1 1"
+    },
+    "structure": {
+      "preset": "custom",
+      "layout": [
+        "README.md",
+        "calc.py"
+      ]
+    },
+    "contract": "File: calc.py at repo root.\nUsage: python3 calc.py <add|sub> A B\nPrints the integer result to stdout, exit 0.\nInvalid numbers: message on stderr, exit 2.",
+    "tasks": [
+      {
+        "title": "Create calc.py skeleton",
+        "details": "argument parsing",
+        "requirements": [],
+        "feature": "F0",
+        "id": "T1",
+        "done": true
+      },
+      {
+        "title": "Implement calc.py add and sub",
+        "details": "",
+        "requirements": [
+          "REQ-1",
+          "REQ-2"
+        ],
+        "feature": "F1",
+        "id": "T2",
+        "done": true
+      },
+      {
+        "title": "Implement calc.py validation",
+        "details": "",
+        "requirements": [
+          "REQ-3"
+        ],
+        "feature": "F2",
+        "id": "T3",
+        "done": true
+      },
+      {
+        "title": "Write README",
+        "details": "usage",
+        "requirements": [
+          "REQ-4"
+        ],
+        "feature": "F3",
+        "id": "T4",
+        "done": true
+      }
+    ],
+    "features": [
+      {
+        "id": "F0",
+        "goal": "Architecture: calc.py CLI entry point",
+        "stories": [],
+        "requirements": [],
+        "status": "done",
+        "rounds": 1,
+        "carried": [],
+        "after": [],
+        "branch": "loopsmith-ai/feature-0/architecture-calc-py-cli-entry-point"
+      },
+      {
+        "id": "F1",
+        "goal": "Add and subtract",
+        "stories": [
+          "US-1"
+        ],
+        "requirements": [
+          "REQ-1",
+          "REQ-2"
+        ],
+        "status": "done",
+        "rounds": 1,
+        "carried": [],
+        "after": [],
+        "branch": "loopsmith-ai/feature-1/add-and-subtract"
+      },
+      {
+        "id": "F2",
+        "goal": "Input validation",
+        "stories": [
+          "US-2"
+        ],
+        "requirements": [
+          "REQ-3"
+        ],
+        "status": "done",
+        "rounds": 1,
+        "carried": [],
+        "after": [
+          "F1"
+        ],
+        "branch": "loopsmith-ai/feature-2/input-validation"
+      },
+      {
+        "id": "F3",
+        "goal": "Documentation",
+        "stories": [
+          "US-3"
+        ],
+        "requirements": [
+          "REQ-4"
+        ],
+        "status": "done",
+        "rounds": 1,
+        "carried": [],
+        "after": [],
+        "branch": "loopsmith-ai/feature-3/documentation"
+      }
+    ]
+  },
+  "built": true,
+  "iteration": 0,
+  "max_iterations": 6,
+  "history": [
+    {
+      "iteration": 0,
+      "label": "TKT-1 QA",
+      "passed": [],
+      "failed": [],
+      "gates": {
+        "tests": null,
+        "run": true,
+        "structure": true,
+        "quality": false
+      }
+    },
+    {
+      "iteration": 0,
+      "label": "F0 r1",
+      "passed": [],
+      "failed": [],
+      "gates": {
+        "tests": null,
+        "run": true,
+        "structure": true,
+        "quality": false
+      }
+    },
+    {
+      "iteration": 0,
+      "label": "TKT-3 QA",
+      "passed": [
+        "REQ-4"
+      ],
+      "failed": [],
+      "gates": {
+        "tests": null,
+        "run": true,
+        "structure": true,
+        "quality": false
+      }
+    },
+    {
+      "iteration": 0,
+      "label": "F3 r1",
+      "passed": [
+        "REQ-4"
+      ],
+      "failed": [],
+      "gates": {
+        "tests": null,
+        "run": true,
+        "structure": true,
+        "quality": false
+      }
+    },
+    {
+      "iteration": 0,
+      "label": "TKT-2 QA",
+      "passed": [
+        "REQ-1",
+        "REQ-2",
+        "REQ-4"
+      ],
+      "failed": [],
+      "gates": {
+        "tests": null,
+        "run": true,
+        "structure": true,
+        "quality": false
+      }
+    },
+    {
+      "iteration": 0,
+      "label": "F1 r1",
+      "passed": [
+        "REQ-1",
+        "REQ-2",
+        "REQ-4"
+      ],
+      "failed": [],
+      "gates": {
+        "tests": null,
+        "run": true,
+        "structure": true,
+        "quality": false
+      }
+    },
+    {
+      "iteration": 0,
+      "label": "TKT-4 QA",
+      "passed": [
+        "REQ-1",
+        "REQ-2",
+        "REQ-3",
+        "REQ-4"
+      ],
+      "failed": [],
+      "gates": {
+        "tests": null,
+        "run": true,
+        "structure": true,
+        "quality": false
+      }
+    },
+    {
+      "iteration": 0,
+      "label": "F2 r1",
+      "passed": [
+        "REQ-1",
+        "REQ-2",
+        "REQ-3",
+        "REQ-4"
+      ],
+      "failed": [],
+      "gates": {
+        "tests": null,
+        "run": true,
+        "structure": true,
+        "quality": false
+      }
+    },
+    {
+      "iteration": 0,
+      "label": "it 0",
+      "passed": [
+        "REQ-1",
+        "REQ-2",
+        "REQ-3",
+        "REQ-4"
+      ],
+      "failed": [],
+      "gates": {
+        "tests": null,
+        "run": true,
+        "structure": true,
+        "quality": false
+      }
+    }
+  ],
+  "notes": [],
+  "repo": {
+    "mode": "none",
+    "url": "",
+    "branch": "main",
+    "base": "main",
+    "auto_push": true
+  },
+  "guidance": {},
+  "gates": {
+    "tests": {
+      "skipped": true,
+      "passed": null,
+      "command": "",
+      "output": "no test command in the plan"
+    },
+    "run": {
+      "skipped": false,
+      "passed": true,
+      "stage": "ok",
+      "detail": "smoke passed",
+      "exit": 0,
+      "output": "2",
+      "log": "",
+      "commands": {
+        "start": "",
+        "ready": "",
+        "smoke": "python3 calc.py add 1 1"
+      }
+    },
+    "structure": {
+      "gate": "report",
+      "rules_errors": [],
+      "total": 0,
+      "new": 0,
+      "passed": true
+    },
+    "quality": {
+      "gate": "report",
+      "tools": {
+        "ruff": "ok",
+        "ruff format": "ok",
+        "mypy": "ok",
+        "jscpd": "missing",
+        "gitleaks": "missing"
+      },
+      "total": 0,
+      "new": 0,
+      "metrics": {
+        "suppressions": 0,
+        "coverage": null,
+        "coverage_state": "no_tests"
+      },
+      "goals": [
+        {
+          "key": "lint",
+          "label": "Lint + format errors",
+          "target": "<= 0",
+          "actual": 0,
+          "passed": true,
+          "skipped": false,
+          "note": ""
+        },
+        {
+          "key": "typecheck",
+          "label": "Type errors",
+          "target": "0",
+          "actual": 0,
+          "passed": true,
+          "skipped": false,
+          "note": ""
+        },
+        {
+          "key": "complexity",
+          "label": "Functions over complexity",
+          "target": "0 (max 10)",
+          "actual": 0,
+          "passed": true,
+          "skipped": false,
+          "note": ""
+        },
+        {
+          "key": "func_length",
+          "label": "Functions too long",
+          "target": "0 (max 60 lines)",
+          "actual": 0,
+          "passed": true,
+          "skipped": false,
+          "note": ""
+        },
+        {
+          "key": "file_length",
+          "label": "Files too long",
+          "target": "0 (max 500 lines)",
+          "actual": 0,
+          "passed": true,
+          "skipped": false,
+          "note": ""
+        },
+        {
+          "key": "coverage",
+          "label": "Test coverage",
+          "target": ">= 70%",
+          "actual": null,
+          "passed": false,
+          "skipped": false,
+          "note": "no unit tests exist yet"
+        },
+        {
+          "key": "duplication",
+          "label": "Duplicated code",
+          "target": "<= 3%",
+          "actual": null,
+          "passed": true,
+          "skipped": true,
+          "note": ""
+        },
+        {
+          "key": "security",
+          "label": "Security findings (medium+)",
+          "target": "0",
+          "actual": 0,
+          "passed": true,
+          "skipped": false,
+          "note": ""
+        },
+        {
+          "key": "secrets",
+          "label": "Committed secrets",
+          "target": "0",
+          "actual": 0,
+          "passed": true,
+          "skipped": true,
+          "note": ""
+        },
+        {
+          "key": "suppressions",
+          "label": "Suppression comments",
+          "target": "<= 5",
+          "actual": 0,
+          "passed": true,
+          "skipped": false,
+          "note": ""
+        }
+      ],
+      "passed": false
+    },
+    "iteration": 0
+  },
+  "created": 1797615076.6192498,
+  "updated": 1797615127.1842072,
+  "stories": [
+    {
+      "title": "Calculate",
+      "story": {
+        "as_a": "shell user",
+        "i_want": "to add and subtract numbers",
+        "so_that": "I get results quickly"
+      },
+      "requirements": [
+        "REQ-1",
+        "REQ-2"
+      ],
+      "edge_cases": [
+        "negative numbers"
+      ],
+      "complexity": 2,
+      "scores": {
+        "business_value": 4,
+        "user_impact": 3,
+        "clarity": 4,
+        "risk": 1,
+        "complexity": 1
+      },
+      "id": "US-1",
+      "description": "",
+      "dod": [],
+      "depends_on": [],
+      "priority": "must",
+      "score": 20.0,
+      "missing": [],
+      "ready": true
+    },
+    {
+      "title": "Safe input",
+      "story": {
+        "as_a": "shell user",
+        "i_want": "clear errors for bad input",
+        "so_that": "I notice typos"
+      },
+      "requirements": [
+        "REQ-3"
+      ],
+      "depends_on": [
+        "US-1"
+      ],
+      "complexity": 1,
+      "scores": {
+        "business_value": 4,
+        "user_impact": 3,
+        "clarity": 4,
+        "risk": 1,
+        "complexity": 1
+      },
+      "id": "US-2",
+      "description": "",
+      "edge_cases": [],
+      "dod": [],
+      "priority": "must",
+      "score": 20.0,
+      "missing": [],
+      "ready": true
+    },
+    {
+      "title": "Documentation",
+      "story": {
+        "as_a": "new user",
+        "i_want": "a README with examples",
+        "so_that": "I can start right away"
+      },
+      "requirements": [
+        "REQ-4"
+      ],
+      "complexity": 1,
+      "scores": {
+        "business_value": 4,
+        "user_impact": 3,
+        "clarity": 4,
+        "risk": 1,
+        "complexity": 1
+      },
+      "id": "US-3",
+      "description": "",
+      "edge_cases": [],
+      "dod": [],
+      "depends_on": [],
+      "priority": "must",
+      "score": 20.0,
+      "missing": [],
+      "ready": true
+    }
+  ],
+  "tickets": [
+    {
+      "id": "TKT-1",
+      "feature": "F0",
+      "type": "task",
+      "title": "Create calc.py skeleton",
+      "description": "Implement: Create calc.py skeleton",
+      "acceptance": [
+        "Create calc.py skeleton works"
+      ],
+      "requirements": [],
+      "story": "",
+      "depends_on": [],
+      "status": "done",
+      "key": "",
+      "priority": "B",
+      "parent": "",
+      "links": [],
+      "reopens": 0,
+      "comments": [
+        {
+          "id": 1,
+          "t": 1797615088.5,
+          "by": "builder:TKT-1",
+          "text": "Mock worker: read the thread; nothing to answer."
+        },
+        {
+          "id": 2,
+          "t": 1797615089.1,
+          "by": "builder:TKT-1",
+          "text": "Report: calc.py implemented\n\nTest results: prints 5\nVerified before QA (finish gate):\ntests: skipped (no test command in the plan)\n\nFiles changed:\n- calc.py\n\nTests run:\n- python3 calc.py add 2 3\n\nKnown limitations:\n- integers only",
+          "kind": "report"
+        }
+      ],
+      "created_by": "scrum-master",
+      "assignee": "builder:TKT-1",
+      "attempts": 0,
+      "waiting_on": "",
+      "history": [
+        {
+          "t": 1797615085.6,
+          "status": "backlog",
+          "by": "scrum-master",
+          "note": "created"
+        },
+        {
+          "t": 1797615086.1,
+          "status": "ready",
+          "by": "scrum-master",
+          "note": ""
+        },
+        {
+          "t": 1797615086.1,
+          "status": "assigned",
+          "by": "worker-F0",
+          "note": ""
+        },
+        {
+          "t": 1797615086.1,
+          "status": "in_progress",
+          "by": "builder:TKT-1",
+          "note": ""
+        },
+        {
+          "t": 1797615089.1,
+          "status": "review",
+          "by": "builder:TKT-1",
+          "note": "calc.py implemented"
+        },
+        {
+          "t": 1797615089.1,
+          "status": "qa",
+          "by": "qa",
+          "note": "QA checks the ticket"
+        },
+        {
+          "t": 1797615091.0,
+          "status": "done",
+          "by": "qa",
+          "note": "PASS (QA of TKT-1)"
+        }
+      ],
+      "branch": "loopsmith-ai/feature-0/architecture-calc-py-cli-entry-point",
+      "gate_baseline": {
+        "tests": null,
+        "run": null
+      },
+      "qa_fails": 0
+    },
+    {
+      "id": "TKT-2",
+      "feature": "F1",
+      "type": "story",
+      "title": "Implement calc.py add and sub",
+      "description": "Implement: Implement calc.py add and sub",
+      "acceptance": [
+        "Implement calc.py add and sub works"
+      ],
+      "requirements": [
+        "REQ-1",
+        "REQ-2"
+      ],
+      "story": "US-1",
+      "depends_on": [],
+      "status": "done",
+      "key": "",
+      "priority": "B",
+      "parent": "",
+      "links": [],
+      "reopens": 0,
+      "comments": [
+        {
+          "id": 1,
+          "t": 1797615102.3,
+          "by": "builder:TKT-2",
+          "text": "Mock worker: read the thread; nothing to answer."
+        },
+        {
+          "id": 2,
+          "t": 1797615104.7,
+          "by": "builder:TKT-2",
+          "text": "Report: calc.py implemented\n\nTest results: prints 5\nVerified before QA (finish gate):\nREQ-1 check: PASS (`bash .loopsmith/acceptance/req_1.sh`)\nREQ-2 check: PASS (`bash .loopsmith/acceptance/req_2.sh`)\ntests: skipped (no test command in the plan)\nrun: PASS: smoke passed\n\nFiles changed:\n- calc.py\n\nTests run:\n- python3 calc.py add 2 3\n\nKnown limitations:\n- integers only",
+          "kind": "report"
+        }
+      ],
+      "created_by": "scrum-master",
+      "assignee": "builder:TKT-2",
+      "attempts": 0,
+      "waiting_on": "",
+      "history": [
+        {
+          "t": 1797615092.3,
+          "status": "backlog",
+          "by": "scrum-master",
+          "note": "created"
+        },
+        {
+          "t": 1797615098.5,
+          "status": "ready",
+          "by": "scrum-master",
+          "note": ""
+        },
+        {
+          "t": 1797615098.5,
+          "status": "assigned",
+          "by": "worker-F1",
+          "note": ""
+        },
+        {
+          "t": 1797615098.5,
+          "status": "in_progress",
+          "by": "builder:TKT-2",
+          "note": ""
+        },
+        {
+          "t": 1797615104.7,
+          "status": "review",
+          "by": "builder:TKT-2",
+          "note": "calc.py implemented"
+        },
+        {
+          "t": 1797615104.7,
+          "status": "qa",
+          "by": "qa",
+          "note": "QA checks the ticket"
+        },
+        {
+          "t": 1797615109.3,
+          "status": "done",
+          "by": "qa",
+          "note": "PASS (QA of TKT-2)"
+        }
+      ],
+      "branch": "loopsmith-ai/feature-1/add-and-subtract",
+      "gate_baseline": {
+        "tests": null,
+        "run": true
+      },
+      "qa_fails": 0
+    },
+    {
+      "id": "TKT-3",
+      "feature": "F3",
+      "type": "story",
+      "title": "Write README",
+      "description": "Implement: Write README",
+      "acceptance": [
+        "Write README works"
+      ],
+      "requirements": [
+        "REQ-4"
+      ],
+      "story": "US-3",
+      "depends_on": [],
+      "status": "done",
+      "key": "",
+      "priority": "B",
+      "parent": "",
+      "links": [],
+      "reopens": 0,
+      "comments": [
+        {
+          "id": 1,
+          "t": 1797615097.9,
+          "by": "builder:TKT-3",
+          "text": "Mock worker: read the thread; nothing to answer."
+        },
+        {
+          "id": 2,
+          "t": 1797615099.0,
+          "by": "builder:TKT-3",
+          "text": "Report: README written\n\nTest results: shows add and sub\nVerified before QA (finish gate):\ntests: skipped (no test command in the plan)\nrun: PASS: smoke passed\n\nFiles changed:\n- README.md\n\nTests run:\n- cat README.md\n\nKnown limitations:\n- no installation section",
+          "kind": "report"
+        }
+      ],
+      "created_by": "scrum-master",
+      "assignee": "builder:TKT-3",
+      "attempts": 0,
+      "waiting_on": "",
+      "history": [
+        {
+          "t": 1797615092.7,
+          "status": "backlog",
+          "by": "scrum-master",
+          "note": "created"
+        },
+        {
+          "t": 1797615093.6,
+          "status": "ready",
+          "by": "scrum-master",
+          "note": ""
+        },
+        {
+          "t": 1797615093.6,
+          "status": "assigned",
+          "by": "worker-F3",
+          "note": ""
+        },
+        {
+          "t": 1797615093.6,
+          "status": "in_progress",
+          "by": "builder:TKT-3",
+          "note": ""
+        },
+        {
+          "t": 1797615099.0,
+          "status": "review",
+          "by": "builder:TKT-3",
+          "note": "README written"
+        },
+        {
+          "t": 1797615099.0,
+          "status": "qa",
+          "by": "qa",
+          "note": "QA checks the ticket"
+        },
+        {
+          "t": 1797615103.6,
+          "status": "done",
+          "by": "qa",
+          "note": "PASS (QA of TKT-3)"
+        }
+      ],
+      "branch": "loopsmith-ai/feature-3/documentation",
+      "gate_baseline": {
+        "tests": null,
+        "run": true
+      },
+      "qa_fails": 0
+    },
+    {
+      "id": "TKT-4",
+      "feature": "F2",
+      "type": "story",
+      "title": "Implement calc.py validation",
+      "description": "Implement: Implement calc.py validation",
+      "acceptance": [
+        "Implement calc.py validation works"
+      ],
+      "requirements": [
+        "REQ-3"
+      ],
+      "story": "US-2",
+      "depends_on": [],
+      "status": "done",
+      "key": "",
+      "priority": "B",
+      "parent": "",
+      "links": [],
+      "reopens": 0,
+      "comments": [
+        {
+          "id": 1,
+          "t": 1797615117.6,
+          "by": "builder:TKT-4",
+          "text": "Mock worker: read the thread; nothing to answer."
+        },
+        {
+          "id": 2,
+          "t": 1797615122.3,
+          "by": "builder:TKT-4",
+          "text": "Report: calc.py implemented\n\nTest results: prints 5\nVerified before QA (finish gate):\nREQ-1 check: PASS (`bash .loopsmith/acceptance/req_1.sh`)\nREQ-2 check: PASS (`bash .loopsmith/acceptance/req_2.sh`)\nREQ-3 check: PASS (`bash .loopsmith/acceptance/req_3.sh`)\ntests: skipped (no test command in the plan)\nrun: PASS: smoke passed\n\nTests run:\n- python3 calc.py add 2 3\n\nKnown limitations:\n- integers only",
+          "kind": "report"
+        }
+      ],
+      "created_by": "scrum-master",
+      "assignee": "builder:TKT-4",
+      "attempts": 0,
+      "waiting_on": "",
+      "history": [
+        {
+          "t": 1797615113.4,
+          "status": "backlog",
+          "by": "scrum-master",
+          "note": "created"
+        },
+        {
+          "t": 1797615115.2,
+          "status": "ready",
+          "by": "scrum-master",
+          "note": ""
+        },
+        {
+          "t": 1797615115.2,
+          "status": "assigned",
+          "by": "worker-F2",
+          "note": ""
+        },
+        {
+          "t": 1797615115.2,
+          "status": "in_progress",
+          "by": "builder:TKT-4",
+          "note": ""
+        },
+        {
+          "t": 1797615122.3,
+          "status": "review",
+          "by": "builder:TKT-4",
+          "note": "calc.py implemented"
+        },
+        {
+          "t": 1797615122.3,
+          "status": "qa",
+          "by": "qa",
+          "note": "QA checks the ticket"
+        },
+        {
+          "t": 1797615125.2,
+          "status": "done",
+          "by": "qa",
+          "note": "PASS (QA of TKT-4)"
+        }
+      ],
+      "branch": "loopsmith-ai/feature-2/input-validation",
+      "gate_baseline": {
+        "tests": null,
+        "run": true
+      },
+      "qa_fails": 0
+    }
+  ],
+  "orch": null,
+  "concept": {
+    "problem": "People need quick integer arithmetic on the command line.",
+    "goals": [
+      "Add and subtract integers from a shell"
+    ],
+    "functionality": [
+      "add",
+      "sub",
+      "input validation"
+    ],
+    "constraints": [
+      "Python 3 standard library only"
+    ],
+    "open_questions": [
+      "Should it support floats?",
+      "Do you need multiplication or division? [many: Multiplication | Division]"
+    ],
+    "decisions": [
+      "CLI only, no GUI"
+    ]
+  },
+  "stage": "completed",
+  "decisions": [
+    {
+      "t": 1797615077.1,
+      "stage": "discovery",
+      "kind": "stage",
+      "by": "thinker",
+      "text": "idea -> discovery: Thinker wrote the product concept",
+      "ref": ""
+    },
+    {
+      "t": 1797615077.5,
+      "stage": "requirements",
+      "kind": "stage",
+      "by": "realist",
+      "text": "discovery -> requirements: Realist wrote 3 user stories and 4 requirements",
+      "ref": ""
+    },
+    {
+      "t": 1797615084.3,
+      "stage": "planning",
+      "kind": "stage",
+      "by": "planner",
+      "text": "requirements -> planning: architect planned 4 tasks",
+      "ref": ""
+    },
+    {
+      "t": 1797615084.9,
+      "stage": "planning",
+      "kind": "decision",
+      "by": "planner",
+      "text": "plan commands corrected: setup: `python3 -m a_package_that_does_not_exist` -> `true`",
+      "ref": ""
+    },
+    {
+      "t": 1797615084.9,
+      "stage": "implementation",
+      "kind": "stage",
+      "by": "orchestrator",
+      "text": "planning -> implementation: building",
+      "ref": ""
+    },
+    {
+      "t": 1797615096.2,
+      "stage": "implementation",
+      "kind": "assumption",
+      "by": "builder:TKT-3",
+      "text": "TKT-3: Should the README also explain installation? \u2192 assumed: No: it is a single standard-library script",
+      "ref": "CLR-1"
+    },
+    {
+      "t": 1797615126.3,
+      "stage": "qa",
+      "kind": "stage",
+      "by": "orchestrator",
+      "text": "implementation -> qa: verifying the whole project",
+      "ref": ""
+    },
+    {
+      "t": 1797615127.2,
+      "stage": "completed",
+      "kind": "stage",
+      "by": "orchestrator",
+      "text": "qa -> completed: all user stories verified",
+      "ref": ""
+    }
+  ],
+  "concerns": [
+    "Integer-only input may surprise users"
+  ],
+  "realist_session": "20261218-183117-0809",
+  "implementation_session": "20261218-183123-8313",
+  "plan_reqs": [
+    "REQ-1",
+    "REQ-2",
+    "REQ-3",
+    "REQ-4"
+  ],
+  "plan_feedback": "",
+  "lanes": {},
+  "clarifications": [
+    {
+      "id": "CLR-1",
+      "kind": "ticket",
+      "ref": "TKT-3",
+      "question": "Should the README also explain installation?",
+      "assumption": "No: it is a single standard-library script",
+      "by": "builder:TKT-3",
+      "status": "assumed",
+      "answer": "",
+      "asked": 1797615096.2,
+      "answered": null
+    }
+  ],
+  "attacks": {
+    "F3": {
+      "status": "unavailable",
+      "code": "8e521c10e0862e3060e1088fbba16bae95327698e6c636c16674a5b69879cbda:77668a32887b",
+      "detail": "sandboxes are off: the app is only attacked in an isolated one",
+      "hunts": 0,
+      "lanes": {},
+      "at": 1797615104.2
+    },
+    "F1": {
+      "status": "unavailable",
+      "code": "cc80a1f556273b104096974c0ee24d7301ce250c33249b589c31abdb0f6f46dd:77668a32887b",
+      "detail": "sandboxes are off: the app is only attacked in an isolated one",
+      "hunts": 0,
+      "lanes": {},
+      "at": 1797615112.4
+    },
+    "F2": {
+      "status": "unavailable",
+      "code": "cc80a1f556273b104096974c0ee24d7301ce250c33249b589c31abdb0f6f46dd:77668a32887b",
+      "detail": "sandboxes are off: the app is only attacked in an isolated one",
+      "hunts": 0,
+      "lanes": {},
+      "at": 1797615126.0
+    },
+    "main": {
+      "status": "unavailable",
+      "code": "cc80a1f556273b104096974c0ee24d7301ce250c33249b589c31abdb0f6f46dd:77668a32887b",
+      "detail": "sandboxes are off: the app is only attacked in an isolated one",
+      "hunts": 0,
+      "lanes": {},
+      "at": 1797615127.1
+    }
+  }
+}

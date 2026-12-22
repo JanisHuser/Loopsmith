@@ -8,12 +8,10 @@ from . import tickets
 
 
 def commit_edit(pid: str, what: str, fn: Callable[[dict], object]) -> dict:
-    p = store.load(pid)
-    try:
-        fn(p)
+    try:  # in one step: the board is used while lanes change tickets
+        store.mutate(pid, fn)
     except KeyError as e:
         raise ValueError(f"unknown ticket {e.args[0]}") from None
-    store.save(p)
     store.git_commit(pid, what)
     return store.load(pid)
 

@@ -6,16 +6,23 @@ Two modes:
           then hands back to the user.
 """
 import json
+import re
 import time
 import uuid
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 
-from ..core import config, llm, store, usage
+from ..core import config, llm, store, swap, usage, workers
+from ..domain import runs
+from ..project import tickets
 from ..workspace import leases
 from .tools import ToolBox
 
 NUDGE = ("You did not call a tool. Continue working by calling a tool. "
          "When the task is fully done and verified, call `{term}`.")
+CUT_OFF = ("Your last reply was cut off at the output limit before it called a tool: it was too long. Do not send it "
+           "again. Call one tool now, with a short reply. A long file does not fit in one reply: create it with "
+           "write_file holding its first part, then add the rest with edit_file, one part per step.")
 MALFORMED = ("Your last reply contained a tool call the server could not parse: it was malformed, or it was cut off "
              "at the output limit. Call the tool again: write every parameter exactly once and close each one; list "
              "values are plain text, one item per line. A long file does not fit in one reply: create it with "
@@ -28,6 +35,7 @@ INVALID_HOW = {
                  "step.",
     "write_file": "Write the first part of the file with write_file, then add the rest with edit_file, one part per "
                   "step.",
+    "replace_lines": "Replace fewer lines in one call: one function or one block.",
 }
 # How the servers reject a reply whose tool call they cannot parse (HTTP 500): Ollama's and llama.cpp's wording.
 MALFORMED_ERRORS = ("XML syntax error", "Failed to parse tool call")
@@ -85,9 +93,114 @@ VERDICT = Texts(
 VERDICT_CALLS = 3  # how often a judge is asked for its verdict at the end
 COMPACT_AT = 0.9  # share of the context budget (llm.context_budget) at which a task summarises and drops its history
 MIN_FREED = 0.25  # ... only when that frees at least this share of it (else it would compact at every step)
-REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "read_task", "read_comments",
-              "use_skill"}
+REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "run_checks", "read_task",
+              "read_comments", "use_skill"}
 SAME = "[same output as your earlier {name} call above: nothing changed]"
+# A small model without thinking repeats a call word for word (TKT-38's leaf sent one refused split_ticket nine times,
+# TKT-21's listed one directory twenty times): the answer that did not help is not sent a third time unchanged.
+STUCK_AT = 3
+LAST_CALL_KEY = "\x00last"  # in a run's `seen`: the latest call and how often it came in a row
+STUCK = ("\n\nYOU ARE REPEATING YOURSELF: this is the same {name} call for the {n}. time, word for word, with the "
+         "same answer each time. Sending it again changes nothing. Take a different step now: do what the answer "
+         "says, or start the work itself (write_file or edit_file on the task's files, then run_tests). An edit "
+         "whose `old` is not found: copy one whole line from your latest read_file of that file as `old`, without "
+         "its line number, and put that line plus what you add into `new`.")
+SAME_FAILURE = ("\n\nTHE SAME FAILURE AS BEFORE ({n}. time in this run, nothing about it changed): what you changed "
+                "since did not touch its cause, so do not make that change again. Look at the lines above that start "
+                "with `E`: they give the error and the file and line it is in. A SyntaxError, ImportError or "
+                "NameError is in the file it names (often the test file itself): read that line with read_file and "
+                "correct it with replace_lines(path, start_line, end_line, new).")
+# No progress ends a worker's run as a failure (docs/build-loop-redesign.md §7): two refused finishes in a row with the
+# same failure keys, or IDLE_STEPS tool steps without a file change, a new test result or a new read.
+NO_PROGRESS_ROLES = ("builder", "leaf", "fixer")
+IDLE_STEPS = 15
+RESULT_TOOLS = ("run_tests", "run_checks", "run_command")
+# Reading what the run has not seen yet is progress too, up to this many outputs: TKT-15's last rung oriented itself
+# by reading twelve files it had not opened and was ended as idle after 26 seconds. Re-reads never count.
+READ_TOOLS = ("read_file", "list_files", "search")
+NEW_READS = 20
+# What differs between two runs of the same tests without saying anything new: durations and clock times (TKT-11's
+# leaf ran the same failing test 35 times; "in 0.11s" / "in 0.12s" made each look like a new result), and where
+# an object lies in memory (TKT-59's leaf: 20 runs of one failing test, 19 "new" results, each with another
+# "<UnitConverter object at 0x73674f4e4860>")
+_TIMING = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds)\b|\(\d+:\d\d:\d\d\)|\b\d\d:\d\d:\d\d(?:\.\d+)?\b"
+                     r"|(?<=\b0x)[0-9a-fA-F]{6,}\b|(?<=\bid=')\d+(?=')")  # a Mock's repr: <Mock name='m' id='139…'>
+_TESTS_FAILED = re.compile(r"^(?:FAILED|ERROR) \S|\b\d+ (?:failed|errors?)\b|^not ok \d|^# fail [1-9]", re.MULTILINE)
+
+
+@dataclass
+class Progress:
+    """Whether a worker's run still gets anywhere, told after every tool call (after())."""
+    changes: int = 0  # the toolbox's count of file changes seen last
+    refusals: int = 0  # ... and of refused finishes
+    refused_keys: list[str] = field(default_factory=list)  # what the last refused finish was about
+    idle: int = 0  # tool steps since the last file change or new test result
+    results: set[int] = field(default_factory=set)  # the RESULT_TOOLS outputs seen (hashes, without timings)
+    last: str = ""  # the latest test result, said when the run ends
+    read: set[int] = field(default_factory=set)  # the READ_TOOLS outputs seen (hashes), at most NEW_READS
+    failed: dict[int, int] = field(default_factory=dict)  # each failing test result seen, and how often
+
+    def after(self, name: str, out: str, tools: ToolBox) -> str:
+        """Why the run makes no progress after this call, "" while it does."""
+        refusals = int(getattr(tools, "refusals", 0) or 0)
+        if name == "finish" and refusals > self.refusals:
+            refused = str(getattr(tools, "refused", "") or out)
+            keys = tickets.failure_keys(refused)
+            if keys and keys == self.refused_keys:
+                return (f"finish was refused twice in a row for the same reason ({', '.join(keys)}). Last "
+                        f"refusal:\n{refused[-3000:]}")
+            self.refused_keys = keys
+        self.refusals = refusals
+        changes = int(getattr(tools, "changes", 0) or 0)
+        moved, self.changes = changes > self.changes, changes
+        fresh = False
+        if name in RESULT_TOOLS:  # new: not seen in this run before (a result it flips back to is not)
+            before = len(self.results)
+            self.results.add(hash((name, _TIMING.sub("", out))))
+            fresh = len(self.results) > before
+            self.last = f"{name}: {out[-1500:]}"
+        learned = name in READ_TOOLS and self._new_read(out)
+        self.idle = 0 if moved or fresh or learned else self.idle + 1
+        if self.idle < IDLE_STEPS:
+            return ""
+        return (f"{IDLE_STEPS} tool steps without a file change, a new test result or anything new read."
+                + (f" Latest test result:\n{self.last}" if self.last else " No tests were run."))
+
+    def forgot(self) -> None:
+        """The run's history was replaced by its checkpoint: what it read is gone from its context, so reading it
+        again is finding out, not idling. Of the recipe manager's 73 runs ended as idle, 25 ended within 20 tool
+        steps of a checkpoint; TKT-137's run was ended 80 seconds after its compaction, on the 15 reads and one
+        test run it needed to see the code again. Test results stay seen: the same result twice says nothing new."""
+        self.read.clear()
+        self.idle = 0
+
+    def same_result(self, name: str, out: str) -> str:
+        """What a failing test result is given besides when the run has seen exactly this result before: of 335
+        test runs of the recipe manager's 8B leaf runs 206 returned a result the run already had, mostly right
+        after an edit that could not have changed it. "" for a new result or one that passed."""
+        if name == "run_command":  # a test run by hand (the acceptance check is run that way)
+            if out.startswith("exit code: 0") or not _TESTS_FAILED.search(out):
+                return ""
+        elif name not in ("run_tests", "run_checks") or "FAIL" not in out[:400]:
+            return ""
+        key = hash((name, _TIMING.sub("", out)))
+        n = self.failed.get(key, 0) + 1
+        self.failed[key] = n
+        return SAME_FAILURE.format(n=n) if n > 1 else ""
+
+    def _new_read(self, out: str) -> bool:
+        """Whether this read showed something the run had not seen (not an error, not a re-read), while fewer than
+        NEW_READS did."""
+        if len(self.read) >= NEW_READS or out.startswith(("error", "already in your context", "[same output")):
+            return False
+        before = len(self.read)
+        self.read.add(hash(out))
+        return len(self.read) > before
+
+
+def watches_progress(role: str, mode: str, terminal: str) -> bool:
+    """The no-progress rule holds for workers' task runs (builder, leaf, fixer), not for judges or chats."""
+    return mode == "task" and terminal == "finish" and (role or "").split(":")[0] in NO_PROGRESS_ROLES
 
 
 def _malformed_tool_call(e: Exception) -> bool:
@@ -167,7 +280,7 @@ def _compact_with_summary(pid: str, role: str, tag: dict, messages: list[dict], 
 BULKY_ARGS = ("content", "new", "old")  # write_file / edit_file payloads
 
 
-FILE_WRITES = ("write_file", "edit_file")
+FILE_WRITES = ("write_file", "edit_file", "replace_lines")
 
 
 def _calls_by_id(messages) -> dict[str, tuple[str, dict]]:
@@ -343,11 +456,30 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
     verdict: the run is a judge's: it ends with its terminal tool whatever happens. Out of steps, out of context for the
     second time or no longer calling tools, it is offered only that tool (VERDICT_CALLS times).
     The run is a sandbox holder: its first command requests the sandbox of its workspace, which it keeps until the
-    run ends (app/workspace/leases.py)."""
-    with leases.acting_as(pid, role, should_stop):
-        return _loop(pid, role, messages, tools, mode=mode, model=model, max_steps=max_steps, should_stop=should_stop,
-                     terminal=terminal, meter=meter, on_step=on_step, tag=tag, lean=lean, remind=remind,
-                     last_call=last_call, verdict=verdict)
+    run ends (app/workspace/leases.py). It is recorded (app/domain/runs.py): role, ticket, calls, tokens, outcome.
+    It is placed on one model server for all its calls (core/workers.placed; the loop keeps it on the default server
+    with workers.only_default())."""
+    run = runs.begin(pid, role, {**(meter or {}), **(tag or {})})
+    meter = {**(meter or {}), "tally": run["tally"]}  # its calls are counted into the run's record
+    res = None
+    try:
+        with ExitStack() as held:
+            # The run stays on one model server (core/workers.py), placed before anything waits. On the one-model
+            # server (core/swap.py) the whole run holds its model's turn, not each call; elsewhere it takes no turn.
+            calls_as = (meter or {}).get("role") or role  # the role its calls carry (_loop's meter)
+            spot = held.enter_context(workers.placed(calls_as, model or config.model_for(role), cancel=should_stop))
+            turn = swap.take_turn(spot, meter) if spot else held.enter_context(
+                swap.claim(role, model, meter, cancel=should_stop))
+            held.enter_context(leases.acting_as(pid, role, should_stop))
+            res = _loop(pid, role, messages, tools, mode=mode, model=model if turn == (model or config.model_for(role))
+                        else turn, max_steps=max_steps, should_stop=should_stop, terminal=terminal, meter=meter,
+                        on_step=on_step, tag=tag, lean=lean, remind=remind, last_call=last_call, verdict=verdict)
+        return res
+    except swap.Cancelled:
+        res = {"ok": False, "tool": None, "result": "stopped while it waited for its model's turn"}
+        return res
+    finally:
+        runs.end(run, res, terminal if mode == "task" else "")
 
 
 def wrap_up_at(limit: int) -> int:
@@ -369,6 +501,21 @@ def _repeat(seen: dict, name: str, args: dict, out: str, message: dict) -> str:
     return out
 
 
+def _stuck(seen: dict, name: str, args: dict, out: str) -> str:
+    """What to add to a call's answer when the model sent the same call with the same answer STUCK_AT times in a
+    row, or got the same error for the same call STUCK_AT times in this run (TKT-60's leaf took turns between one
+    refused edit and a re-read of the file, ten times); "" before that."""
+    key = f"{name}:{json.dumps(args, sort_keys=True, default=str)}"
+    last = seen.get(LAST_CALL_KEY) or {}
+    n = last["n"] + 1 if last.get("key") == key and last.get("out") == out else 1
+    errors = dict(last.get("errors") or {})
+    if out.startswith("error"):
+        errors[key] = (out, errors[key][1] + 1) if errors.get(key, ("", 0))[0] == out else (out, 1)
+        n = max(n, errors[key][1])
+    seen[LAST_CALL_KEY] = {"key": key, "out": out, "n": n, "errors": errors}
+    return STUCK.format(name=name, n=n) if n >= STUCK_AT else ""
+
+
 @dataclass
 class _Run:
     """What one run carries across its rounds."""
@@ -378,11 +525,19 @@ class _Run:
     compactions: int = 0
     nudges: int = 0
     seen: dict[str, dict] = field(default_factory=dict)  # read-only outputs already sent (_repeat)
+    progress: Progress | None = None  # a worker's run: the no-progress rule
 
     def compacted(self, summary: str) -> None:
         self.checkpoint = summary
         self.compactions += 1
-        self.seen.clear()  # the outputs it pointed to are gone
+        self.forgot()
+
+    def forgot(self) -> None:
+        """The history is replaced by the checkpoint: the outputs a repeat pointed to are gone, and so is what the
+        run had read."""
+        self.seen.clear()
+        if self.progress is not None:
+            self.progress.forgot()
 
     def must_decide(self) -> bool:
         """A judge that filled its context twice would only read the same things again: its verdict now."""
@@ -403,7 +558,8 @@ def _loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: st
     limit = max_steps or config.MAX_AGENT_STEPS
     reports = last_call and mode == "task" and terminal in tools.names
     rounds = max(1, int(config.AGENT_STEP_ROUNDS)) if reports else 1
-    state = _Run(reports, VERDICT if verdict else WORK)
+    state = _Run(reports, VERDICT if verdict else WORK,
+                 progress=Progress() if watches_progress(role, mode, terminal) else None)
     for rnd in range(1, rounds + 1):
         done = _round(pid, role, messages, tools, mode=mode, model=model, limit=limit, should_stop=should_stop,
                       terminal=terminal, meter=meter, on_step=on_step, tag=tag, lean=lean, remind=remind,
@@ -430,7 +586,7 @@ def _next_round(pid: str, role: str, tag: dict, messages: list[dict], tools: Too
     if summary:
         state.checkpoint = summary
         messages[_head(messages):] = [_compacted(summary, tools)]
-        state.seen.clear()
+        state.forgot()
     note = NEXT_ROUND.format(n=rnd + 1, rounds=rounds, limit=limit, term=terminal)
     messages.append({"role": "user", "content": note})
     store.emit(pid, "info", f"step limit of round {rnd}/{rounds} reached: "
@@ -462,6 +618,7 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
         if state.must_decide():
             return None
         reply = _chat(pid, role, tag, messages, tools, model, meter)
+        cut = bool(reply.pop("cut_off", False))
         calls = reply.get("tool_calls") or []
         if reply["content"]:
             store.emit(pid, "agent", reply["content"], role=role, **tag)
@@ -474,10 +631,10 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
             state.nudges += 1
             if state.nudges > 3:
                 return state.silent(reply["content"])
-            messages.append({"role": "user", "content": NUDGE.format(term=terminal)})
+            messages.append({"role": "user", "content": CUT_OFF if cut else NUDGE.format(term=terminal)})
             continue
         state.nudges = 0
-        done = _run_calls(pid, role, tag, reply, calls, tools, messages, state.seen, on_step, meter)
+        done = _run_calls(pid, role, tag, reply, calls, tools, messages, state.seen, on_step, meter, state.progress)
         if done is not None:  # task: finish / submit_verdict; chat: ask_user ends the turn
             return done
         note = remind() if remind else None
@@ -492,8 +649,9 @@ def _with(checkpoint: str, res: dict) -> dict:
 
 
 def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], tools: ToolBox, messages: list[dict],
-               seen: dict, on_step, meter: dict) -> dict | None:
-    """Run the reply's tool calls in order; the result once a terminal tool succeeded, else None."""
+               seen: dict, on_step, meter: dict, progress: Progress | None = None) -> dict | None:
+    """Run the reply's tool calls in order; the result once a terminal tool succeeded, the toolbox ended the run, or
+    the run makes no progress (progress), else None."""
     for call in calls:
         call.setdefault("id", uuid.uuid4().hex[:12])
         call.setdefault("type", "function")
@@ -512,7 +670,9 @@ def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], t
         ms = int((time.time() - t0) * 1000)
         store.emit(pid, "tool_result", out[:2000], role=role, tool=name, **tag)
         message = {"role": "tool", "tool_call_id": call["id"], "content": out}
-        message["content"] = _repeat(seen, name, args, out, message)
+        message["content"] = _repeat(seen, name, args, out, message) + _stuck(seen, name, args, out)
+        if progress is not None:
+            message["content"] += progress.same_result(name, out)
         messages.append(message)
         usage.record_tool(meter, tool=name, ms=ms, output=len(message["content"]) // 3, error=out.startswith("error"))
         if on_step:
@@ -521,6 +681,9 @@ def _run_calls(pid: str, role: str, tag: dict, reply: dict, calls: list[dict], t
             return {"ok": True, "tool": name, "result": out}
         if getattr(tools, "ended", ""):  # the toolbox ended the run as failed (finish refused too often)
             return {"ok": False, "tool": name, "result": tools.ended}
+        if progress is not None and (why := progress.after(name, out, tools)):
+            store.emit(pid, "warn", f"no progress, the run ends: {why[:300]}", role=role, **tag)
+            return {"ok": False, "tool": None, "result": f"no progress: {why}", "no_progress": True}
     return None
 
 

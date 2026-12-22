@@ -191,10 +191,27 @@ def _disconnect(c) -> None:
         raise SandboxError(f"{c.name} could not be taken off the network: {', '.join(_networks(c))}")
 
 
+LEAF_SEP = "."  # a leaf's workspace is "F1.TKT-7": feature ids and ticket ids never hold a dot
+
+
+def leaf_box(sid: str, tid: str) -> str:
+    """The workspace of leaf `tid` of feature `sid` built in a clone of its own (app/workspace/leafclones.py)."""
+    return f"{sid}{LEAF_SEP}{tid}"
+
+
+def split_leaf(box: str) -> tuple[str, str] | None:
+    """(feature, leaf) of a leaf's workspace, None for any other."""
+    sid, sep, tid = box.partition(LEAF_SEP)
+    return (sid, tid) if sep and sid and tid else None
+
+
 def _rel(sid: str) -> str:
-    """The workspace's folder inside the project's data: main, the user's demo, an arena, or a feature's clone."""
+    """The workspace's folder inside the project's data: main, the user's demo, an arena, a feature's clone or the
+    clone of one of its leaves."""
     if is_arena(sid):
         return f"{ARENA}/{sid}/workspace"
+    if parts := split_leaf(sid):
+        return f"features/{parts[0]}/leaves/{parts[1]}/workspace"
     return "workspace" if not sid else "demo/workspace" if sid == DEMO else f"features/{sid}/workspace"
 
 
@@ -221,7 +238,7 @@ def uses_terraform() -> bool:
 
 def key_for(cwd: Path) -> tuple[str, str] | None:
     """(project id, feature id) of the workspace cwd is in: feature '' for the main workspace, DEMO for the user's
-    demo, arena_box(...) for the exploiter's; None outside one."""
+    demo, arena_box(...) for the exploiter's, leaf_box(...) for a leaf's clone; None outside one."""
     from ..core import store
     try:
         rel = Path(cwd).resolve().relative_to(Path(store.PROJECTS_DIR).resolve())
@@ -232,6 +249,8 @@ def key_for(cwd: Path) -> tuple[str, str] | None:
         return parts[0], ""
     if len(parts) >= 3 and parts[1] == DEMO and parts[2] == "workspace":
         return parts[0], DEMO
+    if len(parts) >= 6 and parts[1] == "features" and parts[3] == "leaves" and parts[5] == "workspace":
+        return parts[0], leaf_box(parts[2], parts[4])
     if len(parts) >= 4 and parts[1] in ("features", ARENA) and parts[3] == "workspace":
         return parts[0], parts[2]
     return None
@@ -369,12 +388,12 @@ def ensure(pid: str, sid: str = "", prof: str | None = None):
             c = None
         if c is None:
             ensure_image()
-            cached = bool(env_tag) and provision.get().image_exists(env_tag)
-            _create(spec(pid, sid, prof, env_tag if cached else config.SANDBOX_IMAGE, env_tag), pid)
+            image = _start_image(env_tag)
+            _create(spec(pid, sid, prof, image, env_tag), pid)
             c = client.containers.get(sandbox_name)
             if c.status != "running":
                 c.start()
-            if env_tag and not cached:
+            if env_tag and image == config.SANDBOX_IMAGE:
                 _provision(pid, sid, prof, sandbox_name, env_tag)
             elif not env_tag:
                 _apply_env_script(pid, c)
@@ -383,6 +402,20 @@ def ensure(pid: str, sid: str = "", prof: str | None = None):
         if sandbox_name in _cut_off:  # whatever made or started it: an attack never reaches the network
             _disconnect(c)
         return c
+
+
+def _start_image(env_tag: str) -> str:
+    """The image a new sandbox starts from: the provisioned one of its playbooks; where those failed before, the
+    sandbox as far as they got (playbooks.failed_tag: they are not run again until they change, DevOps fixes them);
+    else the base image, and the playbooks run."""
+    if not env_tag:
+        return config.SANDBOX_IMAGE
+    p = provision.get()
+    if p.image_exists(env_tag):
+        return env_tag
+    if p.image_exists(failed := playbooks.failed_tag(env_tag)):
+        return failed
+    return config.SANDBOX_IMAGE
 
 
 def _provision(pid: str, sid: str, prof: str, sandbox_name: str, env_tag: str) -> None:
@@ -394,17 +427,40 @@ def _provision(pid: str, sid: str, prof: str, sandbox_name: str, env_tag: str) -
                        env={"CI": "1", "TERM": "dumb"}, timeout=PROVISION_TIMEOUT)
     if code != 0:
         store.emit(pid, "warn", f"sandbox {sandbox_name}: the playbooks ({'+'.join(kinds)}) failed (exit {code}); "
-                                f"not cached:\n{out[-1500:]}")
+                                f"later sandboxes start from where they stopped and do not run them again until "
+                                f"the playbooks change:\n{out[-1500:]}")
         note = f"the playbooks ({'+'.join(kinds)}) failed (exit {code}):\n{out[-1500:]}"
         p.exec(sandbox_name, ["bash", "-c", f"mkdir -p {shlex.quote(str(Path(PROVISION_NOTE).parent))} && "
                                             f"printf '%s\\n' {shlex.quote(note)} > {PROVISION_NOTE}"],
                workdir="/workspace", timeout=30)
+        _keep(pid, prof, sandbox_name, playbooks.failed_tag(env_tag))
         return
-    p.snapshot(sandbox_name, env_tag)
-    for old in p.list_images(playbooks.image_prefix(pid, prof)):
-        if old != env_tag:
-            p.remove_image(old)
+    _keep(pid, prof, sandbox_name, env_tag)
     store.emit(pid, "info", f"sandbox {sandbox_name}: provisioned with {'+'.join(kinds)}, cached as {env_tag}")
+
+
+_WORKSPACES = ("workspace", "demo/workspace", "features/*/workspace", "features/*/leaves/*/workspace",
+               f"{ARENA}/*/workspace")
+
+
+def _in_use(pid: str, prof: str) -> set[str]:
+    """The images of this profile some workspace of the project still starts from: its playbooks' tag, and that tag's
+    failed one. Leaves built side by side can have playbooks of their own (one broke base.yml, the feature's is fine):
+    pruning their images by "not the newest" made each evict the other's, and every sandbox ran the playbooks again."""
+    root = workspace_dir(pid).parent
+    tags = {playbooks.env_tag(pid, prof, ws, config.SANDBOX_IMAGE)
+            for pattern in _WORKSPACES for ws in root.glob(pattern) if ws.is_dir()}
+    return {t for tag in tags if tag for t in (tag, playbooks.failed_tag(tag))}
+
+
+def _keep(pid: str, prof: str, sandbox_name: str, tag: str) -> None:
+    """Save the sandbox as image `tag`; the profile's images no workspace starts from any more (older playbooks) go."""
+    p = provision.get()
+    p.snapshot(sandbox_name, tag)
+    keep = _in_use(pid, prof) | {tag}
+    for old in p.list_images(playbooks.image_prefix(pid, prof)):
+        if old not in keep:
+            p.remove_image(old)
 
 
 ENV_SCRIPT = "/workspace/.loopsmith/sandbox/setup.sh"

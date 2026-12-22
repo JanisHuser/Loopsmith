@@ -12,6 +12,7 @@ import shlex
 import uuid
 from pathlib import Path
 
+from . import deps
 from .playbooks import PROVISION_NOTE
 from .shell import run_shell
 
@@ -44,6 +45,7 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
         return {"skipped": True, "passed": None, "command": "", "output": "no test command in the plan"}
     if target.strip() not in ("", cmd, "pytest"):  # agents also pass the command itself: that is the whole suite
         cmd = targeted(cmd, target, ws)
+    installed = deps.failure(deps.install(ws))  # the project's declared dependencies, in this sandbox
     tmp, kind = _tmp(), None
     full = cmd
     if coverage and not target:
@@ -55,12 +57,13 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
               f"rm -rf {tmp}\nexit $code")
     code, out = run_shell(script, ws, timeout)
     body, _, cov_raw = out.partition(f"{MARK}COV")
-    res = {"skipped": False, "passed": code == 0, "exit": code, "command": cmd, "output": body[-6000:],
+    res = {"skipped": False, "passed": code == 0, "exit": code, "command": cmd,
+           "output": installed + digest(body, 6000),
            "coverage": None, "coverage_tool": None}
     if kind:
         if f"{MARK}NOCOV" in body:
             res["coverage_tool"] = "missing"
-            res["output"] = body.replace(f"{MARK}NOCOV\n", "")[-6000:]
+            res["output"] = installed + digest(body.replace(f"{MARK}NOCOV\n", ""), 6000)
         else:
             res["coverage_tool"] = "ok"
             res["coverage"] = _parse_coverage(cov_raw)
@@ -215,6 +218,7 @@ def run_app(ws: Path, run: dict | None, ready_timeout: int = 60, smoke_timeout: 
     one the tests ran in, so what setup installs must be there too. When the app does not run and the sandbox's
     playbooks failed when it was created (sandbox.PROVISION_NOTE), the result says so."""
     run = run or {}
+    setup = "; ".join(x for x in (deps.command(ws), setup.strip()) if x)  # a fresh sandbox: the declared ones too
     start, ready, smoke = (run.get(k, "").strip() for k in ("start", "ready", "smoke"))
     if not start and not smoke:
         return {"skipped": True, "passed": None, "stage": "skipped", "output": "", "log": "",
@@ -281,6 +285,100 @@ def missing_modules(output: str, ws: Path) -> list[str]:
     return [m for m in dict.fromkeys(found) if m.split(".")[0] not in own]
 
 
+_WARNINGS = re.compile(r"^=+ warnings summary =+\n.*?(?=^=+ |\Z)", re.M | re.S)
+
+
+_SECTION = re.compile(r"^=+ (FAILURES|ERRORS) =+$\n(.*?)(?=^=+ |\Z)", re.M | re.S)
+_TEST = re.compile(r"^_{3,} (.+?) _{3,}$", re.M)
+_WHERE = re.compile(r"^\S+\.py:\d+: ")
+_SUMMARY = re.compile(r"^=+ short test summary info =+$.*", re.M | re.S)
+_TOTALS = re.compile(r"^=+ .*\b(?:failed|passed|error|errors|no tests ran)\b.* =+$", re.M)
+KEY_LINES = 12  # E lines kept of one failing test
+
+
+def without_warnings(output: str) -> str:
+    """Test output without pytest's warnings summary: dozens of deprecation warnings at the end push the failing
+    assertion out of the tail a worker is shown (the recipe manager's `assert os.path.exists('docs')`)."""
+    return _WARNINGS.sub("(pytest's warnings summary left out)\n", output)
+
+
+_SESSION = re.compile(r"^=+ test session starts =+$", re.M)
+_HEADER = re.compile(r"^(?:platform \S+ -- Python|cachedir: |rootdir: |configfile: |plugins: |asyncio: mode=).*\n",
+                     re.M)
+# pytest's and Python's own frames on the way to a test file that does not import: the error is below them
+_INTERNAL = re.compile(r"^(?:\S*/site-packages/(?:_pytest|pluggy)/\S+|<frozen importlib\.\w+>"
+                       r"|\S*/python\d[\d.]*/(?:importlib/__init__|ast)\.py):\d+: in .*\n(?:[ \t]+.*\n){0,2}", re.M)
+
+
+def quiet(output: str) -> str:
+    """pytest's output without what says nothing about the failure: a plugin's warning before the session starts,
+    the session's header (platform, plugins, ...) and pytest's own frames above a collection error. Every result the
+    recipe manager's workers got began with 1100 characters of those; where the test file did not import, the
+    error itself came last, after ten frames of importlib."""
+    start = _SESSION.search(output)
+    before = output[:start.start()] if start else ""
+    if before and "Warning" in before and not re.search(r"Error|Traceback", before):
+        output = output[start.start():] if start else output
+    return _INTERNAL.sub("", _HEADER.sub("", output))
+
+
+def _key_lines(lines: list[str]) -> list[str]:
+    """Of one failing test's traceback: the test's own failing line and the innermost one (>), what pytest says (E),
+    and the place it failed (the last file.py:N:); its last lines when it has none of those."""
+    fail = [ln for ln in lines if ln.startswith(">")]
+    errs = [ln for ln in lines if ln.startswith("E ")][:KEY_LINES]
+    where = [ln for ln in lines if _WHERE.match(ln)][-1:]
+    return [*dict.fromkeys(fail[:1] + fail[-1:]), *errs, *where] or lines[-8:]
+
+
+def _failures(text: str) -> list[str]:
+    """Each failing test of pytest's output, shortened to what says why: its name, the line that failed (>), what
+    pytest says about it (E) and where (file.py:N:); a block without those (a crash) keeps its last lines."""
+    out = []
+    for section in _SECTION.finditer(text):
+        body = section.group(2)
+        heads = list(_TEST.finditer(body))
+        for i, head in enumerate(heads):
+            lines = body[head.end(): heads[i + 1].start() if i + 1 < len(heads) else len(body)].strip("\n").split("\n")
+            key = [ln[:300] for ln in _key_lines(lines)]
+            out.append("\n".join([f"___ {head.group(1)} ___", *key]))
+    return out
+
+
+def digest(output: str, limit: int) -> str:
+    """At most `limit` characters of test output that still say what failed. Short output stays as it is (without
+    pytest's warnings). Longer pytest output becomes each failing test's key lines (_failures) and pytest's own
+    summary, as many tests as fit; other output keeps its start and its end. A plain tail, as it was, cut off the
+    failing assertion whenever the failures were long or warnings followed them."""
+    text = quiet(without_warnings(output))
+    if len(text) <= limit:
+        return text
+    tests = _failures(text)
+    summary = m.group(0).strip() if (m := _SUMMARY.search(text)) else ""
+    if not summary and (found := _TOTALS.findall(text)):
+        summary = found[-1]
+    if not tests and not summary:
+        start = limit // 3
+        return f"{text[:start]}\n[... {len(text) - limit} characters left out ...]\n{text[-(limit - start - 60):]}"
+    if len(summary) > limit // 2:  # many failures: the first lines and pytest's totals
+        totals: str = (_TOTALS.findall(summary) or [""])[-1]
+        first = summary[: limit // 2 - len(totals) - 40].rsplit("\n", 1)[0]
+        hidden = summary.count("\n") - first.count("\n") - 1
+        summary = f"{first}\n[... {hidden} more lines ...]\n{totals}"
+    kept: list[str] = []
+    room = limit - len(summary) - 120
+    for block in tests:
+        if len(block) + 1 > room:
+            if not kept:  # the first one at least, shortened
+                kept.append(block[: max(room - 4, 0)] + " ...")
+            break
+        kept.append(block)
+        room -= len(block) + 1
+    left = len(tests) - len(kept)
+    note = [f"[{left} more failing test{'s' if left != 1 else ''} left out]"] if left else []
+    return "\n".join(["(the failing tests, shortened)", *kept, *note, summary])
+
+
 def summary(kind: str, r: dict | None) -> str:
     """One readable block for prompts and the UI."""
     if not r:
@@ -290,7 +388,7 @@ def summary(kind: str, r: dict | None) -> str:
     if kind == "tests":
         cov = f", coverage {r['coverage']}%" if r.get("coverage") is not None else ""
         return (f"tests: {'PASS' if r['passed'] else 'FAIL'} (`{r['command']}` exit {r['exit']}{cov})\n"
-                + ("" if r["passed"] else r["output"][-2500:]))
+                + ("" if r["passed"] else digest(r["output"], 2500)))
     if kind == "run":
         txt = f"run: {'PASS' if r['passed'] else 'FAIL'}: {r['detail']}"
         if not r["passed"]:

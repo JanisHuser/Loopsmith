@@ -179,7 +179,7 @@ function renderRequirements() {
     pane.dataset.req = cur.id;
   }
   bindRequirements(list);
-  if (state.tab === "requirements") window.renderPhone?.();
+  if (state.tab === "requirements") { window.renderPhone?.(); window.loadReqFiles?.(); }
 }
 function showRequirement(id) {
   if (isPhone()) return showPhoneReq(id);

@@ -6,7 +6,7 @@ from app.chat import sessions as chat
 from app.project import mockups
 from app.core import store
 from app.agents import chat as chat_agent
-from app.agents import designer
+from app.agents import ui_designer
 
 HTML = "<!doctype html><html><body><button>Save</button></body></html>"
 
@@ -77,7 +77,7 @@ def test_agent_tools_save_and_send_markups_to_the_user_for_checking(project):
     mockups.save(project, "login", HTML)
     mockups.set_markups(project, "login", [{"x": 0, "y": 0, "comment": "a"}, {"x": 0, "y": 0, "comment": "b"}])
     saved = []
-    hooks = designer.tool_hooks(project, on_save=saved.append)
+    hooks = ui_designer.tool_hooks(project, on_save=saved.append)
     assert "OPEN MARKUPS:\n#1 a" in hooks["read_mockup"]("login")
     out = hooks["save_mockup"](name="login", html=HTML.replace("Save", "Store"), resolved="#1")
     assert out == ("saved docs/mockups/login.html (2 line(s) changed; visible changes: text); #1 now wait for the user "
@@ -92,7 +92,7 @@ def test_agent_tools_save_and_send_markups_to_the_user_for_checking(project):
 
 def test_an_identical_save_is_refused(project):
     mockups.save(project, "login", HTML)
-    out = designer.tool_hooks(project)["save_mockup"](name="login", html=HTML, resolved="1")
+    out = ui_designer.tool_hooks(project)["save_mockup"](name="login", html=HTML, resolved="1")
     assert out.startswith("error: this HTML is identical")
 
 
@@ -105,7 +105,8 @@ def test_a_class_rename_is_no_visible_change_and_keeps_markups_open(project):
     mockups.save(project, "calc", GRID.format(c="function-card"))
     mark = {"x": 0, "y": 0, "w": 0.5, "h": 0.5, "comment": "one grid for all functions"}
     mockups.set_markups(project, "calc", [mark])
-    out = designer.tool_hooks(project)["save_mockup"](name="calc", html=GRID.format(c="function-item"), resolved="#1")
+    save = ui_designer.tool_hooks(project)["save_mockup"]
+    out = save(name="calc", html=GRID.format(c="function-item"), resolved="#1")
     assert "visible changes: none" in out and "WARNING: nothing the user can see changed" in out
     assert mockups.get(project, "calc")["markups"][0]["status"] == "open"
 

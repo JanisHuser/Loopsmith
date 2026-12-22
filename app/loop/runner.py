@@ -29,8 +29,8 @@ def is_running(pid: str, lane: str | None = None) -> bool:
 
 
 def lanes_running(pid: str) -> set[str]:
-    """The lanes (features) with a job queued or running."""
-    return {i.lane for i in workqueue.find_all(pid, kind=workqueue.TASK) if i.lane}
+    """The lanes (features) with a job queued or running; a leaf's job ("F1/TKT-7") counts for its feature."""
+    return {i.lane.split("/")[0] for i in workqueue.find_all(pid, kind=workqueue.TASK) if i.lane}
 
 
 def is_queued(pid: str) -> bool:
@@ -58,12 +58,12 @@ def stop(pid: str) -> None:
 
 
 def stop_lane(pid: str, lane: str) -> bool:
-    """Stop the job of one feature's lane (the others go on). False when none runs."""
-    job = _job(pid, lane)
-    if job is None or not lane:
-        return False
-    workqueue.cancel(job)
-    return True
+    """Stop the job of one feature's lane and its leaves' jobs (the other lanes go on). False when none runs."""
+    jobs = [j for j in workqueue.find_all(pid, kind=workqueue.TASK)
+            if lane and (j.lane == lane or j.lane.startswith(f"{lane}/"))]
+    for job in jobs:
+        workqueue.cancel(job)
+    return bool(jobs)
 
 
 def wait(pid: str, timeout: float = 5.0) -> bool:
@@ -103,8 +103,13 @@ def launch(pid: str, target, *args, lane: str = "", on_done=None) -> None:
             with branches.resolving(merging.resolver(pid, ev)):  # merge conflicts go to the merge agent
                 target(pid, ev, *args)
         except Stopped:
-            _ended(pid, lane, "stopped", "stopped by user")
-            store.emit(pid, "phase", "Stopped by user" + (f" ({lane})" if lane else ""))
+            if "/" in lane:  # a leaf's job, stopped with its lane: a lane that halts on a shared failure goes on to
+                # the diagnosis and the other lanes build on (F6's halt showed the whole project as stopped); a
+                # feature's job the user stopped reports that itself
+                store.emit(pid, "info", f"{lane}: stopped with its lane")
+            else:
+                _ended(pid, lane, "stopped", "stopped by user")
+                store.emit(pid, "phase", "Stopped by user" + (f" ({lane})" if lane else ""))
         except Exception as e:
             _ended(pid, lane, "error", str(e))
             store.emit(pid, "error", f"{lane + ': ' if lane else ''}{e}\n{traceback.format_exc()[-2000:]}")
@@ -126,12 +131,20 @@ def launch(pid: str, target, *args, lane: str = "", on_done=None) -> None:
         _finished(pid)
 
     label = _label(target) + (f" · {lane}" if lane else "")
+    if not lane:  # the project's own job: what a restart of the engine would interrupt (loop/resume.py)
+        store.update(pid, job=job_name(target))
     workqueue.submit(pid, workqueue.TASK, label, run, on_cancel=cancelled, on_done=done, lane=lane)
 
 
 def _ended(pid: str, lane: str, status: str, detail: str) -> None:
     """A job stopped or failed: the project shows it (a lane's end also shows on the project, the loop is over)."""
     store.update(pid, orch=None, status=status, phase_detail=f"{lane}: {detail}" if lane else detail)
+
+
+def job_name(target) -> str:
+    """The job as module.function ("pipeline.run"), kept on the project as `job`."""
+    mod = (getattr(target, "__module__", "") or "").rsplit(".", 1)[-1]
+    return f"{mod}.{getattr(target, '__name__', 'job')}"
 
 
 def _label(target) -> str:

@@ -159,3 +159,32 @@ def test_normalize_reads_a_planner_that_still_writes_sprints():
     feature_plan.normalize(plan, ["REQ-1"])
     assert "sprints" not in plan and [x["id"] for x in plan["features"]] == ["F0", "F1"]
     assert "sprint" not in plan["tasks"][0] and {t["feature"] for t in plan["tasks"]} == {"F0", "F1"}
+
+
+def test_a_later_feature_claims_the_criteria_that_need_its_work():
+    """RecipeManager: REQ-1's import from a web page needed F6's importer, and failed QA in F1 to F5."""
+    p = plan(features=[{"id": "F1", "goal": "recipes", "requirements": ["REQ-1"]},
+                      {"id": "F2", "goal": "import", "requirements": ["REQ-2"], "after": ["F1"],
+                       "criteria": ["REQ-1.3", "REQ-2.1", "REQ-9.1", "nonsense", "REQ-1.3"]},
+                      {"id": "F3", "goal": "more", "requirements": ["REQ-3", "REQ-4"], "criteria": ["REQ-1.3"]}])
+    feature_plan.normalize(p, REQS)
+    f1, f2, f3 = p["features"][1:]
+    assert f2["criteria"] == ["REQ-1.3"] and "criteria" not in f3  # its own, unknown and taken claims are dropped
+    assert feature_plan.later_criteria(p, f1) == {"REQ-1.3"}  # held from F2 on
+    assert feature_plan.later_criteria(p, f2) == set() and feature_plan.later_criteria(p, None) == set()
+    assert "REQ-1" in feature_plan.scope(p, f2)  # it verifies the criterion it claims
+    f2["status"] = "done"
+    assert feature_plan.later_criteria(p, f3) == set()
+
+
+def test_own_criteria_are_those_of_its_requirements_not_claimed_later_and_its_claims():
+    p = {"requirements": [{"id": "REQ-1", "acceptance_criteria": ["a", "b", "c"]},
+                          {"id": "REQ-2", "acceptance_criteria": ["d"]}],
+         "plan": {"features": [{"id": "F1", "requirements": ["REQ-1"], "status": "todo"},
+                               {"id": "F2", "requirements": ["REQ-2"], "status": "todo",
+                                "criteria": ["REQ-1.3", "REQ-1.9"]}]}}
+    f1, f2 = p["plan"]["features"]
+    assert feature_plan.own_criteria(p, f1) == ["REQ-1.1", "REQ-1.2"]
+    assert feature_plan.own_criteria(p, f2) == ["REQ-2.1", "REQ-1.3"]  # REQ-1.9 does not exist
+    f2["status"] = "done"
+    assert feature_plan.own_criteria(p, f1) == ["REQ-1.1", "REQ-1.2", "REQ-1.3"]

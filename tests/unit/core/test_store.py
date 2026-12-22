@@ -53,14 +53,38 @@ def test_create_project_clones_without_an_upstream(projects, original, monkeypat
 def worked_on(original):
     """The repo after an earlier Loopsmith project pushed its data to it."""
     data = '{"description": "old", "requirements": [{"id": "R1", "title": "old", "description": "old"}]}'
-    gitrepo.commit(original, {".loopsmith/requirements.json": data, ".loopsmith/sessions/old.json": "{}"}, "old")
+    plan = '{"stack": "Python", "contract": "calc.py", "tasks": []}'
+    gitrepo.commit(original, {".loopsmith/requirements.json": data, ".loopsmith/REQUIREMENTS.md": "# old\n",
+                              ".loopsmith/plan.json": plan, ".loopsmith/sessions/old.json": "{}"}, "old")
     return original
 
 
 def test_importing_a_repo_resumes_its_loopsmith_data(projects, worked_on):
-    p = store.create_project("calc", "", {"mode": "clone", "url": str(worked_on), "branch": "main"})
-    assert [r["id"] for r in p["requirements"]] == ["R1"]
+    p = store.create_project("calc", "mine", {"mode": "clone", "url": str(worked_on), "branch": "main"})
+    assert p["plan"]["stack"] == "Python" and p["built"]
     assert (store.lsdir(p["id"]) / "sessions" / "old.json").exists()
+
+
+def test_the_copy_of_the_requirements_an_older_loopsmith_left_is_no_source_and_goes(projects, worked_on):
+    """The requirements are the files in docs/requirements/ and nothing else: a second place that holds them is a
+    second truth."""
+    p = store.create_project("calc", "mine", {"mode": "clone", "url": str(worked_on), "branch": "main"})
+    assert p["requirements"] == [] and p["description"] == "mine" and "stories" not in p
+    ls = store.lsdir(p["id"])
+    assert not (ls / "requirements.json").exists() and not (ls / "REQUIREMENTS.md").exists()
+    assert gitrepo.git(store.workspace(p["id"]), "status", "--porcelain") == ""  # the removal is committed
+
+
+def test_a_save_writes_no_copy_of_the_requirements_into_the_repo(projects):
+    p = store.create_project("calc", "a calculator")
+    p["requirements"] = [{"id": "REQ-1", "title": "Add", "description": "adds", "acceptance_criteria": ["2 + 3 is 5"],
+                          "verification": "automated", "priority": "must"}]
+    p["tickets"] = [{"id": "TKT-1", "title": "t", "status": "ready"}]
+    ls = store.lsdir(p["id"])
+    (ls / "REQUIREMENTS.md").write_text("# what a branch from before brought\n")
+    store.save(p)
+    assert sorted(f.name for f in ls.iterdir() if f.is_file()) == ["tickets.json"]
+    assert store.load(p["id"])["requirements"][0]["id"] == "REQ-1"  # the project's data keeps what it derived
 
 
 def test_importing_fresh_leaves_out_the_loopsmith_data(projects, worked_on):
@@ -142,3 +166,61 @@ def test_a_new_project_ignores_run_output(projects):
     store.git_commit(p["id"], "TKT-1: work")
     tracked = subprocess.run(["git", "ls-files"], cwd=ws, capture_output=True, text=True).stdout.split()
     assert "app.py" in tracked and not {".coverage", "htmlcov/index.html", "recipes.db", ".ruff_cache/x"} & set(tracked)
+
+
+def test_nothing_is_written_while_only_reading(projects):
+    # the web process serves reads inside reads_only: the engine is the only writer of data/
+    p = store.create_project("calc", "")
+    with store.reads_only():
+        for write in (lambda: store.save(p), lambda: store.emit(p["id"], "info", "x"),
+                      lambda: store.save_session(p["id"], {"id": "s1"}), lambda: store.git_commit(p["id"], "m")):
+            with pytest.raises(RuntimeError, match="only reads"):
+                write()
+        assert store.load(p["id"])["name"] == "calc"  # reading is what it is for
+    store.emit(p["id"], "info", "after it, writing works again")
+
+
+def test_the_event_log_can_be_read_page_by_page(tmp_path, monkeypatch):
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    p = store.create_project("log", "x")
+    for i in range(7):
+        store.emit(p["id"], "info", f"e{i}")
+    with open(store.project_dir(p["id"]) / "events.jsonl", "ab") as fh:
+        fh.write(b"{damaged\n")
+    store.emit(p["id"], "info", "e7")
+    seen, off = [], 0
+    while page := store.read_events_page(p["id"], off, 3)[0]:
+        seen += [e["text"] for e in page if e["text"].startswith("e")]
+        off = store.read_events_page(p["id"], off, 3)[1]
+    assert seen == [f"e{i}" for i in range(8)]  # all of it, in order, the damaged line skipped
+    assert store.read_events_page(p["id"], off, 3) == ([], off)
+
+
+
+def test_a_file_is_replaced_whole_or_not_at_all(tmp_path, monkeypatch):
+    f = tmp_path / "project.json"
+    f.write_text("old")
+    synced = []
+    monkeypatch.setattr(store.os, "fsync", lambda fd: synced.append(fd))
+    store.write_whole(f, "new")
+    assert f.read_text() == "new" and synced and list(tmp_path.iterdir()) == [f]
+
+    def fails(fd):
+        raise OSError("disk full")
+    monkeypatch.setattr(store.os, "fsync", fails)
+    with pytest.raises(OSError):
+        store.write_whole(f, "half")
+    assert f.read_text() == "new"  # what was there stays
+
+
+def test_one_damaged_project_or_chat_does_not_take_the_others_away(monkeypatch, tmp_path):
+    """The PC is switched off every evening: a project.json or a chat cut off in the middle made the engine's start
+    (resume.recover lists the projects) and the chat list fail."""
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    good, bad = store.create_project("good", "test"), store.create_project("bad", "test")
+    (store.project_dir(bad["id"]) / "project.json").write_text('{"id": "bad", "na')
+    assert [r["id"] for r in store.list_projects()] == [good["id"]]
+    s = store.create_session(good["id"], "requirements")
+    d = store.main_workspace(good["id"]) / store.LS / "sessions"
+    (d / "zz-torn.json").write_text('{"id": "zz-torn", "mess')
+    assert [x["id"] for x in store.list_sessions(good["id"])] == [s["id"]]

@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from ..core import config, models, workers
+from ..core import config, models, swap, workers
 from .deps import guard
 
 router = APIRouter()
@@ -46,8 +46,13 @@ def ollama_use(body: NameIn):
 
 @router.get("/api/models/servers")
 def model_servers():
-    """Every model server a call can go to (LLM_BASE_URL + LLM_WORKERS), checked live, and the setting's error."""
-    return {"servers": workers.probe(), "error": workers.status()["error"]}
+    """Every model server a call can go to (LLM_BASE_URL + LLM_WORKERS), checked live, the setting's error, and the
+    role groups whose model no server runs (unserved), and with one model at a time the model whose turn it is
+    (swap)."""
+    servers = workers.probe()
+    available = {s["url"]: s["available"] for s in servers if s.get("ok")}
+    return {"servers": servers, "error": workers.status()["error"],
+            "unserved": workers.unserved(workers.GROUPS, available), "swap": swap.state()}
 
 
 @router.get("/api/models/roles")

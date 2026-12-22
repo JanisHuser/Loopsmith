@@ -1,6 +1,7 @@
 """Model calls: picks a model server (app/core/workers.py), hands the call to that server's provider
 (app/core/providers: OpenAI-compatible, Anthropic, ...), retries a stalled one, meters it and turns the reply into an
 assistant message. Calls are in the OpenAI chat shape whatever the provider (app/core/providers/base.py)."""
+import itertools
 import json
 import re
 import threading
@@ -11,7 +12,7 @@ from typing import Any
 
 import httpx
 
-from . import config, livecalls, providers, usage, workers
+from . import config, livecalls, providers, swap, usage, workers
 from .providers import LLMError, Stalled, Unreachable
 
 __all__ = [
@@ -28,40 +29,77 @@ __all__ = [
 ]
 
 
+AGE = 120  # seconds a waiting call keeps its rank; then it goes before newer calls of any rank (nothing starves)
+
+
+def rank(role: str | None) -> int:
+    """Which waiting call gets a free slot first: 0 for work on a ticket in flight (leaf, builder, QA, review,
+    supervisor), 1 for planning and writing checks ahead (requirements, planning, tests). A leaf waited 40 minutes
+    behind the planning of six later features on one GPU slot otherwise."""
+    return 1 if workers.group_of(role) in ("requirements", "planning", "tests") else 0
+
+
 class Gate:
     """Hands each model call a free slot on a model server (app/core/workers.py: the default endpoint with
     config.LLM_PARALLEL slots, 0 = no limit, plus LLM_WORKERS). Waiting chat calls go before waiting task calls, so a
-    chat is answered between two steps of a running loop instead of after it (app/loop/workqueue.py)."""
+    chat is answered between two steps of a running loop instead of after it (app/loop/workqueue.py). Among the
+    others, work on tickets goes before planning ahead (rank), then first come, first served; a call waiting longer
+    than AGE goes before newer ones whatever its rank. A call takes a free slot only if no call before it in that
+    order would get the same server."""
 
     def __init__(self) -> None:
         self._cv = threading.Condition()
         self._busy = 0
         self._urgent = 0  # chat calls waiting for a slot
+        self._waiting: dict[int, dict] = {}  # by arrival: the calls waiting for a slot
+        self._seq = itertools.count()
 
-    def _take(self, urgent: bool, role: str | None, skip: set[str]) -> workers.Worker | None:
-        if not urgent and self._urgent:
+    @staticmethod
+    def _order(e: dict, now: float) -> tuple[int, int, int]:
+        return (0 if e["urgent"] else 1, e["rank"] if now - e["t"] < AGE else 0, e["seq"])
+
+    def _take(self, me: dict) -> workers.Worker | None:
+        if not me["urgent"] and self._urgent:
             return None
-        return workers.try_acquire(role, skip)
+        mine = workers.peek(me["role"], me["skip"], me["model"], me["only"])
+        if mine is None:
+            return None
+        now = time.time()
+        first = self._order(me, now)
+        for other in self._waiting.values():
+            if other is not me and self._order(other, now) < first:
+                theirs = workers.peek(other["role"], other["skip"], other["model"], other["only"])
+                if theirs is not None and theirs.url == mine.url:
+                    return None  # it goes first
+        return workers.try_acquire(me["role"], me["skip"], me["model"], me["only"])
 
     @contextmanager
-    def slot(self, urgent: bool, role: str | None = None, skip: set[str] | None = None) -> Iterator[workers.Worker]:
+    def slot(self, urgent: bool, role: str | None = None, skip: set[str] | None = None, model: str | None = None,
+             only: str | None = None) -> Iterator[workers.Worker]:
+        """A slot for a call of `role` asking for `model`; only: on that server (the call's run is placed there)."""
         skip = skip or set()
-        if not workers.able(role, skip):
+        if not [w for w in workers.able(role, skip) if only is None or w.url == only]:
             raise LLMError(f"no model server takes the role {role or 'default'!r}")
         with self._cv:
+            seq = next(self._seq)
+            me = {"seq": seq, "t": time.time(), "urgent": urgent, "rank": rank(role), "role": role, "skip": skip,
+                  "model": model, "only": only}
+            self._waiting[seq] = me
             if urgent:
                 self._urgent += 1
             try:
-                while (w := self._take(urgent, role, skip)) is None:
+                while (w := self._take(me)) is None:
                     self._cv.wait(5)  # also picks up a worker whose cooldown ended or a changed setting
             finally:
+                del self._waiting[seq]
                 if urgent:
                     self._urgent -= 1
+                self._cv.notify_all()  # the next in line may go now
             self._busy += 1
         try:
             yield w
         finally:
-            workers.release(w)
+            workers.release(w, model, role)
             with self._cv:
                 self._busy -= 1
                 self._cv.notify_all()
@@ -88,16 +126,71 @@ def chat(messages: list[dict], tools: list[dict] | None = None, model: str | Non
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
+    urgent = bool((meter or {}).get("session"))  # chats: session
+    if (spot := workers.placement_for(role)) is not None:
+        return _placed(spot, body, meter, len(tools or []), urgent)
     tried: set[str] = set()
+    outage = Outage()
+    with swap.claim(role, wanted, meter) as turn:  # one model at a time: the call waits for its model's turn
+        while True:
+            with gate.slot(urgent=urgent, role=role, skip=tried, model=turn) as w:
+                try:
+                    return _call({**body, "model": w.model or turn}, w, meter, len(tools or []))
+                except Unreachable:
+                    workers.mark_down(w)
+                    tried.add(w.url)
+                    if workers.able(role, tried):
+                        continue  # the next server
+                    if not outage.goes_on():
+                        raise
+            outage.pause()  # outside the slot: every server was tried, they get all of them again
+            tried.clear()
+
+
+class Outage:
+    """No model server that takes a call can be reached (the model server restarts, the GPU PC reboots, the network
+    drops): the call waits and tries them all again for up to LLM_OUTAGE_WAIT seconds from the first failure, instead
+    of ending its run and with it the whole loop."""
+
+    PAUSE = 10  # seconds between two tries
+
+    def __init__(self) -> None:
+        self._until: float | None = None
+
+    def goes_on(self) -> bool:
+        """Whether the call may wait and try again; False once the outage outlasted LLM_OUTAGE_WAIT."""
+        now = time.time()
+        if self._until is None:
+            self._until = now + max(0, int(config.LLM_OUTAGE_WAIT))
+        return now < self._until
+
+    def pause(self) -> None:
+        time.sleep(self.PAUSE)
+
+
+def _placed(spot: workers.Placement, body: dict, meter: dict | None, ntools: int, urgent: bool) -> dict:
+    """A call of a placed run (workers.placed): on the run's server. When that one cannot be reached it is skipped
+    for a while and the run moves (workers.move); landing on the one-model server it takes its model's turn there
+    (swap.take_turn). The run's messages are its own, so it goes on where it was. A run on an extra worker moves to
+    the default server before a call once its model has a free slot there and its turn is open (workers.promote)."""
+    if not workers.is_default(spot.worker) and swap.admits(spot.model):
+        workers.promote(spot)
+    outage = Outage()
     while True:
-        with gate.slot(urgent=bool((meter or {}).get("session")), role=role, skip=tried) as w:  # chats meter a session
+        if not any(w.url == spot.worker.url for w in workers.able(spot.role)) and not workers.move(spot, spot.worker):
+            raise LLMError(f"no model server takes the role {spot.role or 'default'!r}")
+        turn = swap.take_turn(spot, meter)
+        model = turn if spot.turn else body["model"]
+        with gate.slot(urgent=urgent, role=spot.role, model=model, only=spot.worker.url) as w:
             try:
-                return _call({**body, "model": w.model or wanted}, w, meter, len(tools or []))
+                return _call({**body, "model": w.model or model}, w, meter, ntools)
             except Unreachable:
                 workers.mark_down(w)
-                tried.add(w.url)
-                if not workers.able(role, tried):
+                if workers.move(spot, w):
+                    continue
+                if not outage.goes_on():
                     raise
+        outage.pause()  # nowhere else to go: the run's server again, outside the slot
 
 
 def _call(body: dict, w: workers.Worker, meter: dict | None, ntools: int) -> dict:
@@ -129,7 +222,12 @@ def _call(body: dict, w: workers.Worker, meter: dict | None, ntools: int) -> dic
     out: dict[str, Any] = {"role": "assistant", "content": content}
     if calls:
         out["tool_calls"] = calls
+    if data["choices"][0].get("finish_reason") in CUT_OFF:
+        out["cut_off"] = True  # runtime takes it out again: never sent back to a server
     return out
+
+
+CUT_OFF = ("length", "max_tokens")  # finish reasons of a reply that hit the output limit (OpenAI, Anthropic)
 
 
 STALL_RETRIES = 1  # a stalled call is aborted and sent again this many times

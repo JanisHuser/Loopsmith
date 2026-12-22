@@ -4,12 +4,15 @@ The prod check (app/loop/prod_check.py) is DevOps': the app must start in a fres
 The project-level gates (tests, run, structure, quality) are decided here; the Reviewer agent
 (app/agents/reviewer.py) judges each requirement."""
 import json
+import re
 from pathlib import Path
 
 from ..agents.reviewer import Reviewer
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store
-from ..project import clarify, tickets
+from ..domain import checks as criteria_checks
+from ..domain import criteria
+from ..project import checkrules, clarify, tickets
 from ..workspace import clones, phases, quality, sandbox, screenshots, ticketwork, treeguard
 from ..workspace.shell import run_shell
 from . import acceptance, prod_check, report, runner
@@ -18,8 +21,11 @@ from .report import GATES
 
 
 def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool = True,
-           label: str = "") -> tuple[list[dict], dict]:
+           label: str = "", later: set[str] | None = None, review: bool = True) -> tuple[list[dict], dict]:
     """`scope` limits the round to those requirements (a feature); the gates always cover the whole project.
+    `later`: criteria a later feature delivers, not held in this round (feature_plan.later_criteria).
+    review=False: the checks and gates decide, no reviewer is asked and no requirement's verdict is changed (the QA
+    of a specified leaf: its parent and its feature are reviewed).
     Returns (per-requirement results, project-level gates)."""
     p = store.load(pid)
     reqs = [r for r in p["requirements"] if scope is None or r["id"] in scope]
@@ -30,7 +36,7 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     clones.sync_checks(pid)  # in a feature's clone: the locked checks, whatever a command did to them
     acceptance.run_setup(pid)
     quality.write_configs(store.lsdir(pid), g)
-    checks = _run_checks(pid, stop_ev, p, reqs)
+    checks = _run_checks(pid, stop_ev, p, reqs, later or set())
     runner.step(pid, "unit_tests", f"Iteration {p['iteration']}: unit tests and coverage")
     tests = phases.run_tests(ws, p["plan"], timeout=900, coverage=True)
     store.emit(pid, "gate", phases.summary("tests", tests).split("\n")[0], gate="tests", passed=tests["passed"])
@@ -39,15 +45,23 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     run = _run_app(pid, stop_ev, p, g, smoke_blocks, prod_check.gate_note(prod)) if g["RUN_IN_VERIFY"] else None
     gates = {"tests": slim_tests(tests), "run": run, "structure": slim(analysis["structure"]),
              "quality": slim(analysis["quality"]), "iteration": p["iteration"]}
-    round_info = "\n".join([phases.summary("tests", tests), phases.summary("run", run) if run else "run: off",
-                            quality.summary(analysis, 15)])
+    # what a requirement's reviewer goes by; structure and quality are gates of their own, and a small reviewer
+    # that was shown their findings failed REQ-4 over lint and directory names although its check passed
+    round_info = "\n".join([phases.summary("tests", tests), phases.summary("run", run) if run else "run: off"])
     results = []
     whole = treeguard.code_state(ws)
     broken = tests.get("passed") is False or (run is not None and run.get("passed") is False)
     for req in reqs:
         runner.check(stop_ev)
         runner.step(pid, "review", f"Iteration {p['iteration']}: QA reviewing {req['id']}")
-        result = _judge(pid, stop_ev, p, req, checks.get(req["id"]), round_info, req_code(ws, p, req["id"], whole),
+        held = {**req, "later_criteria": sorted(set(criteria.ids(req)) & (later or set()))}
+        if not review:
+            c = checks.get(req["id"])
+            ok = c is None or c["passed"]
+            results.append({"id": req["id"], "passed": ok, "check": c, "verdict": None,
+                            "outcome": "PASS" if ok else "FAIL", "code": ""})
+            continue
+        result = _judge(pid, stop_ev, p, held, checks.get(req["id"]), round_info, req_code(ws, p, req["id"], whole),
                         broken=broken)
         results.append({"id": req["id"], **result})
     def record(p: dict) -> None:
@@ -61,19 +75,157 @@ def verify(pid: str, stop_ev, scope: set[str] | None = None, smoke_blocks: bool 
     return results, gates
 
 
-def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict]) -> dict[str, dict]:
+def _run_checks(pid: str, stop_ev, p: dict, reqs: list[dict], later: set[str]) -> dict[str, dict]:
     """TEST: the locked acceptance checks."""
     checks: dict[str, dict] = {}
     for req in reqs:
         runner.check(stop_ev)
-        cmd = (req.get("check") or {}).get("command")
-        if cmd:
+        if (req.get("check") or {}).get("command"):
             runner.step(pid, "acceptance_tests", f"Iteration {p['iteration']}: acceptance test of {req['id']}")
-            code, out = run_shell(cmd, store.workspace(pid), config.COMMAND_TIMEOUT)
-            checks[req["id"]] = {"exit": code, "passed": code == 0, "output": out[-4000:]}
-            store.emit(pid, "check", f"{req['id']} check {'PASS' if code == 0 else 'FAIL'} (exit {code})",
-                       req=req["id"], passed=code == 0)
+            c = run_check(store.workspace(pid), req, later, p.get("plan"))
+            if c.get("void"):  # judged by review this round; acceptance.ensure_checks has it written again
+                store.emit(pid, "warn", f"{req['id']} check not run, it says nothing about the code:\n"
+                                        f"{checkrules.note(c['void'])}", req=req["id"])
+                continue
+            checks[req["id"]] = c
+            store.emit(pid, "check", f"{req['id']} check {'PASS' if c['passed'] else 'FAIL'} (exit {c['exit']})"
+                                     + (f": {c['summary']}" if c["summary"] else ""),
+                       req=req["id"], passed=c["passed"])
     return checks
+
+
+# A check that talks to the app over HTTP needs it running. The recipe manager's REQ-5 check fetched
+# http://localhost:8000 nine times, "fetch failed", and no ticket could ever pass it. One that names localhost
+# (project/checkrules.py) is run with the plan's app started; so is one whose output says nobody answered.
+_NO_APP = re.compile(r"ECONNREFUSED|fetch failed|Connection refused|Failed to establish a new connection"
+                     r"|Connect call failed|connection attempts failed", re.IGNORECASE)
+_CHECK_EXIT = "__LOOPSMITH_CHECK_EXIT__"
+WITH_APP = "(run with the app started by the plan's run commands, since the check talks to it over HTTP)"
+VOID = ("NOT RUN: this check says nothing about the code (it cannot pass, or cannot fail, whatever the code does), "
+        "so it is not held against the code:\n{why}\nThe Verifier writes it again before the next QA round.")
+NO_APP = ("(the check talks to the app over HTTP, but the app did not start with the plan's run commands: {why}. "
+          "The check ran without it.)")
+
+
+_REQUEST = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE) (/\S*?)(?:\?\S*)?(?: HTTP/[\d.]+)?\"? (\d{3})\b")
+_NUMBER = re.compile(r"/\d+(?=/|$)")
+_RAISED = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception)\b.*$", re.MULTILINE)
+APP_SAID = ("What the app logged while the check ran (the requests it did not answer with success, what it logged "
+            "before an error, what it raised):")
+
+
+_NAMES_ERROR = re.compile(r"(?:Error|Exception)\b|\bERROR\b")
+_NO_TABLE = re.compile(r"no such table:? ?[`'\"]?([\w.]+)|relation \"([\w.]+)\" does not exist"
+                       r"|Table '([\w.]+)' doesn't exist")
+NO_TABLE = ("  -> The app has no table `{table}`. A check starts the app on the database a fresh checkout has (the "
+            "database files git ignores are removed first), so only what the app itself does when it starts counts: "
+            "a table your tests, a script or a command of yours created is not there. Read the code that creates "
+            "the tables when the app starts and make it create `{table}`. With an ORM: compare the base class whose "
+            "tables that code creates with the base class the model of `{table}` is defined on (two bases of the "
+            "same name in two modules are two sets of tables), and see that the model's module is imported before. "
+            "Then run the check again.")
+
+
+def no_table(log: str) -> str:
+    """What a worker is told when the app answered without a table of its database: '' when the log names none.
+    The recipe manager's builder model read "no such table: vendors", found that create_all made no table on the
+    base the app's start imports and made them on the models' base, and went on to change the model's id column:
+    in its clone the table had always been there, left by its own tests."""
+    m = _NO_TABLE.search(log or "")
+    return NO_TABLE.format(table=next(g for g in m.groups() if g)) if m else ""
+
+
+def _reason(before: list[str]) -> list[str]:
+    """Of what the app logged before it answered with an error, the lines that say why: the last two, and the
+    latest line shortly before them that names an error. A message of several lines ends in its details: the vendor
+    bug's worker was shown the parameters of a statement and a link to SQLAlchemy's help, and not the line above
+    them, "(sqlite3.OperationalError) no such table: vendors"."""
+    named = next((x for x in reversed(before[-8:-2]) if _NAMES_ERROR.search(x)), None)
+    return [*([named] if named else []), *before[-2:]]
+
+
+def app_said(log: str, limit: int = 12) -> str:
+    """What the app's log says about a failing check: each request it answered with a redirect or an error, counted,
+    with what it logged right before the first such answer, and the errors it raised. '' when it logged neither. A
+    check from outside says "expected 201, got 500": the recipe manager's worker on the bug for seven such criteria
+    ended without a change, while the app's log named the one route behind all seven (POST /api/v1/vendors/) and
+    why ("'contact_email' is an invalid keyword argument for Vendor")."""
+    seen: dict[str, int] = {}
+    why: dict[str, list[str]] = {}
+    before: list[str] = []  # what was logged since the last request
+    for line in (log or "").splitlines():
+        m = _REQUEST.search(line)
+        if m is None:
+            if line.strip():
+                before.append(line.strip()[:300])
+            continue
+        method, path, status = m.groups()
+        if status[0] in "345":
+            key = f"{method} {_NUMBER.sub('/<id>', path)} -> {status}"
+            seen[key] = seen.get(key, 0) + 1
+            if status[0] == "5" and before:
+                why.setdefault(key, _reason(before))
+        before = []
+    shown = {x for lines in why.values() for x in lines}
+    raised = [x for x in dict.fromkeys(m.group(0).strip()[:300] for m in _RAISED.finditer(log or ""))
+              if x not in shown]
+    rows = []
+    for key, n in sorted(seen.items(), key=lambda kv: -kv[1])[:limit]:
+        rows += [f"  {key}" + (f" ({n} times)" if n > 1 else ""), *(f"      {x}" for x in why.get(key, []))]
+    rows += [f"  raised: {x}" for x in raised[-5:]]
+    if rows and (hint := no_table(log)):
+        rows.append(hint)
+    return "\n".join([APP_SAID, *rows]) if rows else ""
+
+
+def _with_app(ws: Path, cmd: str, plan: dict) -> tuple[int, str, str] | str:
+    """The check `cmd` run while the plan's app is up (started and ready): (exit, output, the app's log); why not,
+    when the app did not get ready. The smoke command is left out: it is the run gate's."""
+    r = phases.run_app(ws, {**(plan.get("run") or {}), "smoke": ""}, smoke_timeout=config.COMMAND_TIMEOUT,
+                       after_ready=f"( {cmd} ) 2>&1; echo {_CHECK_EXIT}$?", setup=plan.get("setup_command") or "")
+    out = str(r.get("after_ready") or "")
+    if _CHECK_EXIT not in out:
+        return str(r.get("detail") or "it did not get ready")
+    body, _, code = out.rpartition(_CHECK_EXIT)
+    return int(code.strip()) if code.strip().lstrip("-").isdigit() else 1, body, str(r.get("log") or "")
+
+
+def run_check(ws: Path, req: dict, later: set[str] | None = None, plan: dict | None = None) -> dict:
+    """The requirement's check, judged by its criteria (domain/checks.py): those in `later` are not held. plan: the
+    project's plan; a check that talks to the app over HTTP is run with the plan's app started.
+    {exit, passed, output, criteria, summary}. A check that breaks the rules of a check (project/checkrules.py: it
+    starts the app itself, it is written for a framework the project does not have, ...) is not run: its result
+    says why in `void`, and whoever asked treats the requirement as one without a check. The recipe manager's REQ-4
+    check could not pass; three QA rounds sent tickets back over it."""
+    cmd = criteria_checks.command(req["check"]["command"])
+    plan = plan or {}
+    found = [why] if (why := checkrules.hollow(cmd, ws)) else checkrules.flaws(
+        req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws), later=later)
+    if found:
+        return {"exit": -1, "passed": False, "void": found, "output": VOID.format(why=checkrules.note(found)),
+                "criteria": {"passed": False, "by": "exit", "criteria": {}, "later": []},
+                "summary": "not run: the check says nothing about the code as it is"}
+    can_start = bool(((plan.get("run") or {}).get("start") or "").strip())
+    served: tuple[int, str, str] | str | None = None
+    if can_start and checkrules.needs_app(checkrules.sources(ws, cmd), plan):
+        served = _with_app(ws, cmd, plan)
+    if not isinstance(served, tuple):
+        code, out = run_shell(cmd, ws, config.COMMAND_TIMEOUT)
+        if served is None and code != 0 and can_start and _NO_APP.search(out):
+            served = _with_app(ws, cmd, plan)
+    note, app = NO_APP.format(why=served) if isinstance(served, str) else "", ""
+    if isinstance(served, tuple):
+        (code, out, log), note = served, WITH_APP
+        app = app_said(log) if code != 0 else ""
+    if code != 0 and "has no table" not in app and (hint := no_table(out)):
+        # A check that imports the app (a test client) has the app's errors in its own output, and no log: the
+        # recipe manager's REQ-10 check failed on "no such table: recipes" for a ticket whose file was a view; its
+        # workers and the supervisor went after the status code of another route, six runs long.
+        app = "\n".join(x for x in (app, f"What the check's output says about the app:\n{hint}") if x)
+    ids = criteria.ids(req)
+    v = criteria_checks.verdict(out, code, ids, set(ids) - later if later and set(ids) & later else None)
+    return {"exit": code, "passed": v["passed"], "criteria": v, "summary": criteria_checks.summary(v), "app": app,
+            "output": "\n".join(x for x in (note, phases.digest(out, 4000), app) if x)}
 
 
 def _static(pid: str, p: dict, tests: dict) -> dict:
@@ -128,7 +280,9 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
     if check and not check["passed"] and streak < 2:
         # Deterministic failure: the test output is the feedback. No need to spend a review.
         passed = False
-    elif req.get("passed_review") and check and check["passed"]:
+    elif req.get("passed_review") and check and check["passed"] and _reviewed(req, check) and (
+            not (req.get("check") or {}).get("early") or (code and (req.get("result") or {}).get("code") == code)):
+        # (a check that passed before its tickets were built says little: its verdict holds for the code it saw)
         # Reviewed before and the check still passes: no regression, keep the verdict.
         passed = True
         verdict = (req.get("result") or {}).get("verdict")
@@ -147,7 +301,9 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
                    "repro_steps": []}
     else:
         # Also reached when a check keeps failing: the reviewer then judges whether the CHECK is wrong.
-        check_txt = f"command: {cmd}\nexit {check['exit']}\n{check['output'][-2500:]}" if check else ""
+        check_txt = (f"command: {cmd}\nexit {check['exit']}"
+                     + (f"\n{check['summary']}" if check.get("summary") else "")
+                     + f"\n{check['output'][-2500:]}") if check else ""
         if streak >= 2:
             check_txt += (f"\n\nNOTE: this check has failed {streak} verification rounds in a row despite fixes. "
                           f"Read the check script itself critically: if it cannot pass for a correct "
@@ -168,6 +324,16 @@ def _judge(pid: str, stop_ev, p: dict, req: dict, check: dict | None, round_info
     acceptance.set_req(pid, req["id"], result=result, fail_streak=streak,
                        passed_review=bool(passed and verdict and verdict.get("passed")))
     return result
+
+
+def _reviewed(req: dict, check: dict) -> bool:
+    """The review that passed held every criterion this check holds now: a criterion a feature took on since (it
+    was a later one's before) is reviewed, not taken as passed."""
+    now = set((check.get("criteria") or {}).get("criteria") or {})
+    before = ((req.get("result") or {}).get("check") or {}).get("criteria") or {}
+    if not now or before.get("by") != "criteria":
+        return True
+    return now <= set(before.get("criteria") or {})
 
 
 def smoke_not_blocking(run: dict) -> dict:
@@ -218,12 +384,13 @@ def _settle_question(pid: str, req: dict, verdict: dict, code: str, broken: bool
 
 def escalate(pid: str, req: dict, verdict: dict, code: str = "") -> None:
     """QA could not verify a story: ask the user (once per open question), noting the code it was about."""
-    p = store.load(pid)
-    c = clarify.ask(p, "story", req["id"], verdict.get("missing") or verdict.get("evidence") or "QA needs more "
-                    "information to verify this story", f"reviewer:{req['id']}")
-    if code:
-        c["code"] = code
-    store.save(p)
+    def ask(p: dict) -> dict:
+        c = clarify.ask(p, "story", req["id"], verdict.get("missing") or verdict.get("evidence") or "QA needs more "
+                        "information to verify this story", f"reviewer:{req['id']}")
+        if code:
+            c["code"] = code
+        return c
+    c = store.mutate(pid, ask)
     store.emit(pid, "clarification", f"{c['id']} {req['id']} NEEDS REVIEW: {c['question'][:300]}")
 
 

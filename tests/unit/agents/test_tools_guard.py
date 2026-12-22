@@ -70,6 +70,46 @@ def test_with_a_reason_a_command_may_delete_existing_code(ws):
     assert "undone" not in run(tb, "rm mod.py") and not (ws / "mod.py").exists()
 
 
+def test_the_file_of_a_tickets_own_test_is_never_moved_or_deleted(ws):
+    """The recipe manager's TKT-66 is done by recipes/test_import_service.py::test_partial_import_failure. Its worker
+    moved the file to tests/unit/, with a reason, and worked 80 minutes on the copy: every finish was refused for a
+    test that "does not exist", and the ticket was FAILED for the user."""
+    commit(ws, {"recipes/test_imp.py": CODE, "recipes/test_small.py": "def test_b():\n    assert True\n"}, "tests")
+    tb = box(ws)
+    tb.done_by = {"recipes/test_imp.py": ["recipes/test_imp.py::test_a"],
+                  "recipes/test_small.py": ["recipes/test_small.py::test_b"]}
+    out = tb.execute("allow_rewrite", {"paths": "recipes/test_imp.py", "reason": "moving it to tests/unit"})[0]
+    assert "you may now rewrite or delete recipes/test_imp.py" in out
+    assert "stays at its path" in out and "recipes/test_imp.py::test_a" in out  # said before it is tried
+    for command in ("mkdir -p tests/unit && mv recipes/test_imp.py tests/unit/test_imp.py", "rm recipes/test_imp.py",
+                    "git rm -q recipes/test_small.py",  # a short file too
+                    "git mv recipes/test_imp.py tests_imp.py && echo 'x = 1' > tests_imp.py"):
+        out = run(tb, command)
+        assert "error: undone: recipes/test_" in out and "QA runs it at that path" in out, command
+        assert "edit_file" in out and "allow_rewrite" not in out  # the way on, and not the one that does not help
+        assert (ws / "recipes/test_imp.py").read_text() == CODE and (ws / "recipes/test_small.py").exists()
+        assert not (ws / "tests/unit/test_imp.py").exists()  # the move is undone; a changed copy is a file of its own
+    assert "undone" not in run(tb, "echo 'def test_a(): assert 1' > recipes/test_imp.py")  # its content may change
+    assert "undone" not in run(tb, "cp recipes/test_imp.py tests/test_more.py")  # and a copy elsewhere is its own
+    out = run(tb, "rm recipes/test_imp.py; rm mod.py")  # both rules in one command, each with its own way on
+    assert "error: undone: recipes/test_imp.py stays" in out and "mod.py (deleted)" in out and "allow_rewrite" in out
+    assert (ws / "mod.py").read_text() == CODE and (ws / "recipes/test_imp.py").exists()
+
+
+def test_a_file_that_is_not_there_is_answered_with_what_to_do_next(ws):
+    """TKT-66's worker read the test file it had moved away three times: "[Errno 2] No such file or directory:
+    '/data/projects/…'"."""
+    tb = ToolBox(ws, "builder", ["read_file", "write_file"], guard=True)
+    tb.done_by = {"tests/test_calc.py": ["tests/test_calc.py::test_add"]}
+    out = tb.execute("read_file", {"path": "nope/calc.py"})[0]
+    assert out.startswith("error: nope/calc.py does not exist. list_files shows what does; search without path")
+    out = tb.execute("read_file", {"path": "tests/test_calc.py"})[0]
+    assert "does not exist. It is where this ticket's own test goes (tests/test_calc.py::test_add)" in out
+    assert "write_file" in out and "Errno" not in out
+    (ws / "pkg").mkdir()
+    assert "is a directory. list_files" in tb.execute("read_file", {"path": "pkg"})[0]
+
+
 def test_a_builder_may_rework_its_own_new_file_as_often_as_it_needs(ws):
     tb = box(ws)
     tb.execute("write_file", {"path": "new.py", "content": CODE})
@@ -181,7 +221,50 @@ def test_undo_changes_keeps_to_what_the_builder_may_write(later_run):
     assert make().execute("undo_changes", {"paths": ""})[0].startswith("error: give the files")
 
 
+def test_undo_changes_may_put_a_playbook_back(later_run, monkeypatch):
+    """A version that was there is no new playbook: the rule that sends writes to write_playbook does not stop it."""
+    ws, make = later_run
+    monkeypatch.setenv("SANDBOX_ENV_AGENT", "always")
+    commit(ws, {"ansible/base.yml": "# broken\n"}, "TKT-2: a playbook")
+    tb = make()
+    assert tb.execute("write_file", {"path": "ansible/base.yml", "content": "# x\n"})[0].startswith("error:")
+    assert "removed" in tb.execute("undo_changes", {"paths": "ansible/base.yml"})[0]
+    assert not (ws / "ansible" / "base.yml").exists()
+
+
 def test_a_ticket_may_drop_what_it_only_added(later_run):
     ws, make = later_run
     commit(ws, {"vendor.py": STUB + CODE}, "TKT-2: more than asked")
     assert edit(make(), "vendor.py", CODE, "").startswith("edited")
+
+
+def test_undo_changes_says_first_what_it_takes_away_from_a_file_the_run_edited(later_run):
+    """The recipe manager's TKT-137 and TKT-21 each had REQ-2's check at 10 of 11 criteria, broke a file with one
+    edit and called undo_changes "to revert my changes": the file went back to before the ticket, and the check to 1
+    of 11."""
+    ws, make = later_run
+    tb = make()
+    first = CODE.splitlines()[0]
+    assert "edited" in tb.execute("edit_file", {"path": "vendor.py", "old": first, "new": first + "  # broken"})[0]
+    edited = (ws / "vendor.py").read_text()
+    out = tb.execute("undo_changes", {"paths": "vendor.py"})[0]
+    assert out.startswith("not undone yet") and "BEFORE YOUR TICKET" in out and "not only your last edit" in out
+    assert "edit_file" in out and "call undo_changes again" in out and (ws / "vendor.py").read_text() == edited
+    assert "back as it was before your ticket" in tb.execute("undo_changes", {"paths": "vendor.py"})[0]  # it is meant
+    assert (ws / "vendor.py").read_text() == STUB
+
+
+@pytest.mark.parametrize("command", ["git checkout HEAD -- vendor.py", "cd . && git restore vendor.py", "git stash",
+                                     "git reset --hard", "git -C . commit -am x"])
+def test_a_worker_on_a_ticket_never_changes_gits_state_in_the_shell(later_run, command):
+    """The recipe manager's TKT-115 was refused undo_changes on a file other tickets had changed too, ran
+    `git checkout HEAD -- src/app/main.py`, and six criteria of REQ-2 that had passed failed again."""
+    ws, make = later_run
+    (ws / "vendor.py").write_text(CODE + "# this run's work\n")
+    out = run(make(), command)
+    assert out.startswith("error: not run: `git ") and "undo_changes" in out and "edit_file" in out
+    assert (ws / "vendor.py").read_text() == CODE + "# this run's work\n"
+    assert "error: not run" not in run(make(), "git log --oneline -1") + run(make(), "git diff --stat")
+    plain = ToolBox(ws, "builder", ["run_command"], guard=True)  # no ticket (the merge agent, a setup): as before
+    assert "error: not run" not in run(plain, "git status --short")
+

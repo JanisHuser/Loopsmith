@@ -2,6 +2,7 @@
 (stored in <data>/settings.json). Access values as attributes, e.g. `config.LLM_MODEL` — always current."""
 import json
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -24,16 +25,31 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "LLM_API_KEY": ("Model", "API key", "secret", "local", "llama-server --api-key, or the provider's key"),
     "LLM_WORKERS": ("Model", "More model servers (workers)", "text", "",
                     "one per line: base URL, then optional model=<name> roles=builder,review,… slots=<calls at once> "
-                    "key=<api key> provider=openai|anthropic, e.g. http://macbook.local:8080/v1 "
-                    "model=qwen2.5-coder-7b roles=ask slots=1. "
+                    "key=<api key> provider=openai|anthropic think=off (no thinking first: a thinking model like "
+                    "qwen3 on a slow machine), e.g. http://macbook.local:8080/v1 model=qwen2.5-coder-7b roles=ask "
+                    "slots=1. "
                     "Each model call goes to the least busy server that takes its role; an unreachable one is skipped "
-                    "for a minute. Roles: requirements, planning, builder, tests, review, ask"),
+                    "for a minute. Roles: requirements, planning, builder, leaf, tests, review, ask"),
     "REVIEW_MODEL": ("Models per role", "Legacy: reviewer + test-writer model", "str", "",
                      "superseded by the per-role models below"),
     "MODEL_REQUIREMENTS": ("Models per role", "Thinker + Realist (concept, user stories, chat)", "str", "", "empty = default model"),
     "MODEL_PLANNING": ("Models per role", "Planning (plan, contract, feature planning)", "str", "",
                        "few calls: use your strongest model"),
     "MODEL_BUILDER": ("Models per role", "Builder (build, fix, build chats)", "str", "", "most tokens go here: fast + good at code"),
+    "LLM_SWAP": ("Model", "One model at a time on the default server", "bool", False,
+                 "the default model server holds one model at a time and loads the one a call names (llama-server "
+                 "router mode with --models-max 1, or Ollama): Loopsmith gives the models turns, does all the work a "
+                 "loaded model has before switching, and plans every feature ahead on the planning model"),
+    "SWAP_MAX_HOLD": ("Model", "Longest model turn (s)", "int", 1800,
+                      "with one model at a time: after this long a model takes no new runs while another waits"),
+    "SWAP_LINGER": ("Model", "Model turn grace (s)", "int", 20,
+                    "with one model at a time: a model that just went idle keeps its turn this long, for the next "
+                    "ticket of a lane"),
+    "MODEL_LEAF": ("Models per role", "Leaf worker (small specified tickets)", "str", "",
+                   "a fast 7-8B coder that fits the GPU; empty = the builder model"),
+    "LEAF_SKIP_FAILING": ("Models per role", "Skip a leaf model that keeps failing", "bool", True,
+                          "while the leaf model finished at most 1 of 8 of its runs in the last 3 hours, tickets start "
+                          "on the builder model; after that it is tried again"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
     "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "", "ideally a different model than the builder"),
     "MODEL_ASK": ("Models per role", "Ask chats", "str", "", "anything fast"),
@@ -45,6 +61,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "LLM_TIMEOUT": ("Model", "Request timeout (s)", "int", 900, "slow local models need a long timeout"),
     "LLM_STALL_TIMEOUT": ("Model", "Stall timeout (s)", "int", 180,
                           "abort and retry a call that sends nothing for this long; 0 = no streaming"),
+    "LLM_OUTAGE_WAIT": ("Model", "Wait for an unreachable model server (s)", "int", 600,
+                        "when no model server can be reached a call tries again every 10 s for this long before "
+                        "its run fails, so a restarting model server does not end the loop; 0 = fail at once"),
     "CONTEXT_BUDGET": ("Model", "Context budget (tokens)", "int", 48000, "keep below the server's context size"),
     "MODEL_HOST_URL": ("Model host", "Model host URL", "str", "", "e.g. http://gpu-pc:8079 — enables downloads"),
     "MODEL_HOST_TOKEN": ("Model host", "Model host token", "secret", "", "the --token of model_host.py"),
@@ -76,15 +95,31 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "WORKERS": ("Queue", "Workers", "int", 3,
                 "how many queue items (chat turns and loop tasks) run at once; chats are picked first and one worker "
                 "is always kept free for them"),
+    "LEAF_PARALLEL": ("Queue", "Leaves at once", "int", 1,
+                      "specified leaves of one feature built side by side, each in a clone of its own "
+                      "(docs/parallel-leaves.md); 1 = one at a time. Workers must be at least this + 1 (one stays "
+                      "free for chats)"),
+    "LEAF_SHARED_FILES": ("Queue", "Files leaves never share", "text", "",
+                          "one glob per line: a leaf that names one of them runs alone (a name without / matches in "
+                          "any folder, dir/** everything under it); empty = dependency manifests and lock files "
+                          "(requirements*.txt, pyproject.toml, setup.py/cfg, package.json, package-lock.json, "
+                          "yarn.lock, pnpm-lock.yaml, Cargo.toml/lock, go.mod/sum), __init__.py, migrations/**, "
+                          "alembic/**"),
     "LLM_PARALLEL": ("Queue", "Model calls at once", "int", 1,
                      "on the default model server; calls beyond this (and beyond the slots of the other model "
                      "servers) wait, chats first; raise it when the server serves several requests at once "
                      "(llama-server --parallel N); 0 = no limit"),
     "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
+    "RESUME_ON_START": ("Loop", "Continue interrupted builds when Loopsmith starts", "bool", False,
+                        "a build that was running when Loopsmith stopped (a restart, a reboot, a new version) is "
+                        "queued again by itself, at most 3 times an hour; off = it waits for Continue loop"),
     "MAX_AGENT_STEPS": ("Loop", "Max tool steps per agent task", "int", 60, ""),
     "AGENT_STEP_ROUNDS": ("Loop", "Step-limit rounds per worker run", "int", 3,
                           "at the step limit a worker writes a checkpoint (changes, next steps), its conversation is "
                           "compacted to it and it gets the step limit again; after this many rounds it must report"),
+    "PLAN_AHEAD": ("Features", "Features planned ahead", "int", 2,
+                   "with one model at a time: the Scrum Master plans the features that may start now and at most this "
+                   "many after them; the next one is planned when a feature ends"),
     "BUILD_MODE": ("Features", "Build mode", "select", "features",
                    "features = the architecture (F0) for the whole system, then feature by feature, every ticket "
                    "checked by QA; all_at_once = build every task, then verify and fix everything. Applies to new "
@@ -95,6 +130,11 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "TICKET_QA_MAX_FAILS": ("Features", "QA failures per ticket", "int", 3,
                             "a ticket that fails QA goes back to the backlog with priority A; after this many failures "
                             "in a row it is FAILED instead (0 = no limit)"),
+    "TICKET_JUDGE_ROUNDS": ("Features", "Times the QA agent sends a ticket back", "int", 2,
+                            "a ticket that names no files is read by the QA agent once its checks pass. The agent "
+                            "sends it back at most this many times since the ticket was last given to a worker; "
+                            "after that its checks decide, as for a specified leaf, and the feature's QA round holds "
+                            "the feature's requirements (0 = no limit)"),
     "TICKET_MAX_FAILURES": ("Features", "Failures per ticket (in all)", "int", 8,
                             "every failure of a ticket counts: a worker run that does not finish, a QA failure, the "
                             "feature's QA sending it back. After this many the ticket is FAILED and waits for you; "
@@ -109,6 +149,12 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                                "checks, missing modules or gate) gets a supervisor's diagnosis before its next worker "
                                "run; a stuck ticket about to be FAILED gets one first. Workers get 3 runs to follow a "
                                "diagnosis, even past the other limits (0 = never)"),
+    "LANE_HALT_AFTER": ("Features", "Halt a lane when tickets share a failure", "int", 2,
+                        "when this many tickets of one feature that are not done fail for the same reason (the same "
+                        "missing module, failing test or broken app), the feature's lane halts: its running leaves "
+                        "stop, the supervisor diagnoses the shared cause once, and DevOps (environment), the plan's "
+                        "repair or a repair ticket on the builder model brings the project back to a working state "
+                        "before the lane goes on (0 = never)"),
     "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
                               "a worker writes a short status update to its ticket at least this often (0 = off)"),
     "FEATURE_ON_FAIL": ("Features", "When a feature fails QA", "select", "stop",
@@ -248,13 +294,42 @@ def value(key: str):
     return OLD_VALUES.get(key, {}).get(v, v)
 
 
+HIDDEN = "********"
+_WORKER_KEY = re.compile(r"(?<![\w-])key=(\S+)")
+
+
+def hide_keys(text: str) -> str:
+    """LLM_WORKERS as the UI gets it: each server's `key=` hidden. The setting is text, so its keys were returned
+    to everyone who can reach GET /api/settings."""
+    return _WORKER_KEY.sub(f"key={HIDDEN}", text or "")
+
+
+def restore_keys(text: str, stored: str) -> str:
+    """LLM_WORKERS as it is saved: a line that comes back with its key hidden keeps the key stored for its URL.
+    ValueError when there is none (a new server, or its URL was changed): the key has to be typed."""
+    keys = {}
+    for line in (stored or "").splitlines():
+        if (m := _WORKER_KEY.search(line)) and line.split():
+            keys[line.split()[0].rstrip("/")] = m.group(1)
+    out = []
+    for line in (text or "").splitlines():
+        m = _WORKER_KEY.search(line)
+        if m and m.group(1) == HIDDEN:
+            url = line.split()[0].rstrip("/")
+            if url not in keys:
+                raise ValueError(f"LLM_WORKERS: no key is stored for {url}: type its key instead of {HIDDEN}")
+            line = line[:m.start(1)] + keys[url] + line[m.end(1):]
+        out.append(line)
+    return "\n".join(out)
+
+
 def public() -> list[dict]:
-    """For the UI: secrets are reported as set / not set, never returned."""
+    """For the UI: secrets are reported as set / not set, never returned; the keys in LLM_WORKERS are hidden."""
     out = []
     for k in sorted(FIELDS, key=_display_order):
         spec = FIELDS[k]
         group, label, kind, default, help_ = spec[:5]
-        v = value(k)
+        v = hide_keys(value(k)) if k == "LLM_WORKERS" else value(k)
         old = RENAMED.get(k, "")
         source = "settings" if k in _overrides() or old in _overrides() else (
             "env" if k in os.environ or old in os.environ else "default")
@@ -270,6 +345,7 @@ def public() -> list[dict]:
 
 def update(changes: dict) -> None:
     """None or a missing key leaves a value alone; '' on a non-secret resets it to the env/default."""
+    workers_now = str(value("LLM_WORKERS")) if changes.get("LLM_WORKERS") else ""  # value() takes the lock itself
     with _lock:
         data = json.loads(SETTINGS_FILE.read_text() or "{}") if SETTINGS_FILE.exists() else {}
         for k, v in changes.items():
@@ -280,6 +356,8 @@ def update(changes: dict) -> None:
             if v == "" and kind not in ("secret", "text"):
                 data.pop(k, None)
                 continue
+            if k == "LLM_WORKERS":
+                v = restore_keys(str(v), workers_now)
             check_value(k, v)
             data[k] = _cast(kind, v) if kind != "secret" else str(v)
         SETTINGS_FILE.write_text(json.dumps(data, indent=2))
@@ -317,22 +395,28 @@ def reset(key: str) -> None:
 ROLE_KEYS = {"requirements": "MODEL_REQUIREMENTS", "chat-requirements": "MODEL_REQUIREMENTS",
              "chat-realist": "MODEL_REQUIREMENTS",
              "thinker": "MODEL_REQUIREMENTS", "realist": "MODEL_REQUIREMENTS",
+             "chat-requirement-files": "MODEL_REQUIREMENTS",
              "planning": "MODEL_PLANNING", "scrum": "MODEL_PLANNING", "devops": "MODEL_BUILDER",
+             "chat-systems": "MODEL_PLANNING", "designer": "MODEL_PLANNING", "leaf": "MODEL_BUILDER",
              "merger": "MODEL_BUILDER", "builder": "MODEL_BUILDER", "fixer": "MODEL_BUILDER",
-             "chat-build": "MODEL_BUILDER",
+             "chat-build": "MODEL_BUILDER", "leaf": "MODEL_LEAF",
              "verifier": "MODEL_TESTS", "reviewer": "MODEL_REVIEW", "qa": "MODEL_REVIEW", "supervisor": "MODEL_REVIEW",
              "exploiter": "MODEL_REVIEW",
              "chat-ask": "MODEL_ASK"}
 ROLES = [("MODEL_REQUIREMENTS", "Requirements"), ("MODEL_PLANNING", "Planning"), ("MODEL_BUILDER", "Builder"),
-         ("MODEL_TESTS", "Test-writer"), ("MODEL_REVIEW", "Reviewer"), ("MODEL_ASK", "Ask chats")]
+         ("MODEL_LEAF", "Leaf worker"), ("MODEL_TESTS", "Test-writer"), ("MODEL_REVIEW", "Reviewer"),
+         ("MODEL_ASK", "Ask chats")]
 
 
 def model_for(role: str | None) -> str:
-    """Model for an agent role like 'builder:T3' or 'chat-requirements'; falls back to the default model."""
+    """Model for an agent role like 'builder:T3' or 'chat-requirements'; falls back to the default model. A leaf
+    worker without a model of its own gets the builder's."""
     phase = (role or "").split(":")[0]
     key = ROLE_KEYS.get(phase)
     if key and value(key):
         return value(key)
+    if key == "MODEL_LEAF" and value("MODEL_BUILDER"):
+        return value("MODEL_BUILDER")
     if phase in ("verifier", "reviewer", "qa", "supervisor", "exploiter") and value("REVIEW_MODEL"):  # legacy setting
         return value("REVIEW_MODEL")
     return value("LLM_MODEL")

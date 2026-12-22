@@ -8,6 +8,8 @@ Modes, one per agent the user can address with @name (agents/chat.py AGENTS):
   build        – @builder: interactive coding with the builder's tools (acceptance files stay locked)
   mockup       – @designer: design UI mockups (HTML screens in docs/mockups/) and revise them from the user's markups
   implementation – @reporter: progress reports of a running build loop (app/chat/implementation.py)
+  requirement-files – @requirements: writes the requirements as files, a folder per story (docs/requirements/)
+  systems      – @architect: writes the system files (docs/architecture/)
 
 A chat's `mode` is the agent that answers. A message that @mentions an agent hands the chat to that agent before
 its turn; the agent keeps answering until another one is addressed. Assistant messages carry the `agent` that wrote
@@ -30,14 +32,15 @@ import time
 import traceback
 import uuid
 
-from ..agents import chat as agent
+from ..agents import authors, chat as agent
 from ..agents.runtime import loop
 from ..core import livecalls, store
 from ..loop import changes, runner, workqueue
 from ..workspace import history
 from . import files as attachments, implementation, questions, realist_review
 
-MODES = ("requirements", "realist", "ask", "build", implementation.MODE, "mockup", "honeypot")
+MODES = ("requirements", "realist", "ask", "build", implementation.MODE, "mockup", "honeypot",
+         authors.RequirementsChat.mode, authors.ArchitectChat.mode)
 REQ_MODES = ("requirements", "realist")  # they edit stories and requirements: change requests while the loop runs
 READ_ONLY = ("ask", implementation.MODE)  # these run beside the project's loop task
 WAIT = {"busy": "after the current answer", "question": "with your answers to the questions"}

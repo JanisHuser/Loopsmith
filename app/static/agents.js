@@ -18,8 +18,9 @@ const AGENT_ID = {
   merge: ["Merge", "M6 3v12M18 9a3 3 0 1 0 0-6a3 3 0 1 0 0 6M6 21a3 3 0 1 0 0-6a3 3 0 1 0 0 6M18 9a9 9 0 0 1-9 9"],
 };
 // Other names the backend writes for these agents: roles in events, usage and ticket comments.
-const AGENT_ALIAS = { worker: "builder", fixer: "builder", "scrum-master": "scrum", planning: "architect", analyst: "architect", merger: "merge",
-  "chat-requirements": "thinker", "chat-realist": "realist", "chat-ask": "architect", "chat-build": "builder", "chat-honeypot": "honeypot" };
+const AGENT_ALIAS = { worker: "builder", fixer: "builder", leaf: "builder", "scrum-master": "scrum", planning: "architect", analyst: "architect", merger: "merge",
+  "chat-requirements": "thinker", "chat-realist": "realist", "chat-ask": "architect", "chat-build": "builder", "chat-honeypot": "honeypot",
+  requirements: "thinker", "chat-requirement-files": "thinker", "chat-systems": "architect" };
 
 const agentRole = (by) => String(by || "").split(":")[0].toLowerCase();  // "builder:TKT-1" -> "builder"
 // The identity a role wears, or "" when it has none.
