@@ -1309,3 +1309,31 @@ def test_the_planned_tickets_of_a_feature_nobody_started_are_cancelled_when_it_i
     assert [by[x]["status"] for x in (a, b, c, bug, other)] == \
         ["cancelled", "in_progress", "cancelled", "backlog", "backlog"]
     assert by[a]["history"][-1]["note"] == "built from stubs" and tickets.supersede(p, "F1", "again") == []
+
+
+def test_a_container_whose_sub_tasks_are_all_superseded_goes_with_them(p):
+    """The recipe manager's TKT-22: its six sub-tasks were cancelled, it became a leaf again and waited for a failed
+    ticket. A container with a sub-task somebody works on stays, and so does one a worker tried as a leaf."""
+    top = tickets.add(p, "F1", "dietary restrictions", "story")
+    kids = [tickets.add(p, "F1", name, parent=top["id"])["id"] for name in ("filter", "mixed")]
+    kept = tickets.add(p, "F1", "import", "story")
+    work = tickets.add(p, "F1", "parse", parent=kept["id"])
+    tickets.add(p, "F1", "store", parent=kept["id"])
+    work["status"] = kept["status"] = top["status"] = "in_progress"
+    assert tickets.supersede(p, "F1", "built from stubs") == [*kids, p["tickets"][-1]["id"], top["id"]]
+    assert (top["status"], kept["status"], work["status"]) == ("cancelled", "in_progress", "in_progress")
+    assert top["history"][-1] == {"t": top["history"][-1]["t"], "status": "cancelled", "by": "loopsmith",
+                                  "note": "built from stubs"}
+    assert tickets.hollow(p, "F1", "again") == []
+
+
+def test_a_hollow_container_left_from_an_earlier_design_is_cancelled_later(p):
+    top = tickets.add(p, "F1", "dietary restrictions", "story")
+    kid = tickets.add(p, "F1", "filter", parent=top["id"])
+    tried = tickets.add(p, "F1", "tried as a leaf", "story")
+    gone = tickets.add(p, "F1", "its part", parent=tried["id"])
+    kid["status"] = gone["status"] = "cancelled"
+    top["status"], tried["attempts"] = "blocked", 1
+    assert tickets.hollow(p, "F1", "built from stubs") == [top["id"]]
+    assert (top["status"], tried["status"]) == ("cancelled", "backlog")
+

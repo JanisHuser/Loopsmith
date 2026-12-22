@@ -215,6 +215,15 @@ def test_tickets_a_scrum_master_planned_before_give_way_to_the_design(pid, monke
     assert "built from stubs" in p["tickets"][0]["history"][-1]["note"] and "1 ticket(s) planned" in said[0]
     assert stubstory.applies(p, feature(pid))
 
+    def left_over(p):  # designed before containers went with their sub-tasks: the recipe manager's TKT-22
+        top = tickets.add(p, "F1", "container", "story")
+        tickets.add(p, "F1", "its part", parent=top["id"])["status"] = "cancelled"
+        tickets.add(p, "F1", "planned later", "story")
+    store.mutate(pid, left_over)
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")
+    assert [t["status"] for t in store.load(pid)["tickets"]][-3:] == ["cancelled", "cancelled", "backlog"]
+    assert sum("1 ticket(s) planned" in text for text in said) == 2
+
 
 STORY_MD = "---\ntitle: Add in the shell\n---\nA shell user wants to add integers without another program.\n"
 ADD_MD = ("---\ntitle: Add two numbers\nstatus: agreed\n---\nThe calculator prints the sum of two integers.\n\n"

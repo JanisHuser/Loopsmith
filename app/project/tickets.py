@@ -377,9 +377,30 @@ def supersede(p: dict, sid: str, why: str) -> list[str]:
     gone = [t for t in for_feature(p, sid)
             if t["status"] in UNSTARTED and not t.get("attempts") and t.get("created_by") == PLANNER]
     for t in gone:
-        t["status"] = "cancelled"
-        t["history"].append({"t": _now(), "status": "cancelled", "by": CODE, "note": why})
-    return [t["id"] for t in gone]
+        _cancel(t, why)
+    return [t["id"] for t in gone] + hollow(p, sid, why)
+
+
+def hollow(p: dict, sid: str, why: str) -> list[str]:
+    """Cancel the planner's containers of a feature whose sub-tasks are all cancelled, and return them. Such a
+    container is a leaf again, so a worker would be given what the planner once split: the recipe manager's TKT-22
+    stayed when its six sub-tasks were superseded, waited for a failed ticket and held its story's failing
+    requirement back from everyone ("still being built")."""
+    out: list[str] = []
+    while True:
+        gone = [t for t in for_feature(p, sid)
+                if t["status"] not in TERMINAL and t.get("created_by") == PLANNER and not t.get("attempts")
+                and children(p, t["id"]) and not _open_children(p, t["id"])]
+        if not gone:
+            return out
+        for t in gone:
+            _cancel(t, why)
+        out += [t["id"] for t in gone]
+
+
+def _cancel(t: dict, why: str) -> None:
+    t["status"] = "cancelled"
+    t["history"].append({"t": _now(), "status": "cancelled", "by": CODE, "note": why})
 
 
 def _num(t: dict) -> int:

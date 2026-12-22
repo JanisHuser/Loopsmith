@@ -120,12 +120,13 @@ def design(pid: str, stop_ev, feature: dict, label: str) -> None:
     story before (a project that began with the ticket loop) and nobody started are cancelled: the design is the
     plan."""
     sid = feature["id"]
-    if not feature.get("designed"):
-        gone: list[str] = []
-        store.mutate(pid, lambda p: gone.extend(tickets.supersede(p, sid, PLANNED)))
-        if gone:
-            store.emit(pid, "feature", f"{label}: built from stubs, so the {len(gone)} ticket(s) planned for it and "
-                       f"not started are cancelled ({', '.join(gone)})", feature=sid)
+    gone: list[str] = []
+    first = not feature.get("designed")  # later rounds: only what a story designed before this rule still carries
+    store.mutate(pid, lambda p: gone.extend((tickets.supersede if first else tickets.hollow)(p, sid, PLANNED)))
+    if gone:
+        store.emit(pid, "feature", f"{label}: built from stubs, so the {len(gone)} ticket(s) planned for it and "
+                   f"not started are cancelled ({', '.join(gone)})", feature=sid)
+    if first:
         _design(pid, stop_ev, feature, label)
     _write_tests(pid, stop_ev, sid, label)
 
