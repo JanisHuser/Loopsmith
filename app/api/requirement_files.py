@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from ..core import store
-from ..loop import pipeline
+from ..loop import pipeline, runner
 from ..project import filed, requirement_files, system_files
 from .deps import guard, project
 
@@ -34,14 +34,16 @@ def listing(pid: str):
 
 @router.post("/api/projects/{pid}/requirement-files/agree")
 def agree(pid: str, body: NameIn):
-    """The user agrees a requirement, or every draft of a story. The loop reads it at its next look: at once when it
-    does not run, at the next iteration boundary when it does."""
+    """The user agrees a requirement, or every draft of a story. The project follows (project/filed.py): at once
+    when the loop does not run, at its next iteration boundary when it does, where the checks of what is new are
+    written too."""
     guard(store.load, pid)
     agreed = guard(requirement_files.agree, store.main_workspace(pid), body.name)
     if agreed:
         store.git_commit(pid, f"agreed: {', '.join(agreed)}")
         store.emit(pid, "info", f"You agreed {len(agreed)} requirement(s): {', '.join(agreed)}")
-    pipeline.read_files(pid)
+    if not runner.is_running(pid):
+        pipeline.read_files(pid)
     return {**project(pid), "agreed": agreed}
 
 

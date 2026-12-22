@@ -724,6 +724,9 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
         p = store.load(pid)
         pipeline.between_iterations(pid, stop_ev, f"before round {round_no} of feature {sid}",
                                     only=scope(p["plan"], _feature(p, sid)))
+        p = store.load(pid)
+        if stubstory.applies(p, _feature(p, sid)):  # a story whose requirement files changed is designed again
+            stubstory.design(pid, stop_ev, _feature(p, sid), label)
         ran = work_tickets(pid, stop_ev, sid, label, branch)
         if stubstory.applies(p, _feature(p, sid)):
             stubstory.refill(pid, stop_ev, sid, label)

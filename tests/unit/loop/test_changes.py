@@ -142,7 +142,8 @@ def test_a_story_agreed_while_the_loop_runs_is_a_feature_at_the_next_boundary(pr
     files(project, "draft")
     assert pipeline.between_iterations(project, threading.Event(), "now") is False and not checks  # a draft: nothing
     files(project, "agreed")
-    assert pipeline.between_iterations(project, threading.Event(), "now") is True and checks == [None]
+    # the caller's scope was read before the files: what is new gets its check whatever that scope was
+    assert pipeline.between_iterations(project, threading.Event(), "now", only={"REQ-1"}) is True and checks == [None]
     p = store.load(project)
     assert [(r["id"], r.get("file")) for r in p["requirements"]] == [
         ("REQ-1", None), ("REQ-2", "subtract-in-the-shell/subtract-two-numbers")]

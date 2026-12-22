@@ -103,7 +103,7 @@ def between_iterations(pid: str, stop_ev, where: str, only: set[str] | None = No
     if (p.get("plan") or {}).get("features"):
         feature_plan.assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
         store.save(p)
-    acceptance.ensure_checks(pid, stop_ev, only=only)
+    acceptance.ensure_checks(pid, stop_ev, only=None if read else only)  # `only` was the scope before the files
     return True
 
 

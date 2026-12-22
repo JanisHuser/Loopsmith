@@ -31,7 +31,7 @@ def project(**kw) -> dict:
 def test_nothing_is_built_from_a_draft_and_an_agreed_story_becomes_requirements(root):
     write(root, "cook-for-more-people", "round-a-quantity", ROUND.format(status="draft"))
     p = project()
-    assert filed.sync(p, root) == {"added": [], "changed": [], "removed": [], "stories": []}
+    assert filed.sync(p, root) == {"added": [], "changed": [], "removed": [], "replaced": [], "stories": []}
     assert p["requirements"] == [] and filed.waiting(root) == ["cook-for-more-people: 1 draft(s) to agree"]
     assert requirement_files.agree(root, "cook-for-more-people") == ["cook-for-more-people/round-a-quantity"]
     report = filed.sync(p, root, now=100.0)
@@ -132,5 +132,46 @@ def test_code_writes_done_into_the_file_of_a_requirement_that_passed(root):
     text = (root / requirement_files.ROOT / "cook-for-more-people/scale-a-recipe.md").read_text()
     assert "status: done" in text and requirement_files.problems("x/scale-a-recipe.md", text) == []
     assert not any(filed.sync(p, root).values())  # done is still agreed: nothing is built anew
-    assert filed.said({"added": ["a/b"], "changed": [], "removed": ["a/c"], "stories": ["a"]}) == \
+    assert filed.said({"added": ["a/b"], "changed": [], "removed": ["a/c"], "replaced": [], "stories": ["a"]}) == \
         "1 new: a/b; 1 no longer agreed: a/c; 1 stories to build: a"
+
+
+def legacy() -> dict:
+    """A project from before the files: two stories on one requirement, a requirement of its own, one untouched."""
+    req = {"description": "", "acceptance_criteria": ["x"], "verification": "automated", "priority": "must"}
+    p = project(requirements=[{"id": "REQ-1", "title": "Scaling and rounding", **req},
+                              {"id": "REQ-2", "title": "Cook for more people", **req},
+                              {"id": "REQ-3", "title": "Unit conversion", **req}],
+                stories=[{"id": "US-1", "title": "Cook for More People", "requirements": ["REQ-1"]},
+                         {"id": "US-2", "title": "Round a quantity", "requirements": ["REQ-1"]}],
+                plan={"stack": "python", "contract": "c", "tasks": [],
+                      "features": [{"id": "F1", "goal": "Cooking", "stories": ["US-1", "US-2"],
+                                    "requirements": ["REQ-1", "REQ-2"]},
+                                   {"id": "F2", "goal": "Units", "requirements": ["REQ-3"]}]})
+    feature_plan.normalize(p["plan"], ["REQ-1", "REQ-2", "REQ-3"], p["stories"])
+    return p
+
+
+def test_an_agreed_story_takes_the_place_of_what_it_was_written_from(root):
+    p = legacy()
+    report = filed.sync(p, root)
+    # the story of that name, and the requirement of that name; REQ-1 stays: its other story is not a folder yet
+    assert report["replaced"] == ["REQ-2", "US-1"] and "replaced by them: REQ-2, US-1" in filed.said(report)
+    assert [(r["id"], r.get("file")) for r in p["requirements"]] == [
+        ("REQ-1", None), ("REQ-3", None), ("REQ-4", "cook-for-more-people/scale-a-recipe")]  # REQ-2 is not given again
+    assert [(s["id"], s.get("folder")) for s in p["stories"]] == [("US-2", None), ("US-3", "cook-for-more-people")]
+    feats = {f["id"]: f for f in p["plan"]["features"]}
+    assert (feats["F1"]["stories"], feats["F1"]["requirements"]) == (["US-2"], ["REQ-1"])  # it keeps what it did
+    assert (feats["F3"]["folder"], feats["F3"]["requirements"]) == ("cook-for-more-people", ["REQ-4"])
+    write(root, "round-a-quantity", "story", STORY.replace("Cook for more people", "Round a quantity"))
+    write(root, "round-a-quantity", "round-a-quantity", ROUND.format(status="agreed"))
+    report = filed.sync(p, root)
+    assert report["replaced"] == ["REQ-1", "US-2"]  # every story of REQ-1 is a folder now
+    assert [r["id"] for r in p["requirements"]] == ["REQ-3", "REQ-4", "REQ-5"] and p["req_next"] == 5
+    assert not any(filed.sync(p, root).values())
+
+
+def test_a_draft_replaces_nothing(root):
+    write(root, "cook-for-more-people", "scale-a-recipe", SCALE.format(status="draft"))
+    p = legacy()
+    assert not any(filed.sync(p, root).values()) and [r["id"] for r in p["requirements"]] == ["REQ-1", "REQ-2", "REQ-3"]

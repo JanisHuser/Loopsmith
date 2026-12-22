@@ -64,7 +64,10 @@ system for a story of files, from the system file and the story's folder, and li
 
 Two things stand in for what is not built. A project without system files is designed from the Architect's plan
 (stack, layout, contract). And a project that has requirements from before the files (`project.json`) keeps them:
-the files add to them, story by story.
+the files add to them, story by story. An agreed story takes the place of what it was written from: the story and
+the requirements from before whose title gives the folder's name (`Plan weekly meals`, `plan-weekly-meals`), and a
+requirement all of whose stories went this way. The feature that built them keeps what it did; the story becomes a
+feature of its own and is designed into the code that exists.
 
 The designer's finish is refused while its design is no contract: a function it added has a body of more than five
 lines, a requirement it was given has no entry point, or an entry point is no function. What it still implemented

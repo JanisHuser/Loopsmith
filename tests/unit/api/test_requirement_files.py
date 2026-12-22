@@ -66,3 +66,12 @@ def test_the_user_agrees_a_system(client):
     c, pid = client
     assert c.post(f"/api/projects/{pid}/systems/agree", json={"name": "calculator"}).status_code == 200
     assert c.get(f"/api/projects/{pid}/requirement-files").json()["systems"][0]["status"] == "agreed"
+
+
+def test_while_the_loop_runs_the_project_follows_at_its_next_boundary(client, monkeypatch):
+    c, pid = client
+    monkeypatch.setattr(api.runner, "is_running", lambda p: True)
+    r = c.post(f"/api/projects/{pid}/requirement-files/agree", json={"name": "calculate-in-the-shell"})
+    assert r.json()["agreed"] == ["calculate-in-the-shell/add-two-numbers"] and store.load(pid)["requirements"] == []
+    story = c.get(f"/api/projects/{pid}/requirement-files").json()["stories"][0]
+    assert story["status"] == "agreed" and story["requirements"][0]["id"] == ""
