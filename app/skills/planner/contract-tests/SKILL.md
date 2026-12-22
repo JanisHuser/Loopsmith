@@ -9,11 +9,16 @@ Rules:
 - The test of a REQUIREMENT has exactly one case per example, in the order of the file, named after it. Test
   through the entry points that serve the requirement. An example you leave out is refused; what no example states
   is not tested.
-- The tests of a STUB check what its signature and docstring promise: the results, and the cases it refuses.
+- The tests of a STUB check what its signature, its docstring and its contract lines promise: the results, and
+  the cases it refuses. The contract lines are the comments directly above it: `# @refuses ValueError when servings
+  is below 1` is a refusal it states.
+- One case for every `@refuses` line of the stub, expecting exactly what the line names (the exception, or the
+  status). Expect no refusal that neither the stub nor a function it calls states: register_check refuses a test
+  that asserts an error status or an exception no `@refuses` line names.
   Pre- and postconditions are cases of the test, not assertions in the body. Do not test how the body does it.
-- Every expected value follows from the signature and the docstring alone. If you had to assume something the
-  stub does not say to compute it (what a quantity is per, a default, a rounding rule, the text of an error
-  message), do not test it: test what is stated, and say in finish what the stub leaves open.
+- Every expected value follows from the signature, the docstring and the contract lines alone. If you had to assume
+  something the stub does not say to compute it (what a quantity is per, a default, a rounding rule, the text of an
+  error message), do not test it: test what is stated, and say in finish what the stub leaves open.
 - The builder sees your tests. Use several inputs per case where a body could return the expected value without
   computing it.
 - A test that needs another stub calls it for real: no mocks of the project's own code.

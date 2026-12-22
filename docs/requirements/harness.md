@@ -51,7 +51,8 @@ filled   → unfilled      its signature, one it calls or its test changed; its 
 ```
 
 One table in code (`app/project/stub_plan.py`). An empty stub cannot show what it will call: the designer names
-it in the last line of the docstring (`Calls: to_grams`), and code writes every empty body so that it names its stub.
+it in a contract line above the function (`# @calls to_grams`), and code writes every empty body so that it names its
+stub.
 That is how a test that reaches an empty stub is told from a failed one. What a failing stub goes through is the ladder in `stop-repeating-a-failure/`; its six steps
 are stated there and nowhere else.
 

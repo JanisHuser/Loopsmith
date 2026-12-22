@@ -114,3 +114,46 @@ def test_an_empty_body_is_read_with_what_it_says(tmp_path):
     assert [f.says for f in stubs.read_file((tmp_path / "svc.py").read_text(), "svc.py")] == [
         "not implemented yet (F1)", "", ""]
 
+
+
+CONTRACTED = '''def to_grams(x: float) -> float:
+    """Grams."""
+    raise NotImplementedError
+
+
+# what it is for
+# @serves cook/scale-a-recipe
+# @calls to_grams
+# @refuses ValueError when servings is below 1
+@route("/scale")
+def scale(x: float, servings: int) -> float:
+    """Scale.
+
+    Calls: nothing_of_the_kind
+    """
+    raise NotImplementedError
+'''
+
+
+def test_contract_lines_belong_to_the_signature_and_say_what_a_stub_calls(tmp_path):
+    (tmp_path / "mod.py").write_text(CONTRACTED)
+    grams, scale = stubs.read(tmp_path)
+    assert not grams.contract and grams.signature.startswith("def to_grams")
+    assert scale.signature.startswith("# what it is for\n# @serves cook/scale-a-recipe") and scale.first == 6
+    assert scale.calls == ("mod.py:to_grams",) and scale.unknown == ()  # the lines, not the docstring's `Calls:`
+    assert scale.contract.serves == ("cook/scale-a-recipe",) and scale.contract.refused() == {"ValueError"}
+    assert scale.docstring_calls and not grams.docstring_calls
+    assert stubs.source(CONTRACTED, "scale").startswith("# what it is for")
+    assert stubs.read_file(CONTRACTED, "mod.py")[1].signature == scale.signature
+    filled = stubs.splice(CONTRACTED, "scale", "return to_grams(x) * servings")
+    assert "# @refuses ValueError when servings is below 1\n@route" in filled  # a body leaves the lines alone
+
+
+def test_what_is_no_contract_line_is_named_with_its_place(tmp_path):
+    (tmp_path / "mod.py").write_text("# @calls lost\n\n# @returns x\n# @refuses ValueError\ndef f() -> None:\n"
+                                     "    raise NotImplementedError\n")
+    lost, when, tag = sorted(stubs.contract_problems(tmp_path), key=lambda x: ("line 1" not in x, x))
+    assert lost.startswith("mod.py line 1: `# @calls lost` belongs to no function") and "above its decorators" in lost
+    assert tag.startswith("mod.py:f: `@returns` is no contract line") and "does not say when" in when
+    (tmp_path / "mod.py").write_text(CONTRACTED)
+    assert stubs.contract_problems(tmp_path) == []

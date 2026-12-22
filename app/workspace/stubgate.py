@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..project import checkrules
-from . import stubs
+from . import contractwatch, stubs
 from .shell import run_shell
 
 # A body is replaced within the same second and may have the same length: Python would run the old one from its cache.
@@ -69,6 +69,7 @@ class Result:
     passed: bool
     blocked: tuple[str, ...]  # the empty stubs its tests reached
     output: str  # what failed, for the next try; "" when it passed
+    note: str = ""  # what was not checked this time, for the log; never a failure of the body
 
 
 def own_type_errors(output: str, found: stubs.Found) -> str:
@@ -83,26 +84,34 @@ def own_type_errors(output: str, found: stubs.Found) -> str:
 
 def run(ws: Path, name: str, check: str, typecheck: str = "", timeout: int = 300, limit: int = 3000) -> Result:
     """Gate the stub `name` as it stands in the workspace. check: the command of its locked tests; typecheck: the
-    project's typecheck, "" for none; `{file}` in it is the stub's file."""
+    project's typecheck, "" for none; `{file}` in it is the stub's file. A stub with contract lines is held to them
+    while its tests run (contractwatch): what its body calls and what leaves it."""
     if not check.strip():
         return Result(False, (), f"{name} has no test: the Verifier writes it before the stub is filled")
-    if _empty(ws, name):
+    found = next((f for f in stubs.read(ws) if f.name == name), None)
+    if found is not None and found.empty:
         return Result(False, (), EMPTY.format(name=name))
-    code, out = run_shell(FRESH + check, ws, timeout)
+    command = contractwatch.wrap(check, found.file) if found is not None and found.contract else check
+    code, out = run_shell(FRESH + command, ws, timeout)
+    report = None
+    if command != check:
+        out, report = contractwatch.split(out)
     if code:
         blocked = tuple(stubs.blocked_on(out, name))
         return Result(False, blocked, f"`{check}` exit {code}\n{out[-limit:]}")
+    note = ""
+    if found is not None and command != check:
+        if report is None:
+            note = contractwatch.UNWATCHED
+        elif broke := contractwatch.breaches(report, found):
+            return Result(False, (), "the tests pass, but the body does not keep its contract lines:\n"
+                          + "\n".join(f"- {b}" for b in broke))
     if typecheck.strip():
-        found = next((f for f in stubs.read(ws) if f.name == name), None)
         command = typecheck.replace("{file}", name.split(":")[0])
         errors = own_type_errors(run_shell(command, ws, timeout)[1], found) if found else f"{name} is gone"
         if errors:
-            return Result(False, (), f"the tests pass, the typecheck fails in the body:\n{errors[-limit:]}")
-    return Result(True, (), "")
-
-
-def _empty(ws: Path, name: str) -> bool:
-    return any(f.name == name and f.empty for f in stubs.read(ws))
+            return Result(False, (), f"the tests pass, the typecheck fails in the body:\n{errors[-limit:]}", note)
+    return Result(True, (), "", note)
 
 
 def proves_nothing(ws: Path, name: str, check: str, timeout: int = 300) -> str:
@@ -118,3 +127,48 @@ def proves_nothing(ws: Path, name: str, check: str, timeout: int = 300) -> str:
     if not found.empty or run_shell(FRESH + check, ws, timeout)[0]:
         return ""
     return GREEN.format(cmd=check, name=name)
+
+
+_STATUS = re.compile(r"status_code\s*==\s*([45]\d\d)\b")
+_RAISES = re.compile(r"\b(?:pytest\.raises|assertRaises(?:Regex)?)\(\s*\(?\s*([\w.]+)")
+UNSTATED = ("error: not registered: the test of {name} expects a refusal the stub does not state ({what}). The "
+            "contract lines above {name} state: {stated}. A test expects of a refusal only what a `@refuses` line of "
+            "the stub, or of a function it calls, states. Take that case out of the test (edit_file), run it once and "
+            "call register_check again; say in finish what the stub leaves open, so the designer can state it.")
+UNTESTED = ("error: not registered: {name} states `@refuses {what} when {when}`, and no case of its test expects "
+            "{what}. Add a case that makes exactly that happen and expects {what} (edit_file), run it once and call "
+            "register_check again.")
+
+
+def _reached(found: list[stubs.Found], name: str) -> list[stubs.Found]:
+    """The function and every function of the project it calls, directly or through others."""
+    by_name, out, todo = {f.name: f for f in found}, [], [name]
+    while todo:
+        f = by_name.get(todo.pop())
+        if f is not None and f not in out:
+            out.append(f)
+            todo += f.calls
+    return out
+
+
+def misstates(ws: Path, name: str, check: str) -> str:
+    """Why the locked tests `check` of the stub `name` cannot count beside its contract lines ('' when they can):
+    they expect a refusal (an error status, an exception) that neither the stub nor a function it calls states, or
+    they leave out a refusal the stub states. A stub without contract lines is not held to any."""
+    found = stubs.read(ws)
+    own = next((f for f in found if f.name == name), None)
+    if own is None or not own.contract or not check.strip():
+        return ""
+    texts = "\n".join(checkrules.sources(ws, check).values())
+    allowed = {r.what.split(".")[-1] for f in _reached(found, name) for r in f.contract.refuses}
+    stated = ", ".join(f"`@refuses {r.what} when {r.when}`" for r in own.contract.refuses) or "no refusal"
+    for status in dict.fromkeys(_STATUS.findall(texts)):
+        if status not in allowed:
+            return UNSTATED.format(name=name, what=f"status {status}", stated=stated)
+    for raised in dict.fromkeys(_RAISES.findall(texts)):
+        if raised.split(".")[-1] not in allowed:
+            return UNSTATED.format(name=name, what=raised, stated=stated)
+    for r in own.contract.refuses:
+        if not re.search(rf"\b{re.escape(r.what.split('.')[-1])}\b", texts):
+            return UNTESTED.format(name=name, what=r.what, when=r.when)
+    return ""

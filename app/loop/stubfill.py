@@ -107,6 +107,12 @@ def red_first(ws: Path, name: str) -> Callable[[str], str]:
     return lambda command: stubgate.proves_nothing(ws, name, command, int(config.COMMAND_TIMEOUT))
 
 
+def asked(ws: Path, name: str) -> Callable[[str], str]:
+    """Everything the Verifier is asked about a command it is about to register for the stub: whether it proves
+    anything (red_first), and whether the refusals it expects are the ones the contract lines state."""
+    return lambda command: red_first(ws, name)(command) or stubgate.misstates(ws, name, command)
+
+
 def counts(pid: str, ws: Path, name: str, check: dict | None) -> dict | None:
     """The check the Verifier registered for the stub, None when it passes on the empty stub: it is not taken (the
     Verifier was told so once and registered the same files again)."""
@@ -114,6 +120,10 @@ def counts(pid: str, ws: Path, name: str, check: dict | None) -> dict | None:
         store.emit(pid, "warn", f"{name}: the test the Verifier registered (`{check['command']}`) says nothing "
                                 f"about a body (it passes on the empty stub, or expects its NotImplementedError), "
                                 f"so it is not taken", stub=name)
+        return None
+    if check and check.get("command") and (why := stubgate.misstates(ws, name, check["command"])):
+        store.emit(pid, "warn", f"{name}: the test the Verifier registered (`{check['command']}`) does not fit the "
+                                f"stub's contract lines, so it is not taken: {why.removeprefix('error: ')}", stub=name)
         return None
     return check
 
@@ -250,7 +260,7 @@ def _disputes(pid: str, ws: Path, stub: Stub, before: list[str]) -> dict[str, Ca
         s, check = open_("test"), None
         try:
             check, said = ContractVerifier(pid, name, stub.source, stub.signatures, check={"command": s["check"]},
-                                           unbuilt=red_first(ws, name)).review_dispute(reason)
+                                           unbuilt=asked(ws, name)).review_dispute(reason)
             check = counts(pid, ws, name, check)
         finally:
             close(None, s, (check or {}).get("command", ""))
@@ -308,6 +318,8 @@ def _gate(pid: str, ws: Path, name: str) -> stubgate.Result | None:
             (ws / file).write_text(stubs.add_imports((ws / file).read_text(errors="replace"), need))
         store.emit(pid, "info", f"{name}: added {'; '.join(need)}", stub=name)
         res = stubgate.run(ws, name, check, typecheck, limit)
+    if res.note:
+        store.emit(pid, "warn", f"{name}: {res.note}", stub=name)
     return res
 
 
@@ -498,7 +510,7 @@ def worker_disputes(pid: str,
             return f"error: {name} is not in {file} any more. Put it back first (undo_changes), then dispute its test."
         clones.sync_checks(pid)
         check, said = ContractVerifier(pid, name, source, stubs.signatures(stubs.read(ws)),
-                                       check={"command": s["check"]}, unbuilt=red_first(ws, name),
+                                       check={"command": s["check"]}, unbuilt=asked(ws, name),
                                        should_stop=should_stop).review_dispute(reason)
         check = counts(pid, ws, name, check)
         if check and check.get("command"):

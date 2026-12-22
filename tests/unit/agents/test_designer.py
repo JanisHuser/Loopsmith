@@ -62,7 +62,7 @@ def test_finish_is_refused_while_the_design_is_no_contract(recipes):
     refused = tb.execute("finish", {"summary": "done"})[0]
     assert refused.startswith("error: finish refused, the design is not a contract yet")
     assert "recipes/units.py:convert has a body of 7 lines" in refused and "raise NotImplementedError" in refused
-    assert "the requirement cook/scale-a-recipe has no entry point: call link_entry_point" in refused
+    assert "has no entry point: write the contract line `# @serves cook/scale-a-recipe` directly above" in refused
     assert "api_scale" not in refused and d.bodies() == {"recipes/units.py:convert": 7}
     d.link_entry_point("recipes/nope.py:scale", "cook/scale-a-recipe")
     assert "the entry point recipes/nope.py:scale is no function of the project" in tb.execute(
@@ -104,9 +104,61 @@ def test_finish_is_refused_while_a_function_of_the_story_is_reached_from_no_entr
     refused = tb.execute("finish", {"summary": "done"})[0]
     assert refused.startswith("error: finish refused, the design is not a contract yet")
     assert 'recipes/service.py:store_recipe still says "not implemented yet (F1)"' in refused
-    assert "`Calls: store_recipe`" in refused and "plan_week" not in refused  # another feature's stays
-    (ws / "recipes/api.py").write_text(ENTRY.replace('endpoint."""', 'endpoint.\n\n    Calls: store_recipe\n    """'))
+    assert "`# @calls store_recipe`" in refused and "plan_week" not in refused  # another feature's stays
+    (ws / "recipes/api.py").write_text("# @calls store_recipe\n" + ENTRY)
     assert tb.execute("finish", {"summary": "a contract"})[0] == "a contract"
     (ws / "recipes/api.py").write_text(ENTRY)
     assert Designer(recipes, "recipe-api", "cook").left_out() == []  # a run that is not told the feature
 
+
+
+SERVED = ("# @serves cook/scale-a-recipe\ndef api_scale(grams: float, servings: int) -> float:\n"
+          "    \"\"\"The endpoint.\"\"\"\n    raise NotImplementedError\n")
+
+
+def test_the_links_are_read_from_the_serves_lines(recipes, monkeypatch):
+    d = Designer(recipes, "recipe-api", "cook", needs=["cook/scale-a-recipe"])
+    tb, ws = d.toolbox, d.workspace()
+    (ws / "recipes/api.py").write_text(SERVED)
+    assert tb.execute("finish", {"summary": "a contract"})[0] == "a contract"  # no link_entry_point was called
+    assert d.links == {"recipes/api.py:api_scale": ["cook/scale-a-recipe"]}
+    monkeypatch.setattr(base, "run_agent", lambda *a, **kw: {"ok": True, "result": "designed"})
+    fresh = Designer(recipes, "recipe-api", "cook")
+    assert fresh.design()["links"] == {"recipes/api.py:api_scale": ["cook/scale-a-recipe"]}
+
+
+def test_a_serves_line_names_an_agreed_requirement_of_the_project(recipes):
+    d = Designer(recipes, "recipe-api", "cook")
+    tb, ws = d.toolbox, d.workspace()
+    (ws / "recipes/api.py").write_text(SERVED.replace("cook/scale-a-recipe", "cook/round-quantities, cook/nope"))
+    refused = tb.execute("finish", {"summary": "done"})[0]
+    assert "`@serves cook/round-quantities` above recipes/api.py:api_scale: cook/round-quantities is still a draft" \
+        in refused
+    assert "`@serves cook/nope` above recipes/api.py:api_scale: there is no requirement cook/nope" in refused
+    assert d.links == {}
+
+
+def test_finish_is_refused_over_what_is_no_contract_line(recipes):
+    d = Designer(recipes, "recipe-api", "cook")
+    tb, ws = d.toolbox, d.workspace()
+    (ws / "recipes/api.py").write_text(
+        "# @refuses ValueError\n" + SERVED.replace('The endpoint."""', 'The endpoint.\n\n    Calls: scale\n    """'))
+    refused = tb.execute("finish", {"summary": "done"})[0]
+    assert "recipes/api.py:api_scale: `@refuses ValueError` does not say when" in refused
+    assert "recipes/api.py:api_scale names what it calls in a `Calls:` line of its docstring" in refused
+    assert "`# @calls <the names>`" in refused
+    # a stub that was there before the run keeps its `Calls:` line
+    assert "recipes/scale.py:scale" not in refused
+
+
+def test_a_refusal_a_requirement_asks_for_is_stated(recipes):
+    d = Designer(recipes, "recipe-api", "cook")
+    tb, ws = d.toolbox, d.workspace()
+    req = ws / "docs/requirements/cook/scale-a-recipe.md"
+    req.write_text(req.read_text() + "- 4 → 0: refused\n")
+    (ws / "recipes/api.py").write_text(SERVED)
+    refused = tb.execute("finish", {"summary": "done"})[0]
+    assert 'recipes/api.py:api_scale serves cook/scale-a-recipe, whose example "4 → 0: refused" is a refusal' \
+        in refused and "`# @refuses <an exception\'s name or a status> when <the case>`" in refused
+    (ws / "recipes/api.py").write_text("# @refuses ValueError when servings is below 1\n" + SERVED)
+    assert tb.execute("finish", {"summary": "a contract"})[0] == "a contract"

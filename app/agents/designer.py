@@ -1,10 +1,14 @@
 """The designer: writes the contract of one system as stubs (files, classes, typed signatures, empty bodies) for the
 requirements of one story, and says which requirements each entry point serves. It answers disputed signatures.
+What a signature cannot say it states in contract lines above the function (workspace/contracts.py): `@serves`,
+`@calls`, `@refuses`. The links of the stub plan are read from the `@serves` lines; link_entry_point stays for a
+project whose requirements are not files.
 
 It writes code only: no tests, no requirement or system files (ToolBox mode "designer"). The agent that draws mockups
 is the UI designer (app/agents/ui_designer.py). Its finish is refused while the design is no contract: a function it
 added has a body, a requirement it was given has no entry point, an entry point is no function, a placeholder of its
-story is reached from no entry point. Whether the stubs fit the system file is checked by code, not here.
+story is reached from no entry point, a contract line is none, a refusal a requirement asks for is stated nowhere.
+Whether the stubs fit the system file is checked by code, not here.
 """
 import re
 from collections.abc import Callable, Iterable
@@ -18,6 +22,7 @@ from .base import ToolAgent
 from .briefs import docs, file_tree
 
 _AGREED = re.compile(r"^status:\s*(agreed|done)\s*$", re.M)
+_REFUSED = re.compile(r"(?:→|->)\s*(?:.*\b)?refused\b", re.I)  # an example whose result is a refusal
 WIRING = 5  # the lines of body a designer may give a function it adds: an entry point that passes on to a stub
 FINISH_REFUSALS = 3  # finishes refused over a design that is no contract before the run ends
 
@@ -72,16 +77,79 @@ class Designer(ToolAgent):
         before = (store.load(self.pid).get("stub_plan") or {}).get("links") or {}
         return stub_plan.left_out(stubs.read(self.workspace()), {*before, *self.links}, self.feature)
 
+    def served(self) -> list[str]:
+        """Take the `@serves` lines of the code as the links of this run. Returns what is wrong with them: a line
+        that names no requirement of the story, or one that is still a draft."""
+        ws, wrong = self.workspace(), []
+        for f in stubs.read(ws):
+            good = []
+            for r in f.contract.serves:
+                if why := self._no_requirement(r):
+                    if self.known is not None and f.name in (self.before or {}):
+                        continue  # an entry point of an earlier story, linked by that story's ids
+                    wrong.append(f"`@serves {r}` above {f.name}: {why.removeprefix('error: ')}")
+                else:
+                    good.append(r)
+            if good:
+                have = self.links.setdefault(f.name, [])
+                have += [r for r in good if r not in have]
+        return wrong
+
+    def _no_requirement(self, name: str) -> str:
+        """Why nothing can be designed for this requirement, '' when it can."""
+        if self.known is not None:
+            return "" if name in self.known else (
+                f"error: {name} is no requirement of this story. The requirements of your task are: "
+                f"{', '.join(sorted(self.known))}.")
+        file = self.workspace() / access.REQUIREMENTS / f"{name}.md"
+        if not file.is_file():
+            return (f"error: there is no requirement {name} ({access.REQUIREMENTS}/{name}.md). Name it as "
+                    f"<story>/<name>; the requirements of your story are in the task.")
+        if not _AGREED.search(file.read_text(errors="replace")):
+            return f"error: {name} is still a draft: nothing is designed for it. Name the agreed requirements only."
+        return ""
+
+    def new_stubs(self) -> list[stubs.Found]:
+        """The empty functions this run added: they were not there when it began."""
+        before = self.before or {}
+        return [f for f in stubs.read(self.workspace()) if f.empty and f.name not in before]
+
+    def unstated(self) -> list[str]:
+        """What the new stubs leave out of their contract lines: what one calls, said in the docstring instead; a
+        refusal a requirement asks for through its entry point, stated nowhere."""
+        ws, out = self.workspace(), []
+        for f in self.new_stubs():
+            if f.docstring_calls and not f.contract.calls:
+                out.append(f"{f.name} names what it calls in a `Calls:` line of its docstring. Say it in a contract "
+                           f"line above the function instead (`# @calls <the names>`, above its decorators, no empty "
+                           f"line in between) and delete the `Calls:` line")
+            if f.contract.refuses or self.known is not None:
+                continue
+            for r in self.links.get(f.name, []):
+                file = ws / access.REQUIREMENTS / f"{r}.md"
+                text = file.read_text(errors="replace") if file.is_file() else ""
+                if example := next((ln.strip("- ").strip() for ln in text.splitlines() if _REFUSED.search(ln)), ""):
+                    out.append(f"{f.name} serves {r}, whose example \"{example}\" is a refusal, and states none. "
+                               f"Say what the caller gets and when in a contract line above the function: "
+                               f"`# @refuses <an exception's name or a status> when <the case>`, one line per case")
+                    break
+        return out
+
     def check_finish(self) -> tuple[bool, str]:
         """The finish gate: (True, "") for a contract, else (False, what is no contract yet and what to do)."""
-        have = {f.name for f in stubs.read(self.workspace())}
+        ws = self.workspace()
+        wrong = self.served()
+        have = {f.name for f in stubs.read(ws)}
         linked = {r for reqs in self.links.values() for r in reqs}
         found = [
+            *stubs.contract_problems(ws),
+            *wrong,
+            *self.unstated(),
             *(f"{name} has a body of {n} lines. You write the contract, not the code: keep its signature and "
               f"docstring and make the body `raise NotImplementedError` (edit_file). A builder fills it, against "
               f"tests of what its docstring says" for name, n in self.bodies().items()),
-            *(f"the requirement {r} has no entry point: call link_entry_point with the function that serves it "
-              f"(file:name) and {r}" for r in self.needs if r not in linked),
+            *(f"the requirement {r} has no entry point: write the contract line `# @serves {r}` directly above "
+              f"the function that serves it (above its decorators)" for r in self.needs if r not in linked),
             *(f"the entry point {e} is no function of the project: link the function as file:name or "
               f"file:Class.method, with the path from the project's root" for e in sorted(self.links)
               if e not in have),
@@ -102,12 +170,8 @@ class Designer(ToolAgent):
                         f"your task by their ids: {', '.join(sorted(self.known))}.")
             names = []
         for name in names:
-            file = self.workspace() / access.REQUIREMENTS / f"{name}.md"
-            if not file.is_file():
-                return (f"error: there is no requirement {name} ({access.REQUIREMENTS}/{name}.md). Name it as "
-                        f"<story>/<name>; the requirements of your story are in the task.")
-            if not _AGREED.search(file.read_text(errors="replace")):
-                return f"error: {name} is still a draft: nothing is designed for it. Link the agreed requirements only."
+            if why := self._no_requirement(name):
+                return why
         named = names or lines(requirements)  # by id, for a project whose requirements are not files
         self.links[str(entry).strip()] = named
         return f"linked {entry} to {', '.join(named)}"
@@ -128,6 +192,7 @@ class Designer(ToolAgent):
     def design(self) -> dict:
         """{links, summary}: the entry points it linked and what it says it did. The stubs are in the workspace."""
         said = str(self.run()["result"] or "")
+        self.served()  # a run that ended on refused finishes still leaves the links its code states
         return {"links": dict(self.links), "summary": said}
 
     def review_dispute(self, stub: str, reason: str) -> str:

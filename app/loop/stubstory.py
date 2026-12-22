@@ -230,7 +230,7 @@ def _write_tests(pid: str, stop_ev, sid: str, label: str) -> None:
         runner.step(pid, "write_tests", f"QA: writing the test of {name}")
         file, symbol = name.split(":")
         source = stubs.source((ws / file).read_text(errors="replace"), symbol)
-        check = ContractVerifier(pid, name, source, signatures, unbuilt=stubfill.red_first(ws, name),
+        check = ContractVerifier(pid, name, source, signatures, unbuilt=stubfill.asked(ws, name),
                                  should_stop=stop_ev.is_set, meter=runner.meter(store.load(pid))).write_check()
         runner.check(stop_ev)
         check = stubfill.counts(pid, ws, name, check)

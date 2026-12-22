@@ -3,22 +3,24 @@ answered with, and putting that body into the file.
 
 A stub is a function or method whose body, after its docstring, is `raise NotImplementedError`. Its name is its file
 and symbol: `recipes/scale.py:Scaler.scale`. An empty body cannot show what it will call, so the designer says it in
-the last line of the docstring: `Calls: to_grams, Recipe.total`. Once a body is there, what it calls is read from it
-too. Code writes every empty body as `raise NotImplementedError("stub: <name>")` (mark), so the output of a test that
-reaches an empty stub names it (blocked_on).
+a contract line above the function: `# @calls to_grams, Recipe.total` (contracts.py; a stub designed before those
+lines says it in the last line of its docstring, `Calls: to_grams`). Once a body is there, what it calls is read
+from it too. Code writes every empty body as `raise NotImplementedError("stub: <name>")` (mark), so the output of a
+test that reaches an empty stub names it (blocked_on).
 
 Python only; TypeScript stubs are not read yet.
 """
 import ast
 import re
 import textwrap
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import testfiles
+from . import contracts, testfiles
 from .shell import IGNORE_DIRS, PROTECTED
 
 MARK = "stub: "
+COMMENT = "#"  # what a line comment begins with: the contract lines of a function are such comments
 FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
 CALLS = re.compile(r"^\s*Calls:\s*(.+?)\s*$", re.M)
 _MARKED = re.compile(re.escape(MARK) + r"([\w./-]+\.py:[\w.]+)")
@@ -30,13 +32,15 @@ class Found:
     name: str  # file:symbol
     file: str  # workspace-relative
     symbol: str  # Class.method, or the function's name
-    signature: str  # from its decorators to the end of its docstring, as in the file
+    signature: str  # from its contract lines and decorators to the end of its docstring, as in the file
     empty: bool
     calls: tuple[str, ...]  # the names of the project's functions it calls, or says it will call
-    unknown: tuple[str, ...]  # what its `Calls:` line names that the project does not have
+    unknown: tuple[str, ...]  # what it says it calls that the project does not have
     first: int  # its lines in the file, from 1
     last: int
     says: str = ""  # what the NotImplementedError of an empty body says ("not implemented yet (F1)")
+    contract: contracts.Contract = field(default_factory=contracts.Contract)  # what its contract lines state
+    docstring_calls: bool = False  # it names what it calls in a `Calls:` line of its docstring
 
 
 def _defs(tree: ast.AST, prefix: str = "") -> list[tuple[str, Def]]:
@@ -73,6 +77,16 @@ def _after_docstring(node: Def) -> int:
 
 def _first_line(node: Def) -> int:
     return min([node.lineno, *(d.lineno for d in node.decorator_list)])
+
+
+def _contract(node: Def, rows: list[str]) -> contracts.Contract:
+    return contracts.above(rows, _first_line(node), COMMENT)
+
+
+def _top(node: Def, rows: list[str]) -> int:
+    """The line a function starts on with all that belongs to its signature: its contract lines, else its first
+    decorator, else its `def`."""
+    return _contract(node, rows).first or _first_line(node)
 
 
 def _is_empty(node: Def) -> bool:
@@ -133,20 +147,23 @@ def read(ws: Path) -> list[Found]:
     out = []
     for rel, symbol, node, rows in raw:
         name, said = f"{rel}:{symbol}", CALLS.search(ast.get_docstring(node) or "")
-        named = [x.strip(" `()") for x in said.group(1).split(",") if x.strip(" `()")] if said else []
+        contract = _contract(node, rows)
+        named = list(contract.calls) or (
+            [x.strip(" `()") for x in said.group(1).split(",") if x.strip(" `()")] if said else [])
+        top = contract.first or _first_line(node)
         wanted = [*named, *sorted(_called(node) - set(named))]
         calls = [n for w in wanted for n in by_end.get(w, []) if n != name]
-        out.append(Found(name, rel, symbol, "\n".join(rows[_first_line(node) - 1:_after_docstring(node)]),
+        out.append(Found(name, rel, symbol, "\n".join(rows[top - 1:_after_docstring(node)]),
                          _is_empty(node), tuple(dict.fromkeys(calls)),
-                         tuple(w for w in named if w not in by_end), _first_line(node), int(node.end_lineno or 0),
-                         _says(node)))
+                         tuple(w for w in named if w not in by_end), top, int(node.end_lineno or 0),
+                         _says(node), contract, bool(said)))
     return out
 
 
 def source(text: str, symbol: str) -> str:
-    """The function as it stands in its file, from its decorators to its last line."""
-    node = _need(text, symbol)
-    return "\n".join(text.split("\n")[_first_line(node) - 1:node.end_lineno])
+    """The function as it stands in its file, from its contract lines and decorators to its last line."""
+    node, rows = _need(text, symbol), text.split("\n")
+    return "\n".join(rows[_top(node, rows) - 1:node.end_lineno])
 
 
 def signatures(found: list[Found]) -> str:
@@ -256,8 +273,29 @@ def read_file(text: str, rel: str) -> list[Found]:
     except SyntaxError:
         return []
     rows = text.split("\n")
-    return [Found(f"{rel}:{s}", rel, s, "\n".join(rows[_first_line(n) - 1:_after_docstring(n)]), _is_empty(n), (), (),
-                  _first_line(n), int(n.end_lineno or 0), _says(n)) for s, n in _defs(tree)]
+    return [Found(f"{rel}:{s}", rel, s, "\n".join(rows[_top(n, rows) - 1:_after_docstring(n)]), _is_empty(n), (), (),
+                  _top(n, rows), int(n.end_lineno or 0), _says(n), _contract(n, rows),
+                  bool(CALLS.search(ast.get_docstring(n) or ""))) for s, n in _defs(tree)]
+
+
+def contract_problems(ws: Path) -> list[str]:
+    """What stands in the project's files as a contract line and is none: a line with a tag there is not, a refusal
+    that does not say when, a line that belongs to no function. Each with what to write instead."""
+    out = []
+    for rel in files(ws):
+        text = (ws / rel).read_text(errors="replace")
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        rows, nodes = text.split("\n"), _defs(tree)
+        for symbol, node in nodes:
+            out += [f"{rel}:{symbol}: {problem}" for problem in _contract(node, rows).problems]
+        starts = {_first_line(node) for _, node in nodes}
+        out += [f"{rel} line {n}: `{row}` belongs to no function. A contract line stands directly above the "
+                f"function it is for (above its decorators), with no empty line in between: move it there, or "
+                f"delete it" for n, row in contracts.detached(rows, COMMENT, starts)]
+    return out
 
 
 def blocked_on(output: str, own: str = "") -> list[str]:

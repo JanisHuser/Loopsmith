@@ -143,3 +143,99 @@ def test_a_test_that_expects_not_implemented_is_refused_unless_the_docstring_pro
     Raises NotImplementedError for an odd x."""'''))
     (stub / TEST).write_text(HOLLOW + "assert mod.half(4) == 2\n")
     assert stubgate.proves_nothing(stub, "mod.py:half", RUN) == ""  # its own promise, and red now
+
+
+HELD = '''def double(x: int) -> int:
+    """Twice x."""
+    return x * 2
+
+
+def half(x: int) -> int:
+    """Half of x."""
+    return x // 2
+
+
+# @calls double
+# @refuses ValueError when x is below 0
+def quad(x: int) -> int:
+    """Four times x."""
+    if x < 0:
+        raise ValueError("below 0")
+    return double(double(x))
+'''
+HELD_TEST = '''import pytest
+import mod
+
+
+def test_quad():
+    assert mod.quad(2) == 8
+
+
+def test_refuses():
+    with pytest.raises(ValueError):
+        mod.quad(-1)
+'''
+PYTEST = "python3 -m pytest -q -p no:cacheprovider test_quad.py"
+
+
+@pytest.fixture
+def held(tmp_path):
+    (tmp_path / "mod.py").write_text(HELD)
+    (tmp_path / "test_quad.py").write_text(HELD_TEST)
+    return tmp_path
+
+
+def test_a_body_that_keeps_its_contract_lines_passes(held):
+    assert stubgate.run(held, "mod.py:quad", PYTEST) == stubgate.Result(True, (), "")
+
+
+def test_a_body_that_calls_what_no_line_names_fails_its_gate(held):
+    (held / "mod.py").write_text(HELD.replace("return double(double(x))", "return double(double(half(x * 2)))"))
+    res = stubgate.run(held, "mod.py:quad", PYTEST)
+    assert not res.passed and res.blocked == () and "does not keep its contract lines" in res.output
+    assert "the body calls mod.py:half" in res.output
+
+
+def test_a_body_that_lets_an_unstated_exception_out_fails_its_gate(held):
+    (held / "mod.py").write_text(HELD.replace('raise ValueError("below 0")', 'raise KeyError("below 0")'))
+    (held / "test_quad.py").write_text(HELD_TEST.replace("pytest.raises(ValueError)", "pytest.raises(Exception)"))
+    res = stubgate.run(held, "mod.py:quad", PYTEST)
+    assert not res.passed and "KeyError leaves the body at line 16 of mod.py" in res.output
+
+
+def test_a_watch_that_reports_nothing_is_a_note_not_a_failure(held, monkeypatch):
+    monkeypatch.setattr(stubgate.contractwatch, "wrap", lambda check, file: check + " ")
+    res = stubgate.run(held, "mod.py:quad", PYTEST)
+    assert res.passed and res.note == stubgate.contractwatch.UNWATCHED
+
+
+def test_a_stub_without_contract_lines_is_not_watched(ws, monkeypatch):
+    monkeypatch.setattr(stubgate.contractwatch, "wrap", lambda check, file: 1 / 0)
+    assert stubgate.run(ws, "mod.py:quad", CHECK).passed
+
+
+def test_a_test_expects_only_the_refusals_stated(held):
+    acc = held / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True)
+    cmd = "python3 -m pytest -q .loopsmith/acceptance/test_quad.py"
+    (acc / "test_quad.py").write_text(HELD_TEST)
+    assert stubgate.misstates(held, "mod.py:quad", cmd) == ""
+    (acc / "test_quad.py").write_text(HELD_TEST + "\n\ndef test_status():\n    assert r.status_code == 400\n")
+    status = stubgate.misstates(held, "mod.py:quad", cmd)
+    assert status.startswith("error: not registered") and "status 400" in status
+    assert "`@refuses ValueError when x is below 0`" in status and "register_check again" in status
+    (acc / "test_quad.py").write_text(HELD_TEST.replace("ValueError", "KeyError"))
+    assert "(KeyError)" in stubgate.misstates(held, "mod.py:quad", cmd)
+    (acc / "test_quad.py").write_text(HELD_TEST.split("def test_refuses")[0])
+    missing = stubgate.misstates(held, "mod.py:quad", cmd)
+    assert "states `@refuses ValueError when x is below 0`, and no case of its test expects ValueError" in missing
+    assert stubgate.misstates(held, "mod.py:double", cmd) == ""  # no contract lines: held to none
+
+
+def test_a_refusal_a_called_function_states_may_be_expected(held):
+    acc = held / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True)
+    (held / "mod.py").write_text(HELD + "\n\n# @calls quad\ndef eight(x: int) -> int:\n    return quad(x) * 2\n")
+    (acc / "test_eight.py").write_text("import pytest\nimport mod\n\n\ndef test_e():\n"
+                                       "    with pytest.raises(ValueError):\n        mod.eight(-1)\n")
+    assert stubgate.misstates(held, "mod.py:eight", "python3 -m pytest -q .loopsmith/acceptance/test_eight.py") == ""

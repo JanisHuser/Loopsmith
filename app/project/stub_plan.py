@@ -209,8 +209,8 @@ def gaps(plan: dict, agreed: Iterable[str]) -> list[str]:
     """Why a design is not accepted: an agreed requirement without an entry point, a stub no entry point reaches."""
     linked = {r for reqs in plan["links"].values() for r in reqs}
     hit = {n for e in plan["links"] for n in reached(plan, e)}
-    return [*(f"the requirement {r} has no entry point: link one with link_entry_point" for r in agreed
-              if r not in linked),
+    return [*(f"the requirement {r} has no entry point: write `# @serves {r}` above the function that serves it"
+              for r in agreed if r not in linked),
             *(f"the entry point {e} is no function of the project: name it as file:name or file:Class.method"
               for e in sorted(plan["links"]) if e not in plan["calls"]),
             *(f"no entry point reaches the stub {n}: link the entry point that needs it, or remove it"
@@ -234,8 +234,8 @@ def say_left_out(name: str, story: str) -> str:
     """The gap a left-out function is, with what the designer does about it."""
     return (f"{name} still says \"{PLACEHOLDER.format(story=story)}\": it is this story's, and no entry point "
             f"reaches it, so nobody writes its body and whatever calls it cannot pass a test. Give it its typed "
-            f"signature and its docstring, and name it in the last docstring line of the stub that calls it "
-            f"(`Calls: {name.split(':')[1]}`). Delete it when the story does not need it")
+            f"signature and its docstring, and name it in a contract line above the stub that calls it "
+            f"(`# @calls {name.split(':')[1]}`). Delete it when the story does not need it")
 
 
 def start_over(plan: dict, story: str) -> list[str]:
