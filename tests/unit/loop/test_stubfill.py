@@ -4,6 +4,7 @@ from app.agents import base
 from app.core import config, llm, store
 from app.loop import stubfill
 from app.project import stub_plan
+from app.workspace import stubgate
 
 MOD = '''def double(x: int) -> int:
     """Twice x."""
@@ -415,3 +416,5 @@ def test_a_filled_stub_that_is_still_empty_is_unfilled_and_its_hollow_test_is_wr
     assert p["stubs"][QUAD]["check"] == CHECKS[QUAD] and p["stubs"][QUAD]["proved"]  # red on the empty stub: it stays
     assert any("still a stub" in t and DOUBLE in t for t in said) and any("written again" in t for t in said)
     assert stubfill.unproven(pid) == []  # each test is tried once
+    store.mutate(pid, lambda p: p["stub_plan"]["stubs"][QUAD].update(proved=True))  # taken under an older rule
+    assert stubfill.unproven(pid) == [] and plan(pid)["stubs"][QUAD]["proved"] == stubgate.PROOF  # tried once more

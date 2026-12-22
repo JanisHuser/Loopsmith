@@ -99,7 +99,7 @@ def take_design(pid: str, system: str, story: str, links: dict[str, list[str]], 
 
 
 def tested(pid: str, name: str, check: str) -> None:
-    store.mutate(pid, lambda p: _plan(p)["stubs"][name].update(check=check, proved=True))
+    store.mutate(pid, lambda p: _plan(p)["stubs"][name].update(check=check, proved=stubgate.PROOF))
 
 
 def red_first(ws: Path, name: str) -> Callable[[str], str]:
@@ -118,8 +118,8 @@ def counts(pid: str, ws: Path, name: str, check: dict | None) -> dict | None:
     Verifier was told so once and registered the same files again)."""
     if check and check.get("command") and red_first(ws, name)(check["command"]):
         store.emit(pid, "warn", f"{name}: the test the Verifier registered (`{check['command']}`) says nothing "
-                                f"about a body (it passes on the empty stub, or expects its NotImplementedError), "
-                                f"so it is not taken", stub=name)
+                                f"about a body (it passes on the empty stub, expects its NotImplementedError, or "
+                                f"fails without reaching it), so it is not taken", stub=name)
         return None
     if check and check.get("command") and (why := stubgate.misstates(ws, name, check["command"])):
         store.emit(pid, "warn", f"{name}: the test the Verifier registered (`{check['command']}`) does not fit the "
@@ -139,7 +139,7 @@ def unproven(pid: str) -> list[str]:
     mine = {n: s for n, s in plan["stubs"].items() if n in empty}
     back = sorted(n for n, s in mine.items() if s["state"] == stub_plan.FILLED)
     tried = {n: bool(red_first(ws, n)(s["check"])) for n, s in sorted(mine.items())
-             if s["check"] and not s.get("proved")}
+             if s["check"] and s.get("proved") != stubgate.PROOF}  # also what an older rule took
     void = [n for n, green in tried.items() if green]
     if not back and not tried:
         return []
@@ -149,14 +149,15 @@ def unproven(pid: str) -> list[str]:
         for n in back:
             stub_plan.reject(_plan(p), n, stubgate.EMPTY.format(name=n))
         for n, green in tried.items():
-            stubs_[n].update({"check": "", "step": 0, "failure": ""} if green else {"proved": True})
+            stubs_[n].update({"check": "", "step": 0, "failure": ""} if green else {"proved": stubgate.PROOF})
     store.mutate(pid, change)
     if back:
         store.emit(pid, "warn", f"Recorded as filled, but the body is still a stub; unfilled again: "
                                 f"{', '.join(back)}")
     if void:
-        store.emit(pid, "warn", f"Locked test(s) that say nothing about a body (they pass on the empty stub, or "
-                                f"expect its NotImplementedError) are dropped and written again: {', '.join(void)}")
+        store.emit(pid, "warn", f"Locked test(s) that say nothing about a body (they pass on the empty stub, "
+                                f"expect its NotImplementedError, or fail without reaching it) are dropped and "
+                                f"written again: {', '.join(void)}")
     return sorted({*back, *void})
 
 

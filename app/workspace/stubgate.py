@@ -6,7 +6,9 @@ A test that reaches another stub that is still empty does not fail the body: the
 Red before green, checked by code: a body that only raises NotImplementedError never passes (EMPTY), and tests that
 pass on the empty stub prove nothing (proves_nothing). The recipe manager's first stub was "filled" at the third step
 with its body still `raise NotImplementedError`: its locked test expected exactly that, so the two real bodies of
-the leaf model had failed it.
+the leaf model had failed it. And red for the right reason: a case that fails on the empty stub without reaching a
+stub (beside) fails every body too. RecipeManager2's first service stub lost three tries in ninety seconds to two
+cases that built a recipe its own model class refuses.
 """
 import re
 import sys
@@ -34,6 +36,15 @@ GREEN = ("error: not registered: `{cmd}` passes although {name} is still an empt
          "NotImplementedError. " + _AGAIN)
 EXPECTS = ("error: not registered: the test of {name} names NotImplementedError. That is what the EMPTY stub raises, "
            "not what {name} promises: a test that expects it fails every real body. " + _AGAIN)
+BESIDE = ("error: not registered: {n} case(s) of the tests of {name} fail without reaching a stub, so no body can "
+          "make them pass:\n{which}\nOn the empty stub a case may fail for one reason only: the stub raises "
+          "NotImplementedError. A case that fails before that (it builds a value a class of the project refuses, an "
+          "import fails, it asks a server that is not running) fails every body. Build the arguments as the "
+          "signatures allow and call {name} in the case itself; where the refusal is another class's (a model that "
+          "rejects the value when it is built), assert it there, with pytest.raises around the construction. "
+          + _AGAIN)
+PROOF = 2  # the rules a locked test was held to when it was taken: 1 red on the empty stub, 2 red by reaching a stub
+_CASE = re.compile(r"^_{3,} (.+?) _{3,}$", re.M)  # pytest: the head of a failed case, or of an error
 _AT = re.compile(r"^(?:\./)?(.+?\.py):(\d+):", re.M)  # mypy and pyright: file:line: ...
 
 
@@ -116,17 +127,36 @@ def run(ws: Path, name: str, check: str, typecheck: str = "", timeout: int = 300
 
 def proves_nothing(ws: Path, name: str, check: str, timeout: int = 300) -> str:
     """Why the locked tests `check` of the stub `name` cannot count ('' when they can): they expect what only the
-    empty stub does (NotImplementedError, unless its docstring names that itself), or they pass while it is empty. A
-    stub that has a body by now (a test disputed later) is not run for this."""
+    empty stub does (NotImplementedError, unless its docstring names that itself), they pass while it is empty, or a
+    case of them fails without reaching a stub. A stub that has a body by now (a test disputed later) is not run for
+    this."""
     found = next((f for f in stubs.read(ws) if f.name == name), None)
     if not check.strip() or found is None:
         return ""
     wanted = "NotImplementedError"
     if wanted not in found.signature and any(wanted in text for text in checkrules.sources(ws, check).values()):
         return EXPECTS.format(name=name)
-    if not found.empty or run_shell(FRESH + check, ws, timeout)[0]:
+    if not found.empty:
         return ""
-    return GREEN.format(cmd=check, name=name)
+    code, out = run_shell(FRESH + check, ws, timeout)
+    if not code:
+        return GREEN.format(cmd=check, name=name)
+    if missed := beside(out):
+        return BESIDE.format(n=len(missed), name=name, which="\n".join(f"- {m}" for m in missed[:5]))
+    return ""
+
+
+def beside(output: str) -> list[str]:
+    """The failed cases of a pytest run that reached no stub, each with its last error line: on an empty stub, cases
+    that fail for a reason of their own. [] for output that shows no cases (another runner): nothing can be said."""
+    parts = _CASE.split(output)  # what is before the first case, then a name and its part, in turn
+    out = []
+    for case, part in zip(parts[1::2], parts[2::2], strict=True):
+        part = re.split(r"^={5,}", part, maxsplit=1, flags=re.M)[0]
+        if not stubs.blocked_on(part):
+            errors = [row[1:].strip() for row in part.splitlines() if row.startswith("E ")]
+            out.append(f"{case}: {errors[-1] if errors else 'no error line'}"[:240])
+    return out
 
 
 _STATUS = re.compile(r"status_code\s*==\s*([45]\d\d)\b")
