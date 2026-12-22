@@ -23,19 +23,6 @@ def test_a_grant_recorded_later_says_where_the_counters_stood():
     assert (g["failures"], g["runs"]) == (2, 0) and budgets.since_grant(t, "failures") == 2  # never above what is used
 
 
-def test_the_latest_grant_says_who_gave_it_and_where_the_counters_stood():
-    t: dict = {}
-    assert budgets.latest_grant(t) == {} and t == {}
-    budgets.spend(t, "failures")
-    budgets.grant(t, "qa", "reopened after it was done")
-    budgets.spend(t, "failures")
-    budgets.grant(t, "user", "given to the worker by the user")
-    g = budgets.latest_grant(t)
-    assert (g["by"], g["failures"]) == ("user", 2)
-    g["by"] = "x"  # a copy: the ledger is written by grant alone
-    assert budgets.latest_grant(t)["by"] == "user"
-
-
 def test_reading_a_ticket_without_a_ledger_changes_nothing():
     t: dict = {}
     assert budgets.since_grant(t, "runs") == 0 and budgets.used(t)["grants"] == 0 and t == {}

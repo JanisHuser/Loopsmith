@@ -3,8 +3,7 @@ the plan's stack or commands change, and records the result on the project.
 
 The base image (sandbox/Dockerfile) has Python, Node, build tools, a browser and the analysis tools. Everything else a
 project needs is installed by the agent and recorded as three Ansible playbooks in the repo (ansible/base.yml, dev.yml,
-prod.yml; see devops.apply_command). A project that only has the old .loopsmith/sandbox/setup.sh keeps counting it
-until the agent runs again.
+prod.yml; see devops.apply_command).
 
 SANDBOX_ENV_AGENT: auto (only when sandboxes are on, so nothing is installed into Loopsmith's own container),
 always, off.
@@ -18,8 +17,6 @@ from ..agents import devops
 from ..core import store
 from . import runner
 
-SCRIPT = devops.SCRIPT  # the old single setup script (fallback while a project has no playbooks)
-
 
 def mode_on() -> bool:
     return devops.on()
@@ -31,14 +28,8 @@ def playbooks(ws: Path) -> list[str]:
 
 
 def _setup_files(ws: Path | None) -> list[list[str]]:
-    """[name, content] of the files the environment is recorded in: the playbooks, else the old setup script."""
-    if ws is None:
-        return []
-    files = [[rel, (ws / rel).read_text(errors="replace")] for rel in playbooks(ws)]
-    old = ws / store.LS / SCRIPT
-    if not files and old.exists():
-        files = [[f"{store.LS}/{SCRIPT}", old.read_text(errors="replace")]]
-    return files
+    """[name, content] of the playbooks, the files the environment is recorded in."""
+    return [[rel, (ws / rel).read_text(errors="replace")] for rel in playbooks(ws)] if ws else []
 
 
 def fingerprint(plan: dict | None, ws: Path | None = None) -> str:

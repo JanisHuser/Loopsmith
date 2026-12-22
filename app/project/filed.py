@@ -135,7 +135,7 @@ def _features(p: dict, live: list[dict], built: dict[str, dict], report: dict) -
         if f is None:
             sid = f"F{max(int(x['id'][1:]) for x in feats) + 1}"
             feats.append({"id": sid, "goal": story["title"], "stories": [rec["id"]], FOLDER: story["name"],
-                          "requirements": list(rec["requirements"]), "status": "todo", "rounds": 0, "carried": []})
+                          "requirements": list(rec["requirements"]), "status": "todo", "rounds": 0})
             report["stories"].append(story["name"])
             continue
         f["goal"] = story["title"]

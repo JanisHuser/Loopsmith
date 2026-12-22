@@ -133,7 +133,7 @@ def summary(pid: str) -> dict:
         return dict(g)
 
     steps = _steps(rows)
-    phase_wall = defaultdict(float)
+    phase_wall: dict[str, float] = defaultdict(float)
     for st_ in steps:
         phase_wall[st_["phase"]] += st_["wall_s"]
 
@@ -183,7 +183,8 @@ def _steps(rows: list[dict], gap_s: float = 600) -> list[dict]:
             phase, _, target = role.partition(":")
             steps.append({"role": role, "phase": phase, "target": target,
                           "label": f"{STEP_LABEL.get(phase, phase)} {target}".strip(),
-                          "iteration": r.get("iteration"), "model": r.get("model"), "start": start, "end": end, "calls": 1,
+                          "iteration": r.get("iteration"), "model": r.get("model"),
+                          "start": start, "end": end, "calls": 1,
                           "prompt": r["prompt"], "completion": r["completion"], "ms": r["ms"]})
     for s in steps:
         s["wall_s"] = round(s["end"] - s["start"], 1)

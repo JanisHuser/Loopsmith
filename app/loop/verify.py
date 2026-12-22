@@ -181,7 +181,8 @@ def _with_app(ws: Path, cmd: str, plan: dict) -> tuple[int, str, str] | str:
 
 
 def run_check(ws: Path, req: dict, plan: dict | None = None) -> dict:
-    """The requirement's check, judged by its examples (domain/checks.py). plan: the project's plan; a check that talks to the app over HTTP is run with the plan's app started.
+    """The requirement's check, judged by its examples (domain/checks.py). plan: the project's plan; a check that talks
+    to the app over HTTP is run with the plan's app started.
     {exit, passed, output, criteria, summary}. A check that breaks the rules of a check (project/checkrules.py: it
     starts the app itself, it is written for a framework the project does not have, ...) is not run: its result
     says why in `void`, and whoever asked treats the requirement as one without a check. The recipe manager's REQ-4

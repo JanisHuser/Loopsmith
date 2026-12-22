@@ -9,28 +9,32 @@ KEEP_ARCHITECTURE = ("The existing architecture is fixed (docs/notes/codebase-an
                      "modules in their style, add no new framework or layout, and never restructure, move or rewrite "
                      "existing code.")
 FUNCTIONAL_GATES = ("tests", "run")
-FINISHED = ("done", "carried")
+FINISHED = ("done", "skipped")  # the build goes past them; only a done story is in the development branch
 
 
 def begin(plan: dict, existing: bool) -> None:
     """A new plan starts with F0 alone."""
     plan["features"] = [{"id": ARCH_ID, "goal": "The project works as it is" if existing else "Project skeleton",
-                         "stories": [], "requirements": [], "status": "todo", "rounds": 0, "carried": []}]
+                         "stories": [], "requirements": [], "status": "todo", "rounds": 0}]
+
+
+def delivered(plan: dict) -> set[str]:
+    """The requirements of every story that is done: what the development branch must meet."""
+    return {r for s in plan.get("features") or [] if s["status"] == "done" for r in s["requirements"]}
 
 
 def scope(plan: dict, feature: dict) -> set[str]:
-    """Requirements verified in this story: its own, and those of every finished story (they must not regress)."""
-    return {*feature["requirements"],
-            *(r for s in plan["features"] if s["status"] in FINISHED for r in s["requirements"])}
+    """Requirements verified in this story: its own, and those of every done story (they must not regress)."""
+    return {*feature["requirements"], *delivered(plan)}
 
 
 def others_work(plan: dict, requirements: list[str]) -> str:
-    """The unfinished features that do not own `requirements`, as a judge reads them: their work is not missing, it
+    """The stories not built that do not own `requirements`, as a judge reads them: their work is not missing, it
     comes later. '' when there are none. Without it a reviewer took a "not implemented yet (F4)" for a gap of the
     feature it judged, and the worker built F4 and broke the tests of its placeholders."""
     own = set(requirements)
     rows = [f"- {s['id']}: {s['goal']} ({', '.join(s['requirements']) or 'no requirement of its own'})"
-            for s in pending(plan) if not own & set(s["requirements"])]
+            for s in plan.get("features") or [] if s["status"] != "done" and not own & set(s["requirements"])]
     if not rows:
         return ""
     return ("\n\nOTHER FEATURES, NOT BUILT YET (a \"not implemented yet (Fn)\" placeholder of one of them is right as "
@@ -57,20 +61,15 @@ def task_instruction(plan: dict, feature: dict, work: str, existing: bool = Fals
 
 
 def summary(plan: dict) -> str:
-    marks = {"done": "✅", "carried": "⚠️", "active": "▶", "todo": "⬜"}
+    marks = {"done": "✅", "skipped": "⏭", "active": "▶", "todo": "⬜"}
     return "\n".join(f"{marks.get(s['status'], '⬜')} {s['id']} {s['goal']}"
                      + (f" ({', '.join(s.get('stories') or s['requirements'])})" if s["requirements"] else "")
-                     + (f" · carried over: {', '.join(s['carried'])}" if s.get("carried") else "")
+                     + (" · skipped" if s["status"] == "skipped" else "")
                      for s in plan.get("features") or [])
 
 
-def carry_over(p: dict, sid: str, why: str, failing: list[str] | None = None) -> None:
-    """Close a feature that is not done: open tickets FAILED, the feature carried over with what still fails (given,
-    or taken from the last verification results)."""
+def skip(p: dict, sid: str) -> None:
+    """The build goes on without this story. What was built of it stays on its branch, out of the development branch,
+    and its open tickets are FAILED until the story is reopened."""
     tickets.close_feature(p, sid)
-    for x in p["plan"]["features"]:
-        if x["id"] == sid:
-            if failing is None:
-                failing = [r["id"] for r in p["requirements"] if r["id"] in x["requirements"]
-                           and not (r.get("result") or {}).get("passed")]
-            x.update(status="carried", carried=failing or [why])
+    next(s for s in p["plan"]["features"] if s["id"] == sid)["status"] = "skipped"

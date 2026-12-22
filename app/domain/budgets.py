@@ -43,12 +43,6 @@ def grants(t: dict) -> list[dict]:
     return list(_read(t)["grants"])
 
 
-def latest_grant(t: dict) -> dict:
-    """The ticket's latest grant (who gave it, why, where the counters stood), {} without one."""
-    g = _read(t)["grants"]
-    return dict(g[-1]) if g else {}
-
-
 def since_grant(t: dict, kind: str) -> int:
     """`kind` used since the latest grant (all of it without one)."""
     b = _read(t)

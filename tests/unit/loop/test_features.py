@@ -12,14 +12,14 @@ from app.loop import actions
 from app.loop import build
 from app.agents import builder as builder_agent
 from app.loop import ticket_qa
-from app.project import clarify, stub_plan, ticket_failures, ticket_thread, tickets
+from app.project import clarify, feature_plan, stub_plan, ticket_failures, ticket_thread, tickets
 from app.agents import base
 from app.loop import verify
 from app.workspace import clones, github
 from app.loop import runner, workqueue
 
 from .. import plans
-from ..gitrepo import git
+from ..gitrepo import git, story
 
 REQS = ["REQ-1", "REQ-2"]
 
@@ -40,8 +40,7 @@ def project(monkeypatch, tmp_path):
 def on_branch(pid, branch):
     """The project's workspace on the story's branch, as in its lane."""
     ws = store.workspace(pid)
-    branches.start(ws, branch, branches.DEV_BRANCH)
-    return branch
+    return story(ws, branch)
 
 
 def scripted_verify(monkeypatch, rounds):
@@ -108,7 +107,7 @@ def test_feature_is_done_when_its_requirements_pass(project, monkeypatch):
         assert on_dev(project, "TKT-1.txt", F1_BRANCH)  # built on the feature's branch, in its clone
     p = store.load(project)
     s = p["plan"]["features"][1]
-    assert (s["status"], s["rounds"], s["carried"]) == ("done", 2, [])
+    assert (s["status"], s["rounds"]) == ("done", 2)
     assert calls == [{"REQ-1", "REQ-2"}] * 2
     bug = p["tickets"][0]  # QA filed a priority-A bug for REQ-2; a worker built it and ticket QA passed it
     assert (bug["type"], bug["key"], bug["status"], bug["created_by"], bug["priority"]) == (
@@ -185,7 +184,7 @@ def test_a_ticket_failing_qa_goes_back_with_priority_a_and_is_fixed_on_the_featu
     subjects = git(ws, "log", "--format=%s", "development..HEAD").splitlines()
     assert {"TKT-1: failed QA", "TKT-1: passed QA", "TKT-2: passed QA"} <= set(subjects)
     names = git(ws, "branch", "--format=%(refname:short)").split()
-    assert not [x for x in subjects if x.startswith("Merge")] and not [x for x in names if branches.is_ticket(x)]
+    assert not [x for x in subjects if x.startswith("Merge")] and [x for x in names if "/" in x] == [feature]
     assert branches.current_branch(ws) == feature and not on_dev(project, "TKT-2.txt")
 
 
@@ -226,7 +225,8 @@ def test_a_failing_story_sends_its_done_ticket_back_to_its_worker(project, monke
     assert user["text"] == "mind negative numbers"
     assert finding["by"] == "qa" and "Requirement REQ-2 FAILS verification" in finding["text"]
     assert report["text"].startswith("Report: built TKT-1")
-    assert runs[0][2].startswith("STORY F1: a (requirements REQ-1, REQ-2)") and "THIS TICKET FAILED QA 1 TIME(S)" in runs[0][2]
+    assert runs[0][2].startswith("STORY F1: a (requirements REQ-1, REQ-2)")
+    assert "THIS TICKET FAILED QA 1 TIME(S)" in runs[0][2]
     assert "mind negative numbers" not in runs[0][2]  # the worker reads the thread with read_comments
     assert [h["status"] for h in t[0]["history"]][-6:] == ["done", "ready", "in_progress",
                                                            "review", "qa", "done"]
@@ -307,9 +307,8 @@ def test_a_feature_waiting_for_the_user_stays_off_development_and_is_not_pushed(
     assert branches.current_branch(ws) == "development" and not on_dev(project, "TKT-1.txt") and pushes == []
     pipeline.to_development(project)  # the user continues: the open feature is not merged early
     assert not on_dev(project, "TKT-1.txt")
-    actions.skip_feature(project, "F1")  # ...but a skipped feature ends, like a carry-over
-    assert branches.current_branch(ws) == "development" and (ws / "TKT-1.txt").exists() and len(pushes) == 1
-    assert not clones.exists(project, "F1")
+    actions.skip_feature(project, "F1")  # nor is a skipped one: its clone waits for the day it is reopened
+    assert not on_dev(project, "TKT-1.txt") and pushes == [] and (clone / "TKT-1.txt").exists()
 
 
 def test_a_ticket_whose_worker_does_not_finish_is_retried_then_failed(project, monkeypatch):
@@ -468,13 +467,15 @@ def test_run_stops_at_a_failing_feature(project, monkeypatch):
     assert seen == ["F0", "F1", "F1"]
 
 
-def test_skip_feature_carries_it_over(project, monkeypatch):
-    p = store.load(project)
-    p["plan"]["features"][1]["status"] = "active"
-    store.save(p)
+def test_a_skipped_story_is_neither_delivered_nor_checked(project, monkeypatch):
+    store.mutate(project, lambda p: p.update(halted="F1") or p["plan"]["features"][1].update(status="active"))
+    with pytest.raises(RuntimeError, match="cannot be skipped"):
+        actions.skip_feature(project, "F0")
     actions.skip_feature(project, "F1")
-    s = store.load(project)["plan"]["features"][1]
-    assert s["status"] == "carried" and s["carried"] == ["REQ-1", "REQ-2"]
+    p = store.load(project)
+    assert p["plan"]["features"][1]["status"] == "skipped" and "halted" not in p
+    assert feature_plan.delivered(p["plan"]) == set() and [s["id"] for s in feature_plan.pending(p["plan"])] == ["F0"]
+    assert "F1: a" in feature_plan.others_work(p["plan"], [])  # a judge knows that it is not there
     with pytest.raises(RuntimeError, match="not an open story"):
         actions.skip_feature(project, "F1")
 
@@ -487,25 +488,36 @@ def test_smoke_failures_do_not_block_features():
     assert verify.smoke_not_blocking(start) is start  # the app must still start and get ready
 
 
-def test_reopen_a_carried_feature(project, monkeypatch):
+def test_a_skipped_story_is_reopened_and_built_next(project):
     p = store.load(project)
-    p["plan"]["features"][0]["status"] = "carried"
-    p["plan"]["features"][1]["status"] = "active"
-    story = tickets.add(p, "F0", "skeleton", "task")
-    bug = tickets.add(p, "F0", "run gate fails", "bug")
-    for t in (story, bug):
-        for _ in range(3):
-            tickets.retry(p, t["id"], "w", "step limit (60) reached", 9, max_failures=3)
-        assert t["status"] == "failed"
+    p["plan"]["features"][1]["status"] = "skipped"
+    p["plan"]["features"].append({"id": "F2", "goal": "b", "stories": [], "requirements": [], "status": "active"})
+    t = tickets.add(p, "F1", "form", "task")
+    for _ in range(3):
+        tickets.retry(p, t["id"], "w", "step limit (60) reached", 9, max_failures=3)
+    assert t["status"] == "failed"
+    p["plan"]["features"][0]["status"] = "done"
     store.save(p)
-    actions.reopen_feature(project, "F0")
+    actions.reopen_feature(project, "F1")
     p = store.load(project)
-    assert [s["status"] for s in p["plan"]["features"]] == ["active", "todo"]
-    assert [(t["status"], t["priority"]) for t in p["tickets"]] == [("ready", "A"), ("ready", "A")]
-    assert [ticket_failures.failures_counted(t) for t in p["tickets"]] == [0, 0]  # else the next stumble fails them again
-    assert p["decisions"][-1]["text"].startswith("Story F0 reopened")
+    assert [s["status"] for s in p["plan"]["features"]] == ["done", "active", "todo"]
+    assert [(t["status"], t["priority"]) for t in p["tickets"]] == [("ready", "A")]
+    assert ticket_failures.failures_counted(p["tickets"][0]) == 0  # else the next stumble fails it again
+    assert p["decisions"][-1]["text"].startswith("Story F1 reopened")
     with pytest.raises(RuntimeError, match="not a finished story"):
-        actions.reopen_feature(project, "F1")
+        actions.reopen_feature(project, "F2")
+
+
+def test_a_done_story_is_reopened_with_what_is_to_change(project):
+    store.mutate(project, lambda p: p["plan"]["features"][1].update(status="done"))
+    with pytest.raises(ValueError, match="say what is to change"):
+        actions.reopen_feature(project, "F1", "  ")
+    actions.reopen_feature(project, "F1", "Round the sum\nto two decimals")
+    p = store.load(project)
+    (t,) = p["tickets"]
+    assert p["plan"]["features"][1]["status"] == "active"
+    assert (t["title"], t["feature"], t["priority"], t["created_by"]) == ("Round the sum", "F1", "A", "user")
+    assert "to two decimals" in t["description"] and "to two decimals" in p["decisions"][-1]["text"]
 
 
 def test_a_stub_no_step_filled_climbs_again_when_the_user_goes_on(project, monkeypatch):
@@ -540,12 +552,12 @@ def test_a_ticket_given_to_the_worker_is_built_on_its_feature_branch_and_qa_chec
     t = tickets.add(p, "F1", "x", requirements=["REQ-1"])
     ticket_thread.comment(p, t["id"], "user", "keep it small")
     tickets.hand_over(p, t["id"], "worker-1")
-    p["status"] = "stopped"
+    p["status"], p["plan"]["features"][1]["status"] = "stopped", "done"
     store.save(p)
     pipeline.to_development(project)
     features.work_on(project, threading.Event(), t["id"])
     p = store.load(project)
-    branch = F1_BRANCH  # the feature has not started (or has ended): merged into development on PASS
+    branch = F1_BRANCH  # the story is done: merged into development on PASS
     # the user's remark is in the worker's instruction, not only in the thread it may read
     assert [(r[0], r[1], "keep it small" in r[2]) for r in runs] == [("builder:TKT-1", branch, True)]
     assert checks == [("TKT-1", branch)]
@@ -575,6 +587,7 @@ def test_a_ticket_given_to_the_worker_while_its_feature_is_open_stays_on_the_fea
 
 def test_hardening_failures_become_priority_a_bugs_for_the_workers(project, monkeypatch):
     runs, _ = scripted_workers(monkeypatch)
+    store.mutate(project, lambda p: p["plan"]["features"][1].update(status="done"))
     pipeline.to_development(project)
     results = [{"id": "REQ-1", "passed": True}, {"id": "REQ-2", "passed": False, "check": {"exit": 1, "output": "x"},
                                                   "verdict": None}]
@@ -596,7 +609,8 @@ def test_a_ticket_without_a_qa_verdict_waits_for_the_user_and_costs_no_attempt(p
     t = store.mutate(project, built)
     assert features._qa(project, threading.Event(), t, []) is False
     t = tickets.get(store.load(project), t["id"])
-    assert t["status"] == "blocked" and t["waiting_on"] and ticket_failures.failures_counted(t) == 0 and not t["reopens"]
+    assert t["status"] == "blocked" and t["waiting_on"] and not t["reopens"]
+    assert ticket_failures.failures_counted(t) == 0
 
 
 def test_a_feature_whose_failed_tickets_requirements_pass_finishes_without_the_user(project, monkeypatch):

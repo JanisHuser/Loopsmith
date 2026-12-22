@@ -443,6 +443,3 @@ MOCK_FAILURE = re.compile(r"Mock object has no attribute|object of type '(?:Magi
                           r"|Expected: (?:not )?(?:called|mock\()|'(?:Magic|Async)?Mock' object (?:is not|has no)")
 MOCKS = ("\n\nThis failure is in a Mock or a patch of the test, which is more often set up wrong than the code is. "
          "Follow this now:\n")
-
-
-CONTRADICTED = "it is a contradiction: do not edit around it"  # in CONTRADICTION, which check_finish adds

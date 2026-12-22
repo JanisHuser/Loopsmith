@@ -31,11 +31,11 @@ function renderBoard(panelOnly = false) {
 // Why nothing works on a feature right now.
 function laneWhy(p, f) {
   if (f.status === "done") return "Done: merged into development.";
-  if (f.status === "carried") return `Finished with open work${f.carried?.length ? ` (${f.carried.join(", ")})` : ""}: merged into development.`;
+  if (f.status === "skipped") return "Skipped: nothing of it is in development. Reopen it to build it.";
   const queued = p.queued_lanes?.[f.id];
   if (queued) return `${queued[0].toUpperCase()}${queued.slice(1)}.`;  // its job waits in the queue: why (workqueue.note)
   if (f.status === "active") return p.running ? "Waiting for a free worker." : p.halted === f.id ? "The build stopped here." : "Stopped part-way: the next run continues it.";
-  const first = (p.plan?.features || []).find((s) => !["done", "carried"].includes(s.status));
+  const first = (p.plan?.features || []).find((s) => !["done", "skipped"].includes(s.status));
   if (first && first.id !== f.id) return `Starts once ${first.id} has ended: stories are built one after the other.`;
   return "Starts with the next run.";
 }

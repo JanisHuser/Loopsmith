@@ -27,7 +27,7 @@ def test_a_feature_gets_its_own_clone_on_its_branch_off_development(project):
     clone = clones.ensure(project, "F1", BRANCH)
     assert clone == clones.path(project, "F1") and clones.exists(project, "F1")
     assert branches.current_branch(clone) == BRANCH and branches.current_branch(main) == "development"
-    assert branches.exists(main, BRANCH) and branches.base_of(main, BRANCH) == "development"
+    assert branches.exists(main, BRANCH)
     assert git(clone, "remote") == clones.REMOTE and git(clone, "config", "user.name") == "Loopsmith"
     (clone / "half.txt").write_text("x")  # a stopped feature: the next run continues in the same clone
     assert clones.ensure(project, "F1", BRANCH) == clone and (clone / "half.txt").exists()
@@ -228,19 +228,3 @@ def test_what_a_test_run_leaves_behind_is_no_check(tmp_path):
     (tmp_path / "helpers").mkdir()
     (tmp_path / "helpers" / "data.json").write_text("{}")
     assert sorted(clones._tree(tmp_path)) == ["helpers/data.json", "test_req_1.py"]
-
-
-def test_a_clone_lacks_a_branch_of_main_until_it_is_merged_in(project):
-    one, two = clones.ensure(project, "F1", BRANCH), clones.ensure(project, "F2", "loopsmith-ai/feature-2/x")
-    (one / "login.py").write_text("x")
-    git(one, "add", "-A")
-    git(one, "commit", "-q", "-m", "TKT-1")
-    clones.collect(project, "F1", BRANCH)
-    assert not clones.lacks(project, BRANCH)  # main has it
-    with store.in_feature(project, "F2"):
-        assert clones.lacks(project, BRANCH) and not clones.lacks(project, "loopsmith-ai/feature-9/never")
-        clones.refresh(project, "F2")
-        assert not clones.lacks(project, BRANCH)
-    with store.in_feature(project, "F1"):
-        assert not clones.lacks(project, BRANCH)  # its own branch
-    assert two.exists()

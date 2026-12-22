@@ -28,16 +28,12 @@ def resolve(ws: Path, ref: str) -> str:
     return _git(ws, "rev-parse", "--verify", "--quiet", "--end-of-options", f"{ref}^{{commit}}").strip()
 
 
-_KINDS = {"feature": 1, "sprint": 1, "ticket": 2, "iteration": 3}
-
-
 def _branch_order(name: str) -> tuple:
-    """development, then features (older: sprints), tickets and iterations (loopsmith-ai/<kind>-<n>/…, or the
-    older <kind>-<n>), each newest first, then everything else by name."""
+    """development, then the stories' branches (loopsmith-ai/feature-<n>/…), newest first, then the rest by name."""
     if name == DEV_BRANCH:
         return (0, 0, "")
-    m = re.fullmatch(rf"(?:{PREFIX}/)?(feature|sprint|ticket|iteration)-(\d+)(?:/.*)?", name)
-    return (_KINDS[m.group(1)], -int(m.group(2)), "") if m else (4, 0, name)
+    m = re.fullmatch(rf"{PREFIX}/feature-(\d+)(?:/.*)?", name)
+    return (1, -int(m.group(1)), "") if m else (2, 0, name)
 
 
 def branches(ws: Path) -> list[dict]:

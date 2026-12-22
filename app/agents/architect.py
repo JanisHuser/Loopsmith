@@ -37,7 +37,7 @@ class Architect(OneShot):
     skills = ("architecture",)
 
     def brief(self) -> str:
-        """What the architect plans from: requirements, notes, mockups, guidance, the agreed systems and existing files."""
+        """What the architect plans from: requirements, notes, mockups, guidance, agreed systems and existing files."""
         p, pid = self.project, self.pid
         user = (f"Project: {p['name']}\n\n{p['description']}\n\nRequirements:\n{all_reqs(p)}{user_notes(p)}"
                 f"{notes.context(pid)}{mockups.context(pid)}{guidance.prompt(p, 'planner')}")

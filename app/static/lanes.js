@@ -34,7 +34,7 @@ const stubShort = (name) => name.split(":").pop();
 // Where story f stands: {at: index in LANE_STAGES (-1 planned, 6 over), label, agent: who works on it now or "", col}.
 function laneStage(p, f) {
   if (f.status === "done") return { at: AT.end, label: "Done", agent: "" };
-  if (f.status === "carried") return { at: AT.end, label: "Finished with open work", agent: "" };
+  if (f.status === "skipped") return { at: -1, label: "Skipped", agent: "" };
   const w = lanesOf(p)[f.id], mine = (p.tickets || []).filter((t) => t.feature === f.id);
   const cur = mine.find((t) => ["in_progress", "review", "qa"].includes(t.status));
   const stage = (at) => ({ at, label: LANE_STAGES[at][0], agent: w ? LANE_STAGES[at][1] : "" });

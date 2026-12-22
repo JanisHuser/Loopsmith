@@ -48,7 +48,7 @@ function renderNextStep(p, sessions) {
     const sp = p.plan.features.find((x) => x.id === p.halted) || p.plan.features.find((x) => x.status === "active");
     title = `${esc(sp.id)} · ${esc(laneName(sp))} waits for you`;
     text = `${esc(p.phase_detail || "")} The stories after it wait, unless you skip it.`;
-    actions = btn("Keep building", "build") + btn(`Skip ${esc(sp.id)}`, `skip:${sp.id}`, "ghost") + btn(`Open ${esc(sp.id)}`, `lane:${sp.id}`, "ghost");
+    actions = btn("Keep building", "build") + (sp.id === "F0" ? "" : btn(`Skip ${esc(sp.id)}`, `skip:${sp.id}`, "ghost")) + btn(`Open ${esc(sp.id)}`, `lane:${sp.id}`, "ghost");
   } else if (p.status === "needs_attention" && !failing.length) {
     title = "Requirements met, but gates still failing";
     text = `${esc(p.phase_detail || "")} Open the Quality tab for the findings, or relax the gate in the project's Guidance tab.`;
@@ -86,7 +86,7 @@ function renderNextStep(p, sessions) {
     else if (a.startsWith("lane:")) openLane(a.slice(5));
     else if (a.startsWith("skip:")) {
       const sid = a.slice(5);
-      if (!confirm(`Skip ${sid}? What is open in it stays open and the loop goes on with the next story.`)) return;
+      if (!confirm(`Skip ${sid}? The loop goes on with the next story. What was built of it stays on its branch, out of the development branch, until you reopen it.`)) return;
       api(`/api/projects/${state.pid}/features/${sid}/skip`, { method: "POST" })
         .then((pr) => { state.project = pr; toast(`${sid} skipped: continue the loop`); window.refreshProject?.(true); })
         .catch((e) => toast(e.message, true));

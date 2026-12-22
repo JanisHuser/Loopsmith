@@ -15,7 +15,8 @@ import time
 from ..core import jsonl, store
 
 FILE = "runs.jsonl"
-OUTCOMES = ("finished", "step_limit", "no_progress", "stopped", "failed", "error")
+
+
 _lock = threading.Lock()
 _counters: dict[str, itertools.count] = {}
 _TICKET = re.compile(r"\b(TKT-\d+)\b")

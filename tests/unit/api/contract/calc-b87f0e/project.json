@@ -353,8 +353,8 @@
       "title": "Add two numbers",
       "description": "The calculator prints the sum of two integers.",
       "acceptance_criteria": [
-        "`python3 calc.py add 2 3` \u2192 prints 5",
-        "`python3 calc.py add -2 5` \u2192 prints 3"
+        "`python3 calc.py add 2 3` → prints 5",
+        "`python3 calc.py add -2 5` → prints 3"
       ],
       "verification": "automated",
       "check": {
@@ -399,7 +399,7 @@
       "title": "Subtract two numbers",
       "description": "The calculator prints the difference of two integers.",
       "acceptance_criteria": [
-        "`python3 calc.py sub 7 2` \u2192 prints 5"
+        "`python3 calc.py sub 7 2` → prints 5"
       ],
       "verification": "automated",
       "check": {
@@ -443,7 +443,7 @@
       "title": "Reject invalid input",
       "description": "An operand that is no integer is refused.",
       "acceptance_criteria": [
-        "`python3 calc.py add x 1` \u2192 exit code 2 and an error on stderr"
+        "`python3 calc.py add x 1` → exit code 2 and an error on stderr"
       ],
       "verification": "automated",
       "check": {
@@ -487,7 +487,7 @@
       "title": "Document the usage",
       "description": "The README shows every command.",
       "acceptance_criteria": [
-        "README.md \u2192 shows the add and sub commands"
+        "README.md → shows the add and sub commands"
       ],
       "verification": "review",
       "check": null,
@@ -576,7 +576,6 @@
         "requirements": [],
         "status": "done",
         "rounds": 1,
-        "carried": [],
         "branch": "loopsmith-ai/feature-0/project-skeleton"
       },
       {
@@ -592,7 +591,6 @@
         ],
         "status": "done",
         "rounds": 1,
-        "carried": [],
         "branch": "loopsmith-ai/feature-1/add-and-subtract",
         "designed": true
       },
@@ -608,7 +606,6 @@
         ],
         "status": "done",
         "rounds": 1,
-        "carried": [],
         "branch": "loopsmith-ai/feature-2/validate-the-input",
         "designed": true
       },
@@ -624,7 +621,6 @@
         ],
         "status": "done",
         "rounds": 1,
-        "carried": [],
         "branch": "loopsmith-ai/feature-3/read-the-documentation",
         "designed": true
       }

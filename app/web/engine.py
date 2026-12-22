@@ -22,7 +22,8 @@ from ..loop import workqueue
 URL = os.environ.get("LOOPSMITH_ENGINE", "http://127.0.0.1:8091").rstrip("/")
 LIVE_TTL = 0.5  # seconds a mirrored queue is good for: the UI polls about once a second
 TIMEOUT = httpx.Timeout(600, connect=3)  # some commands run long (a sandbox build, a push)
-HOP = {"authorization", "cookie", "origin", "sec-fetch-site", "host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "accept-encoding"}
+HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "accept-encoding",
+       "authorization", "cookie", "origin", "sec-fetch-site"}  # who asks was checked here already
 PASSED_BACK = ("content-type", "content-disposition", "location", "etag", "last-modified")
 
 

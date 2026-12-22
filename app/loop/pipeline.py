@@ -9,7 +9,7 @@ The agents live in app/agents/; this package only orders their work. User decisi
 in actions.py.
 """
 from ..core import config, guidance, store
-from ..project import exploits, filed, system_files
+from ..project import exploits, feature_plan, filed, system_files
 from ..workspace import branches
 from . import (acceptance, analysis, attack, audit, build, delivery, environment, features, plan_repair, planning,
                report, runner, verify)
@@ -86,7 +86,7 @@ def run(pid: str, stop_ev) -> None:
 
 def after_features(pid: str, stop_ev) -> None:
     """Everything after the last story: the checks that are still missing, then the whole project is verified."""
-    acceptance.ensure_checks(pid, stop_ev)
+    acceptance.ensure_checks(pid, stop_ev, only=feature_plan.delivered(store.load(pid)["plan"]))
     to_development(pid)
     harden(pid, stop_ev)
 
@@ -95,8 +95,9 @@ def harden(pid: str, stop_ev) -> None:
     """Verify the whole project, then attack it (app/loop/attack.py), and send what fails back to the workers (as
     tickets) until every requirement and gate passes and no exploit works, or the iteration budget is spent."""
     while True:
-        between_iterations(pid, stop_ev, f"before hardening iteration {store.load(pid)['iteration']}")
-        results, gates = verify.verify(pid, stop_ev)
+        between_iterations(pid, stop_ev, f"before hardening iteration {store.load(pid)['iteration']}",
+                           only=feature_plan.delivered(store.load(pid)["plan"]))
+        results, gates = verify.verify(pid, stop_ev, scope=feature_plan.delivered(store.load(pid)["plan"]))
         p = store.load(pid)
         n_pass = sum(r["passed"] for r in results)
         failing = [r for r in results if not r["passed"]]

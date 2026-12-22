@@ -603,7 +603,6 @@ def test_a_run_without_progress_is_recorded_as_such():
     from app.domain import runs
     assert runs.outcome({"ok": False, "tool": None, "result": "no progress: x", "no_progress": True},
                         "finish") == "no_progress"
-    assert "no_progress" in runs.OUTCOMES
 
 
 # ---- a run stays on one model server (core/workers.py, core/swap.py)

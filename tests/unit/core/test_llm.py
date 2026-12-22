@@ -198,7 +198,7 @@ def _waiters(monkeypatch, roles, age=None):
 
 def test_work_on_tickets_gets_the_slot_before_planning_ahead(monkeypatch):
     order = _waiters(monkeypatch, ["designer:F3", "verifier", "leaf:TKT-11", "designer:F4", "qa:TKT-9"])
-    assert order == ["leaf:TKT-11", "qa:TKT-9", "designer:F3", "verifier", "designer:F4"]  # then first come, first served
+    assert order == ["leaf:TKT-11", "qa:TKT-9", "designer:F3", "verifier", "designer:F4"]
 
 
 def test_a_call_waiting_too_long_goes_first_whatever_its_rank(monkeypatch):

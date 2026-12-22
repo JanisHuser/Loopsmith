@@ -2258,11 +2258,6 @@
            "string"
           ]
          },
-         "carried": {
-          "types": [
-           "list"
-          ]
-         },
          "designed": {
           "types": [
            "bool"

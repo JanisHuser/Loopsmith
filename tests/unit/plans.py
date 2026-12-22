@@ -7,7 +7,7 @@ def fill(plan: dict, *_ignored) -> dict:
     have = plan.get("features") or []
     if not any(f["id"] == "F0" for f in have):
         have = [{"id": "F0", "goal": "Project skeleton", "requirements": []}, *have]
-    plan["features"] = [{"stories": [], "requirements": [], "status": "todo", "rounds": 0, "carried": [], **f}
+    plan["features"] = [{"stories": [], "requirements": [], "status": "todo", "rounds": 0, **f}
                         for f in have]
     return plan
 

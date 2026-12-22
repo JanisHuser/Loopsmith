@@ -272,7 +272,7 @@ def parse_text_tool_calls(content: str) -> tuple[list[dict], str]:
         b = b.strip()
         fm = re.search(r"<function=([\w.-]+)>(.*?)(?:</function>|$)", b, re.S)
         if fm:
-            args = {k: _param_value(v) for k, v in
+            args: dict[str, Any] = {k: _param_value(v) for k, v in
                     re.findall(r"<parameter=([\w.-]+)>(.*?)(?:</parameter>|(?=<parameter=)|$)", fm.group(2), re.S)}
             calls.append((fm.group(1), args))
             continue
@@ -280,7 +280,7 @@ def parse_text_tool_calls(content: str) -> tuple[list[dict], str]:
             d = json.loads(b)
             if isinstance(d, dict) and d.get("name"):
                 a = d.get("arguments", d.get("parameters", {}))
-                calls.append((d["name"], json.loads(a) if isinstance(a, str) else a))
+                calls.append((str(d["name"]), json.loads(a) if isinstance(a, str) else a or {}))
         except json.JSONDecodeError:
             pass
     text = re.sub(r"<tool_call>.*?(?:</tool_call>|$)", "", content, flags=re.S).strip()

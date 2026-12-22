@@ -162,7 +162,8 @@ def test_what_agents_read():
     p = project()
     t = tickets.add(p, "F1", "Add", "story", "sum", ["2 + 3 is 5"], ["REQ-1"])
     text = ticket_thread.brief(t, p)
-    assert "TICKET TKT-1 (story, priority B): Add" in text and "Requirements: REQ-1 Add" in text and "- 2 + 3 is 5" in text
+    assert "TICKET TKT-1 (story, priority B): Add" in text
+    assert "Requirements: REQ-1 Add" in text and "- 2 + 3 is 5" in text
     for n in range(2):
         ticket_thread.comment(p, "TKT-1", "qa", f"finding {n} " + "x" * 300, kind="finding")
     shown = ticket_thread.thread_text(t)

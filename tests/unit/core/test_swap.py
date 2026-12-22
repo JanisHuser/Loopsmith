@@ -182,26 +182,6 @@ def test_a_run_placed_on_the_mac_takes_no_turn_on_the_gpu():
         go.set()
 
 
-def test_admits_says_whether_a_claim_would_go_through_now():
-    config.update({"LLM_SWAP": False})
-    assert swap.admits(SMALL)
-    config.update({"LLM_SWAP": True})
-    assert swap.admits(SMALL) and swap.loaded() is None  # nothing loaded: it would go through, and nothing changed
-    go = threading.Event()
-
-    def architect():
-        with swap.claim("architect"):
-            go.wait(5)
-    th, _ = in_thread(architect)
-    try:
-        assert wait_until(lambda: swap.loaded() == BIG)
-        assert swap.admits(BIG) and not swap.admits(SMALL)
-        assert swap.state()["waiting"] == {}  # asking queued nothing
-    finally:
-        go.set()
-        th.join(5)
-
-
 def test_a_run_on_the_gpu_holds_its_turn_until_it_ends():
     from app.core import workers
     with workers.placed("leaf:T1") as p:

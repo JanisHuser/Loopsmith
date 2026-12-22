@@ -7,7 +7,7 @@ from app.core import store
 from app.loop import merging, runner
 from app.workspace import branches
 
-from ..gitrepo import commit, git
+from ..gitrepo import commit, git, story
 
 
 @pytest.fixture
@@ -19,7 +19,7 @@ def pid(monkeypatch, tmp_path):
 def _diverged(ws) -> str:
     commit(ws, {"app.py": "x = 1\n"}, "base")
     branches.ensure_dev(ws)
-    feature = branches.start(ws, branches.feature_branch(1, "two"))
+    feature = story(ws, branches.feature_branch(1, "two"))
     commit(ws, {"app.py": "x = 2\n"}, "feature")
     git(ws, "checkout", "-q", "development")
     commit(ws, {"app.py": "x = 3\n"}, "development")
@@ -39,7 +39,7 @@ def test_the_merge_agent_resolves_a_code_conflict_and_the_loop_goes_on(pid, monk
 
     monkeypatch.setattr(Merger, "run", run)
     with branches.resolving(merging.resolver(pid, threading.Event())):
-        assert branches.finish(ws, feature, "development")
+        assert branches.finish(ws, feature)
     assert (ws / "app.py").read_text() == "x = 2 + 3\n" and not git(ws, "status", "--porcelain")
     assert store.load(pid)["orch"]["step"] == "worker"  # back to the interrupted step
     assert any("kept both" in e["text"] for e in store.read_events(pid, 0)[0])
@@ -51,7 +51,7 @@ def test_markers_the_agent_left_fail_the_merge(pid, monkeypatch):
     monkeypatch.setattr(Merger, "run", lambda self: {"ok": False, "result": "gave up"})
     with branches.resolving(merging.resolver(pid, threading.Event())), \
             pytest.raises(RuntimeError, match=r"left conflicts in app\.py: gave up"):
-        branches.finish(ws, feature, "development")
+        branches.finish(ws, feature)
     assert (ws / "app.py").read_text() == "x = 3\n" and not git(ws, "status", "--porcelain")
 
 
@@ -62,7 +62,7 @@ def test_a_stopped_job_does_not_start_the_merge_agent(pid, monkeypatch):
     ev.set()
     monkeypatch.setattr(Merger, "run", lambda self: pytest.fail("agent ran"))
     with branches.resolving(merging.resolver(pid, ev)), pytest.raises(runner.Stopped):
-        branches.finish(ws, feature, "development")
+        branches.finish(ws, feature)
     assert (ws / "app.py").read_text() == "x = 3\n"
 
 
@@ -71,7 +71,7 @@ def test_every_job_merges_with_the_merge_agent(pid, monkeypatch):
     feature = _diverged(ws)
     monkeypatch.setattr(Merger, "run",
                         lambda self: (self.ws / "app.py").write_text("x = 5\n") and {"result": "ok"})
-    runner.launch(pid, lambda p, ev: branches.finish(ws, feature, "development"))
+    runner.launch(pid, lambda p, ev: branches.finish(ws, feature))
     assert runner.wait(pid, 10)
     assert (ws / "app.py").read_text() == "x = 5\n" and store.load(pid).get("status") != "error"
 
@@ -89,7 +89,7 @@ def test_a_resolution_that_does_not_parse_goes_back_to_the_merge_agent(pid, monk
 
     monkeypatch.setattr(Merger, "run", run)
     with branches.resolving(merging.resolver(pid, threading.Event())):
-        assert branches.finish(ws, feature, "development")
+        assert branches.finish(ws, feature)
     assert runs[0] == "" and runs[1].startswith("- app.py: line 1:") and len(runs) == 2
     assert (ws / "app.py").read_text() == "x = 5\n"
 
@@ -104,6 +104,6 @@ def test_a_resolution_that_still_does_not_parse_is_reported_and_the_merge_goes_o
 
     monkeypatch.setattr(Merger, "run", run)
     with branches.resolving(merging.resolver(pid, threading.Event())):
-        assert branches.finish(ws, feature, "development")
+        assert branches.finish(ws, feature)
     warns = [e["text"] for e in store.read_events(pid, 0)[0] if e["kind"] == "warn"]
     assert any("still do not parse" in w and "app.py" in w for w in warns)

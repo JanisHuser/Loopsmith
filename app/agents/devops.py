@@ -8,7 +8,7 @@ from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
 
-from ..core import config, store
+from ..core import config
 from ..workspace import sandbox
 from ..workspace.playbooks import KINDS, PLAYBOOK_DIR, PROFILES, apply_command, playbook_paths
 from ..workspace.shell import run_shell
@@ -16,7 +16,7 @@ from .base import ToolAgent
 from .briefs import commands
 from .tools import DEFS, _fn
 
-SCRIPT = "sandbox/setup.sh"  # under .loopsmith/: the old single setup script, still honoured until playbooks exist
+
 __all__ = ["KINDS", "PLAYBOOK_DIR", "EnvironmentSetup", "ProdRepair", "apply_command", "playbook_paths",
            "write_playbook_hook"]
 CHECK_TIMEOUT = 120
@@ -211,12 +211,9 @@ class EnvironmentSetup(DevOps):
         broken = (f"\n\nWHAT IS BROKEN: workers' tickets fail on the environment, and their lane waits for you. "
                   f"The supervisor's diagnosis:\n{self.problem}\nFix the playbooks so this works, apply them and "
                   f"check it with run_command before you finish." if self.problem else "")
-        old = store.lsdir(self.pid) / SCRIPT
-        legacy = (f"\n\nOld setup script (.loopsmith/{SCRIPT}; move what it installs into the playbooks):\n"
-                  f"{old.read_text()}" if old.exists() else "")
         return (f"Project: {p['name']}\n{p['description']}\n\nStack: {plan.get('stack')}\n"
                 f"Setup command: {plan.get('setup_command') or '(none)'}\n{commands(plan)}\n\n"
-                f"Existing playbooks:\n{self.books()}{legacy}{broken}")
+                f"Existing playbooks:\n{self.books()}{broken}")
 
 
 class ProdRepair(DevOps):

@@ -153,11 +153,14 @@ const checksHtml = (p, t) => `<ul class="lp-checks">${ticketChecks(p, t).map(([,
 const atChip = (at) => `<span class="lp-at ${at.tone} ${at.agent ? `ag-${at.agent}` : ""}">${esc(at.note)}</span>`;
 
 // An ended lane can be taken up again for the tickets that are open in it.
-const isEnded = (f) => ["done", "carried"].includes(f.status);
+const isEnded = (f) => ["done", "skipped"].includes(f.status);
 const reopenButton = (f) => isEnded(f) ? `<button class="hbtn" data-lp="reopen:${esc(f.id)}" title="Take this story up again: what is open in it is built and checked">Reopen</button>` : "";
 async function reopenLane(id) {
-  if (!confirm(`Reopen ${id}? Continue the loop then: it is built and checked before the stories after it.`)) return;
-  state.project = await api(`/api/projects/${state.pid}/features/${encodeURIComponent(id)}/reopen`, { method: "POST" });
+  const done = featuresOf(state.project).find((f) => f.id === id)?.status === "done";
+  const remark = prompt(done ? `What is to change in ${id}? It becomes a ticket of the story, built and checked before the stories after it.`
+    : `Reopen ${id}? It is built before the stories after it. What should its agents know (optional)?`, "");
+  if (remark === null) return;
+  state.project = await api(`/api/projects/${state.pid}/features/${encodeURIComponent(id)}/reopen`, { method: "POST", body: { remark } });
   toast(`${id} reopened: continue the loop`); refreshProject(true);
 }
 

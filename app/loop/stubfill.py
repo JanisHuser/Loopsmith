@@ -144,10 +144,10 @@ def _brief(ws: Path, name: str, check: str) -> Stub:
                 stubs.signatures(stubs.read(ws), name), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
 
 
-def _tests_of(ws: Path, check: str) -> str:
+def _tests_of(ws: Path, check: str | None) -> str:
     """The locked test files a check runs, each under its path."""
-    return "\n\n".join(f"{t}:\n{(ws / t).read_text(errors='replace')}" for t in dict.fromkeys(_TESTS.findall(check))
-                       if (ws / t).is_file())
+    files = dict.fromkeys(_TESTS.findall(check or ""))
+    return "\n\n".join(f"{t}:\n{(ws / t).read_text(errors='replace')}" for t in files if (ws / t).is_file())
 
 
 def _put(ws: Path, name: str, body: str) -> None:

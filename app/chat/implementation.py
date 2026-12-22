@@ -95,10 +95,9 @@ def describe(ev: dict) -> str | None:
     if kind == "plan":
         return f"**Plan ready.** {_first(text)}"
     if kind == "feature":
-        return f"**Feature:** {_first(text)}"
-    if kind == "summary" and role.split(":")[0] in ("builder", "leaf", "fixer"):
-        what = "Fixed" if role.startswith("fixer") else "Built"
-        return f"**{what}** `{role.split(':', 1)[-1]}`: {_first(text)}"
+        return f"**Story:** {_first(text)}"
+    if kind == "summary" and role.split(":")[0] in ("builder", "leaf"):
+        return f"**Built** `{role.split(':', 1)[-1]}`: {_first(text)}"
     if kind == "verdict":
         return f"{'✅' if ev.get('passed') else '❌'} {_first(text)}"
     if kind == "iteration":
@@ -110,8 +109,6 @@ def describe(ev: dict) -> str | None:
         return out
     if kind == "phase" and (ev.get("status") in _DONE or text == "Stopped by user"):
         return f"**{_DONE.get(ev.get('status') or 'stopped')}:** {_first(text, 600)}"
-    if kind == "approval" and ev.get("gate"):
-        return f"**Waiting for you:** {_first(text)}. Approve or reject it on the Features tab."
     if kind == "clarification" and " answered: " not in text:
         return f"**Question from the team:** {_first(text, 600)}"
     if kind == "error":

@@ -47,7 +47,7 @@ def status() -> dict:
         r = httpx.get(f"{API}/user", headers=_headers(), timeout=10)
         return {"configured": True, "ok": r.status_code == 200, "login": r.json().get("login"),
                 "owner": config.GITHUB_OWNER or r.json().get("login")}
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return {"configured": True, "ok": False, "error": str(e)}
 
 

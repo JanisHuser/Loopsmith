@@ -161,10 +161,6 @@ DEFS = {
     "write_comment": _fn("write_comment", "Comment on your ticket: answer a remark, or leave a note for whoever "
                          "works on it next.",
                          {"text": {"type": "string"}}, ["text"]),
-    "write_env_script": _fn("write_env_script",
-                            "Save the idempotent bash script that installs everything this project needs in the "
-                            "sandbox. It is re-run whenever the sandbox is recreated.",
-                            {"content": {"type": "string", "description": "the whole script"}}, ["content"]),
     "save_analysis": _fn("save_analysis", "Save your analysis. Every later agent reads it.",
                          {"content": {"type": "string", "description": "markdown, every section"}}, ["content"]),
     "submit_verdict": _fn("submit_verdict",
@@ -572,13 +568,13 @@ class ToolBox:
         try:
             fn = getattr(self, f"t_{name}", None)
             # a hook that refuses (an "error: ..." reply) is not terminal, and neither is a refused finish
-            out = self.hooks[name](**args) if fn is None and name in self.hooks else fn(**args)
+            out = (fn or self.hooks[name])(**args)
             if self.after is not None and isinstance(out, str):
                 out += self.after(name, out)
             return out, name in TERMINAL and not str(out).startswith("error:")
         except TypeError as e:
             return f"error: bad arguments for {name}: {e}", False
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             return f"error: {e}", False
 
     def offer(self, skills: dict[str, Skill], grants: set[str]) -> None:
@@ -673,7 +669,7 @@ class ToolBox:
             near = next((p for p in base.parents if p.is_dir()), self.root)
             return (f"error: there is no directory {path} yet: write_file creates it with the first file in it. "
                     f"list_files(path=\"{self._rel(near) or '.'}\") shows what is there.")
-        lines = []
+        lines: list[str] = []
 
         def walk(d: Path, level: int):
             if level > depth or len(lines) > 400:

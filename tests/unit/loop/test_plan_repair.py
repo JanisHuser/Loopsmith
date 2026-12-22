@@ -103,7 +103,8 @@ def test_a_ticket_stuck_on_the_run_gate_has_its_plan_checked_before_a_supervisor
     answers(monkeypatch, {"setup": GOOD_SETUP, "start": GOOD_START})
     assert supervision.before_work(pid, threading.Event(), tid) is True
     t = tickets.get(store.load(pid), tid)
-    assert "the plan was wrong, not the code" in ticket_thread.latest_diagnosis(t) and commands(pid)["setup"] == GOOD_SETUP
+    assert "the plan was wrong, not the code" in ticket_thread.latest_diagnosis(t)
+    assert commands(pid)["setup"] == GOOD_SETUP
 
 
 def test_the_build_checks_the_plan_before_anyone_builds_on_it(project, monkeypatch):
@@ -112,7 +113,8 @@ def test_the_build_checks_the_plan_before_anyone_builds_on_it(project, monkeypat
                          ("start", pipeline.features)):
         monkeypatch.setattr(module, name, lambda *a, _n=name, **k: calls.append(_n))
     monkeypatch.setattr(pipeline, "to_development", lambda pid: None)
-    store.mutate(project[0], lambda p: p["plan"].update(features=[{"id": "F0", "goal": "g", "requirements": [], "status": "todo"}]))
+    f0 = {"id": "F0", "goal": "g", "requirements": [], "status": "todo"}
+    store.mutate(project[0], lambda p: p["plan"].update(features=[f0]))
     pipeline.run(project[0], threading.Event())
     assert calls == ["ensure", "configure", "heal", "start"]
 

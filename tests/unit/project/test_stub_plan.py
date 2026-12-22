@@ -81,8 +81,7 @@ def test_a_failing_stub_climbs_each_step_once_and_never_starts_again():
     assert [sp.begin(p, A, now=5.0) for _ in range(2)] == [sp.LEAF, sp.AGAIN]
     sp.fill(p, A, now=65.0)
     assert p["stubs"][A]["filled_step"] == 2
-    sp.reject(p, A, "returns the expected values without computing them")
-    assert states(p)[A] == "unfilled" and "without computing" in p["stubs"][A]["failure"]
+    sp.move(p, A, sp.UNFILLED, "its gate fails later")
     assert [sp.begin(p, A) for _ in range(5)] == [sp.BIG, sp.TOOLS, sp.DISPUTE, sp.USER, sp.USER]
     assert sp.ready(p) == [] and sp.waiting(p) == [A] and p["stubs"][A]["started"] == 5.0
 
@@ -98,8 +97,7 @@ def test_a_test_that_reached_an_empty_stub_is_no_failed_try():
 def test_entry_points_requirements_and_the_gaps_of_a_design():
     p = plan()
     sp.link(p, {A: ["cook/scale-a-recipe"]})
-    assert sp.reached(p, A) == [A, B] and sp.serving(p, "cook/scale-a-recipe") == [A, B]
-    assert sp.serving(p, "cook/other") == []
+    assert sp.reached(p, A) == [A, B]
     assert sp.gaps(p, ["cook/scale-a-recipe", "cook/round"]) == [
         "the requirement cook/round has no entry point: write `# @serves cook/round` above the function that serves "
         "it",

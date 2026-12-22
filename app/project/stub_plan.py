@@ -8,7 +8,7 @@ A stub's state changes only along ALLOWED (move):
   blocked  → unfilled    every stub it calls is filled
   unfilled → disputed    the builder says the signature or a test is wrong
   disputed → unfilled    the designer (signature) or the Verifier (test) decided
-  filled   → unfilled    its signature or one it calls changed, its gate fails later, the Reviewer rejects its body
+  filled   → unfilled    its signature or one it calls changed, or its gate fails later
 
 A failing stub climbs a ladder of six steps, each once: one call, one more call with the gate's output, the big model,
 a run with tools, a dispute, the user. Its step is never set back by itself: a stub that was filled at step 2 and
@@ -167,13 +167,6 @@ def fill(plan: dict, name: str, now: float | None = None) -> None:
     settle(plan)
 
 
-def reject(plan: dict, name: str, finding: str) -> None:
-    """A filled stub fails later (its gate, or the Reviewer): unfilled again, with the finding for its next try."""
-    move(plan, name, UNFILLED, finding)
-    plan["stubs"][name]["failure"] = finding
-    settle(plan)
-
-
 def dispute(plan: dict, name: str, what: str) -> None:
     move(plan, name, DISPUTED, what)
     plan["stubs"][name]["disputes"] += 1
@@ -207,11 +200,6 @@ def _closure(plan: dict, entry: str) -> list[str]:
 def reached(plan: dict, entry: str) -> list[str]:
     """The stubs an entry point reaches, itself included when it is one."""
     return sorted(n for n in _closure(plan, entry) if n in plan["stubs"])
-
-
-def serving(plan: dict, requirement: str) -> list[str]:
-    """The stubs that serve a requirement (<story>/<name>): what its entry points reach."""
-    return sorted({n for e, reqs in plan["links"].items() if requirement in reqs for n in reached(plan, e)})
 
 
 def gaps(plan: dict, agreed: Iterable[str]) -> list[str]:

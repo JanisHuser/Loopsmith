@@ -1,21 +1,12 @@
 """Branch flow of the build loop (plain git, no LLM).
 
 DEV_BRANCH is the local integration branch; it is the only branch that reaches the remote repository, and only
-when a feature ends (app/loop/delivery.py). Every other branch Loopsmith makes is named under PREFIX:
+when a story is done (app/loop/delivery.py). Every other branch Loopsmith makes is named under PREFIX:
 
-  loopsmith-ai/feature-<n>/<goal>       a feature, off DEV_BRANCH: ONE branch per feature. Every ticket of the
-                                        feature is built on it as its own commit ("<ticket id>: <title>") and
-                                        checked by QA there; merged into DEV_BRANCH when the feature ends (done or
-                                        carried over)
-  loopsmith-ai/iteration-<n>/fixes      fix work that belongs to no ticket (the hardening loop without features)
+  loopsmith-ai/feature-<n>/<goal>       a story, off DEV_BRANCH: one branch per story. Every stub and every ticket
+                                        of it is a commit there; merged into DEV_BRANCH when the story is done.
 
-Older projects have loopsmith-ai/sprint-<n>/<goal> branches; they are handled like feature branches. They may also
-have loopsmith-ai/ticket-<n>/<title> branches (one per ticket, off the feature branch): a ticket's work on one is
-merged into its feature branch the next time the ticket is worked on (app/loop/features.py).
-
-Each branch remembers the branch it came from (git config branch.<name>.loopsmithBase). A run that was stopped
-part-way folds an iteration back into development. An unfinished feature is never merged into development early;
-the next run picks it up again.
+An unfinished story is never merged into development; the next run picks it up again.
 
 A merge that conflicts is settled in this order: the bookkeeping mirror (REGENERATED) takes either side, a chat
 (.loopsmith/sessions/) keeps the side that was saved last, a Python test file keeps both sides when that parses, and
@@ -35,7 +26,8 @@ from pathlib import Path
 
 DEV_BRANCH = "development"
 PREFIX = "loopsmith-ai"
-BASE_KEY = "loopsmithBase"
+
+
 # Loopsmith's bookkeeping mirror: rewritten from the project state (outside the repo) on every save
 # (app/core/store.py), so a merge conflict in these is settled by writing them again. The first two are no longer
 # written (store.GONE): a branch from before may still bring them, and the next save removes them.
@@ -72,18 +64,9 @@ def feature_branch(n: int, goal: str = "") -> str:
     return f"{PREFIX}/feature-{n}/{_slug(goal) or 'feature'}"
 
 
-def iteration_branch(n: int) -> str:
-    return f"{PREFIX}/iteration-{n}/fixes"
-
-
 def is_feature(name: str) -> bool:
-    """A feature's branch (sprint-<n>: older projects)."""
-    return name.startswith((f"{PREFIX}/feature-", f"{PREFIX}/sprint-"))
-
-
-def is_ticket(name: str) -> bool:
-    """A ticket's own branch (older projects; tickets are built on their feature's branch now)."""
-    return name.startswith(f"{PREFIX}/ticket-")
+    """The branch of a story."""
+    return name.startswith(f"{PREFIX}/feature-")
 
 
 def _git(ws: Path, *args: str) -> subprocess.CompletedProcess:
@@ -123,11 +106,6 @@ def exists(ws: Path, branch: str) -> bool:
     return _git(ws, "rev-parse", "-q", "--verify", f"refs/heads/{branch}").returncode == 0
 
 
-def ref_exists(ws: Path, ref: str) -> bool:
-    """A branch, remote-tracking branch or any other ref by that name exists."""
-    return bool(ref) and _git(ws, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}").returncode == 0
-
-
 def merged(ws: Path, branch: str, into: str) -> bool:
     """Everything on `branch` is already on `into`."""
     return _git(ws, "merge-base", "--is-ancestor", branch, into).returncode == 0
@@ -136,11 +114,6 @@ def merged(ws: Path, branch: str, into: str) -> bool:
 def published(ws: Path) -> str:
     """What goes to the remote repository: DEV_BRANCH (the finished features), HEAD before there is one."""
     return DEV_BRANCH if exists(ws, DEV_BRANCH) else "HEAD"
-
-
-def base_of(ws: Path, branch: str) -> str:
-    """The branch `branch` was started from ("" when Loopsmith did not start it)."""
-    return _git(ws, "config", "--get", f"branch.{branch}.{BASE_KEY}").stdout.strip()
 
 
 def _side(ws: Path, path: str, stage: int) -> bytes | None:
@@ -341,70 +314,30 @@ def ready_to_commit(ws: Path) -> bool:
 
 
 def ensure_dev(ws: Path) -> None:
-    """Check out DEV_BRANCH. Created at HEAD if missing. Work committed elsewhere since (the plan, the first build,
-    an iteration interrupted by a stop) is merged into it; a stopped ticket stays on its branch (QA has not passed
-    it), and an unfinished feature is left alone until it ends. Commit pending changes before calling this."""
+    """Check out DEV_BRANCH. Created at HEAD if missing; what was committed on another branch since (the plan, by the
+    user) is merged into it, except a story's branch, which is left alone until the story is done. Commit pending
+    changes before calling this."""
     cur = current_branch(ws)
     if cur == DEV_BRANCH or not head(ws):
-        return
-    base = base_of(ws, cur) if cur else ""
-    if base and base != DEV_BRANCH and exists(ws, base):  # a ticket or fix branch inside a feature
-        if is_ticket(cur):
-            _ok(ws, "checkout", "-q", base)  # not verified by QA: it stays on its own branch
-        else:
-            finish(ws, cur, base)
-        cur = base
-    elif is_ticket(cur):  # a ticket off development (a ticket given to a worker after its feature ended)
-        _ok(ws, "checkout", "-q", base if base and exists(ws, base) else DEV_BRANCH)
         return
     if not exists(ws, DEV_BRANCH):
         _ok(ws, "checkout", "-q", "-b", DEV_BRANCH)
         return
     _ok(ws, "checkout", "-q", DEV_BRANCH)
     if is_feature(cur):
-        return  # the feature reaches development when it ends
+        return
     source = cur or _ok(ws, "rev-parse", "HEAD@{1}")
     if not merged(ws, source, DEV_BRANCH):
         _merge(ws, source, f"Merge {cur or source[:10]} into {DEV_BRANCH}")
 
 
-def start(ws: Path, name: str, base: str = DEV_BRANCH) -> str:
-    """Check out branch `name` off `base`. A leftover `name` whose work is already on `base` is reset to it; one
-    with unmerged work (a feature or ticket stopped part-way) is kept and brought up to date with `base`."""
-    if base == DEV_BRANCH:
-        ensure_dev(ws)
-    else:
-        _ok(ws, "checkout", "-q", base)
-    if exists(ws, name) and not merged(ws, name, base):
-        _ok(ws, "checkout", "-q", name)
-        if not merged(ws, base, name):
-            _merge(ws, base, f"Merge {base} into {name}")
-    else:
-        _ok(ws, "checkout", "-q", "-B", name)
-    _ok(ws, "config", f"branch.{name}.{BASE_KEY}", base)
-    return name
-
-
-def switch(ws: Path, name: str) -> None:
-    """Check out the existing branch `name`, merging nothing."""
-    _ok(ws, "checkout", "-q", name)
-
-
-def finish(ws: Path, name: str, base: str = "") -> bool:
-    """Merge `name` into `base` (default: the branch it was started from, else DEV_BRANCH) and leave `base` checked
-    out. Nothing is merged when `base` already has all of it. True when something was merged."""
-    base = base or base_of(ws, name) or DEV_BRANCH
-    _ok(ws, "checkout", "-q", base)
-    if merged(ws, name, base):
+def finish(ws: Path, name: str) -> bool:
+    """Merge `name` into DEV_BRANCH and leave that checked out. False when it had all of it already."""
+    _ok(ws, "checkout", "-q", DEV_BRANCH)
+    if merged(ws, name, DEV_BRANCH):
         return False
-    _merge(ws, name, f"Merge {name} into {base}")
+    _merge(ws, name, f"Merge {name} into {DEV_BRANCH}")
     return True
-
-
-def drop(ws: Path, name: str) -> None:
-    """Delete branch `name` when it is not checked out and everything on it is merged into the current branch."""
-    if exists(ws, name) and name != current_branch(ws) and merged(ws, name, "HEAD"):
-        _ok(ws, "branch", "-q", "-D", name)
 
 
 def changed_files(ws: Path, base: str) -> list[str]:

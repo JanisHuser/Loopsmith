@@ -6,8 +6,8 @@
              key changes. The cookie is not the key.
   a program  sends `Authorization: Bearer <key>`: the web process to the engine, a script. No page of another site knows
              the key, so nothing else is asked of it.
-  host       a browser's request must name this machine: localhost, an IP address, or a name in LOOPSMITH_HOSTS (a page that
-             points its own name at this machine is refused).
+  host       a browser's request must name this machine: localhost, an IP address, or a name in LOOPSMITH_HOSTS (a page
+             that points its own name at this machine is refused).
   origin     a request that changes something, and a WebSocket, must come from Loopsmith's own pages.
 
 /healthz says "up" and nothing else. Guard is one ASGI layer around the whole app, so a new route is covered without

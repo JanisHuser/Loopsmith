@@ -38,7 +38,8 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "MODEL_REQUIREMENTS": ("Models per role", "Requirements agent", "str", "", "empty = default model"),
     "MODEL_PLANNING": ("Models per role", "Planning and design (plan, stubs, systems)", "str", "",
                        "few calls: use your strongest model"),
-    "MODEL_BUILDER": ("Models per role", "Builder (build, fix, build chats)", "str", "", "most tokens go here: fast + good at code"),
+    "MODEL_BUILDER": ("Models per role", "Builder (tickets, build chats)", "str", "",
+                      "fast and good at code; also fills a stub when the stub filler could not"),
     "LLM_SWAP": ("Model", "One model at a time on the default server", "bool", False,
                  "the default model server holds one model at a time and loads the one a call names (llama-server "
                  "router mode with --models-max 1, or Ollama): Loopsmith gives the models turns, does all the work a "
@@ -51,7 +52,8 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "MODEL_LEAF": ("Models per role", "Stub filler (one body per call)", "str", "",
                    "a fast 7-8B coder that fits the GPU; empty = the builder model"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
-    "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "", "ideally a different model than the builder"),
+    "MODEL_REVIEW": ("Models per role", "Reviewer (independent judge)", "str", "",
+                     "ideally a different model than the builder"),
     "MODEL_ASK": ("Models per role", "Ask chats", "str", "", "anything fast"),
     "CONTEXT_FROM_SERVER": ("Model", "Fit the context budget to the server", "bool", True,
                             "ask each model server how large its context window is and never plan for more than it "
@@ -109,8 +111,8 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                                "diagnosis, even past the other limits (0 = never)"),
     "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
                               "a worker writes a short status update to its ticket at least this often (0 = off)"),
-    "FEATURE_MAX_ITERATIONS": ("Features", "QA rounds per feature", "int", 3,
-                              "after this many rounds of feature-wide QA its failing requirements are carried over"),
+    "FEATURE_MAX_ITERATIONS": ("Features", "Gate rounds per story", "int", 3,
+                              "after this many rounds of its gates a story that still fails waits for you"),
     "EXPLOITER": ("Exploiter", "Attack the app before delivery", "select", "features",
                   "once everything else passes, the exploiter attacks a throwaway copy of the app in a sandbox without "
                   "a network and proves each defect with a script; what it proves goes back to the workers. features = "
@@ -133,7 +135,8 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                          "before every QA round DevOps checks that the app starts in a fresh prod sandbox (base + "
                          "prod playbooks only); when it does not but does in the dev sandbox, the DevOps agent fixes "
                          "the playbooks, up to this many times (0 = check only)"),
-    "SANDBOX_IMAGE": ("Sandbox", "Sandbox image", "str", "loopsmith-sandbox:3", "built automatically from sandbox/Dockerfile"),
+    "SANDBOX_IMAGE": ("Sandbox", "Sandbox image", "str", "loopsmith-sandbox:3",
+                      "built automatically from sandbox/Dockerfile"),
     "SANDBOX_MAX": ("Sandbox", "Sandboxes in use at once", "int", 4,
                     "an agent requests a sandbox with its first command and gives it back when it is done; beyond "
                     "this many (over all projects) it waits for a free one. 0 = no limit"),
@@ -144,14 +147,15 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "SANDBOX_CPUS": ("Sandbox", "CPUs per sandbox", "float", 4.0, ""),
     "SANDBOX_MEMORY": ("Sandbox", "Memory per sandbox", "str", "6g", "e.g. 4g, 8g"),
     "SANDBOX_WEB_PORT": ("Sandbox", "Port of the demo's web UI", "int", 8091,
-                         "the Sandboxes page shows the web UI of the app in your demo from this port of Loopsmith, apart "
-                         "from Loopsmith's own pages; with Docker the port must be published. 0 = desktop only. Takes "
-                         "effect after a restart"),
+                         "the Sandboxes page shows the web UI of the app in your demo from this port of Loopsmith, "
+                         "apart from Loopsmith's own pages; with Docker the port must be published. 0 = desktop only. "
+                         "Takes effect after a restart"),
     "SANDBOX_PROVIDER": ("Sandbox", "Sandbox provider", "select", "docker",
                          "where sandboxes are created (with Terraform); docker = containers on the local Docker daemon",
                          ["docker"]),
     "TERRAFORM_BIN": ("Sandbox", "Terraform binary", "str", "terraform", "path or command name of terraform"),
-    "GITHUB_TOKEN": ("GitHub", "GitHub token", "secret", "", "fine-grained PAT: Contents + Pull requests RW (+ Administration to create repos)"),
+    "GITHUB_TOKEN": ("GitHub", "GitHub token", "secret", "",
+                     "fine-grained PAT: Contents + Pull requests RW (+ Administration to create repos)"),
     "GITHUB_OWNER": ("GitHub", "Owner / org for new repos", "str", "", "empty = the token's user"),
     "PRICE_INPUT_PER_M": ("Cost", "Input price per 1M tokens", "float", 0.0, "0 for local models"),
     "PRICE_OUTPUT_PER_M": ("Cost", "Output price per 1M tokens", "float", 0.0, ""),
@@ -188,7 +192,7 @@ def _display_order(key: str) -> tuple[int, int]:
     return (names.index(group) if group in names else len(names), list(FIELDS).index(key))
 
 _lock = threading.Lock()
-_cache = {"mtime": None, "data": {}}
+_cache: dict[str, Any] = {"mtime": None, "data": {}}
 
 
 def _cast(kind, v):
@@ -347,8 +351,8 @@ def model_for(role: str | None) -> str:
 
 
 def role_models() -> list[dict]:
-    return [{"key": k, "label": l, "model": value(k), "effective": model_for(next(r for r, kk in ROLE_KEYS.items() if kk == k))}
-            for k, l in ROLES]
+    role = {key: r for r, key in reversed(ROLE_KEYS.items())}  # the first role of each key
+    return [{"key": k, "label": label, "model": value(k), "effective": model_for(role[k])} for k, label in ROLES]
 
 
 def setup_done() -> bool:

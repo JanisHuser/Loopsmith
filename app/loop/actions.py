@@ -2,9 +2,8 @@
 hand a ticket to a worker, dismiss an exploit, discard the plan."""
 from ..agents.briefs import existing_code
 from ..core import store
-from ..project import attack_plan, board, clarify, exploits, feature_plan, decisions, ticket_thread, tickets
-from ..workspace import branches, clones
-from . import analysis, audit, delivery, environment, features, runner
+from ..project import attack_plan, board, clarify, decisions, exploits, feature_plan, ticket_thread, tickets
+from . import analysis, audit, environment, features, runner
 
 
 def analyse_codebase(pid: str) -> None:
@@ -68,47 +67,56 @@ def reconfigure_environment(pid: str) -> None:
     runner.launch(pid, lambda pid, ev: environment.configure(pid, ev, runner.meter(store.load(pid)), force=True))
 
 
+def _story(p: dict, sid: str) -> dict:
+    return next((s for s in (p.get("plan") or {}).get("features") or [] if s["id"] == sid), {})
+
+
 def skip_feature(pid: str, sid: str) -> dict:
-    """The user gives up on a stuck feature: carry it over and let the loop go on with the next one."""
+    """The user gives up on a story for now: the build goes on with the next one. Its clone and its branch stay as they
+    are, so nothing half built reaches the stories after it, and a reopened story continues there."""
     if runner.is_running(pid):
         raise RuntimeError("stop the running job first")
-    p = store.load(pid)
-    feature = next((s for s in (p.get("plan") or {}).get("features") or [] if s["id"] == sid), None)
-    if feature is None or feature["status"] in ("done", "carried"):
-        raise RuntimeError(f"{sid} is not an open story")
-    feature_plan.carry_over(p, sid, "skipped by the user")
-    store.save(p)
-    store.git_commit(pid, f"feature {sid} skipped")
-    branch = features.feature_branch(feature)
-    if clones.exists(pid, sid):  # what it built goes on, like a carry-over
-        with store.in_feature(pid, sid):
-            delivery.end_feature(pid, branch, f"Story {sid} skipped")
-    elif branches.exists(store.workspace(pid), branch):
-        delivery.end_feature(pid, branch, f"Story {sid} skipped")
+
+    def skip(p: dict) -> None:
+        if _story(p, sid).get("status") not in ("todo", "active"):
+            raise RuntimeError(f"{sid} is not an open story")
+        if sid == feature_plan.ARCH_ID:
+            raise RuntimeError(f"{sid} is what every story is built on: it cannot be skipped")
+        feature_plan.skip(p, sid)
+        if p.get("halted") == sid:
+            p.pop("halted")
+    store.mutate(pid, skip)
+    store.git_commit(pid, f"story {sid} skipped")
     store.emit(pid, "feature", f"Story {sid} skipped by you: the loop goes on with the next story", feature=sid)
     return store.load(pid)
 
 
-def reopen_feature(pid: str, sid: str) -> dict:
-    """Undo a carry-over: the feature becomes the active one again and its failed tickets go back to the backlog
-    with priority A and a new failure budget, so the next run builds and QA-checks them before any later feature."""
+def reopen_feature(pid: str, sid: str, remark: str = "") -> dict:
+    """A skipped or done story is the next one to be built again: its failed tickets and its unfilled stubs get a new
+    budget. `remark`: what the user wants changed, a ticket of the story; a done story has nothing else to build, so
+    it needs one."""
     if runner.is_running(pid):
         raise RuntimeError("stop the running job first")
-    p = store.load(pid)
-    plan_features = (p.get("plan") or {}).get("features") or []
-    feature = next((s for s in plan_features if s["id"] == sid), None)
-    if feature is None or feature["status"] not in ("done", "carried"):
-        raise RuntimeError(f"{sid} is not a finished story")
-    for s in plan_features:
-        if s["status"] == "active" and s["id"] != sid:
-            s["status"] = "todo"  # a later feature that had started waits again
-    feature.update(status="active", carried=[])
-    features.go_on(p, sid, "story reopened")
-    decisions.log(p, "decision", f"Story {sid} reopened: its open tickets are built and QA-checked again before "
-                  f"the next feature", "user")
-    store.save(p)
-    store.git_commit(pid, f"feature {sid} reopened")
-    store.emit(pid, "feature", f"Story {sid} reopened by you", feature=sid)
+    remark = remark.strip()
+
+    def reopen(p: dict) -> None:
+        story = _story(p, sid)
+        if story.get("status") not in feature_plan.FINISHED:
+            raise RuntimeError(f"{sid} is not a finished story")
+        if story["status"] == "done" and not remark:
+            raise ValueError(f"{sid} is done: say what is to change in it")
+        for s in p["plan"]["features"]:
+            if s["status"] == "active":
+                s["status"] = "todo"  # a later story that had started waits again
+        story["status"] = "active"
+        features.go_on(p, sid, "story reopened")
+        if remark:
+            tickets.add(p, sid, remark.splitlines()[0], "bug", remark, by="user", priority="A")
+        decisions.log(p, "decision", f"Story {sid} reopened: it is built and checked again before the next one"
+                      + (f". You said: {remark}" if remark else ""), "user")
+    store.mutate(pid, reopen)
+    store.git_commit(pid, f"story {sid} reopened")
+    store.emit(pid, "feature", f"Story {sid} reopened by you" + (f": {remark[:300]}" if remark else ""), feature=sid)
     return store.load(pid)
 
 

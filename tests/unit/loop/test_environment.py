@@ -62,7 +62,6 @@ def test_configure_writes_the_playbooks_and_records_them(project, monkeypatch, c
     assert store.load(project)["environment"]["playbooks"] == books
     assert seen["role"] == "devops" and "Setup command: pip install flask" in seen["task"]
     assert "write_file" in seen["tools"] and "run_command" in seen["tools"]  # the dependency files only (DEP_FILES)
-    assert "write_env_script" not in seen["tools"]
     assert not environment.needed(store.load(project))  # same plan: no second run
     p = store.load(project)
     p["plan"]["setup_command"] = "pip install flask numpy"
@@ -100,31 +99,7 @@ def test_fingerprint_follows_the_playbooks(tmp_path):
     assert environment.fingerprint(plan, tmp_path) != before
 
 
-def test_old_setup_script_counts_until_there_are_playbooks(tmp_path):
-    plan = {"stack": "py"}
-    old = tmp_path / ".loopsmith" / "sandbox" / "setup.sh"
-    old.parent.mkdir(parents=True)
-    old.write_text("#!/bin/bash\napt-get install -y graphviz\n")
-    first = environment.fingerprint(plan, tmp_path)
-    assert first != environment.fingerprint(plan)
-    old.write_text("#!/bin/bash\napt-get install -y jq\n")
-    second = environment.fingerprint(plan, tmp_path)
-    assert second != first  # the script still counts
-    devops.playbook_paths(tmp_path)["base"].parent.mkdir()
-    devops.playbook_paths(tmp_path)["base"].write_text(BOOK)
-    third = environment.fingerprint(plan, tmp_path)
-    old.write_text("#!/bin/bash\napt-get install -y curl\n")
-    assert environment.fingerprint(plan, tmp_path) == third != second  # playbooks win once they exist
-    assert environment.playbooks(tmp_path) == ["ansible/base.yml"]
-
-
 def test_reconfigure_needs_the_agent_and_a_plan(project, monkeypatch):
     monkeypatch.setenv("SANDBOX_ENV_AGENT", "off")
     with pytest.raises(RuntimeError, match="DevOps agent is off"):
         actions.reconfigure_environment(project)
-
-
-def test_new_sandboxes_run_the_script_when_there_is_one():
-    cmd = sandbox.env_script_command()
-    assert cmd[:2] == ["bash", "-lc"] and "/workspace/.loopsmith/sandbox/setup.sh" in cmd[2]
-    assert cmd[2].startswith("[ ! -f ")  # no script: nothing to do, success

@@ -5,10 +5,7 @@ import pytest
 
 from app.workspace import branches
 
-from ..gitrepo import commit, git, init
-
-IT1 = "loopsmith-ai/iteration-1/fixes"
-LEGACY_TICKET = "loopsmith-ai/ticket-1/form"  # older projects had a branch per ticket
+from ..gitrepo import commit, git, init, story
 
 
 @pytest.fixture
@@ -21,11 +18,9 @@ def ws(tmp_path):
 def test_branch_names_carry_the_kind_number_and_a_short_description():
     assert branches.feature_branch(2, "Users can log in!") == "loopsmith-ai/feature-2/users-can-log-in"
     assert branches.feature_branch(3) == "loopsmith-ai/feature-3/feature"
-    assert branches.iteration_branch(4) == "loopsmith-ai/iteration-4/fixes"
     long = branches.feature_branch(1, "x" * 30 + " " + "y" * 30)
     assert long == "loopsmith-ai/feature-1/" + "x" * 30 + "-" + "y" * 9
-    assert branches.is_feature(long) and not branches.is_feature(IT1)
-    assert branches.is_ticket(LEGACY_TICKET) and not branches.is_ticket(long)  # no new ticket branches are made
+    assert branches.is_feature(long) and not branches.is_feature("development")
 
 
 def test_ensure_dev_creates_development_at_head(ws):
@@ -50,97 +45,23 @@ def test_ensure_dev_on_empty_repo_is_a_no_op(tmp_path):
     assert not branches.exists(tmp_path, "development")
 
 
-def test_each_fix_is_one_commit_and_the_iteration_merges_into_development(ws):
+def test_the_runs_of_a_story_are_one_commit_each_and_reach_development_when_it_is_done(ws):
     branches.ensure_dev(ws)
-    dev_before = branches.head(ws)
-    assert branches.start(ws, IT1) == IT1
-    assert branches.current_branch(ws) == IT1 and branches.base_of(ws, IT1) == "development"
-
-    # fixer A commits twice on its own; squash folds both into one commit
+    dev = branches.head(ws)
+    feature = story(ws, branches.feature_branch(1, "login"))
     base = branches.head(ws)
-    commit(ws, {"app.py": "x = 2\n"}, "agent wip 1")
+    commit(ws, {"app.py": "x = 2\n"}, "agent wip 1")  # an agent that commits on its own
     commit(ws, {"b.py": "y\n"}, "agent wip 2")
     branches.squash_since(ws, base)
-    git(ws, "commit", "-q", "-m", "fixer:R1")
-    # fixer B leaves its changes uncommitted, the caller commits them
-    base = branches.head(ws)
-    (ws / "c.py").write_text("z\n")
-    branches.squash_since(ws, base)
-    git(ws, "add", "-A")
-    git(ws, "commit", "-q", "-m", "fixer:tests")
-
-    assert git(ws, "log", "--format=%s", f"{dev_before}..{IT1}").splitlines() == ["fixer:tests", "fixer:R1"]
-
-    branches.finish(ws, IT1)
-    assert branches.current_branch(ws) == "development"
-    assert git(ws, "log", "-1", "--format=%s") == f"Merge {IT1} into development"
-    assert (ws / "app.py").read_text() == "x = 2\n" and (ws / "c.py").exists()
-
-
-def test_empty_branch_adds_no_merge_commit(ws):
-    branches.ensure_dev(ws)
+    git(ws, "commit", "-q", "-m", "TKT-1")
+    assert git(ws, "log", "--format=%s", f"{dev}..HEAD").splitlines() == ["TKT-1"]
+    branches.ensure_dev(ws)  # a stop, and the next run of the loop
+    assert branches.current_branch(ws) == "development" and branches.head(ws) == dev  # not merged early
+    assert branches.finish(ws, feature)
+    assert git(ws, "log", "-1", "--format=%s") == f"Merge {feature} into development"
+    assert (ws / "app.py").read_text() == "x = 2\n" and (ws / "b.py").exists()
     before = branches.head(ws)
-    branches.start(ws, IT1)
-    branches.finish(ws, IT1)
-    assert branches.head(ws) == before
-
-
-def test_stopped_iteration_is_merged_when_the_loop_resumes(ws):
-    branches.ensure_dev(ws)
-    branches.start(ws, IT1)
-    commit(ws, {"fix.py": "f\n"}, "fixer:R2")
-    branches.ensure_dev(ws)  # the next start of the loop
-    assert branches.current_branch(ws) == "development"
-    assert (ws / "fix.py").exists()
-
-
-def test_start_resets_a_leftover_branch_whose_work_is_merged(ws):
-    branches.ensure_dev(ws)
-    branches.start(ws, IT1)
-    commit(ws, {"old.py": "o\n"}, "fix")
-    branches.finish(ws, IT1)
-    commit(ws, {"later.py": "l\n"}, "later on development")
-    branches.start(ws, IT1)
-    assert branches.head(ws) == git(ws, "rev-parse", "development")
-
-
-def test_tickets_merge_into_their_feature_and_the_feature_reaches_development_only_when_it_ends(ws):
-    branches.ensure_dev(ws)
-    dev = branches.head(ws)
-    feature = branches.start(ws, branches.feature_branch(1, "login"))
-    ticket = branches.start(ws, LEGACY_TICKET, feature)
-    commit(ws, {"form.py": "f\n"}, "builder:TKT-1")
-    branches.finish(ws, ticket)  # back into the branch it came from
-    assert branches.current_branch(ws) == feature
-    assert git(ws, "log", "-1", "--format=%s") == f"Merge {ticket} into {feature}"
-    assert branches.head(ws) != dev and git(ws, "rev-parse", "development") == dev  # development untouched
-    branches.finish(ws, feature, "development")
-    assert branches.current_branch(ws) == "development" and (ws / "form.py").exists()
-
-
-def test_a_stopped_ticket_stays_on_its_branch_and_its_feature_stays_open(ws):
-    branches.ensure_dev(ws)
-    dev = branches.head(ws)
-    feature = branches.start(ws, branches.feature_branch(1, "login"))
-    branches.start(ws, LEGACY_TICKET, feature)
-    commit(ws, {"form.py": "f\n"}, "builder:TKT-1 (stopped)")
-    branches.ensure_dev(ws)  # the next run of the loop
-    assert branches.current_branch(ws) == "development" and branches.head(ws) == dev
-    ticket = LEGACY_TICKET
-    assert "form.py" not in git(ws, "ls-tree", "--name-only", feature)  # QA has not passed it: not merged
-    assert "form.py" in git(ws, "ls-tree", "--name-only", ticket)
-    # the feature resumes on its branch, and picks up what reached development meanwhile; the ticket continues
-    commit(ws, {"queued.md": "q\n"}, "queued change")
-    assert branches.start(ws, feature) == feature and (ws / "queued.md").exists()
-    assert branches.start(ws, ticket, feature) == ticket and (ws / "form.py").exists()
-
-
-def test_switch_leaves_the_current_branch_unmerged(ws):
-    branches.ensure_dev(ws)
-    branches.start(ws, "loopsmith-ai/ticket-2/x")
-    commit(ws, {"x.py": "x\n"}, "unverified")
-    branches.switch(ws, "development")
-    assert branches.current_branch(ws) == "development" and not (ws / "x.py").exists()
+    assert not branches.finish(ws, feature) and branches.head(ws) == before  # nothing new: no merge commit
 
 
 def test_published_is_development_once_it_exists(ws):
@@ -152,23 +73,23 @@ def test_published_is_development_once_it_exists(ws):
 def test_a_conflict_only_in_the_bookkeeping_mirror_does_not_stop_a_merge(ws):
     commit(ws, {".loopsmith/tickets.json": "[]\n", ".loopsmith/REPORT.md": "# r\n"}, "mirror")
     branches.ensure_dev(ws)
-    feature = branches.start(ws, branches.feature_branch(1))
+    feature = story(ws, branches.feature_branch(1))
     commit(ws, {".loopsmith/tickets.json": "[1]\n", ".loopsmith/REPORT.md": "# r1\n", "s.py": "s\n"}, "feature work")
     git(ws, "checkout", "-q", "development")
     commit(ws, {".loopsmith/tickets.json": "[2]\n", ".loopsmith/REPORT.md": "# r2\n"}, "bookkeeping on development")
-    branches.finish(ws, feature, "development")  # the caller writes the mirror again afterwards
+    branches.finish(ws, feature)  # the caller writes the mirror again afterwards
     assert branches.current_branch(ws) == "development" and (ws / "s.py").exists()
     assert not git(ws, "status", "--porcelain")
 
 
 def test_a_conflict_in_the_code_aborts_the_merge(ws):
     branches.ensure_dev(ws)
-    feature = branches.start(ws, branches.feature_branch(1))
+    feature = story(ws, branches.feature_branch(1))
     commit(ws, {"app.py": "x = 2\n"}, "feature")
     git(ws, "checkout", "-q", "development")
     commit(ws, {"app.py": "x = 3\n"}, "other")
     with pytest.raises(RuntimeError, match="failed"):
-        branches.finish(ws, feature, "development")
+        branches.finish(ws, feature)
     assert not git(ws, "status", "--porcelain") and (ws / "app.py").read_text() == "x = 3\n"
 
 
@@ -178,11 +99,11 @@ def test_a_conflict_in_a_python_test_file_keeps_the_tests_of_both_sides(ws):
     head = "import pytest\n\n\ndef test_base():\n    assert True\n"
     commit(ws, {"tests/test_repos.py": head}, "base")
     branches.ensure_dev(ws)
-    feature = branches.start(ws, branches.feature_branch(1))
+    feature = story(ws, branches.feature_branch(1))
     commit(ws, {"tests/test_repos.py": head + "\n\ndef test_shopping():\n    assert 1\n"}, "shopping")
     git(ws, "checkout", "-q", "development")
     commit(ws, {"tests/test_repos.py": head + "\n\ndef test_meal_plan():\n    assert 2\n"}, "meal plan")
-    branches.finish(ws, feature, "development")
+    branches.finish(ws, feature)
     merged = (ws / "tests" / "test_repos.py").read_text()
     assert "def test_shopping" in merged and "def test_meal_plan" in merged and "def test_base" in merged
     assert not branches.MARKER.search(merged) and not git(ws, "status", "--porcelain")
@@ -210,12 +131,12 @@ def test_a_python_union_takes_whole_tests_from_two_rewrites_of_the_same_lines():
 def test_a_test_file_whose_union_does_not_parse_still_aborts_the_merge(ws):
     commit(ws, {"tests/test_x.py": "def test_a():\n    x = (\n        1,\n    )\n"}, "base")
     branches.ensure_dev(ws)
-    feature = branches.start(ws, branches.feature_branch(1))
+    feature = story(ws, branches.feature_branch(1))
     commit(ws, {"tests/test_x.py": "def test_a():\n    x = (\n        2,\n    )\n"}, "one")
     git(ws, "checkout", "-q", "development")
     commit(ws, {"tests/test_x.py": "def test_a():\n    x = [\n        3,\n    )\n"}, "other")
     with pytest.raises(RuntimeError, match="failed"):
-        branches.finish(ws, feature, "development")
+        branches.finish(ws, feature)
     assert not git(ws, "status", "--porcelain")
 
 
@@ -226,7 +147,7 @@ def _session(updated: float, text: str) -> str:
 def _diverged(ws, ours: dict, theirs: dict) -> str:
     """A feature branch with `theirs`, development moved on with `ours`; returns the feature's name."""
     branches.ensure_dev(ws)
-    feature = branches.start(ws, branches.feature_branch(1))
+    feature = story(ws, branches.feature_branch(1))
     commit(ws, theirs, "feature work")
     git(ws, "checkout", "-q", "development")
     commit(ws, ours, "development work")
@@ -238,7 +159,7 @@ def test_a_conflicting_chat_keeps_the_side_saved_last(ws, ours_t, theirs_t, kept
     path = ".loopsmith/sessions/20261208-185739-3ce3.json"
     commit(ws, {path: _session(1.0, "start")}, "chat")
     feature = _diverged(ws, {path: _session(ours_t, "ours")}, {path: _session(theirs_t, "theirs"), "s.py": "s\n"})
-    assert branches.finish(ws, feature, "development")
+    assert branches.finish(ws, feature)
     assert f'"{kept}"' in (ws / path).read_text()
     assert (ws / "s.py").exists() and not git(ws, "status", "--porcelain")
 
@@ -260,7 +181,7 @@ def test_a_code_conflict_goes_to_the_resolver_and_the_merge_is_committed(ws):
         assert not branches.ready_to_commit(path)  # nothing else commits while it works
 
     with branches.resolving(resolve):
-        assert branches.finish(ws, feature, "development")
+        assert branches.finish(ws, feature)
     assert seen["source"] == feature and seen["files"] == ["app.py"] and "<<<<<<<" in seen["text"]
     assert (ws / "app.py").read_text() == "x = 2 + 3\n"
     assert not git(ws, "status", "--porcelain") and branches.merged(ws, feature, "development")
@@ -279,7 +200,7 @@ def test_the_resolver_only_sees_what_the_automatic_rules_leave(ws):
         (path / "app.py").write_text("x = 5\n")
 
     with branches.resolving(resolve):
-        branches.finish(ws, feature, "development")
+        branches.finish(ws, feature)
     assert seen == ["app.py"] and '"ours"' in (ws / chat).read_text()
 
 
@@ -287,7 +208,7 @@ def test_markers_left_by_the_resolver_abort_the_merge(ws):
     feature = _diverged(ws, {"app.py": "x = 3\n"}, {"app.py": "x = 2\n"})
     with branches.resolving(lambda path, source, files: None), \
             pytest.raises(RuntimeError, match=r"conflicts left in app\.py"):
-        branches.finish(ws, feature, "development")
+        branches.finish(ws, feature)
     assert not git(ws, "status", "--porcelain") and (ws / "app.py").read_text() == "x = 3\n"
 
 
@@ -298,7 +219,7 @@ def test_a_failing_resolver_aborts_the_merge_and_its_error_surfaces(ws):
         raise ValueError("stopped")
 
     with branches.resolving(resolve), pytest.raises(ValueError, match="stopped"):
-        branches.finish(ws, feature, "development")
+        branches.finish(ws, feature)
     assert not git(ws, "status", "--porcelain") and branches.ready_to_commit(ws)
 
 

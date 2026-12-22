@@ -57,8 +57,9 @@ def project(monkeypatch, tmp_path):
 
 def test_workers_run_items_in_priority_order(project, monkeypatch):
     monkeypatch.setattr(config, "WORKERS", 1, raising=False)
-    gate, order = threading.Event(), []
-    workqueue.submit(project, TASK, "blocker", lambda ev: gate.wait(5))
+    gate, runs, order = threading.Event(), threading.Event(), []
+    workqueue.submit(project, TASK, "blocker", lambda ev: runs.set() or gate.wait(5))
+    assert runs.wait(5)
     workqueue.submit(project, TASK, "task", lambda ev: order.append("task"))
     chat = workqueue.submit(project, CHAT, "chat", lambda ev: order.append("chat"), writes=False)
     assert workqueue.note(chat) == "next in the queue"
@@ -113,7 +114,7 @@ def test_runner_lanes(project, monkeypatch):
     runner.launch(project, lambda pid, ev: None, lane="F1", on_done=lambda: done.append("F1"))
     runner.launch(project, lambda pid, ev: None, lane="F2")
     assert runner.lanes_running(project) == {"F1", "F2"} and runner.is_running(project, "F1")
-    with pytest.raises(RuntimeError, match="feature F1"):
+    with pytest.raises(RuntimeError, match="story F1"):
         runner.launch(project, lambda pid, ev: None, lane="F1")
     with pytest.raises(RuntimeError, match="this project"):
         runner.launch(project, lambda pid, ev: None)
@@ -134,8 +135,9 @@ def test_a_lane_reports_its_own_step(project):
 
 def test_a_task_held_back_for_chats_says_so(project, monkeypatch):
     monkeypatch.setattr(config, "WORKERS", 2, raising=False)
-    gate = threading.Event()
-    runner.launch(project, lambda pid, ev: gate.wait(5), lane="F1")
+    gate, runs = threading.Event(), threading.Event()
+    runner.launch(project, lambda pid, ev: runs.set() or gate.wait(5), lane="F1")
+    assert runs.wait(5)
     runner.launch(project, lambda pid, ev: None, lane="F2")
     assert workqueue.wait_idle(0.2, pid=project) is False  # F1 runs, F2 waits
     why = "waits for a free worker (1 of 2 busy, the last one is kept free for chats)"

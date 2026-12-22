@@ -148,9 +148,13 @@ def reconfigure_environment(pid: str):
     return {"ok": True}
 
 
+class ReopenIn(BaseModel):
+    remark: str = ""
+
+
 @router.post("/api/projects/{pid}/features/{sid}/reopen")
-def reopen_feature(pid: str, sid: str):
-    return guard(actions.reopen_feature, pid, sid)
+def reopen_feature(pid: str, sid: str, body: ReopenIn):
+    return guard(actions.reopen_feature, pid, sid, body.remark)
 
 
 class TicketIn(BaseModel):

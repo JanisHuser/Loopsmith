@@ -11,7 +11,7 @@ PY = '''import x
 @router.post("/")
 async def create_recipe(recipe):
     """Store it."""
-'''.split("\n")
+'''.split("\n")  # noqa: SIM905  (a file, as it reads)
 
 
 def test_the_lines_above_a_function_are_its_contract():

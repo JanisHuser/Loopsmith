@@ -401,13 +401,6 @@ def read_events_page(pid: str, offset: int, limit: int) -> tuple[list[dict], int
 
 
 # --------------------------------------------------------------------------- git
-@contextmanager
-def writes_held() -> Iterator[None]:
-    """Inside the block no project is saved (nor mirrored into its workspace) and nothing is committed by another
-    thread: a merge into a clone the loop keeps writing to (workspace/leafclones.merge) sees no file change under it.
-    Keep it short: every save waits."""
-    with _lock:
-        yield
 
 
 def git_commit(pid: str, message: str) -> None:
@@ -429,7 +422,7 @@ def git_commit(pid: str, message: str) -> None:
 def git_log(pid: str, n: int = 30) -> list[dict]:
     r = subprocess.run(["git", "log", f"-{n}", "--pretty=format:%h\x1f%s\x1f%ar"], cwd=workspace(pid),
                        capture_output=True, text=True)
-    return [dict(zip(("hash", "subject", "when"), l.split("\x1f"))) for l in r.stdout.splitlines() if l]
+    return [dict(zip(("hash", "subject", "when"), l.split("\x1f"), strict=False)) for l in r.stdout.splitlines() if l]
 
 
 # --------------------------------------------------------------------------- chat sessions

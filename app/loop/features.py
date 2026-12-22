@@ -125,6 +125,7 @@ def run_feature(pid: str, stop_ev, sid: str) -> bool:
     _save_feature(pid, sid, branch=branch)
     with store.in_feature(pid, sid):
         build.remirror(pid, f"bookkeeping on {branch}")
+        clones.refresh(pid, sid)  # taken up again: the stories built meanwhile
         ok = _run_feature(pid, stop_ev, sid)
     if not ok:
         label = f"Story {sid}"
@@ -154,8 +155,7 @@ def _run_feature(pid: str, stop_ev, sid: str) -> bool:
     feature = _feature(store.load(pid), sid)
     _mark_done(pid)
     delivery.end_feature(pid, branch, f"Story {sid} {feature['status']}")
-    store.emit(pid, "feature", f"{label}: {feature['status']}"
-               + (f" · carried over: {', '.join(feature['carried'])}" if feature["carried"] else ""), feature=sid)
+    store.emit(pid, "feature", f"{label}: {feature['status']}", feature=sid)
     return True
 
 
@@ -319,7 +319,7 @@ def work_on(pid: str, stop_ev, tid: str) -> None:
     feature = next((s for s in (p.get("plan") or {}).get("features") or [] if t and s["id"] == t["feature"]), None)
     if t is None or feature is None:
         raise RuntimeError(f"{tid} has no feature in the plan")
-    sid, open_ = feature["id"], feature["status"] == "active"
+    sid, open_ = feature["id"], feature["status"] != "done"
     branch = feature_branch(feature)
     clones.ensure(pid, sid, branch)
     _work_in_feature(pid, stop_ev, sid, t, branch, open_)
@@ -333,7 +333,7 @@ def _work_in_feature(pid: str, stop_ev, sid: str, t: dict, branch: str, open_: b
     with store.in_feature(pid, sid):
         if not open_:
             store.git_commit(pid, f"save before {tid}")
-            clones.refresh(pid, sid)  # an ended feature's branch: bring development in first
+            clones.refresh(pid, sid)  # a done story's branch: bring development in first
         _work(pid, stop_ev, sid, t, f"{tid} (given by you)", branch)
         if not open_:
             delivery.end_feature(pid, branch, f"{tid} (given by you)")
@@ -399,7 +399,7 @@ def _open_work(pid: str, sid: str, label: str, rounds: int, last: bool) -> bool 
         store.git_commit(pid, f"feature {sid}: open tickets, waiting for you")
         return False
     store.mutate(pid, lambda p: tickets.close_feature(p, sid))
-    _save_feature(pid, sid, status="done", rounds=rounds, carried=[])
+    _save_feature(pid, sid, status="done", rounds=rounds)
     return True
 
 
@@ -516,7 +516,7 @@ def harden_round(pid: str, stop_ev, results: list[dict], blocked: list[str], gat
     built it, or becomes a priority-A bug there; workers fix them in a clone of that feature's branch (development
     merged in first), each checked by QA, and the clone is collected into development afterwards."""
     p = store.load(pid)
-    last = p["plan"]["features"][-1]
+    last = next(s for s in reversed(p["plan"]["features"]) if s["status"] == "done")
     sid, branch = last["id"], feature_branch(last)
     label = f"Hardening iteration {p['iteration']}"
     send_back(pid, stop_ev, sid, results, blocked, gates, label, broken)

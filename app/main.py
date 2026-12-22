@@ -5,8 +5,8 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import (access, engine, exploitation, files, git, mockups, models, projects, requirement_files, sandbox, sandboxes,
-                  sessions, settings, system, webui)
+from .api import (access, engine, exploitation, files, git, mockups, models, projects, requirement_files, sandbox,
+                  sandboxes, sessions, settings, system, webui)
 from .api.paths import NOVNC_DIR, STATIC
 from .chat import sessions as chat
 from .core import store

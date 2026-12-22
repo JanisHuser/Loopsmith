@@ -27,8 +27,7 @@ lives for one use only (`with fresh_prod(ws)`): made afresh, like a clean deploy
 main workspace's dev sandbox is removed once idle (app/workspace/idle.py). A sandbox is created with Terraform
 (app/workspace/provision/, the SANDBOX_PROVIDER), or with the Docker SDK when no terraform binary is installed. Its
 first start applies the profile's playbooks and saves the result as the project's provisioned image
-(playbooks.env_tag); every later sandbox of that profile starts from it. A project without playbooks still runs the
-old .loopsmith/sandbox/setup.sh.
+(playbooks.env_tag); every later sandbox of that profile starts from it.
 
 Storage: in Docker, Loopsmith's data lives on a named volume (LOOPSMITH_DATA_VOLUME) and the sandbox mounts the
 project's sub-path of it. Started without Docker, its data folder is mounted (LOOPSMITH_DATA_HOST_PATH: that folder's
@@ -96,7 +95,7 @@ def info() -> dict:
         try:
             _docker().ping()
             out["docker"] = "ok"
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out["docker"] = f"unreachable: {e}"
     return out
 
@@ -383,8 +382,6 @@ def ensure(pid: str, sid: str = "", prof: str | None = None):
                 c.start()
             if env_tag and image == config.SANDBOX_IMAGE:
                 _provision(pid, sid, prof, sandbox_name, env_tag)
-            elif not env_tag:
-                _apply_env_script(pid, c)
         elif c.status != "running":
             c.start()
         if sandbox_name in _cut_off:  # whatever made or started it: an attack never reaches the network
@@ -427,14 +424,13 @@ def _provision(pid: str, sid: str, prof: str, sandbox_name: str, env_tag: str) -
     store.emit(pid, "info", f"sandbox {sandbox_name}: provisioned with {'+'.join(kinds)}, cached as {env_tag}")
 
 
-_WORKSPACES = ("workspace", "demo/workspace", "features/*/workspace", "features/*/leaves/*/workspace",
-               f"{ARENA}/*/workspace")
+_WORKSPACES = ("workspace", "demo/workspace", "features/*/workspace", f"{ARENA}/*/workspace")
 
 
 def _in_use(pid: str, prof: str) -> set[str]:
     """The images of this profile some workspace of the project still starts from: its playbooks' tag, and that tag's
-    failed one. Leaves built side by side can have playbooks of their own (one broke base.yml, the feature's is fine):
-    pruning their images by "not the newest" made each evict the other's, and every sandbox ran the playbooks again."""
+    failed one. A story's clone can have playbooks of its own (it broke base.yml, development's is fine): pruning
+    images by "not the newest" made each evict the other's, and every sandbox ran the playbooks again."""
     root = workspace_dir(pid).parent
     tags = {playbooks.env_tag(pid, prof, ws, config.SANDBOX_IMAGE)
             for pattern in _WORKSPACES for ws in root.glob(pattern) if ws.is_dir()}
@@ -449,23 +445,6 @@ def _keep(pid: str, prof: str, sandbox_name: str, tag: str) -> None:
     for old in p.list_images(playbooks.image_prefix(pid, prof)):
         if old not in keep:
             p.remove_image(old)
-
-
-ENV_SCRIPT = "/workspace/.loopsmith/sandbox/setup.sh"
-
-
-def env_script_command() -> list[str]:
-    """Runs the DevOps agent's old setup script if the project has one and no playbooks yet."""
-    return ["bash", "-lc", f"[ ! -f {ENV_SCRIPT} ] || timeout -k 5 1800 bash {ENV_SCRIPT}"]
-
-
-def _apply_env_script(pid: str, c) -> None:
-    from ..core import store
-    res = c.exec_run(env_script_command(), workdir="/workspace", environment={"CI": "1", "TERM": "dumb"})
-    if res.exit_code:
-        out = (res.output or b"").decode("utf-8", "replace")
-        store.emit(pid, "warn", f"sandbox recreated, but the environment script failed (exit {res.exit_code}):\n"
-                                f"{out[-1500:]}")
 
 
 def run(pid: str, cmd: str, timeout: int, sid: str = "") -> tuple[int, str]:
@@ -500,7 +479,7 @@ def status(pid: str) -> dict:
                 "desktop": c.status == "running" and c.labels.get("loopsmith.desktop") == "1"}
     except docker.errors.NotFound:
         return {**base, **extra, "state": "not created (starts with the first command)"}
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return {**base, "state": f"error: {e}"}
 
 
@@ -628,12 +607,12 @@ class PortStream:
         import socket
         try:
             self._raw.shutdown(socket.SHUT_RDWR)  # wakes a thread blocked in read()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         for s in (self._raw, self._sock):
             try:
                 s.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
 
@@ -645,17 +624,17 @@ CONSOLE_CHARS = 40_000
 # Runs detached in the sandbox. Stops the previous app (its whole process group), opens a terminal window on the
 # desktop that runs $APP_CMD, then - for web apps - waits until it answers and opens $APP_URL in the browser.
 _APP_SCRIPT = r"""
-pidf=%(pidf)s
+pidf=PIDFILE
 if [ -f "$pidf" ]; then
   pg=$(cat "$pidf"); kill -TERM -- "-$pg" 2>/dev/null; sleep 1; kill -KILL -- "-$pg" 2>/dev/null; rm -f "$pidf"
 fi
 [ "$APP_STOP_ONLY" = 1 ] && exit 0
 cd /workspace
-rm -f %(out)s
+rm -f OUTPUT
 i=0  # a sandbox that was just created may still be starting its X server
 while [ ! -S /tmp/.X11-unix/X99 ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
 setsid xterm -geometry 120x32+0+0 -T "Loopsmith app" -e bash -lc \
-  'echo "\$ $APP_CMD"; echo; SHELL=/bin/bash script -qefc "$APP_CMD" %(out)s; c=$?; echo; \
+  'echo "\$ $APP_CMD"; echo; SHELL=/bin/bash script -qefc "$APP_CMD" OUTPUT; c=$?; echo; \
    echo "[app exited with code $c - press Enter to close]"; read _' \
   >/tmp/loopsmith-app.log 2>&1 &
 echo $! >"$pidf"
@@ -668,7 +647,7 @@ while [ $i -lt "$APP_WAIT" ]; do
   sleep 1; i=$((i + 1))
 done
 browser "$APP_URL"
-""" % {"pidf": APP_PID_FILE, "out": APP_OUTPUT}
+""".replace("PIDFILE", APP_PID_FILE).replace("OUTPUT", APP_OUTPUT)
 
 
 def app_start(pid: str, command: str, url: str = "", ready: str = "", wait: int = 300, box: str = ""):

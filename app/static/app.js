@@ -540,7 +540,7 @@ function renderLoop() {
 const TICKET_ICON = { done: "✅", in_progress: "▶", review: "🔍", qa: "🔍", blocked: "⚠", failed: "✕", cancelled: "–" };
 const ticketItem = (t) => `<li class="tk-li ${esc(t.status)}" data-ticket="${esc(t.id)}" data-feature="${esc(t.feature)}">${TICKET_ICON[t.status] || "⬜"}
   <span class="mono small">${esc(t.id)}</span> ${esc(t.title)} <span class="muted small">${esc(t.status.replace("_", " "))}${t.type === "bug" ? " · bug" : ""}</span></li>`;
-const FEATURE_BADGE = { done: ["pass", "done"], carried: ["fail", "carried over"], active: ["building", "in progress"], todo: ["", "planned"] };
+const FEATURE_BADGE = { done: ["pass", "done"], skipped: ["", "skipped"], active: ["building", "in progress"], todo: ["", "planned"] };
 function featureList(plan, tickets = []) {
   return `<div class="features">` + plan.features.slice().reverse().map((sp) => {  // newest first
     const [cls, label] = FEATURE_BADGE[sp.status] || FEATURE_BADGE.todo;
@@ -548,7 +548,6 @@ function featureList(plan, tickets = []) {
     return `<div class="feature ${esc(sp.status)}"><div class="feature-head"><b class="mono">${esc(sp.id)}</b> ${esc(sp.goal)}
         <span class="badge ${cls}">${label}${sp.rounds ? ` · ${sp.rounds} round${sp.rounds > 1 ? "s" : ""}` : ""}</span></div>
       ${(sp.stories || []).length ? `<div class="small muted mono">${esc(sp.stories.join(", "))}</div>` : sp.requirements.length ? `<div class="small muted mono">${esc(sp.requirements.join(", "))}</div>` : ""}
-      ${sp.carried?.length ? `<div class="small" style="color:var(--bad)">carried over: ${esc(sp.carried.join(", "))}</div>` : ""}
       ${mine.length ? `<div class="small muted">tickets (${mine.filter((t) => t.status === "done").length}/${mine.length} done)</div><ol>${mine.map(ticketItem).join("")}</ol>` : ""}</div>`;
   }).join("") + `</div>`;
 }
