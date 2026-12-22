@@ -548,7 +548,7 @@ a.file-chip:hover { border-color: var(--accent); }
 .usage-panel-head h2, .usage-history-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
 .usage-tool-head { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; flex-wrap: wrap; }
 .usage-tool-head label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.usage-history-head h2 { font-size: 17px; }
+.usage-history-head h2 { font-size: 17px; } .usage-history + .usage-history { margin-top: 26px; } #usage-numbers th { white-space: normal; }
 .usage-seg { display: flex; gap: 4px; max-width: 100%; padding: 4px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }
 .usage-seg button { border: 0; background: transparent; color: var(--muted); padding: 6px 11px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
 .usage-seg button:hover { color: var(--text); }
@@ -1356,9 +1356,9 @@ button.ph-status { padding: 0; border: 0; background: none; } button.ph-status:h
 .rf-story { border: 1px solid var(--border); border-radius: 9px; padding: 8px 12px; }
 .rf-story summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; cursor: pointer; }
 .rf-story summary small { color: var(--muted); } .rf-story summary .hbtn { margin-left: auto; }
-.rf-who { margin: 8px 0; color: var(--muted); }
+.rf-who { display: flex; align-items: center; gap: 8px; margin: 8px 0; color: var(--muted); } .rf-who p { margin: 0; flex: 1; }
 .rf-req { padding: 8px 0 0; border-top: 1px solid var(--border); }
-.rf-req > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .rf-req > div .hbtn { margin-left: auto; }
+.rf-req > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .rf-req > div .hbtn { margin-left: auto; } .rf-req > div .hbtn + .hbtn { margin-left: 0; }
 .rf-req p { margin: 4px 0; } .rf-req ul { gap: 2px; padding-left: 14px; list-style: disc; color: var(--muted); font-size: 13px; }
 .rf-st { padding: 1px 8px; border-radius: 99px; font-size: 11px; background: var(--panel2); color: var(--muted); }
 .rf-st.agreed { background: var(--warn-bg); color: var(--warn); } .rf-st.done { background: var(--ok-bg); color: var(--ok); }

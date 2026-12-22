@@ -30,8 +30,8 @@ function rfStory(s) {
   const can = drafts && s.has_story && s.requirements.every((r) => r.sound);
   return `<details class="rf-story" data-story="${esc(s.name)}"><summary><b>${esc(s.title || s.name)}</b>${rfChip(s.status)}
       <small>${s.requirements.length} requirement${s.requirements.length === 1 ? "" : "s"}${drafts ? ` · ${drafts} to agree` : ""}</small>${
-      can ? `<button class="hbtn small primary" data-agree="${esc(s.name)}">Agree story</button>` : ""}${s.has_story ? renameBtn(s.name, s.title) : ""}</summary>
-    <p class="rf-who">${esc(s.sentence || (s.has_story ? "" : "This folder has no story.md yet."))}</p>
+      can ? `<button class="hbtn small primary" data-agree="${esc(s.name)}">Agree story</button>` : ""}</summary>
+    <div class="rf-who"><p>${esc(s.sentence || (s.has_story ? "" : "This folder has no story.md yet."))}</p>${s.has_story ? renameBtn(s.name, s.title) : ""}</div>
     <ul>${s.requirements.map(rfReq).join("")}</ul></details>`;
 }
 function rfSystem(s) {

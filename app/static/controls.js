@@ -43,6 +43,7 @@ const loopCtl = { at: 0 };
 async function loadWorkers() {
   loopCtl.at = Date.now();
   const q = await api("/api/queue").catch(() => null);
+  if (q) $("#unprotected").hidden = !q.unprotected;
   $("#workers-busy").hidden = !q;
   if (q) $("#workers-busy").innerHTML = `<b>${q.items.filter((i) => i.state === "running").length} / ${q.workers}</b> workers busy`;
   window.renderPhone?.();

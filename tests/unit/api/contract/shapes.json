@@ -653,6 +653,11 @@
         "object"
        ]
       },
+      "unprotected": {
+       "types": [
+        "bool"
+       ]
+      },
       "workers": {
        "types": [
         "number"
@@ -7011,6 +7016,11 @@
      },
      "types": [
       "object"
+     ]
+    },
+    "unprotected": {
+     "types": [
+      "bool"
      ]
     },
     "workers": {

@@ -192,7 +192,6 @@ async function loadHealth() {
   $("#health").innerHTML =
     (h.llm.ok ? "" : `<div class="health-row" title="${esc(`LLM unreachable: ${h.llm.error || h.llm.base_url}`)}">Model${dot(false)}<span class="hv">unreachable</span></div>`)
     + `<div class="health-row" title="GitHub">GitHub${h.github.configured && !h.github.login ? dot(false) : ""}<span class="hv">${h.github.configured ? esc(h.github.login || "error") : "no token"}</span></div>`;
-  $("#unprotected").hidden = h.sandbox.mode !== "off";
   state.health = h;
 }
 $("#btn-signout").onclick = guard(async () => { await fetch("/signout", { method: "POST" }); location.href = "/signin"; });
