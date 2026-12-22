@@ -12,7 +12,7 @@ const RECOMMENDED = [
 const ms = { tab: "host", host: null, runModel: null, timer: null, repo: null };
 
 // A role: what it needs from its model, and the agents that use it.
-const ROLE_INFO = { MODEL_REQUIREMENTS: ["chat and drafts", ["thinker", "realist"]], MODEL_PLANNING: ["few calls, use the strongest", ["architect", "scrum"]],
+const ROLE_INFO = { MODEL_REQUIREMENTS: ["the requirements chat", ["requirements"]], MODEL_PLANNING: ["few calls, use the strongest", ["architect", "designer"]],
   MODEL_BUILDER: ["most tokens, fast and good at code", ["builder", "devops"]], MODEL_LEAF: ["small specified tickets, fits the GPU", ["builder"]], MODEL_TESTS: ["strong and thorough", ["verifier"]],
   MODEL_REVIEW: ["ideally different from the builder", ["reviewer", "qa"]], MODEL_ASK: ["anything fast", ["analyst"]] };
 const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };

@@ -11,8 +11,9 @@ A stub's state changes only along ALLOWED (move):
   filled   → unfilled    its signature or one it calls changed, its gate fails later, the Reviewer rejects its body
 
 A failing stub climbs a ladder of six steps, each once: one call, one more call with the gate's output, the big model,
-a run with tools, a dispute, the user. Its step is never set back: a stub that was filled at step 2 and fails again
-later goes on at step 3. A ticket is an unfilled stub; nobody plans them.
+a run with tools, a dispute, the user. Its step is never set back by itself: a stub that was filled at step 2 and
+fails again later goes on at step 3. Only the user, who goes on with a story, gives its stubs the ladder again
+(again). A ticket is an unfilled stub; nobody plans them.
 """
 import time
 from collections.abc import Iterable
@@ -126,6 +127,14 @@ def untested(plan: dict) -> list[str]:
 def waiting(plan: dict) -> list[str]:
     """The stubs that went through every step: only the user can go on."""
     return sorted(n for n, s in plan["stubs"].items() if s["state"] != FILLED and s["step"] >= USER)
+
+
+def again(plan: dict, story: str) -> list[str]:
+    """The user goes on with a story: its stubs that went through every step climb the ladder again. Returns them."""
+    out = [n for n in waiting(plan) if plan["stubs"][n]["story"] == story]
+    for n in out:
+        plan["stubs"][n]["step"] = 0
+    return out
 
 
 # ---- one try

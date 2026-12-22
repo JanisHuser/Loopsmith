@@ -12,7 +12,7 @@ from app.loop import actions
 from app.loop import build
 from app.agents import builder as builder_agent
 from app.loop import ticket_qa
-from app.project import clarify, ticket_failures, ticket_thread, tickets
+from app.project import clarify, stub_plan, ticket_failures, ticket_thread, tickets
 from app.agents import base
 from app.loop import verify
 from app.workspace import clones, github
@@ -506,6 +506,16 @@ def test_reopen_a_carried_feature(project, monkeypatch):
     assert p["decisions"][-1]["text"].startswith("Feature F0 reopened")
     with pytest.raises(RuntimeError, match="not a finished feature"):
         actions.reopen_feature(project, "F1")
+
+
+def test_a_stub_no_step_filled_climbs_again_when_the_user_goes_on(project, monkeypatch):
+    monkeypatch.setattr(features, "_launch", lambda pid, sid: None)
+    stub = {"state": "unfilled", "step": stub_plan.USER, "story": "F1"}
+    store.mutate(project, lambda p: p.update(halted="F1", stub_plan={"stubs": {"a.py:x": stub, "a.py:y": {
+        **stub, "story": "F2"}}}))
+    features.start(project)
+    p = store.load(project)
+    assert [s["step"] for s in p["stub_plan"]["stubs"].values()] == [0, stub_plan.USER] and "halted" not in p
 
 
 def test_workers_use_the_task_tools_on_their_ticket(project, monkeypatch):

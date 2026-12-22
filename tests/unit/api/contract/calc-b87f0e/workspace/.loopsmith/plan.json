@@ -17,58 +17,16 @@
     ]
   },
   "contract": "File: calc.py at repo root.\nUsage: python3 calc.py <add|sub> A B\nPrints the integer result to stdout, exit 0.\nInvalid numbers: message on stderr, exit 2.",
-  "tasks": [
-    {
-      "title": "Create calc.py skeleton",
-      "details": "argument parsing",
-      "requirements": [],
-      "feature": "F0",
-      "id": "T1",
-      "done": true
-    },
-    {
-      "title": "Implement calc.py add and sub",
-      "details": "",
-      "requirements": [
-        "REQ-1",
-        "REQ-2"
-      ],
-      "feature": "F1",
-      "id": "T2",
-      "done": true
-    },
-    {
-      "title": "Implement calc.py validation",
-      "details": "",
-      "requirements": [
-        "REQ-3"
-      ],
-      "feature": "F2",
-      "id": "T3",
-      "done": true
-    },
-    {
-      "title": "Write README",
-      "details": "usage",
-      "requirements": [
-        "REQ-4"
-      ],
-      "feature": "F3",
-      "id": "T4",
-      "done": true
-    }
-  ],
   "features": [
     {
       "id": "F0",
-      "goal": "Architecture: calc.py CLI entry point",
+      "goal": "Project skeleton",
       "stories": [],
       "requirements": [],
       "status": "done",
       "rounds": 1,
       "carried": [],
-      "after": [],
-      "branch": "loopsmith-ai/feature-0/architecture-calc-py-cli-entry-point"
+      "branch": "loopsmith-ai/feature-0/project-skeleton"
     },
     {
       "id": "F1",
@@ -76,6 +34,7 @@
       "stories": [
         "US-1"
       ],
+      "folder": "add-and-subtract",
       "requirements": [
         "REQ-1",
         "REQ-2"
@@ -83,40 +42,40 @@
       "status": "done",
       "rounds": 1,
       "carried": [],
-      "after": [],
-      "branch": "loopsmith-ai/feature-1/add-and-subtract"
+      "branch": "loopsmith-ai/feature-1/add-and-subtract",
+      "designed": true
     },
     {
       "id": "F2",
-      "goal": "Input validation",
+      "goal": "Validate the input",
       "stories": [
         "US-2"
       ],
+      "folder": "validate-the-input",
       "requirements": [
         "REQ-3"
       ],
       "status": "done",
       "rounds": 1,
       "carried": [],
-      "after": [
-        "F1"
-      ],
-      "branch": "loopsmith-ai/feature-2/input-validation"
+      "branch": "loopsmith-ai/feature-2/validate-the-input",
+      "designed": true
     },
     {
       "id": "F3",
-      "goal": "Documentation",
+      "goal": "Read the documentation",
       "stories": [
         "US-3"
       ],
+      "folder": "read-the-documentation",
       "requirements": [
         "REQ-4"
       ],
       "status": "done",
       "rounds": 1,
       "carried": [],
-      "after": [],
-      "branch": "loopsmith-ai/feature-3/documentation"
+      "branch": "loopsmith-ai/feature-3/read-the-documentation",
+      "designed": true
     }
   ]
 }

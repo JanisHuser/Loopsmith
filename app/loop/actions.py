@@ -103,7 +103,7 @@ def reopen_feature(pid: str, sid: str) -> dict:
         if s["status"] == "active" and s["id"] != sid:
             s["status"] = "todo"  # a later feature that had started waits again
     feature.update(status="active", carried=[])
-    tickets.reopen_failed(p, sid, "feature reopened")
+    features.go_on(p, sid, "story reopened")
     decisions.log(p, "decision", f"Feature {sid} reopened: its open tickets are built and QA-checked again before "
                   f"the next feature", "user")
     store.save(p)

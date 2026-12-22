@@ -3,19 +3,15 @@
     "id": "TKT-1",
     "feature": "F0",
     "type": "task",
-    "title": "Create calc.py skeleton",
+    "title": "Project skeleton",
     "description": "Implement: Create calc.py skeleton",
     "acceptance": [
       "Create calc.py skeleton works"
     ],
     "requirements": [],
-    "story": "",
-    "depends_on": [],
     "status": "done",
-    "key": "",
+    "key": "skeleton",
     "priority": "B",
-    "parent": "",
-    "links": [],
     "reopens": 0,
     "comments": [
       {
@@ -32,33 +28,21 @@
         "kind": "report"
       }
     ],
-    "created_by": "scrum-master",
+    "created_by": "loopsmith",
     "assignee": "builder:TKT-1",
     "attempts": 0,
     "waiting_on": "",
     "history": [
       {
         "t": 1797615085.6,
-        "status": "backlog",
-        "by": "scrum-master",
+        "status": "ready",
+        "by": "loopsmith",
         "note": "created"
       },
       {
         "t": 1797615086.1,
-        "status": "ready",
-        "by": "scrum-master",
-        "note": ""
-      },
-      {
-        "t": 1797615086.1,
-        "status": "assigned",
-        "by": "worker-F0",
-        "note": ""
-      },
-      {
-        "t": 1797615086.1,
         "status": "in_progress",
-        "by": "builder:TKT-1",
+        "by": "worker-F0",
         "note": ""
       },
       {
@@ -80,7 +64,7 @@
         "note": "PASS (QA of TKT-1)"
       }
     ],
-    "branch": "loopsmith-ai/feature-0/architecture-calc-py-cli-entry-point",
+    "branch": "loopsmith-ai/feature-0/project-skeleton",
     "gate_baseline": {
       "tests": null,
       "run": null
@@ -90,23 +74,16 @@
   {
     "id": "TKT-2",
     "feature": "F1",
-    "type": "story",
-    "title": "Implement calc.py add and sub",
+    "type": "bug",
+    "title": "the tests gate fails QA",
     "description": "Implement: Implement calc.py add and sub",
     "acceptance": [
       "Implement calc.py add and sub works"
     ],
-    "requirements": [
-      "REQ-1",
-      "REQ-2"
-    ],
-    "story": "US-1",
-    "depends_on": [],
+    "requirements": [],
     "status": "done",
-    "key": "",
+    "key": "gate:tests",
     "priority": "B",
-    "parent": "",
-    "links": [],
     "reopens": 0,
     "comments": [
       {
@@ -123,33 +100,21 @@
         "kind": "report"
       }
     ],
-    "created_by": "scrum-master",
+    "created_by": "qa",
     "assignee": "builder:TKT-2",
     "attempts": 0,
     "waiting_on": "",
     "history": [
       {
         "t": 1797615092.3,
-        "status": "backlog",
-        "by": "scrum-master",
+        "status": "ready",
+        "by": "loopsmith",
         "note": "created"
       },
       {
         "t": 1797615098.5,
-        "status": "ready",
-        "by": "scrum-master",
-        "note": ""
-      },
-      {
-        "t": 1797615098.5,
-        "status": "assigned",
-        "by": "worker-F1",
-        "note": ""
-      },
-      {
-        "t": 1797615098.5,
         "status": "in_progress",
-        "by": "builder:TKT-2",
+        "by": "worker-F1",
         "note": ""
       },
       {
@@ -182,7 +147,7 @@
     "id": "TKT-3",
     "feature": "F3",
     "type": "story",
-    "title": "Write README",
+    "title": "REQ-4: Document the usage",
     "description": "Implement: Write README",
     "acceptance": [
       "Write README works"
@@ -190,13 +155,9 @@
     "requirements": [
       "REQ-4"
     ],
-    "story": "US-3",
-    "depends_on": [],
     "status": "done",
-    "key": "",
+    "key": "build:REQ-4",
     "priority": "B",
-    "parent": "",
-    "links": [],
     "reopens": 0,
     "comments": [
       {
@@ -213,33 +174,21 @@
         "kind": "report"
       }
     ],
-    "created_by": "scrum-master",
+    "created_by": "loopsmith",
     "assignee": "builder:TKT-3",
     "attempts": 0,
     "waiting_on": "",
     "history": [
       {
         "t": 1797615092.7,
-        "status": "backlog",
-        "by": "scrum-master",
+        "status": "ready",
+        "by": "loopsmith",
         "note": "created"
       },
       {
         "t": 1797615093.6,
-        "status": "ready",
-        "by": "scrum-master",
-        "note": ""
-      },
-      {
-        "t": 1797615093.6,
-        "status": "assigned",
-        "by": "worker-F3",
-        "note": ""
-      },
-      {
-        "t": 1797615093.6,
         "status": "in_progress",
-        "by": "builder:TKT-3",
+        "by": "worker-F3",
         "note": ""
       },
       {
@@ -261,7 +210,7 @@
         "note": "PASS (QA of TKT-3)"
       }
     ],
-    "branch": "loopsmith-ai/feature-3/documentation",
+    "branch": "loopsmith-ai/feature-3/read-the-documentation",
     "gate_baseline": {
       "tests": null,
       "run": true
@@ -271,8 +220,8 @@
   {
     "id": "TKT-4",
     "feature": "F2",
-    "type": "story",
-    "title": "Implement calc.py validation",
+    "type": "bug",
+    "title": "REQ-3 fails QA",
     "description": "Implement: Implement calc.py validation",
     "acceptance": [
       "Implement calc.py validation works"
@@ -280,13 +229,9 @@
     "requirements": [
       "REQ-3"
     ],
-    "story": "US-2",
-    "depends_on": [],
     "status": "done",
-    "key": "",
+    "key": "REQ-3",
     "priority": "B",
-    "parent": "",
-    "links": [],
     "reopens": 0,
     "comments": [
       {
@@ -303,33 +248,21 @@
         "kind": "report"
       }
     ],
-    "created_by": "scrum-master",
+    "created_by": "qa",
     "assignee": "builder:TKT-4",
     "attempts": 0,
     "waiting_on": "",
     "history": [
       {
         "t": 1797615113.4,
-        "status": "backlog",
-        "by": "scrum-master",
+        "status": "ready",
+        "by": "loopsmith",
         "note": "created"
       },
       {
         "t": 1797615115.2,
-        "status": "ready",
-        "by": "scrum-master",
-        "note": ""
-      },
-      {
-        "t": 1797615115.2,
-        "status": "assigned",
-        "by": "worker-F2",
-        "note": ""
-      },
-      {
-        "t": 1797615115.2,
         "status": "in_progress",
-        "by": "builder:TKT-4",
+        "by": "worker-F2",
         "note": ""
       },
       {
@@ -351,7 +284,7 @@
         "note": "PASS (QA of TKT-4)"
       }
     ],
-    "branch": "loopsmith-ai/feature-2/input-validation",
+    "branch": "loopsmith-ai/feature-2/validate-the-input",
     "gate_baseline": {
       "tests": null,
       "run": true

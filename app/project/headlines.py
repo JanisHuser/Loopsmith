@@ -29,11 +29,9 @@ def _state(p: dict) -> str:
     """One sentence about the project when nothing fails and nobody asks."""
     status, total = p.get("status") or "", len(p.get("requirements") or [])
     if status == "done":
-        return "Everything is verified"
-    if status == "awaiting_approval":
-        return (p.get("approval") or {}).get("title") or "Waits for your approval"
+        return "All stories delivered"
     if status in IDLE:
-        return "Start the loop when the stories are ready" if total else "Describe the product in a chat"
+        return "Ready to build" if total else "Write the requirements in a chat, then agree them"
     return p.get("phase_detail") or ""
 
 

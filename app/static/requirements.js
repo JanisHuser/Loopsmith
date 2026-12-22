@@ -1,5 +1,5 @@
-// The Requirements tab: where every requirement stands, what needs attention first, with one of them open beside the
-// table. It only reads: writing stories, requirements and the concept happens on the Stories tab (app.js, stories.js).
+// The Requirements tab: the requirement files with what you agree (reqfiles.js), and where every agreed requirement
+// stands, what needs attention first, with one of them open beside the table. They are written in a chat.
 // Uses helpers from app.js ($, $$, esc, setHtml, reqState, workingReq, paneHead), agents.js and lanes.js.
 
 const rv = { pid: null, cur: null, filter: "all" };
@@ -87,15 +87,13 @@ function rvChecksCell(r, st) {
 }
 function rvLanes(p, r) {
   const fs = lanesOfReq(p, r.id);
-  if (!fs.length) return (r.stories || []).length ? `<span class="rq-none">not planned</span>`
-    : `<span class="lane-chip" title="Checked at every feature’s Gates"><i class="sq all"></i>all <em>lanes</em></span>`;
+  if (!fs.length) return `<span class="rq-none">not planned</span>`;
   return fs.map((f) => `<button class="lane-chip" data-lane="${esc(f.id)}" title="${esc(`${f.id} is at ${laneStage(p, f).label}`)}">${laneSquare(p, f)}${esc(f.id)} <em>${esc(laneStage(p, f).label)}</em></button>`).join("");
 }
 function rvRow(p, r, st) {
   return `<div class="rq-row ${r.id === rv.cur ? "active" : ""} st-${st.kind}" data-id="${esc(r.id)}" role="button" tabindex="0">
     <b class="rq-id">${esc(r.id)}</b>
     <span class="rq-what"><span class="rq-name">${esc(r.title)}</span><em>${esc(st.text)}</em></span>
-    <span class="rq-stories">${esc((r.stories || []).join(" ") || "cross-cutting")}</span>
     <span class="rq-lanes">${rvLanes(p, r)}</span>${rvChecksCell(r, st)}</div>`;
 }
 
@@ -119,10 +117,11 @@ function rvPaneHtml(p, r) {
     const at = laneStage(p, f);
     return `<button class="rd-lane" data-lane="${esc(f.id)}"><b>${esc(f.id)}</b><span>${esc(laneName(f))}</span>${at.agent ? agentAvatar(at.agent, "xs") : ""}
       <em class="${at.agent ? `ag ag-${agentKey(at.agent)}` : ""}">${esc(at.label)}${f.rounds ? ` · round ${f.rounds}` : ""}</em></button>`;
-  }).join("") || `<p>${(r.stories || []).length ? "Not planned into a feature yet." : "All lanes: checked at every feature’s Gates."}</p>`;
+  }).join("") || `<p>No lane yet: it gets one when the loop runs.</p>`;
   const locked = r.check?.command ? `<span class="rd-lock" title="Checks are locked: the Builder cannot change them">${LOCK_ICON}Locked by QA</span>` : "";
   return paneHead(r.id, r.title, tone, st.text, r.description ? `<p>${esc(r.description)}</p>` : "", locked)
-    + `<div class="rd-sec"><span class="cap">In lane</span>${lanes}</div>
+    + `<div class="rd-sec"><span class="cap">Examples</span><ul class="rd-crit">${(r.acceptance_criteria || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>
+    <div class="rd-sec"><span class="cap">In lane</span>${lanes}</div>
     <div class="rd-sec"><div class="cap-row"><span class="cap">Acceptance checks</span>${c.total ? `<span class="rd-sum"><b class="ok">${c.ok}</b> pass · <b class="bad">${c.bad}</b> fail</span>` : ""}</div>
       ${c.fails.map((x) => rvFail(p, r, x)).join("")}
       ${c.ok ? `<details class="rd-good"><summary>${RV_TICK}${c.ok} passing check${c.ok === 1 ? "" : "s"}</summary><ul>${c.passes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></details>` : ""}
@@ -150,7 +149,6 @@ function bindRequirements(list) {
     return askAbout(b.dataset.rv === "ask" ? `About ${r.id} (${r.title}): ` : `I think the locked check of ${r.id} (${r.title}) is wrong, because `);
   }));
   const chat = $("#rv-list [data-go-chat]"); if (chat) chat.onclick = () => newSession("requirements");
-  const draft = $("#rv-list [data-go-draft]"); if (draft) draft.onclick = () => $("#btn-draft").click();
 }
 
 function renderRequirements() {
@@ -166,10 +164,10 @@ function renderRequirements() {
   setHtml($("#rv-filter"), RV_FILTERS.map(([k, label]) =>
     `<button class="${rv.filter === k ? "on" : ""}" data-filter="${k}" aria-pressed="${rv.filter === k}">${label} <span>${list.filter((r) => rvMatch(k, st[r.id].kind)).length}</span></button>`).join(""));
   setHtml($("#rv-list"), list.length ? `<div class="rq-table"><div>
-      <div class="rq-head"><span>ID</span><span>Requirement</span><span>Stories</span><span>In lanes</span><span>Checks</span></div>
+      <div class="rq-head"><span>ID</span><span>Requirement</span><span>In lane</span><span>Checks</span></div>
       ${shown.map((r) => rvRow(p, r, st[r.id])).join("") || `<p class="rq-empty">No requirement is in this state.</p>`}</div></div>`
-    : `<div class="rq-start"><strong>No requirements yet</strong><p>Describe the product in a chat with the Thinker, or draft the requirements from the project description.</p>
-      <div class="title-actions"><button class="hbtn primary" data-go-chat>Chat with the Thinker</button><button class="hbtn" data-go-draft>Draft from description</button></div></div>`);
+    : `<div class="rq-start"><strong>Nothing is agreed yet</strong><p>In a chat, @requirements asks what the product must do and writes it down. A story you agree here is built.</p>
+      <div class="title-actions"><button class="hbtn primary" data-go-chat>Chat about the requirements</button></div></div>`);
   const pane = $("#rv-pane");
   $("#rv-detail").hidden = !cur;
   if (cur) {
@@ -186,4 +184,5 @@ function showRequirement(id) {
   rv.cur = id; rv.filter = "all";
   if (state.tab !== "requirements") switchTab("requirements"); else renderRequirements();
 }
+$("#btn-write-req").onclick = guard(() => newSession("requirements"));
 Object.assign(window, { renderRequirements, showRequirement });

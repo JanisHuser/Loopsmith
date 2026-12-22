@@ -24,9 +24,9 @@ def test_several_failures_are_one_line_and_the_reason_for_stopping_leads():
 def test_a_quiet_project_says_what_comes_next():
     def line(**p):
         return headlines.of(p)["lines"][0]["text"]
-    assert line(status="idle", requirements=[]) == "Describe the product in a chat"
-    assert line(status="stopped", requirements=[_req("REQ-1")]) == "Start the loop when the stories are ready"
-    assert line(status="done", requirements=[_req("REQ-1", True)]) == "Everything is verified"
+    assert line(status="idle", requirements=[]) == "Write the requirements in a chat, then agree them"
+    assert line(status="stopped", requirements=[_req("REQ-1")]) == "Ready to build"
+    assert line(status="done", requirements=[_req("REQ-1", True)]) == "All stories delivered"
     assert line(status="awaiting_approval", approval={"title": "Approve the plan"}) == "Approve the plan"
     assert headlines.of({"status": "planning"}) == {"lanes": 0, "lines": []}
 

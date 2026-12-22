@@ -4,7 +4,6 @@ import pytest
 from app.agents import base, builder, devops
 from app.core import store
 from app.project import ticket_failures, tickets
-from .. import plans
 
 RUN = {"start": "uvicorn app.main:app --port 8000", "ready": "curl -sf http://localhost:8000/health",
        "smoke": "curl -sf http://localhost:8000/api/projects"}

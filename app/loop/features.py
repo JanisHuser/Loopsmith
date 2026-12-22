@@ -25,7 +25,7 @@ import threading
 
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store, swap
-from ..project import clarify, exploits, filed, ticket_thread, tickets
+from ..project import clarify, exploits, filed, stub_plan, ticket_thread, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, number, pending, scope, summary, task_instruction)
 from ..project.feature_plan import ARCH_ID
 from ..workspace import branches, clones, ticketwork, treeguard
@@ -59,10 +59,17 @@ def start(pid: str) -> None:
     """Begin (or continue) the stories. Called from the loop job; each story runs as a job of its own once it
     ended."""
     def prepare(p: dict) -> None:
-        if halted := p.pop("halted", None):  # the user continued after a feature stopped for them
-            tickets.reopen_failed(p, halted, "continued by the user")
+        if halted := p.pop("halted", None):  # the user continued after a story stopped for them
+            go_on(p, halted, "continued by the user")
     store.mutate(pid, prepare)
     schedule(pid)
+
+
+def go_on(p: dict, sid: str, why: str) -> None:
+    """The user goes on with a story: its failed tickets get a new failure budget, its stubs no step filled climb the
+    ladder again."""
+    tickets.reopen_failed(p, sid, why)
+    stub_plan.again(p.get("stub_plan") or stub_plan.new(), sid)
 
 
 def schedule(pid: str) -> str:

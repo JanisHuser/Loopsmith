@@ -6,7 +6,6 @@ from app.workspace import branches
 from app.project import clarify, tickets
 from app.agents.tools import ToolBox
 from app.agents import briefs
-from app.loop import fixing
 from app.loop import verify
 
 from ..gitrepo import commit, init

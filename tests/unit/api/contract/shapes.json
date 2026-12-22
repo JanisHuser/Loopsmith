@@ -1536,33 +1536,6 @@
         "object"
        ]
       },
-      "scrum": {
-       "keys": {
-        "kind": {
-         "types": [
-          "string"
-         ]
-        },
-        "role": {
-         "types": [
-          "string"
-         ]
-        },
-        "t": {
-         "types": [
-          "number"
-         ]
-        },
-        "text": {
-         "types": [
-          "string"
-         ]
-        }
-       },
-       "types": [
-        "object"
-       ]
-      },
       "verifier": {
        "keys": {
         "kind": {
@@ -1595,9 +1568,31 @@
       "object"
      ]
     },
-    "answers": {
+    "agreed": {
+     "keys": {
+      "add-and-subtract/add-two-numbers": {
+       "types": [
+        "number"
+       ]
+      },
+      "add-and-subtract/subtract-two-numbers": {
+       "types": [
+        "number"
+       ]
+      },
+      "read-the-documentation/document-the-usage": {
+       "types": [
+        "number"
+       ]
+      },
+      "validate-the-input/reject-invalid-input": {
+       "types": [
+        "number"
+       ]
+      }
+     },
      "types": [
-      "string"
+      "object"
      ]
     },
     "attacks": {
@@ -1764,11 +1759,6 @@
       "bool"
      ]
     },
-    "changes": {
-     "types": [
-      "list"
-     ]
-    },
     "clarifications": {
      "items": {
       "keys": {
@@ -1831,78 +1821,6 @@
       "list"
      ]
     },
-    "concept": {
-     "keys": {
-      "constraints": {
-       "items": {
-        "types": [
-         "string"
-        ]
-       },
-       "types": [
-        "list"
-       ]
-      },
-      "decisions": {
-       "items": {
-        "types": [
-         "string"
-        ]
-       },
-       "types": [
-        "list"
-       ]
-      },
-      "functionality": {
-       "items": {
-        "types": [
-         "string"
-        ]
-       },
-       "types": [
-        "list"
-       ]
-      },
-      "goals": {
-       "items": {
-        "types": [
-         "string"
-        ]
-       },
-       "types": [
-        "list"
-       ]
-      },
-      "open_questions": {
-       "items": {
-        "types": [
-         "string"
-        ]
-       },
-       "types": [
-        "list"
-       ]
-      },
-      "problem": {
-       "types": [
-        "string"
-       ]
-      }
-     },
-     "types": [
-      "object"
-     ]
-    },
-    "concerns": {
-     "items": {
-      "types": [
-       "string"
-      ]
-     },
-     "types": [
-      "list"
-     ]
-    },
     "created": {
      "types": [
       "number"
@@ -1922,11 +1840,6 @@
         ]
        },
        "ref": {
-        "types": [
-         "string"
-        ]
-       },
-       "stage": {
         "types": [
          "string"
         ]
@@ -2345,16 +2258,6 @@
       "features": {
        "items": {
         "keys": {
-         "after": {
-          "items": {
-           "types": [
-            "string"
-           ]
-          },
-          "types": [
-           "list"
-          ]
-         },
          "branch": {
           "types": [
            "string"
@@ -2363,6 +2266,16 @@
          "carried": {
           "types": [
            "list"
+          ]
+         },
+         "designed": {
+          "types": [
+           "bool"
+          ]
+         },
+         "folder": {
+          "types": [
+           "string"
           ]
          },
          "goal": {
@@ -2468,53 +2381,6 @@
         "object"
        ]
       },
-      "tasks": {
-       "items": {
-        "keys": {
-         "details": {
-          "types": [
-           "string"
-          ]
-         },
-         "done": {
-          "types": [
-           "bool"
-          ]
-         },
-         "feature": {
-          "types": [
-           "string"
-          ]
-         },
-         "id": {
-          "types": [
-           "string"
-          ]
-         },
-         "requirements": {
-          "items": {
-           "types": [
-            "string"
-           ]
-          },
-          "types": [
-           "list"
-          ]
-         },
-         "title": {
-          "types": [
-           "string"
-          ]
-         }
-        },
-        "types": [
-         "object"
-        ]
-       },
-       "types": [
-        "list"
-       ]
-      },
       "test": {
        "keys": {
         "command": {
@@ -2532,26 +2398,6 @@
       "object"
      ]
     },
-    "plan_feedback": {
-     "types": [
-      "string"
-     ]
-    },
-    "plan_reqs": {
-     "items": {
-      "types": [
-       "string"
-      ]
-     },
-     "types": [
-      "list"
-     ]
-    },
-    "questions": {
-     "types": [
-      "list"
-     ]
-    },
     "queued": {
      "types": [
       "string"
@@ -2561,11 +2407,6 @@
      "keys": {},
      "types": [
       "object"
-     ]
-    },
-    "realist_session": {
-     "types": [
-      "string"
      ]
     },
     "repo": {
@@ -2600,6 +2441,11 @@
       "object"
      ]
     },
+    "req_next": {
+     "types": [
+      "number"
+     ]
+    },
     "requirements": {
      "items": {
       "keys": {
@@ -2631,6 +2477,21 @@
          "object"
         ]
        },
+       "criteria_ids": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "criteria_next": {
+        "types": [
+         "number"
+        ]
+       },
        "description": {
         "types": [
          "string"
@@ -2641,12 +2502,12 @@
          "number"
         ]
        },
-       "id": {
+       "file": {
         "types": [
          "string"
         ]
        },
-       "kind": {
+       "id": {
         "types": [
          "string"
         ]
@@ -2654,11 +2515,6 @@
        "passed_review": {
         "types": [
          "bool"
-        ]
-       },
-       "priority": {
-        "types": [
-         "string"
         ]
        },
        "result": {
@@ -2768,11 +2624,6 @@
          "list"
         ]
        },
-       "story_context": {
-        "types": [
-         "string"
-        ]
-       },
        "title": {
         "types": [
          "string"
@@ -2797,11 +2648,6 @@
       "bool"
      ]
     },
-    "stage": {
-     "types": [
-      "string"
-     ]
-    },
     "status": {
      "types": [
       "string"
@@ -2810,59 +2656,19 @@
     "stories": {
      "items": {
       "keys": {
-       "complexity": {
-        "types": [
-         "number"
-        ]
-       },
-       "depends_on": {
-        "items": {
-         "types": [
-          "string"
-         ]
-        },
-        "types": [
-         "list"
-        ]
-       },
        "description": {
         "types": [
          "string"
         ]
        },
-       "dod": {
+       "folder": {
         "types": [
-         "list"
-        ]
-       },
-       "edge_cases": {
-        "items": {
-         "types": [
-          "string"
-         ]
-        },
-        "types": [
-         "list"
+         "string"
         ]
        },
        "id": {
         "types": [
          "string"
-        ]
-       },
-       "missing": {
-        "types": [
-         "list"
-        ]
-       },
-       "priority": {
-        "types": [
-         "string"
-        ]
-       },
-       "ready": {
-        "types": [
-         "bool"
         ]
        },
        "requirements": {
@@ -2873,65 +2679,6 @@
         },
         "types": [
          "list"
-        ]
-       },
-       "score": {
-        "types": [
-         "number"
-        ]
-       },
-       "scores": {
-        "keys": {
-         "business_value": {
-          "types": [
-           "number"
-          ]
-         },
-         "clarity": {
-          "types": [
-           "number"
-          ]
-         },
-         "complexity": {
-          "types": [
-           "number"
-          ]
-         },
-         "risk": {
-          "types": [
-           "number"
-          ]
-         },
-         "user_impact": {
-          "types": [
-           "number"
-          ]
-         }
-        },
-        "types": [
-         "object"
-        ]
-       },
-       "story": {
-        "keys": {
-         "as_a": {
-          "types": [
-           "string"
-          ]
-         },
-         "i_want": {
-          "types": [
-           "string"
-          ]
-         },
-         "so_that": {
-          "types": [
-           "string"
-          ]
-         }
-        },
-        "types": [
-         "object"
         ]
        },
        "title": {
@@ -2946,6 +2693,202 @@
      },
      "types": [
       "list"
+     ]
+    },
+    "stub_plan": {
+     "keys": {
+      "calls": {
+       "keys": {},
+       "types": [
+        "object"
+       ]
+      },
+      "links": {
+       "keys": {
+        "calc.py:main": {
+         "items": {
+          "types": [
+           "string"
+          ]
+         },
+         "types": [
+          "list"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "stubs": {
+       "keys": {
+        "calc.py:add": {
+         "keys": {
+          "body": {
+           "types": [
+            "string"
+           ]
+          },
+          "calls": {
+           "types": [
+            "list"
+           ]
+          },
+          "check": {
+           "types": [
+            "string"
+           ]
+          },
+          "failure": {
+           "types": [
+            "string"
+           ]
+          },
+          "file": {
+           "types": [
+            "string"
+           ]
+          },
+          "filled_at": {
+           "types": [
+            "number"
+           ]
+          },
+          "filled_step": {
+           "types": [
+            "number"
+           ]
+          },
+          "signature": {
+           "types": [
+            "string"
+           ]
+          },
+          "started": {
+           "types": [
+            "number"
+           ]
+          },
+          "state": {
+           "types": [
+            "string"
+           ]
+          },
+          "step": {
+           "types": [
+            "number"
+           ]
+          },
+          "story": {
+           "types": [
+            "string"
+           ]
+          },
+          "system": {
+           "types": [
+            "string"
+           ]
+          },
+          "why": {
+           "types": [
+            "string"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "calc.py:sub": {
+         "keys": {
+          "body": {
+           "types": [
+            "string"
+           ]
+          },
+          "calls": {
+           "types": [
+            "list"
+           ]
+          },
+          "check": {
+           "types": [
+            "string"
+           ]
+          },
+          "failure": {
+           "types": [
+            "string"
+           ]
+          },
+          "file": {
+           "types": [
+            "string"
+           ]
+          },
+          "filled_at": {
+           "types": [
+            "number"
+           ]
+          },
+          "filled_step": {
+           "types": [
+            "number"
+           ]
+          },
+          "signature": {
+           "types": [
+            "string"
+           ]
+          },
+          "started": {
+           "types": [
+            "number"
+           ]
+          },
+          "state": {
+           "types": [
+            "string"
+           ]
+          },
+          "step": {
+           "types": [
+            "number"
+           ]
+          },
+          "story": {
+           "types": [
+            "string"
+           ]
+          },
+          "system": {
+           "types": [
+            "string"
+           ]
+          },
+          "why": {
+           "types": [
+            "string"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "typecheck": {
+       "types": [
+        "string"
+       ]
+      }
+     },
+     "types": [
+      "object"
      ]
     },
     "tickets": {
@@ -3018,11 +2961,6 @@
          "string"
         ]
        },
-       "depends_on": {
-        "types": [
-         "list"
-        ]
-       },
        "description": {
         "types": [
          "string"
@@ -3093,16 +3031,6 @@
          "string"
         ]
        },
-       "links": {
-        "types": [
-         "list"
-        ]
-       },
-       "parent": {
-        "types": [
-         "string"
-        ]
-       },
        "priority": {
         "types": [
          "string"
@@ -3129,11 +3057,6 @@
         ]
        },
        "status": {
-        "types": [
-         "string"
-        ]
-       },
-       "story": {
         "types": [
          "string"
         ]
@@ -3279,16 +3202,6 @@
     "events": {
      "items": {
       "keys": {
-       "concerns": {
-        "items": {
-         "types": [
-          "string"
-         ]
-        },
-        "types": [
-         "list"
-        ]
-       },
        "feature": {
         "types": [
          "string"
@@ -3319,16 +3232,6 @@
          "bool",
          "null",
          "number"
-        ]
-       },
-       "questions": {
-        "items": {
-         "types": [
-          "string"
-         ]
-        },
-        "types": [
-         "list"
         ]
        },
        "queue_kind": {
@@ -5908,6 +5811,124 @@
         "object"
        ]
       },
+      "chat-requirements": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
+      "designer": {
+       "keys": {
+        "calls": {
+         "types": [
+          "number"
+         ]
+        },
+        "completion": {
+         "types": [
+          "number"
+         ]
+        },
+        "cost": {
+         "keys": {
+          "api": {
+           "types": [
+            "number"
+           ]
+          },
+          "energy": {
+           "types": [
+            "number"
+           ]
+          },
+          "total": {
+           "types": [
+            "number"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "ms": {
+         "types": [
+          "number"
+         ]
+        },
+        "prompt": {
+         "types": [
+          "number"
+         ]
+        },
+        "tok_per_s": {
+         "types": [
+          "number"
+         ]
+        },
+        "tokens": {
+         "types": [
+          "number"
+         ]
+        }
+       },
+       "types": [
+        "object"
+       ]
+      },
       "merger": {
        "keys": {
         "calls": {
@@ -6085,184 +6106,7 @@
         "object"
        ]
       },
-      "realist": {
-       "keys": {
-        "calls": {
-         "types": [
-          "number"
-         ]
-        },
-        "completion": {
-         "types": [
-          "number"
-         ]
-        },
-        "cost": {
-         "keys": {
-          "api": {
-           "types": [
-            "number"
-           ]
-          },
-          "energy": {
-           "types": [
-            "number"
-           ]
-          },
-          "total": {
-           "types": [
-            "number"
-           ]
-          }
-         },
-         "types": [
-          "object"
-         ]
-        },
-        "ms": {
-         "types": [
-          "number"
-         ]
-        },
-        "prompt": {
-         "types": [
-          "number"
-         ]
-        },
-        "tok_per_s": {
-         "types": [
-          "number"
-         ]
-        },
-        "tokens": {
-         "types": [
-          "number"
-         ]
-        }
-       },
-       "types": [
-        "object"
-       ]
-      },
       "reviewer": {
-       "keys": {
-        "calls": {
-         "types": [
-          "number"
-         ]
-        },
-        "completion": {
-         "types": [
-          "number"
-         ]
-        },
-        "cost": {
-         "keys": {
-          "api": {
-           "types": [
-            "number"
-           ]
-          },
-          "energy": {
-           "types": [
-            "number"
-           ]
-          },
-          "total": {
-           "types": [
-            "number"
-           ]
-          }
-         },
-         "types": [
-          "object"
-         ]
-        },
-        "ms": {
-         "types": [
-          "number"
-         ]
-        },
-        "prompt": {
-         "types": [
-          "number"
-         ]
-        },
-        "tok_per_s": {
-         "types": [
-          "number"
-         ]
-        },
-        "tokens": {
-         "types": [
-          "number"
-         ]
-        }
-       },
-       "types": [
-        "object"
-       ]
-      },
-      "scrum": {
-       "keys": {
-        "calls": {
-         "types": [
-          "number"
-         ]
-        },
-        "completion": {
-         "types": [
-          "number"
-         ]
-        },
-        "cost": {
-         "keys": {
-          "api": {
-           "types": [
-            "number"
-           ]
-          },
-          "energy": {
-           "types": [
-            "number"
-           ]
-          },
-          "total": {
-           "types": [
-            "number"
-           ]
-          }
-         },
-         "types": [
-          "object"
-         ]
-        },
-        "ms": {
-         "types": [
-          "number"
-         ]
-        },
-        "prompt": {
-         "types": [
-          "number"
-         ]
-        },
-        "tok_per_s": {
-         "types": [
-          "number"
-         ]
-        },
-        "tokens": {
-         "types": [
-          "number"
-         ]
-        }
-       },
-       "types": [
-        "object"
-       ]
-      },
-      "thinker": {
        "keys": {
         "calls": {
          "types": [
@@ -6698,6 +6542,11 @@
         "number"
        ]
       },
+      "designer": {
+       "types": [
+        "number"
+       ]
+      },
       "merger": {
        "types": [
         "number"
@@ -6713,22 +6562,7 @@
         "number"
        ]
       },
-      "realist": {
-       "types": [
-        "number"
-       ]
-      },
       "reviewer": {
-       "types": [
-        "number"
-       ]
-      },
-      "scrum": {
-       "types": [
-        "number"
-       ]
-      },
-      "thinker": {
        "types": [
         "number"
        ]

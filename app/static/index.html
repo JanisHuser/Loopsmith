@@ -42,8 +42,8 @@
       <button class="btn" id="btn-restore">Restore</button></div>
     <!-- The project's head on every tab: name, what the loop does right now, the workers, its controls and the tabs. -->
     <header class="proj-header">
-      <div class="ph-row"><details class="tab-more" id="tab-more"><summary title="More pages: Stories, Guidance, Quality, Usage"><h1 id="proj-name"></h1><span id="tab-more-cur"></span></summary>
-          <nav class="tab-menu" aria-label="More pages"><button data-tab="stories">Stories</button><button data-tab="guidance">Guidance</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button><button id="log-open">Full log</button></nav></details>
+      <div class="ph-row"><details class="tab-more" id="tab-more"><summary title="More pages: Guidance, Quality, Usage"><h1 id="proj-name"></h1><span id="tab-more-cur"></span></summary>
+          <nav class="tab-menu" aria-label="More pages"><button data-tab="guidance">Guidance</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button><button id="log-open">Full log</button></nav></details>
         <button id="loop-status" class="ph-status"></button>
         <span class="spacer"></span><span id="workers-busy" class="ph-workers" title="Workers of the queue that run something now, over all projects" hidden></span>
         <button id="btn-stop" class="hbtn">Stop</button><button id="btn-build" class="hbtn primary">Run loop</button></div>
@@ -82,46 +82,12 @@
           <div class="rq-bar">
             <div id="rv-filter" class="rq-filters" role="group" aria-label="Filter"></div>
             <span class="spacer"></span>
-            <button id="btn-change" class="hbtn small" aria-expanded="false" aria-controls="change-box">Request a change</button>
+            <button id="btn-write-req" class="hbtn small">Write or change one</button>
           </div>
-          <section class="ov-card change" id="change-box" hidden>
-            <div class="ov-card-head"><h2>Request a change</h2></div>
-            <p class="subtle" id="changes-hint"></p>
-            <form id="change-form">
-              <textarea id="change-text" rows="3" aria-label="The change" placeholder="Describe what you'd like to change… e.g. Also support sin, cos and tan"></textarea>
-              <div class="change-actions"><button class="hbtn primary small">Queue change</button></div>
-            </form>
-            <ul id="changes" class="changes"></ul>
-          </section>
           <section class="ov-card rf-card" id="rv-files" aria-label="Requirement files" hidden></section>
           <div id="rv-list"></div><div id="m-reqs" class="m-col"></div>
         </section>
         <aside class="rq-side" id="rv-detail" aria-label="Details" hidden><section class="req-detail"><div id="rv-pane"></div></section></aside>
-      </div>
-    </div>
-
-    <!-- STORIES: the concept, the user stories and their requirements, to write and edit (app.js, stories.js) -->
-    <div class="tab" id="tab-stories" hidden>
-      <div class="rq-layout" id="req-layout">
-        <section class="rq-main" aria-label="User stories">
-          <div class="rq-bar">
-            <h2>Concept and stories</h2>
-            <span class="spacer"></span>
-            <button id="btn-draft" class="hbtn small" title="Thinker writes the product concept (if missing), then the Realist drafts user stories">Draft</button>
-            <button id="btn-refine" class="hbtn small" title="The Realist reviews, completes and scores the current user stories">Refine</button>
-            <button id="btn-add-story" class="hbtn small">Add story</button>
-          </div>
-          <form id="req-new-form" class="add-row" hidden>
-            <input id="req-new-title" placeholder="New user story, e.g. Plot several functions at once" aria-label="Title of the new user story" autocomplete="off">
-            <button class="hbtn primary">Add</button><button type="button" class="hbtn" id="req-new-cancel">Cancel</button></form>
-          <div id="req-list"></div>
-        </section>
-        <aside class="rq-side" aria-label="Details">
-          <section class="req-detail" id="req-detail" hidden>
-            <button class="req-close" id="req-close" title="Back to the product concept" aria-label="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-            <div id="req-pane"></div></section>
-          <div id="concept-box"><span id="concept-sum" hidden></span><div id="concept"></div></div>
-        </aside>
       </div>
     </div>
 
@@ -174,8 +140,6 @@
         <label>Project instructions (description)<textarea id="p-desc" rows="4"></textarea></label>
         <label>Agent behaviour: guidance for all agents, one per line<textarea id="p-notes" rows="4"
           placeholder="e.g. Use TypeScript strict mode&#10;No external database"></textarea></label>
-        <div id="questions"></div>
-        <label>Answers / extra details for the next draft<textarea id="p-answers" rows="3"></textarea></label>
         <div class="title-actions"><button type="button" class="btn" id="btn-cancel-meta">Cancel</button>
           <button type="button" class="btn primary" id="btn-save-meta">Save</button></div>
       </form>
@@ -525,7 +489,7 @@
       </div>
     </div>
   </section>
-  <!-- NEW PROJECT: the idea and where its repository lives; the chat with the Thinker follows -->
+  <!-- NEW PROJECT: the idea and where its repository lives; the chat about its requirements follows -->
   <section id="new-page" class="page" hidden>
     <div class="np">
       <form id="form-new" class="np-form">
@@ -549,8 +513,7 @@
               <label class="np-check"><input type="checkbox" name="private" checked>Private</label></div>
             <div data-mode="clone fork" class="np-col" hidden>
               <label>Repository URL<input name="url" class="mono" placeholder="https://github.com/owner/repo.git" spellcheck="false"></label>
-              <label>Working branch <small>optional</small><input name="branch" class="mono" placeholder="loopsmith/<project>" spellcheck="false"></label>
-              <label class="np-check" title="Requirements, plan, guidance and chats from an earlier Loopsmith project in this repo are resumed unless you start fresh"><input type="checkbox" name="fresh">Start fresh: ignore Loopsmith data already in the repo</label></div>
+              <label>Working branch <small>optional</small><input name="branch" class="mono" placeholder="loopsmith/<project>" spellcheck="false"></label></div>
           </fieldset>
         </div>
         <div class="np-foot"><span class="spacer"></span><button type="button" class="hbtn" id="np-cancel">Cancel</button><button class="hbtn primary" id="btn-create">Create and start chat</button></div>
@@ -621,8 +584,6 @@
 <script src="/static/phone.js"></script>
 <script src="/static/lanepanel.js"></script>
 <script src="/static/overview.js"></script>
-<script src="/static/stories.js"></script>
-<script src="/static/lifecycle.js"></script>
 <script src="/static/controls.js"></script>
 <script src="/static/mockups.js"></script>
 <script src="/static/demo.js"></script>

@@ -1,17 +1,17 @@
-// The lane map on the Lanes tab: every feature is a lane that runs left to right from its plan and acceptance
-// tests over its tickets to the merge. The chip shows the agent that works on it right now; the box in the middle holds its tickets
-// (waiting, in Build, at the Gate, in Review, done). Requirements no feature covers stand in a row underneath.
-// laneStage() is the one place that says where a feature stands: the Requirements, Code and Sandboxes tabs use it too.
+// The lane map on the Lanes tab: every story is a lane that runs left to right from its design and its locked tests over
+// its stubs and tickets to the delivery. The chip shows the agent that works on it right now; the box in the middle
+// holds its stubs and tickets (waiting, in Build, at the Gate, in Review, done).
+// laneStage() is the one place that says where a story stands: the Requirements, Code and Sandboxes tabs use it too.
 // A ticket that waits for the user (ticketNeed: its retry limit is reached, or an agent asked a question about it) is
 // the map's error state: it always shows, in Build, red with a pulsing edge.
 // A row opens its lane in the side bar, a ticket opens there too (lanepanel.js); the rest of the map turns grey.
-// Uses helpers from app.js ($, $$, esc, setHtml, reqState, workingReq), agents.js and board.js (lanesOf, laneWhy, unmetOf).
+// Uses helpers from app.js ($, $$, esc, setHtml, reqState, workingReq), agents.js and board.js (lanesOf, laneWhy).
 
 // The stages of a lane in the order the loop runs them (app/loop/features.py): [label, the agent that owns it].
-const LANE_STAGES = [["Plan", "scrum"], ["Tests", "qa"], ["Tickets", "builder"], ["Gates", "verifier"], ["Review", "qa"], ["Merge", "merge"]];
+const LANE_STAGES = [["Design", "designer"], ["Tests", "qa"], ["Build", "builder"], ["Gates", "verifier"], ["Attack", "exploiter"], ["Merge", "merge"]];
 const LANE_WORK = { build: ["Build", "builder"], gate: ["Gate", "verifier"], review: ["Review", "reviewer"] };
-const GATE_STEPS = ["setup", "environment", "prod_check", "unit_tests", "acceptance_tests", "static_analysis", "run_app"];
-const AT = { plan: 0, tests: 1, tickets: 2, gates: 3, review: 4, merge: 5, end: 6 };
+const STEP_AT = { feature_planning: 0, write_tests: 1, worker: 2, tickets: 2, supervisor: 2, plan_repair: 2, attack: 4, merge: 5 };  // every other step is a gate
+const AT = { design: 0, tests: 1, build: 2, gates: 3, attack: 4, merge: 5, end: 6 };
 
 // Which of Build, Gate and Review a ticket is in: QA first runs the checks (Gate), then judges the work (Review).
 function ticketCol(t, lane) {
@@ -20,45 +20,41 @@ function ticketCol(t, lane) {
   return lane?.step === "review" && !/^QA: checking/.test(lane.detail || "") ? "review" : "gate";
 }
 
-// Where feature f stands: {at: index in LANE_STAGES (-1 planned, 6 over), label, agent: who works on it now or "", col}.
+// The stubs of story f (app/project/stub_plan.py), each with its name: {all, filled, open, stuck: every step of the
+// ladder is used up, now: the one being filled}.
+const STUB_STEPS = ["one call", "a second call with what failed", "the big model", "a run with tools", "a dispute"];
+function laneStubs(p, f) {
+  const all = Object.entries(p.stub_plan?.stubs || {}).filter(([, s]) => s.story === f.id).map(([name, s]) => ({ name, ...s }));
+  const left = all.filter((s) => s.state !== "filled"), at = /^Filling (.+)$/.exec(lanesOf(p)[f.id]?.detail || "")?.[1];
+  const now = left.find((s) => s.name === at), stuck = left.filter((s) => s !== now && s.step > STUB_STEPS.length);
+  return { all, filled: all.filter((s) => s.state === "filled"), now, stuck, open: left.filter((s) => s !== now && !stuck.includes(s)) };
+}
+const stubShort = (name) => name.split(":").pop();
+
+// Where story f stands: {at: index in LANE_STAGES (-1 planned, 6 over), label, agent: who works on it now or "", col}.
 function laneStage(p, f) {
   if (f.status === "done") return { at: AT.end, label: "Done", agent: "" };
-  if (f.status === "carried") return { at: AT.end, label: "Carried over", agent: "" };
+  if (f.status === "carried") return { at: AT.end, label: "Finished with open work", agent: "" };
   const w = lanesOf(p)[f.id], mine = (p.tickets || []).filter((t) => t.feature === f.id);
-  const cur = mine.find((t) => ["assigned", "in_progress", "review", "qa"].includes(t.status));
+  const cur = mine.find((t) => ["in_progress", "review", "qa"].includes(t.status));
   const stage = (at) => ({ at, label: LANE_STAGES[at][0], agent: w ? LANE_STAGES[at][1] : "" });
-  // Planned, but a requirement still waits for its acceptance test: QA writes those before the first ticket is taken.
-  const untested = mine.length && mine.every((t) => ["backlog", "ready", "blocked"].includes(t.status))
-    && p.requirements.some((r) => f.requirements.includes(r.id) && r.verification === "automated" && !r.check);
   if (!w) {
     if (f.status === "todo") return { at: -1, label: "Planned", agent: "" };
-    const open = mine.some((t) => !["done", "cancelled"].includes(t.status));
-    return stage(!mine.length ? AT.plan : untested ? AT.tests : open ? AT.tickets : AT.gates);
+    const { all, filled } = laneStubs(p, f), open = filled.length < all.length || mine.some((t) => !["done", "cancelled"].includes(t.status));
+    return stage(!mine.length && !all.length ? AT.design : open ? AT.build : AT.gates);
   }
-  if (w.step === "write_tests") return stage(AT.tests);
-  if (w.step === "feature_planning") return stage(AT.plan);
-  if (w.step === "merge") return stage(AT.merge);
-  // The supervisor and a plan repair come between two attempts at a ticket, "tickets" between two tickets: the lane is
-  // still building.
-  if (cur || ["worker", "fixer", "supervisor", "plan_repair", "tickets"].includes(w.step)) {
-    const col = cur ? ticketCol(cur, w) : "build";
-    return { at: AT.tickets, label: LANE_WORK[col][0], agent: LANE_WORK[col][1], col };
+  if (cur) {
+    const col = ticketCol(cur, w);
+    return { at: AT.build, label: LANE_WORK[col][0], agent: LANE_WORK[col][1], col };
   }
-  if (!mine.length) return stage(AT.plan);
-  if (untested) return stage(AT.tests);
-  return stage(GATE_STEPS.includes(w.step) ? AT.gates : AT.review);
+  const at = STEP_AT[w.step] ?? AT.gates;
+  if (at === AT.build) return { ...stage(at), agent: w.step === "supervisor" ? "supervisor" : "builder", col: "build" };
+  return { ...stage(at), agent: ["review", "dispute"].includes(w.step) ? "reviewer" : LANE_STAGES[at][1] };
 }
 // The lane's colour square: the agent at work, or an empty one.
 const laneSquare = (p, f) => { const a = laneStage(p, f).agent; return `<i class="sq ${a ? `ag-${agentKey(a)}` : f.status === "done" ? "ok" : ""}"></i>`; };
 const featuresOf = (p) => p.plan?.features || [];
-// Cross-cutting requirements belong to no story. The plan files them under the last feature, which checks them first;
-// they are no goal of that lane, so they get a row of their own and no lane.
-const isCross = (p, r) => !(r.stories || []).length && ((p.stories || []).some((s) => (s.requirements || []).length)
-  || !featuresOf(p).some((f) => f.requirements.includes(r.id)));
-const lanesOfReq = (p, id) => {
-  const r = p.requirements.find((x) => x.id === id);
-  return r && isCross(p, r) ? [] : featuresOf(p).filter((f) => f.requirements.includes(id));
-};
+const lanesOfReq = (p, id) => featuresOf(p).filter((f) => f.requirements.includes(id));
 // A lane's name: the goal up to its explanation ("Recipe Management: Core recipe CRUD" is "Recipe Management").
 const laneName = (f) => f.goal.split(/:\s|\s[–—-]\s|\s\(/)[0].trim() || f.goal;
 // What a ticket needs from the user, or null: {text, note, ask: the open question}. A FAILED ticket used up its retries
@@ -72,14 +68,13 @@ function ticketNeed(p, t) {
   return ask ? { text: "An agent asked you a question", note: "waits for your answer", ask } : null;
 }
 // Sent back by QA and waiting for the Builder.
-const isBack = (t) => t.status === "reopened" || (t.reopens && ["backlog", "ready"].includes(t.status));
-// The tickets of a lane by where they stand. What QA sent back goes to the backlog again and keeps its `reopens`.
+const isBack = (t) => t.reopens && t.status === "ready";
+// The tickets of a lane by where they stand.
 function laneTickets(p, f) {
   const mine = (p.tickets || []).filter((t) => t.feature === f.id), stuck = mine.filter((t) => ticketNeed(p, t));
   const of = (...st) => mine.filter((t) => st.includes(t.status) && !stuck.includes(t));
-  const open = of("backlog", "ready", "blocked", "reopened"), next = open.filter((t) => !isBack(t));
-  return { mine, stuck, next, back: open.filter(isBack), done: of("done"), busy: of("assigned", "in_progress", "review", "qa"),
-    waits: next.filter((t) => t.status === "blocked" || unmetOf(p.tickets, t).length).length };
+  const open = of("ready", "blocked"), next = open.filter((t) => !isBack(t));
+  return { mine, stuck, next, back: open.filter(isBack), done: of("done"), busy: of("in_progress", "review", "qa") };
 }
 
 // What a requirement's chip says: its state (requirements.js) in a word, or how many of its checks pass.
@@ -104,6 +99,9 @@ function stageCell(i, st) {
     : `<span class="lm-dot ${done ? "done" : now ? "open" : ""}" role="img" aria-label="${name}: ${done ? "done" : now ? "next" : "ahead"}"></span>`}</div>`;
 }
 
+// A stub in a lane: being filled, or red when only the user can go on.
+const stubPill = (f, s, live) => `<button class="lm-tk ${live ? "ag-builder live" : "stuck"}" data-stub="${esc(s.name)}" data-feature="${esc(f.id)}" title="${esc(`${s.name} · ${live ? stubTry(s) : "not filled by any step: waits for you"}`)}">${agentAvatar("builder", "xs")}${esc(stubShort(s.name))}</button>`;
+const stubTry = (s) => s.step ? STUB_STEPS[s.step - 1] || "every step used up" : "not tried yet";
 // A ticket in a lane: in the look of the agent that has it (pulsing while it works), red while it waits for the Builder
 // after QA sent it back, red with a pulsing edge when it waits for the user (need).
 function ticketPill(t, agent, live = false, need = null) {
@@ -115,26 +113,28 @@ function ticketPill(t, agent, live = false, need = null) {
 }
 
 function ticketBox(p, f, st) {
-  const { next, back, stuck, busy, waits, done: { length: done } } = laneTickets(p, f), w = lanesOf(p)[f.id];
+  const { next, back, stuck, busy, done: { length: built } } = laneTickets(p, f), w = lanesOf(p)[f.id], stubs = laneStubs(p, f);
+  const done = built + stubs.filled.length, need = stuck.length + stubs.stuck.length;
   const cells = { build: "", gate: "", review: "" };
   busy.forEach((t) => { const col = ticketCol(t, w); cells[col] += ticketPill(t, LANE_WORK[col][1], !!w); });
   // What waits for the user always stands in Build; what was sent back only while nothing else does, else it waits in
   // line with the others.
-  cells.build += stuck.slice(0, 1).map((t) => ticketPill(t, "", false, ticketNeed(p, t))).join("");
-  const shown = cells.build ? [] : back.slice(0, 1), hidden = Math.max(0, stuck.length - 1);
-  const ahead = next.length + back.length - shown.length + hidden;
+  if (stubs.now) cells.build += stubPill(f, stubs.now, true);
+  cells.build += stuck.length ? ticketPill(stuck[0], "", false, ticketNeed(p, stuck[0])) : stubs.stuck.length ? stubPill(f, stubs.stuck[0], false) : "";
+  const shown = cells.build ? [] : back.slice(0, 1), hidden = Math.max(0, need - 1);
+  const ahead = next.length + stubs.open.length + back.length - shown.length + hidden;
   cells.build += shown.map((t) => ticketPill(t, "")).join("");
-  const [note, tone] = st.at === AT.tests ? ["tests first", ""] : st.at === AT.plan && w ? ["being planned", ""]
-    : hidden ? [`+${hidden} need${hidden === 1 ? "s" : ""} you`, "bad"] : back.length > shown.length ? [`${back.length - shown.length} sent back`, "bad"] : waits ? [`${waits} waiting`, "warn"] : next.length ? ["ready", ""] : ["", ""];
-  const inBox = st.at === AT.tickets && st.agent;
-  return `<div class="lm-box ${st.at >= AT.tickets ? "in" : ""} ${inBox ? `now ag-${agentKey(st.agent)}` : ""}">
+  const [note, tone] = st.at === AT.tests ? ["tests first", ""] : st.at === AT.design && w ? ["being designed", ""]
+    : hidden ? [`+${hidden} need${hidden === 1 ? "s" : ""} you`, "bad"] : back.length > shown.length ? [`${back.length - shown.length} sent back`, "bad"] : stubs.open.length ? [`stub${stubs.open.length === 1 ? "" : "s"}`, ""] : next.length ? ["ready", ""] : ["", ""];
+  const inBox = st.at === AT.build && st.agent;
+  return `<div class="lm-box ${st.at >= AT.build ? "in" : ""} ${inBox ? `now ag-${agentKey(st.agent)}` : ""}">
     <div class="lm-n"><b class="${ahead ? "" : "zero"}">${ahead || "–"}</b><span class="${tone}">${note}</span></div>
     ${Object.values(cells).map((c) => `<div class="lm-cell">${c}</div>`).join("")}
     <div class="lm-n sep"><b class="${done ? "" : "zero"}">${done}</b><span>done</span></div></div>`;
 }
 
 function laneRow(p, f, reqs) {
-  const st = laneStage(p, f), mine = f.requirements.map((id) => reqs[id]).filter((r) => r && !isCross(p, r));
+  const st = laneStage(p, f), mine = f.requirements.map((id) => reqs[id]).filter(Boolean);
   const round = f.rounds ? ` · QA round ${f.rounds}` : "";
   const focus = lv.lane === f.id ? "on" : lv.lane ? "mute" : "";
   return `<div class="lm-row ${focus}" data-row="${esc(f.id)}">
@@ -143,25 +143,20 @@ function laneRow(p, f, reqs) {
     ${stageCell(0, st)}${stageCell(1, st)}${ticketBox(p, f, st)}${stageCell(3, st)}${stageCell(4, st)}${stageCell(5, st)}</div>`;
 }
 
-const LANE_HEADS = [["Plan", "scrum"], ["Tests", "qa"], ["Up next", ""], ["Build", "builder"], ["Gate", "verifier"], ["Review", "reviewer"], ["Done", ""],
-  ["Gates", "verifier"], ["Review", "qa"], ["Merge", "merge"]];
-function crossRow(p, list) {
-  const own = featuresOf(p).filter((f) => list.some((r) => f.requirements.includes(r.id))).map((f) => f.id);
-  return list.length ? `<div class="lm-cross"><div><b>Cross-cutting</b><span>Checked at ${own.length ? `${esc(own.join(", "))}’s Gates` : "every feature’s Gates"}</span></div><div>${
-    list.map((r) => reqChip(p, r, true)).join("")}</div></div>` : "";
-}
+const LANE_HEADS = [["Design", "designer"], ["Tests", "qa"], ["Up next", ""], ["Build", "builder"], ["Gate", "verifier"], ["Review", "reviewer"], ["Done", ""],
+  ["Gates", "verifier"], ["Attack", "exploiter"], ["Merge", "merge"]];
 function renderLaneMap(p) {
   renderLaneViews(p);
   const fs = featuresOf(p), reqs = Object.fromEntries(p.requirements.map((r) => [r.id, r]));
-  const head = `<div class="lm-head"><span class="cap">Feature</span>${LANE_HEADS.map(([n, a]) =>
+  const head = `<div class="lm-head"><span class="cap">Story</span>${LANE_HEADS.map(([n, a]) =>
     `<span class="${a ? "" : "plain"}"${a ? ` title="${esc(agentLabel(a))}"` : ""}>${a ? `<i class="sq ag-${a}"></i>` : ""}${n}</span>`).join("")}</div>`;
   const rows = fs.map((f) => laneRow(p, f, reqs)).join("")
-    || `<div class="lm-empty"><strong>No lanes yet.</strong> The Architect splits the requirements into features when the loop runs; each feature becomes a lane.</div>`;
-  if (!setHtml($("#lane-map"), head + rows
-    + crossRow(p, p.requirements.filter((r) => isCross(p, r))))) return;
+    || `<div class="lm-empty"><strong>No lanes yet.</strong> Each story you agree becomes a lane when the loop runs.</div>`;
+  if (!setHtml($("#lane-map"), head + rows)) return;
   const on = (sel, fn) => $$(`#lane-map ${sel}`).forEach((b) => b.onclick = (e) => { e.stopPropagation(); fn(b.dataset); });
   on("[data-req]", (d) => window.openReq(d.req));
   on("[data-ticket]", (d) => showLane(d.feature, d.ticket));
+  on("[data-stub]", (d) => showLane(d.feature));
   on("[data-lane]", (d) => showLane(d.lane));
   on("[data-row]", (d) => showLane(d.row));
 }

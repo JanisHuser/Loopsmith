@@ -16,7 +16,7 @@ const PH_TABS = [["features", "Lanes", "M4 6h16M4 12h16M4 18h16M8 4v4M14 10v4M10
   ["requirements", "Reqs", "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2", "#req-count", "bad"],
   ["chat", "Chat", "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z", "#chat-waiting", "wait"],
   ["demo", "Sandbox", "M3 4h18v12H3zM8 20h8M12 16v4"]];
-const PH_MORE = [["code", "Code"], ["exploitation", "Exploitation"], ["stories", "Stories"], ["guidance", "Guidance"], ["quality", "Quality"], ["usage", "Usage"]];
+const PH_MORE = [["code", "Code"], ["exploitation", "Exploitation"], ["guidance", "Guidance"], ["quality", "Quality"], ["usage", "Usage"]];
 
 // ---- the sheet that slides up from the bottom: a requirement, or the actions behind a title
 function openSheet(html, label) {
@@ -48,7 +48,7 @@ function phoneHead(p) {
     if (f) return { title: `<b class="mono">${esc(f.id)}</b> · ${esc(laneName(f))}`, sub: laneSub(p, f), back: "lane" };
     return { ...name, sub: `<span class="${esc(st.className)}">${st.innerHTML}</span>${q ? `<span> · ${esc(q)}</span>` : ""}`, act: act("#btn-stop") || act("#btn-build") };
   }
-  if (state.tab === "requirements") return { title: "Requirements", sub: esc(p.name), menu: "pages", act: `<button class="m-sq" data-press="#btn-change" aria-label="Request a change">${svgIcon(IC.plus)}</button>` };
+  if (state.tab === "requirements") return { title: "Requirements", sub: esc(p.name), menu: "pages", act: `<button class="m-sq" data-press="#btn-write-req" aria-label="Write or change a requirement">${svgIcon(IC.plus)}</button>` };
   if (state.tab === "chat" && state.sid && state.session) return { title: esc(state.session.title), sub: $("#chat-refs").innerHTML || esc(p.name), menu: "chat",
     act: `<button class="m-sq" data-chats aria-label="All chats">${svgIcon(IC.list)}</button>` };
   if (state.tab === "chat") return { title: "Chat", sub: esc(p.name), menu: "pages" };
@@ -98,7 +98,7 @@ async function renderHome() {
   const all = await api("/api/projects").catch(() => null), n = ph.servers;
   if (!all || state.page !== "empty") return;
   const list = all.filter((p) => !p.archived), old = all.filter((p) => p.archived);
-  const meta = (p) => [p.waiting || ["needs_attention", "error", "awaiting_approval"].includes(p.status) ? "needs you"
+  const meta = (p) => [p.waiting || ["needs_attention", "error"].includes(p.status) ? "needs you"
     : statusTone(p.status) === "run" ? "running" : (STATUS_LABEL[p.status] || p.status).toLowerCase(), p.lanes ? `${p.lanes} lane${p.lanes === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
   const row = (x) => `<span class="mp-line"><i class="sq ${x.by ? `ag-${agentKey(x.by) || "none"}` : x.tone}"></i><span>${x.by ? `${esc(agentLabel(x.by))} ` : ""}${esc(x.text)}</span></span>`;
   setHtml($("#m-home"), `<header class="m-head"><span class="brand-mark">${svgIcon(IC.logo)}</span><h1>Projects</h1><button class="m-sq" data-new aria-label="New project">${svgIcon(IC.plus)}</button></header>
@@ -123,48 +123,44 @@ $$(".page-head, .np-head").forEach((h) => {
 // ---- Lanes as cards
 const phoneLane = (p) => featuresOf(p).find((f) => f.id === ph.lane);
 const laneSteps = (st) => `<div class="mc-steps">${LANE_STAGES.map((_, i) => stageCell(i, st)).join("")}</div>`;
-// Where a lane is, in the words of its agent: ["Scrum", "Planning the feature"].
+// Where a lane is, in words.
 function laneWhere(p, f, st) {
   if (st.at === AT.end || !st.agent) return laneWhy(p, f);
-  if (st.at === AT.tickets) return st.label;
-  return ["Planning the feature", "Writing acceptance tests", "", "Acceptance gate", "Feature review", "Merging into development"][st.at];
+  const { now } = laneStubs(p, f);
+  if (st.at === AT.build) return now ? `Filling ${stubShort(now.name)} · ${stubTry(now)}` : st.label;
+  return ["Designing the story", "Writing the locked tests", "", "Checking the story", "Attacking the app", "Merging into development"][st.at];
 }
 function laneCounts(p, f, st) {
-  const { mine, done } = laneTickets(p, f);
-  return mine.length ? `${done.length} / ${mine.length}` : st.at === AT.plan && st.agent ? "being planned" : st.at === AT.end ? "done" : "planned";
+  const { mine, done } = laneTickets(p, f), { all, filled } = laneStubs(p, f), n = mine.length + all.length;
+  return n ? `${done.length + filled.length} / ${n}` : st.at === AT.design && st.agent ? "being designed" : st.at === AT.end ? "done" : "planned";
 }
 function ticketBar(p, f, st) {
-  const { mine, next, back, stuck, busy, done } = laneTickets(p, f);
-  if (!mine.length) return "";
-  const all = done.length === mine.length, col = st.label.replace("Tickets", "work");
-  const text = all ? `All ${mine.length} ticket${mine.length === 1 ? "" : "s"} done` : st.at === AT.tests ? `Tickets start after the tests are locked · ${next.length} next`
-    : [stuck.length ? `${stuck.length} need${stuck.length === 1 ? "s" : ""} you` : "", busy.length ? `${busy.length} in ${col}` : "", back.length ? `${back.length} sent back` : "", next.length ? `${next.length} next` : ""].filter(Boolean).join(" · ");
+  const { mine, next, back, stuck, busy, done } = laneTickets(p, f), s = laneStubs(p, f), n = mine.length + s.all.length;
+  if (!n) return "";
+  const stubs = s.all.length ? `${s.filled.length} of ${s.all.length} stubs filled` : "", need = stuck.length + s.stuck.length;
+  const text = st.at === AT.tests ? "The bodies are filled once the tests are locked"
+    : [stubs, need ? `${need} need${need === 1 ? "s" : ""} you` : "", busy.length ? `${busy.length} in ${st.label.toLowerCase()}` : "", back.length ? `${back.length} sent back` : "", next.length ? `${next.length} ticket${next.length === 1 ? "" : "s"} next` : !stubs && done.length === n ? "all done" : ""].filter(Boolean).join(" · ");
   const part = (n, cls) => n ? `<i class="${cls}" style="flex:${n}"></i>` : "";
-  return `<div class="mc-tickets"><span class="mc-bar">${part(done.length, "done")}${part(busy.length, `busy ag-${agentKey(st.agent) || "builder"}`)}${part(back.length + stuck.length, "back")}${part(next.length, "next")}</span><small>${esc(text)}</small></div>`;
+  return `<div class="mc-tickets"><span class="mc-bar">${part(done.length + s.filled.length, "done")}${part(busy.length + (s.now ? 1 : 0), `busy ag-${agentKey(st.agent) || "builder"}`)}${part(back.length + need, "back")}${part(next.length + s.open.length, "next")}</span><small>${esc(text)}</small></div>`;
 }
 function laneCard(p, f) {
   const st = laneStage(p, f), w = lanesOf(p)[f.id], { busy, stuck } = laneTickets(p, f);
-  const reqs = p.requirements.filter((r) => f.requirements.includes(r.id) && !isCross(p, r));
+  const reqs = p.requirements.filter((r) => f.requirements.includes(r.id));
   return `<article class="mc" data-lane="${esc(f.id)}">
     <button class="mc-head" data-lane="${esc(f.id)}"><b>${esc(f.id)}</b><span>${esc(laneName(f))}</span><small>${esc(laneCounts(p, f, st))}</small></button>
     ${laneSteps(st)}${ticketBar(p, f, st)}
     <div class="mc-where">${st.agent ? agentNameHtml(st.agent) : ""}<span>${esc(laneWhere(p, f, st))}</span>${busy.map((t) => ticketPill(t, LANE_WORK[ticketCol(t, w)][1], !!w)).join("")}${stuck.map((t) => ticketPill(t, "", false, ticketNeed(p, t))).join("")}</div>
     ${reqs.length ? `<div class="mc-reqs">${reqs.map((r) => reqChip(p, r)).join("")}</div>` : ""}</article>`;
 }
-function crossCard(p) {
-  const list = p.requirements.filter((r) => isCross(p, r)), bad = list.filter((r) => reqStanding(p, r).kind === "fail").length;
-  return list.length ? `<button class="mc mc-cross" data-cross><span><b>Cross-cutting</b><small>${list.length} requirement${list.length === 1 ? "" : "s"}${bad ? ` · <em>${bad} failing</em>` : ""} · checked at the Gates</small></span>${svgIcon(IC.go)}</button>` : "";
-}
 function renderPhoneLanes(p) {
   const f = phoneLane(p), box = $("#m-lanes");
   const html = f ? laneDetail(p, f) : (featuresOf(p).map((x) => laneCard(p, x)).join("")
-    || `<div class="mc"><b>No lanes yet</b><small>The Architect splits the requirements into features when the loop runs; each feature becomes a lane.</small></div>`) + crossCard(p);
+    || `<div class="mc"><b>No lanes yet</b><small>Each story you agree becomes a lane when the loop runs.</small></div>`);
   if (!setHtml(box, html)) return;
   const on = (sel, fn) => $$(sel, box).forEach((b) => b.onclick = (e) => { e.stopPropagation(); fn(b); });
   on("[data-lane]", (b) => showPhoneLane(b.dataset.lane));
   on("[data-ticket]", (b) => window.openTicket?.(b.dataset.ticket));
   on("[data-req]", (b) => openReq(b.dataset.req));
-  on("[data-cross]", () => switchTab("requirements"));
   on("[data-watch]", (b) => { switchTab("demo"); demo.sel = b.dataset.watch; loadDemo(); });
   on("[data-more]", () => { ph.more = !ph.more; renderPhone(); });
   on("[data-done]", () => { ph.done = !ph.done; renderPhone(); });
@@ -180,18 +176,17 @@ function showPhoneLane(id) {
 
 // ---- one lane: its steps, what is in work, what comes next, what is done
 function laneSub(p, f) {
-  const { mine, done } = laneTickets(p, f);
-  return [f.rounds ? `QA round ${f.rounds}` : "", mine.length ? `${done.length} of ${mine.length} tickets done` : laneStage(p, f).label].filter(Boolean).join(" · ");
+  const { mine, done } = laneTickets(p, f), { all, filled } = laneStubs(p, f);
+  return [f.rounds ? `QA round ${f.rounds}` : "", all.length ? `${filled.length} of ${all.length} stubs filled` : "", mine.length ? `${done.length} of ${mine.length} tickets done` : all.length ? "" : laneStage(p, f).label].filter(Boolean).join(" · ");
 }
 const backTag = (t) => t.reopens ? `<span class="ml-back" title="Sent back ${t.reopens} time(s)">↺ ${t.reopens}</span>` : "";
 const bugTag = (t) => t.type === "bug" ? `<span class="ml-bug">BUG</span>` : "";
 const openAttr = (t) => `data-ticket="${esc(t.id)}" data-feature="${esc(t.feature)}"`;
 const workSince = (w) => w?.since ? ` · ${dur(Math.max(0, Date.now() / 1000 - w.since))}` : "";
 function busyTicket(p, t, w) {
-  const [label, agent] = LANE_WORK[ticketCol(t, w)], kids = (p.tickets || []).filter((x) => x.parent === t.id);
-  const subs = kids.map((x) => `<li class="${x.status === "done" ? "done" : ["reopened", "failed"].includes(x.status) ? "bad" : ""}">${esc(x.title)}${["reopened", "failed"].includes(x.status) ? " <b>sent back</b>" : ""}</li>`).join("");
+  const [label, agent] = LANE_WORK[ticketCol(t, w)];
   return `<article class="ml-now ag-${agent}"><button class="ml-tk" ${openAttr(t)}><span class="ml-line">${agentAvatar(agent)}<b class="mono">${esc(t.id)}</b>${bugTag(t)}<em>${label} · ${esc(agentLabel(agent))}${esc(workSince(w))}</em>${backTag(t)}</span>
-    <strong>${esc(t.title)}</strong></button>${subs ? `<ul>${subs}</ul>` : ""}<button class="hbtn" data-watch="${esc(t.feature)}:dev">Watch sandbox</button></article>`;
+    <strong>${esc(t.title)}</strong></button><button class="hbtn" data-watch="${esc(t.feature)}:dev">Watch sandbox</button></article>`;
 }
 function laneDetail(p, f) {
   const st = laneStage(p, f), w = lanesOf(p)[f.id], { next, back, stuck, busy, done } = laneTickets(p, f);
@@ -201,11 +196,12 @@ function laneDetail(p, f) {
     + (!busy.length && st.agent ? `<article class="ml-now ag-${agentKey(st.agent)}"><span class="ml-line">${agentAvatar(st.agent)}<em>${esc(agentLabel(st.agent))}${esc(workSince(w))}</em></span><strong>${esc(laneWhere(p, f, st))}</strong><button class="hbtn" data-watch="${esc(f.id)}:dev">Watch sandbox</button></article>` : "")
     + back.map((t) => `<button class="ml-sent" ${openAttr(t)}><span class="ml-line"><b class="mono">${esc(t.id)}</b>${bugTag(t)}<em>Sent back by QA · Build</em>${backTag(t)}</span><strong>${esc(t.title)}</strong>
         <small>Waits for the Builder${busy.length ? ` after ${esc(busy[0].id)}` : ""}.</small></button>`).join("");
-  const tag = (t) => { const un = unmetOf(p.tickets, t); return un.length ? ["wait", `waits for ${un[0]}`] : t.status === "blocked" ? ["wait", "waits for you"] : t.status === "ready" ? ["ready", "ready"] : ["", "backlog"]; };
-  const rest = next.length - 4, shown = ph.more ? next : next.slice(0, 4), reqs = p.requirements.filter((r) => f.requirements.includes(r.id) && !isCross(p, r));
+  const tag = (t) => t.status === "blocked" ? ["wait", "waits for you"] : ["ready", "ready"];
+  const rest = next.length - 4, shown = ph.more ? next : next.slice(0, 4), reqs = p.requirements.filter((r) => f.requirements.includes(r.id));
   const sec = (title, html) => `<section><h2 class="cap">${title}</h2>${html}</section>`;
   return `<div class="ml-steps">${laneSteps(st)}<div>${LANE_STAGES.map(([n], i) => `<span class="${i === st.at ? "on" : ""}">${n}</span>`).join("")}</div></div>
     ${work ? sec(`In work · ${busy.length + back.length + stuck.length || 1}`, work) : `<p class="ml-why">${esc(laneWhy(p, f))}</p>`}
+    ${stubsHtml(p, f)}
     ${next.length ? sec(`Up next · ${next.length}`, `<div class="m-rows">${shown.map((t) => { const [cls, text] = tag(t); return `<button ${openAttr(t)}><b class="mono">${esc(t.id)}</b><span>${esc(t.title)}</span><i class="${cls}">${esc(text)}</i></button>`; }).join("")}
       ${rest > 0 ? `<button class="m-more" data-more>${ph.more ? "Show less" : `${rest} more`}</button>` : ""}</div>`) : ""}
     ${done.length ? `<button class="ml-done" data-done aria-expanded="${ph.done}">${svgIcon(IC.tick, 3)}<span>${done.length} done</span><small>${esc(done[0].id)}${done.length > 1 ? ` – ${esc(done.at(-1).id)}` : ""}</small></button>
@@ -223,7 +219,7 @@ function reqCount(p, r, st) {
   return c.total ? `${c.ok}/${c.total}` : { writing: "writing", none: "no test", locked: "locked", running: "checking" }[st.kind] || "";
 }
 const reqLanes = (p, r) => lanesOfReq(p, r.id).map((f) => `<span class="mr-lane">${laneSquare(p, f)}${esc(f.id)}</span>`).join("")
-  || `<span class="mr-lane">${isCross(p, r) ? `<i class="sq all"></i>all lanes` : "not planned"}</span>`;
+  || `<span class="mr-lane">not planned</span>`;
 function renderPhoneReqs(p) {
   const st = Object.fromEntries(p.requirements.map((r) => [r.id, reqStanding(p, r)])), box = $("#m-reqs");
   const groups = RG.map(([k, name]) => [k, name, p.requirements.filter((r) => reqGroup(st[r.id].kind) === k).sort((a, b) => RV_ORDER.indexOf(st[a.id].kind) - RV_ORDER.indexOf(st[b.id].kind))]);
@@ -237,20 +233,20 @@ function renderPhoneReqs(p) {
   if (setHtml(box, html)) {
     $$("[data-rid]", box).forEach((b) => b.onclick = () => showPhoneReq(b.dataset.rid));
     $$("[data-group]", box).forEach((b) => b.onclick = () => { ph.filter = ph.filter === b.dataset.group ? "all" : b.dataset.group; renderPhone(); });
-    const chat = $("[data-go-chat]", box), draft = $("[data-go-draft]", box);
+    const chat = $("[data-go-chat]", box);
     if (chat) chat.onclick = () => newSession("requirements");
-    if (draft) draft.onclick = () => $("#btn-draft").click();
   }
   if (ph.req && $("#m-sheet").open) drawReq(p);
 }
 function reqSheet(p, r) {
   const st = reqStanding(p, r), c = reqChecks(r), k = reqGroup(st.kind);
   const lanes = lanesOfReq(p, r.id).map((f) => { const at = laneStage(p, f); return `<button data-lane="${esc(f.id)}">${laneSquare(p, f)}<b class="mono">${esc(f.id)}</b><span>${esc(at.label)}</span></button>`; }).join("")
-    || `<p>${isCross(p, r) ? "All lanes: it belongs to no single story." : "Not planned into a feature yet."}</p>`;
+    || `<p>No lane yet: it gets one when the loop runs.</p>`;
   const fail = (x) => { const t = ticketFor(p, r, x); return `<div class="ms-fail">${svgIcon(IC.close, 2.8)}<span><b>${esc(x.name)}</b><small class="${x.prose ? "" : "mono"}">${esc([t?.id, x.detail].filter(Boolean).join(" · "))}</small></span></div>`; };
   const note = !c.total ? (st.kind === "none" ? "QA writes the checks before any code." : st.text) : !c.bad ? `All ${c.ok} check${c.ok === 1 ? "" : "s"} pass.` : c.ok ? `${c.ok} other check${c.ok === 1 ? "" : "s"} pass${c.ok === 1 ? "es" : ""}.` : "";
   return `<div class="ms-top"><span class="mono">${esc(r.id)}</span><span class="ms-st ${k}">${RG.find(([g]) => g === k)[1]}</span><span class="spacer"></span><button class="ms-x" data-close aria-label="Close details">${svgIcon(IC.close, 2.6)}</button></div>
     <h2>${esc(r.title)}</h2>${r.description ? `<p>${esc(r.description)}</p>` : ""}
+    <section><span class="cap">Examples</span><ul class="rd-crit">${(r.acceptance_criteria || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ul></section>
     <section class="ms-lanes"><span class="cap">In lanes</span>${lanes}</section>
     <section><span class="cap">Acceptance checks${c.total ? ` · ${c.ok}/${c.total}` : ""}</span>${c.fails.map(fail).join("")}<p>${esc([note, r.check?.command ? "Locked by QA." : ""].filter(Boolean).join(" "))}</p></section>
     <div class="ms-foot"><button class="hbtn primary" data-about="ask">Ask about this</button>${c.bad && r.check?.command ? `<button class="hbtn" data-about="dispute">Dispute</button>` : ""}</div>`;
