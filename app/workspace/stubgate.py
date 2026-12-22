@@ -14,6 +14,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from ..project import checkrules
 from . import contractwatch, stubs
@@ -93,6 +94,24 @@ def own_type_errors(output: str, found: stubs.Found) -> str:
     return "\n".join(rows)
 
 
+def _tests(ws: Path, check: str, found: stubs.Found | None,
+           timeout: int) -> tuple[int, str, dict[str, Any] | None, str]:
+    """The locked tests of a stub, run once: (exit code, their output, what the contract watch reported, a note when
+    a stub with contract lines was not watched). A watcher that fails itself never decides: the tests run again
+    without it. (Seen before the first deploy: a test command that set PYTHONPATH hid the plugin, pytest ended with
+    exit 4, and every such body would have failed its gate.)"""
+    if found is None or not found.contract:
+        return (*run_shell(FRESH + check, ws, timeout), None, "")
+    command = contractwatch.wrap(check, found.file)
+    if command == check:  # no watcher for this language or this test runner
+        return (*run_shell(FRESH + check, ws, timeout), None, contractwatch.UNWATCHED)
+    code, out = run_shell(FRESH + command, ws, timeout)
+    out, report = contractwatch.split(out)
+    if code and contractwatch.lost(out, found.file):
+        return (*run_shell(FRESH + check, ws, timeout), None, contractwatch.UNWATCHED)
+    return code, out, report, "" if report is not None or code else contractwatch.UNWATCHED
+
+
 def run(ws: Path, name: str, check: str, typecheck: str = "", timeout: int = 300, limit: int = 3000) -> Result:
     """Gate the stub `name` as it stands in the workspace. check: the command of its locked tests; typecheck: the
     project's typecheck, "" for none; `{file}` in it is the stub's file. A stub with contract lines is held to them
@@ -102,21 +121,13 @@ def run(ws: Path, name: str, check: str, typecheck: str = "", timeout: int = 300
     found = next((f for f in stubs.read(ws) if f.name == name), None)
     if found is not None and found.empty:
         return Result(False, (), EMPTY.format(name=name))
-    command = contractwatch.wrap(check, found.file) if found is not None and found.contract else check
-    code, out = run_shell(FRESH + command, ws, timeout)
-    report = None
-    if command != check:
-        out, report = contractwatch.split(out)
+    code, out, report, note = _tests(ws, check, found, timeout)
     if code:
         blocked = tuple(stubs.blocked_on(out, name))
-        return Result(False, blocked, f"`{check}` exit {code}\n{out[-limit:]}")
-    note = ""
-    if found is not None and command != check:
-        if report is None:
-            note = contractwatch.UNWATCHED
-        elif broke := contractwatch.breaches(report, found):
-            return Result(False, (), "the tests pass, but the body does not keep its contract lines:\n"
-                          + "\n".join(f"- {b}" for b in broke))
+        return Result(False, blocked, f"`{check}` exit {code}\n{out[-limit:]}", note)
+    if report is not None and found is not None and (broke := contractwatch.breaches(report, found)):
+        return Result(False, (), "the tests pass, but the body does not keep its contract lines:\n"
+                      + "\n".join(f"- {b}" for b in broke))
     if typecheck.strip():
         command = typecheck.replace("{file}", name.split(":")[0])
         errors = own_type_errors(run_shell(command, ws, timeout)[1], found) if found else f"{name} is gone"

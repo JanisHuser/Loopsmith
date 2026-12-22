@@ -11,8 +11,8 @@ from typing import Any
 from . import contracts, stubs, watchers
 
 MARK = "---- loopsmith contract watch ----"
-UNWATCHED = ("the tests ran without the contract watch (its watcher did not report): what the body calls and refuses "
-             "was not checked this time")
+UNWATCHED = ("the tests ran without the contract watch (no watcher for this test command, or it did not report): what "
+             "the body calls and refuses was not checked this time")
 
 
 def wrap(check: str, file: str) -> str:
@@ -20,6 +20,12 @@ def wrap(check: str, file: str) -> str:
     none."""
     watcher = watchers.for_file(file)
     return watcher.wrap(check, MARK) if watcher else check
+
+
+def lost(output: str, file: str) -> bool:
+    """Whether the watcher of the stub's language failed itself in this run: the tests are then run without it."""
+    watcher = watchers.for_file(file)
+    return bool(watcher and watcher.failed(output))
 
 
 def split(output: str) -> tuple[str, dict[str, Any] | None]:
