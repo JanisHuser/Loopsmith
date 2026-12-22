@@ -806,7 +806,7 @@ class ToolBox:
         now = None if new else full.read_text(errors="replace")
         if (bare := edits.unnumbered(content)) is not None:  # copied out of read_file with its line numbers
             content = bare
-        if err := self._rewrite_error(self._rel(full), now, content):
+        if err := self._rewrite_error(self._rel(full), now, content) or self._malformed(self._rel(full), content):
             return err
         if new and (err := self._twin(self._rel(full))):
             return err
@@ -905,7 +905,7 @@ class ToolBox:
                 return self._by_number(rel, text, edits.miss(text, old, new, found))
             start, end, put = found
             result = text[:start] + put + text[end:]
-        if err := self._rewrite_error(rel, text, result):
+        if err := self._rewrite_error(rel, text, result) or self._malformed(rel, result):
             return err
         if result == text:
             return ("error: nothing changed: `old` and `new` are the same text, so the file is as it was. If the "
@@ -941,7 +941,7 @@ class ToolBox:
         bare = edits.unnumbered(new)
         put = (new if bare is None else bare).rstrip("\n")
         result = "\n".join(rows[:a - 1] + (put.split("\n") if put.strip() else []) + rows[b:])
-        if err := self._rewrite_error(rel, text, result):
+        if err := self._rewrite_error(rel, text, result) or self._malformed(rel, result):
             return err
         if result == text:
             return (f"error: nothing changed: lines {a}-{b} of {rel} are exactly that already. If the file is right, "
@@ -966,6 +966,11 @@ class ToolBox:
         if hash(after) not in seen:
             seen.add(hash(after))
             self.changes += 1
+
+    def _malformed(self, rel: str, result: str) -> str:
+        """An error when the file would not keep the format its kind of run writes (access.FORMATS), else ""."""
+        why = access.malformed(self.mode, self.root, rel.replace("\\", "/"), result)
+        return f"error: {why}" if why else ""
 
     def _rewrite_error(self, rel: str, now: str | None, result: str) -> str:
         """An error when this change leaves less than half of the code `rel` had when the run started, else "". What

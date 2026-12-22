@@ -42,6 +42,20 @@ Write:
 - Save each requirement you and the user settle on with write_file, and change one with edit_file.
 - A sixth example, or a sentence with "and": two requirements. Split them.
 
+Every save is checked against the format. A refused save says what to fix: fix exactly that and save the file again.
+
+Taking over requirements the project already has (USER STORIES and REQUIREMENTS in the project state, with ids
+like REQ-3), when the user asks for it:
+- A folder per user story. A requirement that belongs to no user story gets a story of its own: write its story.md
+  first.
+- A file per behaviour. An acceptance criterion that states one behaviour becomes one requirement; criteria that state
+  the same behaviour become one file, each as an example.
+- An example is concrete: values in, a value or an observable result out. Where the old text has none ("handles
+  errors gracefully"), write the most likely concrete example and name the file in your summary as a guess the user
+  must check. Leave out a criterion that names only a technology or a quality nobody can observe, and say so.
+- No ids, no technology and no system names in the files. Go through the old requirements one by one and say at the
+  end which ones you took over.
+
 Challenge, before a requirement is ready to be agreed:
 - Can each example be checked by running something? "Fast", "easy", "nice" cannot: ask for the number or the
   observable result.

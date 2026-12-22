@@ -351,6 +351,25 @@ def tc(name, /, **args):
     return {"id": uuid.uuid4().hex[:10], "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
 
+def _requirement_files(msgs, steps, prompt):
+    """@requirements: a story, a requirement without examples (the save is refused), then the requirement as the
+    format wants it."""
+    folder = "docs/requirements/calculate-in-the-shell"
+    add = "---\ntitle: Add two numbers\nstatus: draft\n---\nThe calculator prints the sum of two integers.\n"
+    if steps == 0:
+        return reply("", [tc("write_file", path=f"{folder}/story.md", content=(
+            "---\ntitle: Calculate in the shell\n---\nA shell user wants to add and subtract integers without "
+            "opening another program.\n"))], prompt)
+    if steps == 1:
+        return reply("", [tc("write_file", path=f"{folder}/add-two-numbers.md", content=add)], prompt)
+    if steps == 2:
+        return reply("", [tc("write_file", path=f"{folder}/add-two-numbers.md", content=(
+            add + "\n## Examples\n- `add 2 3` → prints 5\n- `add 2 x` → refused, exit code 2\n"))], prompt)
+    return reply(f"I wrote the story **Calculate in the shell** and its first requirement, `add-two-numbers`, as a "
+                 f"draft in `{folder}/`. It is ready for you to agree. Open: subtraction and the help text.",
+                 prompt=prompt)
+
+
 def reply(content="", calls=None, prompt=1000):
     msg = {"role": "assistant", "content": content}
     if calls:
@@ -548,6 +567,8 @@ async def chat(req: Request):
         return _honeypot(msgs, steps, prompt)
     if "You are the UI designer" in system:
         return _designer(task, steps, prompt)
+    if "You are the requirements agent" in system:
+        return _requirement_files(msgs, steps, prompt)
     if "interactive elicitation" in system and not START_IMPL.search(task):
         if re.search(r"\b(ready|go ahead|hand (it )?over)\b", task, re.I):
             if steps == 0:

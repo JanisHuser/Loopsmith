@@ -64,10 +64,13 @@ tests; the ticket QA judge is asked only when a ticket changed more than Python 
 the architecture (F0) and stories with a review-only requirement; Supervisor and Merger run only for tickets, which
 are the fallback there; the Architect still writes one plan, not system files.
 
-Not called by the loop yet: the chats that write requirement and system files, the Reviewer of bodies
-(`BodyReviewer`; today's Reviewer still judges each requirement).
+A chat addresses the two authors as `@requirements` and `@architect`. What `@requirements` saves is checked at
+the save (`app/project/requirement_files.py`): the header, title and file name, one sentence, one to five examples
+with `→`, `status: draft`, and a story's `story.md` before its first requirement. The loop does not read these files
+yet: it builds from `project.json`. Not called by the loop yet: the Reviewer of bodies (`BodyReviewer`; today's
+Reviewer still judges each requirement).
 
-Not built: the checks of the three file formats, agreeing and renaming a requirement, the stub rules of a system
+Not built: the check of a system file's format, agreeing and renaming a requirement, the stub rules of a system
 file (layers, `Talks to`), TypeScript stubs, the gates and the order of stories, filling stubs side by side through
 the work queue, the Requirements page, and the measures per kind of run. The stub path has only run with the mock
 model, so nothing is measured yet.

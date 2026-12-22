@@ -19,7 +19,8 @@ const AGENT_ID = {
 };
 // Other names the backend writes for these agents: roles in events, usage and ticket comments.
 const AGENT_ALIAS = { worker: "builder", fixer: "builder", leaf: "builder", "scrum-master": "scrum", planning: "architect", analyst: "architect", merger: "merge",
-  "chat-requirements": "thinker", "chat-realist": "realist", "chat-ask": "architect", "chat-build": "builder", "chat-honeypot": "honeypot" };
+  "chat-requirements": "thinker", "chat-realist": "realist", "chat-ask": "architect", "chat-build": "builder", "chat-honeypot": "honeypot",
+  requirements: "thinker", "chat-requirement-files": "thinker", "chat-systems": "architect" };
 
 const agentRole = (by) => String(by || "").split(":")[0].toLowerCase();  // "builder:TKT-1" -> "builder"
 // The identity a role wears, or "" when it has none.

@@ -40,7 +40,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          (LEAF_SHARED_FILES) and which leaves may run beside each other), ladder (a leaf's escalation:
                          leaf model, again, builder model, supervisor's diagnosis, the user)
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
-                         concept, stories, tickets (pool; reports/QA findings live in comments), ticket_deps
+                         concept, stories, requirement_files (the format of docs/requirements/<story>/<name>.md
+                         and story.md, refused at the save with what to fix), tickets (pool; reports/QA findings live
+                         in comments), ticket_deps
                          (dependency rules: what a ticket waits for, its ancestors' dependencies and its sub-tasks
                          included; a circle of waiting is refused where it would be set and opened in data that has
                          one), checkrules (what an acceptance check must be to count: it runs its tests (no echo,
@@ -86,11 +88,13 @@ app/                   FastAPI backend, one package per layer, one module per co
                          is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control
                          runtime (tool-calling loop), tools (ToolBox), task_tools, briefs (shared prompt text), context (the bundle a
                          worker on a spec'd leaf starts with),
-                         access (what each kind of run may write: one table, ToolBox asks it),
+                         access (what each kind of run may write, and the format a saved file must keep: one
+                         table each, ToolBox asks them),
                          thinker, realist, architect, verifier, builder, reviewer, devops, scrum_master,
                          the stub-based loop's roles (loop/stubstory.py calls the designer, the leaf builder, the
-                         stub worker and the ContractVerifier; the others are not called yet): authors (the chats
-                         that write requirement and system files), designer (the contract as stubs), stubs
+                         stub worker and the ContractVerifier; a chat addresses the authors; the BodyReviewer is
+                         not called yet): authors (the chats that write requirement and system files, @requirements
+                         and @architect), designer (the contract as stubs), stubs
                          (LeafBuilder: one body in one call; StubWorker: tools on one stub's file),
                          ContractVerifier, BodyReviewer,
                          exploiter (attacks the app in the arena and proves what it finds; ExploitJudge decides

@@ -1,6 +1,6 @@
 """What a run may write: one rule per kind of access (ToolBox mode), no LLM. A rule gets the workspace-relative path and
 returns "" or the refusal, which names what the run can do instead. A new kind of run is a new line in RULES, not a
-branch in ToolBox.
+branch in ToolBox. What a saved file must look like is in FORMATS (malformed): the requirement and story files.
 
   builder       everything but .loopsmith/
   verifier      locked tests only (.loopsmith/acceptance/)
@@ -12,11 +12,14 @@ branch in ToolBox.
 """
 from collections.abc import Callable
 
+from pathlib import Path
+
+from ..project import requirement_files
 from ..workspace import testfiles
 from ..workspace.shell import PROTECTED
 
 ACCEPTANCE = PROTECTED + "/acceptance"
-REQUIREMENTS = "docs/requirements"
+REQUIREMENTS = requirement_files.ROOT
 ARCHITECTURE = "docs/architecture"
 PLAN_HINT = (" If a command of the plan is wrong (setup, test, start, ready, smoke), load the skill `run-commands` and "
              "correct it with set_run_commands.")
@@ -77,3 +80,14 @@ RULES: dict[str, Callable[[str], str]] = {
 def refusal(mode: str, rel: str) -> str:
     """Why a run with this access may not write `rel`, "" when it may."""
     return RULES[mode](rel)
+
+
+# What a file must look like to be saved, per kind of access: (workspace, path, the text to save) -> "" or the refusal.
+FORMATS: dict[str, Callable[[Path, str, str], str]] = {"requirements": requirement_files.refusal}
+
+
+def malformed(mode: str, root: Path, rel: str, text: str) -> str:
+    """Why a run with this access may not save `rel` with this text, "" when it may: the format of the files it
+    writes, checked at every save."""
+    check = FORMATS.get(mode)
+    return check(root, rel, text) if check else ""

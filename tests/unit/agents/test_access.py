@@ -49,3 +49,11 @@ def test_the_toolbox_refuses_by_the_table(tmp_path):
 def test_an_unknown_kind_of_access_is_an_error(tmp_path):
     with pytest.raises(KeyError):
         access.refusal("anyone", "a.py")
+
+
+def test_a_file_is_saved_only_in_the_format_of_its_kind(tmp_path):
+    story = "---\ntitle: Cook\n---\nA cook wants the quantities for any number of servings.\n"
+    assert access.malformed("requirements", tmp_path, "docs/requirements/cook/story.md", story) == ""
+    assert "one sentence" in access.malformed("requirements", tmp_path, "docs/requirements/cook/story.md",
+                                             story + "They also want a shopping list.\n")
+    assert access.malformed("builder", tmp_path, "docs/requirements/cook/story.md", "anything") == ""

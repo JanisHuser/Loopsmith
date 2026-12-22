@@ -379,11 +379,16 @@ class ReporterChat(ChatAgent):
 
 CHATS: dict[str, type[ChatAgent]] = {a.mode: a for a in (
     ThinkerChat, RealistChat, AnalystChat, BuilderChat, DesignerChat, HoneypotChat, ReporterChat)}
-_MENTION = re.compile(r"(?<![\w@.])@(" + "|".join(a.handle for a in CHATS.values()) + r")\b", re.IGNORECASE)
+
+
+def offer(*agents: type[ChatAgent]) -> None:
+    """Add chat agents of another module to the ones a chat can address (agents/authors.py offers its own)."""
+    CHATS.update({a.mode: a for a in agents})
 
 
 def addressed(text: str) -> str | None:
     """The mode of the agent a message addresses: its first @mention of a known agent, else None. That agent answers
     until another one is addressed."""
-    m = _MENTION.search(text or "")
+    handles = "|".join(sorted((a.handle for a in CHATS.values()), key=len, reverse=True))
+    m = re.search(r"(?<![\w@.])@(" + handles + r")\b", text or "", re.IGNORECASE)
     return next(a.mode for a in CHATS.values() if a.handle == m.group(1).lower()) if m else None

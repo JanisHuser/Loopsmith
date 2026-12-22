@@ -1,0 +1,190 @@
+"""Requirement and story files: their format (docs/requirements/requirement-files.md, story-files.md), checked where
+one is saved. Pure functions, no LLM.
+
+    docs/requirements/<story>/story.md     title; one sentence: who wants what, and why
+    docs/requirements/<story>/<name>.md    title, status; one sentence; `## Examples`, one to five `- given → result`
+
+The path is the identity: the folder is the title of its story, the file name the title of its requirement. Every
+refusal says what to write instead.
+"""
+import re
+from pathlib import Path
+
+ROOT = "docs/requirements"
+STORY = "story.md"
+STATUSES = ("draft", "agreed", "done")
+MAX_EXAMPLES = 5
+ARROW = "→"
+_HEADER = re.compile(r"\A---\n(.*?)\n---\n?(.*)\Z", re.S)
+_SENTENCE_END = re.compile(r"[.!?][\"'`)]?\s+(?=[A-Z\"'`(])")
+
+
+def slug(title: str) -> str:
+    """The name a title has as a file or folder: lower case, words joined by hyphens."""
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+
+def is_story(rel: str) -> bool:
+    return Path(rel).name == STORY
+
+
+def parse(text: str) -> tuple[dict[str, str], str] | None:
+    """The header's fields and the body, None when the file does not start with a `---` header."""
+    m = _HEADER.match(text.replace("\r\n", "\n"))
+    if not m:
+        return None
+    fields = {}
+    for line in m.group(1).splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key.strip():
+            fields[key.strip()] = value.strip().strip("\"'")
+    return fields, m.group(2).strip()
+
+
+def _sentences(text: str) -> int:
+    return len([s for s in _SENTENCE_END.split(" ".join(text.split())) if s.strip()])
+
+
+def _header(rel: str, fields: dict[str, str], allowed: tuple[str, ...]) -> list[str]:
+    out = [f"the header field `{k}` is not part of the format: a {'story' if is_story(rel) else 'requirement'} has "
+           f"only {' and '.join(f'`{a}`' for a in allowed)}" for k in fields if k not in allowed]
+    title = fields.get("title", "")
+    name = Path(rel).parent.name if is_story(rel) else Path(rel).stem
+    if not title:
+        out.append("the header has no `title`")
+    elif slug(title) != name:
+        what = "folder" if is_story(rel) else "file"
+        out.append(f"the title \"{title}\" and the {what} name `{name}` are not the same name: the {what} of this "
+                   f"title is `{slug(title)}`. Change the title, or save it under that name")
+    return out
+
+
+def _statement(text: str, what: str) -> list[str]:
+    if not text.strip():
+        return [f"the {what} has no sentence: write one sentence below the header"]
+    if text.lstrip().startswith("- "):
+        return [f"the {what} starts with a list: write its one sentence first"]
+    if _sentences(text) > 1:
+        return [f"the {what} is {_sentences(text)} sentences: one sentence. "
+                + ("A second behaviour is a second requirement, in its own file" if what == "requirement" else
+                   "Say who wants what, and why; what is checked goes into the requirements")]
+    return []
+
+
+def _examples(lines: list[str]) -> list[str]:
+    rows = [ln for ln in lines if ln.strip()]
+    out = []
+    if not rows:
+        return ["there is no example: at least one example, a line `- given → result` under `## Examples`"]
+    if spans := [ln for ln in rows if not ln.startswith("- ")]:
+        out.append(f"an example is one line that starts with `- `; this line is not: \"{spans[0].strip()[:80]}\"")
+    examples = [ln for ln in rows if ln.startswith("- ")]
+    if len(examples) > MAX_EXAMPLES:
+        out.append(f"{len(examples)} examples: at most {MAX_EXAMPLES}. Split the requirement: a second file for the "
+                   f"behaviour the other examples state")
+    if bare := [ln for ln in examples if ARROW not in ln]:
+        out.append(f"an example states `given {ARROW} result`, with the arrow {ARROW}; this one has none: "
+                   f"\"{bare[0][:80]}\"")
+    return out
+
+
+def _requirement(rel: str, fields: dict[str, str], body: str, by_agent: bool) -> list[str]:
+    out = _header(rel, fields, ("title", "status"))
+    status = fields.get("status", "")
+    if status not in STATUSES:
+        out.append(f"the header needs `status: draft` (it has `status: {status}`)" if status else
+                   "the header has no `status`: write `status: draft`")
+    elif by_agent and status != "draft":
+        out.append(f"`status: {status}` is not yours to write: only the user agrees a requirement. Write "
+                   f"`status: draft`; a changed requirement is a draft again")
+    lines = body.splitlines()
+    heads = [i for i, ln in enumerate(lines) if ln.startswith("#")]
+    extra = [lines[i].strip() for i in heads if lines[i].strip() != "## Examples"]
+    out += [f"the section \"{h}\" is not part of the format: a requirement is one sentence and `## Examples`, "
+            f"nothing else" for h in extra]
+    at = next((i for i in heads if lines[i].strip() == "## Examples"), None)
+    out += _statement("\n".join(lines[:at if at is not None else (heads[0] if heads else len(lines))]), "requirement")
+    if at is None:
+        out.append("there is no `## Examples` section: at least one example, a line `- given → result`")
+    else:
+        end = next((i for i in heads if i > at), len(lines))
+        out += _examples(lines[at + 1:end])
+    return out
+
+
+def _story(rel: str, fields: dict[str, str], body: str) -> list[str]:
+    lines = body.splitlines()
+    cut = next((i for i, ln in enumerate(lines) if ln.startswith(("#", "- "))), len(lines))
+    out = _header(rel, fields, ("title",))
+    if cut < len(lines):
+        out.append("a story has no sections and no examples: what is checked goes into its requirements")
+    return out + _statement("\n".join(lines[:cut]), "story")
+
+
+def problems(rel: str, text: str, by_agent: bool = False) -> list[str]:
+    """What breaks the format in the file `rel` (below ROOT) with this text, [] when it keeps it. by_agent: an
+    agent saves it, which never sets a status other than draft."""
+    parsed = parse(text)
+    if parsed is None:
+        fields = "title" if is_story(rel) else "title, status"
+        return [f"the file must start with its header: a line `---`, {fields}, a line `---`"]
+    return _story(rel, *parsed) if is_story(rel) else _requirement(rel, *parsed, by_agent)
+
+
+def refusal(root: Path, rel: str, text: str) -> str:
+    """Why an agent may not save `rel` with this text, "" when it may: the format, and a requirement only into a
+    story that has its story.md."""
+    found = problems(rel, text, by_agent=True)
+    folder = Path(rel).parent
+    if not is_story(rel) and not (root / folder / STORY).is_file():
+        found.insert(0, f"the story `{folder.name}` has no {STORY} yet: save {folder}/{STORY} first (its title and one "
+                        f"sentence: who wants what, and why)")
+    if not found:
+        return ""
+    return f"not saved, {rel} breaks the format: " + "; ".join(found) + ". Correct that and save it again."
+
+
+def read(root: Path) -> list[dict]:
+    """The stories of a workspace with their requirements, by folder and file name."""
+    out = []
+    for folder in sorted(p for p in (root / ROOT).glob("*") if p.is_dir()):
+        story = folder / STORY
+        fields = (parse(story.read_text(errors="replace")) or ({}, ""))[0] if story.is_file() else {}
+        reqs = []
+        for file in sorted(f for f in folder.glob("*.md") if f.name != STORY):
+            head = (parse(file.read_text(errors="replace")) or ({}, ""))[0]
+            reqs.append({"name": f"{folder.name}/{file.stem}", "title": head.get("title", ""),
+                         "status": head.get("status", "")})
+        out.append({"name": folder.name, "title": fields.get("title", ""), "has_story": story.is_file(),
+                    "requirements": reqs})
+    return out
+
+
+def status(story: dict) -> str:
+    """A story's status, derived: draft while a requirement is a draft or there is none, done when all are done."""
+    states = [r["status"] for r in story["requirements"]]
+    if not states or any(s not in ("agreed", "done") for s in states):
+        return "draft"
+    return "done" if all(s == "done" for s in states) else "agreed"
+
+
+def tree_problems(root: Path) -> list[str]:
+    """Everything that breaks the format in a workspace's requirement files, each with its path."""
+    out = []
+    for folder in sorted(p for p in (root / ROOT).glob("*") if p.is_dir()):
+        rel = f"{ROOT}/{folder.name}"
+        if not (folder / STORY).is_file():
+            out.append(f"{rel}: the folder has no {STORY}")
+        for file in sorted(folder.glob("*.md")):
+            text = file.read_text(errors="replace")
+            out += [f"{rel}/{file.name}: {why}" for why in problems(f"{rel}/{file.name}", text)]
+    return out
+
+
+def listing(root: Path) -> str:
+    """The stories and requirements that exist, one line each, for an agent's task."""
+    rows = []
+    for s in read(root):
+        rows.append(f"{ROOT}/{s['name']}/  {s['title'] or '(no story.md yet)'}  [{status(s)}]")
+        rows += [f"  {r['name']}.md  {r['title']}  [{r['status']}]" for r in s["requirements"]]
+    return "\n".join(rows) or "(none yet)"

@@ -36,5 +36,6 @@ def test_a_message_with_an_unknown_file_is_refused(client):
 def test_the_chat_agents_are_listed_and_a_new_chat_has_a_neutral_title(client):
     c, pid = client
     names = [a["name"] for a in c.get("/api/chat-agents").json()]
-    assert names == ["thinker", "realist", "analyst", "builder", "designer", "honeypot", "reporter"]
+    assert names == ["thinker", "realist", "analyst", "builder", "designer", "honeypot", "reporter", "requirements",
+                     "architect"]
     assert c.post(f"/api/projects/{pid}/sessions", json={}).json()["title"] == "New chat"
