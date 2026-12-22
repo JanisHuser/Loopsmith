@@ -13,12 +13,13 @@ project's (project.json): the designer gets them as text and links entry points 
 the story's clone, so such a story runs alone (turn, for features.schedule).
 """
 import re
+from pathlib import Path
 
 from ..agents.briefs import existing_code, req_brief
 from ..agents.designer import Designer
 from ..agents.verifier import ContractVerifier
 from ..core import store
-from ..project import stub_plan, tickets
+from ..project import filed, stub_plan, system_files, tickets
 from ..project.feature_plan import ARCH_ID
 from ..workspace import clones, stubs
 from . import runner, stubfill
@@ -129,22 +130,46 @@ def design(pid: str, stop_ev, feature: dict, label: str) -> None:
     _write_tests(pid, stop_ev, sid, label)
 
 
+def _runs(p: dict, ws: Path, feature: dict) -> tuple[list[tuple[str, str, set[str] | None]], list[str]]:
+    """The designer's runs for a story, each (system, brief, the ids an entry point may be linked to), and the
+    requirements every one of which needs an entry point. A story that is a folder of requirement files is designed
+    from its files, once per system the user agreed (the designer reads both, and links entry points to
+    `<story>/<name>`). A project without them is designed from the plan and the story's requirements as text."""
+    reqs = automated(p, feature)
+    systems = system_files.agreed(ws)
+    if feature.get(filed.FOLDER) and systems:
+        files = [r[filed.FILE] for r in p["requirements"] if r["id"] in reqs and r.get(filed.FILE)]
+        return [(s["name"], "", None) for s in systems], files
+    brief = stubfill.design_brief(p, {**feature, "requirements": reqs}, systems)
+    return [(_system(p), brief, set(reqs))], reqs
+
+
 def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
-    sid, extra = feature["id"], ""
+    sid, extra = feature["id"], stubfill.EXISTS
+    reopened: list[str] = []
+    gaps: list[str] = []
     for _ in range(2):
         p = store.load(pid)
-        reqs = automated(p, feature)  # the others are a reviewer's: no entry point serves them
-        runner.phase(pid, "planning", f"{label} · design")
-        runner.step(pid, "feature_planning", f"Designer: the stubs of {sid}")
-        brief = stubfill.design_brief(p, {**feature, "requirements": reqs})
-        made = Designer(pid, _system(p), sid, extra, brief=brief, known=set(reqs), should_stop=stop_ev.is_set,
-                        meter=runner.meter(p)).design()
-        runner.check(stop_ev)
-        reopened = stubfill.take_design(pid, _system(p), sid, made["links"], TYPECHECK)
+        runs, reqs = _runs(p, store.workspace(pid), feature)
+        story = feature.get(filed.FOLDER) or sid
+        for i, (system, brief, known) in enumerate(runs):
+            runner.phase(pid, "planning", f"{label} · design")
+            runner.step(pid, "feature_planning", f"Designer: the stubs of {sid}"
+                        + (f" in {system}" if len(runs) > 1 else ""))
+            linked = {r for rs in store.load(pid).get("stub_plan", {}).get("links", {}).values() for r in rs}
+            last = i == len(runs) - 1  # what no system served so far is the last one's to serve
+            designer = Designer(pid, system, story, extra, brief=brief, known=known,
+                                needs=[r for r in reqs if r not in linked] if last else (),
+                                should_stop=stop_ev.is_set, meter=runner.meter(p))
+            made = designer.design()
+            runner.check(stop_ev)
+            stubfill.emptied(pid, designer.bodies())  # refused at its finish, and still there
+            reopened += stubfill.take_design(pid, system, sid, made["links"], TYPECHECK)
         gaps = stub_plan.gaps(store.load(pid)["stub_plan"], reqs)
         if not gaps:
             break
-        extra = "\n\nYOUR DESIGN HAS GAPS. Close them, then finish:\n" + "\n".join(f"- {g}" for g in gaps)
+        extra = (f"{stubfill.EXISTS}\n\nYOUR DESIGN HAS GAPS. Close them, then finish:\n"
+                 + "\n".join(f"- {g}" for g in gaps))
     plan = store.load(pid)["stub_plan"]
     mine = [n for n, s in plan["stubs"].items() if s["story"] == sid]
     store.git_commit(pid, f"{sid}: design, {len(mine)} stub(s)")

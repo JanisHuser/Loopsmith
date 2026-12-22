@@ -3,8 +3,8 @@
 Architect.write_plan() asks once and returns the validated plan; app/loop/planning.py checks it against the structure
 rules, asks again with the findings, and saves it. PlanRepair corrects its commands when they turn out wrong.
 """
-from ..core import guidance
-from ..project import mockups, notes, plan_commands
+from ..core import guidance, store
+from ..project import mockups, notes, plan_commands, system_files
 from .base import OneShot
 from .briefs import all_reqs, all_stories, existing_code, existing_note, file_tree, user_notes
 
@@ -47,6 +47,10 @@ class Architect(OneShot):
         user = (f"Project: {p['name']}\n\n{p['description']}\n\nUser stories:\n{all_stories(p) or '(none)'}"
                 f"\n\nRequirements:\n{all_reqs(p)}{user_notes(p)}"
                 f"{notes.context(pid)}{mockups.context(pid)}{guidance.prompt(p, 'planner')}")
+        if systems := system_files.agreed(store.main_workspace(pid)):
+            user += ("\n\nTHE SYSTEMS, AGREED BY THE USER. Keep to them: their stack, their layers as the packages of "
+                     "the layout, and who talks to whom. Plan nothing they do not hold:\n"
+                     + "\n\n".join(f"--- {system_files.ROOT}/{x['name']}.md\n{x['text']}" for x in systems))
         user += f"\n\nExisting files in the repository (build on them if present):\n{file_tree(pid, 3)}"
         if existing_code(p):
             user += f"{existing_note(p)}\n{EXTEND}"

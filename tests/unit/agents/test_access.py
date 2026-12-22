@@ -41,7 +41,11 @@ def test_every_refusal_names_what_the_run_can_do_instead():
 
 def test_the_toolbox_refuses_by_the_table(tmp_path):
     tb = ToolBox(tmp_path, "architect", ["write_file"])
-    assert tb.execute("write_file", {"path": "docs/architecture/api.md", "content": "x\n"})[0].startswith("wrote")
+    system = "---\ntitle: Api\nstatus: draft\n---\nServes the recipes.\n\n## Stack\nPython, FastAPI\n"
+    assert tb.execute("write_file", {"path": "docs/architecture/api.md", "content": system})[0].startswith("wrote")
+    refused = tb.execute("write_file", {"path": "docs/architecture/api.md", "content": "x\n"})[0]
+    assert refused.startswith("error: not saved") and "must start with its header" in refused
+    assert (tmp_path / "docs/architecture/api.md").read_text() == system  # what breaks the format is not saved
     out = tb.execute("write_file", {"path": "api/main.py", "content": "x\n"})[0]
     assert out.startswith("error: not allowed: api/main.py") and not (tmp_path / "api").exists()
 
@@ -57,3 +61,9 @@ def test_a_file_is_saved_only_in_the_format_of_its_kind(tmp_path):
     assert "one sentence" in access.malformed("requirements", tmp_path, "docs/requirements/cook/story.md",
                                              story + "They also want a shopping list.\n")
     assert access.malformed("builder", tmp_path, "docs/requirements/cook/story.md", "anything") == ""
+    system = "---\ntitle: Recipe API\nstatus: draft\n---\nStores recipes.\n\n## Stack\nPython, FastAPI\n"
+    assert access.malformed("architect", tmp_path, "docs/architecture/recipe-api.md", system) == ""
+    assert "only the user agrees a system" in access.malformed(
+        "architect", tmp_path, "docs/architecture/recipe-api.md", system.replace("draft", "agreed"))
+    assert "is not part of the format" in access.malformed(
+        "architect", tmp_path, "docs/architecture/recipe-api.md", system + "\n## Classes\n- Recipe\n")

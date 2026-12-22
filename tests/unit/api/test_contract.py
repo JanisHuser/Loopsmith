@@ -58,6 +58,7 @@ ROUTES: dict[str, str] = {
     "/api/projects/{pid}/mockups/{name}/versions": f"/api/projects/{PID}/mockups/home/versions",
     "/api/projects/{pid}/mockups/{name}/versions/{ref}": f"/api/projects/{PID}/mockups/home/versions/{{mockup}}",
     "/api/projects/{pid}/quality": f"/api/projects/{PID}/quality",
+    "/api/projects/{pid}/requirement-files": f"/api/projects/{PID}/requirement-files",
     "/api/projects/{pid}/sandbox": f"/api/projects/{PID}/sandbox",
     "/api/projects/{pid}/sandbox/screenshot": f"/api/projects/{PID}/sandbox/screenshot",
     "/api/projects/{pid}/sandboxes": f"/api/projects/{PID}/sandboxes",

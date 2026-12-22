@@ -28,7 +28,13 @@ def test_the_architect_chat_writes_system_files_only_and_sees_them(recipes):
     assert "SKILL: systems" in a.system() and "--- docs/architecture/recipe-api.md" in a.task()
     tb = a.toolbox
     edit = {"path": "docs/architecture/recipe-api.md", "old": "Python", "new": "Python, FastAPI"}
+    refused = tb.execute("edit_file", edit)[0]  # the user agreed this system: what an agent changes is a draft again
+    assert refused.startswith("error: not saved") and "a changed system is a draft again" in refused
+    draft = {"path": edit["path"], "old": "status: agreed", "new": "status: draft"}
+    assert tb.execute("edit_file", draft)[0].startswith("edited")
     assert tb.execute("edit_file", edit)[0].startswith("edited")
+    sections = {"path": edit["path"], "old": "## Stack", "new": "## Classes\n- Recipe\n\n## Stack"}
+    assert 'the section "Classes" is not part of the format' in tb.execute("edit_file", sections)[0]
     assert "system files" in tb.execute("write_file", {"path": "recipes/api.py", "content": "x\n"})[0]
 
 

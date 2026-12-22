@@ -5067,6 +5067,193 @@
   "status": 200,
   "type": "application/json"
  },
+ "/api/projects/{pid}/requirement-files": {
+  "shape": {
+   "keys": {
+    "problems": {
+     "types": [
+      "list"
+     ]
+    },
+    "stories": {
+     "items": {
+      "keys": {
+       "has_story": {
+        "types": [
+         "bool"
+        ]
+       },
+       "name": {
+        "types": [
+         "string"
+        ]
+       },
+       "requirements": {
+        "items": {
+         "keys": {
+          "examples": {
+           "items": {
+            "types": [
+             "string"
+            ]
+           },
+           "types": [
+            "list"
+           ]
+          },
+          "id": {
+           "types": [
+            "string"
+           ]
+          },
+          "name": {
+           "types": [
+            "string"
+           ]
+          },
+          "passed": {
+           "types": [
+            "bool"
+           ]
+          },
+          "sentence": {
+           "types": [
+            "string"
+           ]
+          },
+          "sound": {
+           "types": [
+            "bool"
+           ]
+          },
+          "status": {
+           "types": [
+            "string"
+           ]
+          },
+          "title": {
+           "types": [
+            "string"
+           ]
+          }
+         },
+         "types": [
+          "object"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "sentence": {
+        "types": [
+         "string"
+        ]
+       },
+       "status": {
+        "types": [
+         "string"
+        ]
+       },
+       "title": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "systems": {
+     "items": {
+      "keys": {
+       "layers": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "name": {
+        "types": [
+         "string"
+        ]
+       },
+       "sentence": {
+        "types": [
+         "string"
+        ]
+       },
+       "sound": {
+        "types": [
+         "bool"
+        ]
+       },
+       "stack": {
+        "types": [
+         "string"
+        ]
+       },
+       "status": {
+        "types": [
+         "string"
+        ]
+       },
+       "talks_to": {
+        "items": {
+         "types": [
+          "string"
+         ]
+        },
+        "types": [
+         "list"
+        ]
+       },
+       "text": {
+        "types": [
+         "string"
+        ]
+       },
+       "title": {
+        "types": [
+         "string"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    },
+    "waiting": {
+     "items": {
+      "types": [
+       "string"
+      ]
+     },
+     "types": [
+      "list"
+     ]
+    }
+   },
+   "types": [
+    "object"
+   ]
+  },
+  "status": 200,
+  "type": "application/json"
+ },
  "/api/projects/{pid}/sandbox": {
   "shape": {
    "keys": {

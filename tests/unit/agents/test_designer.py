@@ -41,3 +41,43 @@ def test_a_disputed_signature_is_answered_in_a_run_of_its_own(recipes, monkeypat
     d = Designer(recipes, "recipe-api", "cook")
     assert d.review_dispute("recipes/scale.py:scale", "it needs the unit") == "kept: servings is all it needs"
     assert "disputes its signature" in seen[0] and "it needs the unit" in seen[0]
+
+
+BODY = ("def convert(grams: float, unit: str) -> float:\n    \"\"\"Convert grams to a unit.\"\"\"\n"
+        "    table = {'kg': 1000.0, 'g': 1.0}\n    if unit not in table:\n        raise ValueError(unit)\n"
+        "    factor = table[unit]\n    result = grams / factor\n    rounded = round(result, 3)\n    return rounded\n")
+ROUTE = ("def api_scale(grams: float, servings: int) -> float:\n    \"\"\"The endpoint.\"\"\"\n"
+         "    return scale(grams, servings)\n")
+
+
+def test_finish_is_refused_while_the_design_is_no_contract(recipes):
+    d = Designer(recipes, "recipe-api", "cook", needs=["cook/scale-a-recipe"])
+    tb, ws = d.toolbox, d.workspace()
+    (ws / "recipes/units.py").write_text(BODY)  # a function it added, implemented
+    (ws / "recipes/api.py").write_text("from recipes.scale import scale\n\n\n" + ROUTE)  # wiring: its to write
+    refused = tb.execute("finish", {"summary": "done"})[0]
+    assert refused.startswith("error: finish refused, the design is not a contract yet")
+    assert "recipes/units.py:convert has a body of 7 lines" in refused and "raise NotImplementedError" in refused
+    assert "the requirement cook/scale-a-recipe has no entry point: call link_entry_point" in refused
+    assert "api_scale" not in refused and d.bodies() == {"recipes/units.py:convert": 7}
+    d.link_entry_point("recipes/nope.py:scale", "cook/scale-a-recipe")
+    assert "the entry point recipes/nope.py:scale is no function of the project" in tb.execute(
+        "finish", {"summary": "done"})[0]
+    d.links.clear()
+    d.link_entry_point("recipes/api.py:api_scale", "cook/scale-a-recipe")
+    (ws / "recipes/units.py").write_text(BODY.split("    table")[0] + "    raise NotImplementedError\n")
+    assert tb.execute("finish", {"summary": "a contract"})[0] == "a contract" and d.bodies() == {}
+
+
+def test_a_body_that_was_there_before_the_run_stays(recipes):
+    ws = Designer(recipes, "recipe-api", "cook").workspace()
+    (ws / "recipes/units.py").write_text(BODY)
+    d = Designer(recipes, "recipe-api", "cook")
+    (ws / "recipes/scale.py").write_text((ws / "recipes/scale.py").read_text().replace(
+        "    raise NotImplementedError\n", "    a = grams\n    b = servings\n    c = a * b\n    d = c / 4\n"
+        "    e = round(d, 1)\n    return e\n"))
+    assert d.toolbox and d.bodies() == {}  # the snapshot is taken with the toolbox: before the run's first step
+    d2 = Designer(recipes, "recipe-api", "cook")
+    assert d2.toolbox
+    (ws / "recipes/units.py").write_text(BODY.replace("rounded = round(result, 3)", "rounded = round(result, 2)"))
+    assert d2.bodies() == {}  # code that was there, changed: not a stub it left filled

@@ -71,8 +71,9 @@ def test_the_files_of_a_workspace_are_read_listed_and_checked(tmp_path):
         (tmp_path / rel).write_text(text)
     cook, shop = rf.read(tmp_path)
     assert cook["title"] == "Cook for more people" and cook["has_story"] and not shop["has_story"]
-    assert cook["requirements"] == [{"name": "cook-for-more-people/scale-a-recipe", "title": "Scale a recipe",
-                                     "status": "draft"}]
+    (scale,) = cook["requirements"]
+    assert (scale["name"], scale["title"], scale["status"]) == ("cook-for-more-people/scale-a-recipe",
+                                                                "Scale a recipe", "draft")
     assert rf.status(cook) == "draft" and rf.status(shop) == "agreed" and rf.status({"requirements": []}) == "draft"
     assert rf.status({"requirements": [{"status": "done"}, {"status": "done"}]}) == "done"
     text = rf.listing(tmp_path)
@@ -81,3 +82,50 @@ def test_the_files_of_a_workspace_are_read_listed_and_checked(tmp_path):
     found = rf.tree_problems(tmp_path)
     assert found[0] == "docs/requirements/shop: the folder has no story.md"
     assert len(found) == 2 and found[1].startswith("docs/requirements/shop/buy.md: the title \"Scale a recipe\"")
+
+
+def tree(tmp_path, status="draft"):
+    folder = tmp_path / "docs/requirements/cook-for-more-people"
+    folder.mkdir(parents=True)
+    (folder / "story.md").write_text(STORY)
+    (folder / "scale-a-recipe.md").write_text(REQ.replace("draft", status))
+    return folder
+
+
+def test_what_the_files_say_is_read_by_story_and_requirement(tmp_path):
+    tree(tmp_path)
+    (story,) = rf.read(tmp_path)
+    assert (story["name"], story["title"], story["has_story"]) == ("cook-for-more-people", "Cook for more people", True)
+    assert story["sentence"].startswith("A cook with guests")
+    (req,) = story["requirements"]
+    assert req == {"name": "cook-for-more-people/scale-a-recipe", "title": "Scale a recipe", "status": "draft",
+                   "sentence": "Quantities follow the number of servings.", "sound": True,
+                   "examples": ["4 servings, 200 g flour → 6 servings: 300 g flour",
+                                "4 servings → 0 servings: refused"]}
+    assert rf.status(story) == "draft"
+
+
+def test_the_user_agrees_a_requirement_or_every_draft_of_a_story(tmp_path):
+    folder = tree(tmp_path)
+    (folder / "round-a-quantity.md").write_text(REQ.replace("Scale a recipe", "Round a quantity"))
+    assert rf.agree(tmp_path, "cook-for-more-people/scale-a-recipe") == ["cook-for-more-people/scale-a-recipe"]
+    assert "status: agreed" in (folder / "scale-a-recipe.md").read_text()
+    assert rf.problems(R, (folder / "scale-a-recipe.md").read_text()) == []
+    assert rf.status(rf.read(tmp_path)[0]) == "draft"  # one draft is left
+    assert rf.agree(tmp_path, "cook-for-more-people") == ["cook-for-more-people/round-a-quantity"]
+    assert rf.status(rf.read(tmp_path)[0]) == "agreed" and rf.agree(tmp_path, "cook-for-more-people") == []
+    assert rf.with_status(REQ, "done").count("status: done") == 1 and "## Examples" in rf.with_status(REQ, "done")
+
+
+def test_what_cannot_be_agreed_is_refused_with_the_reason_and_nothing_changes(tmp_path):
+    import pytest
+    folder = tree(tmp_path)
+    (folder / "no-examples.md").write_text(REQ.replace("Scale a recipe", "No examples").split("## Examples")[0])
+    with pytest.raises(ValueError, match="no-examples: .*at least one example"):
+        rf.agree(tmp_path, "cook-for-more-people")
+    assert "status: draft" in (folder / "scale-a-recipe.md").read_text()
+    with pytest.raises(ValueError, match="there is no requirement or story 'cook-for-more-people/nope'"):
+        rf.agree(tmp_path, "cook-for-more-people/nope")
+    (folder / "story.md").unlink()
+    with pytest.raises(ValueError, match="has no story.md"):
+        rf.agree(tmp_path, "cook-for-more-people/scale-a-recipe")

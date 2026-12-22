@@ -1404,6 +1404,18 @@ button.ph-status { padding: 0; border: 0; background: none; } button.ph-status:h
 
 /* Requirements: the table and the open requirement beside it */
 .rq-layout { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+.rf-card { display: flex; flex-direction: column; gap: 8px; } .rf-card[hidden] { display: none; }
+.rf-card ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.rf-story { border: 1px solid var(--border); border-radius: 9px; padding: 8px 12px; }
+.rf-story summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; cursor: pointer; }
+.rf-story summary small { color: var(--muted); } .rf-story summary .hbtn { margin-left: auto; }
+.rf-who { margin: 8px 0; color: var(--muted); }
+.rf-req { padding: 8px 0 0; border-top: 1px solid var(--border); }
+.rf-req > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .rf-req > div .hbtn { margin-left: auto; }
+.rf-req p { margin: 4px 0; } .rf-req ul { gap: 2px; padding-left: 14px; list-style: disc; color: var(--muted); font-size: 13px; }
+.rf-st { padding: 1px 8px; border-radius: 99px; font-size: 11px; background: var(--panel2); color: var(--muted); }
+.rf-st.agreed { background: var(--warn-bg); color: var(--warn); } .rf-st.done { background: var(--ok-bg); color: var(--ok); }
+.rf-st.bad { background: var(--bad-bg); color: var(--bad); }
 .rq-main { flex: 999 1 560px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .rq-side { flex: 1 1 360px; display: flex; flex-direction: column; gap: 12px; min-width: 300px; max-width: 420px; }
 .rq-bar .hbtn.small { padding: 0 10px; } .rq-bar, .rq-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

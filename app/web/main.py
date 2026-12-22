@@ -28,7 +28,8 @@ READS = {
     "/api/projects/{pid}/knowledge/{name}", "/api/projects/{pid}/metrics", "/api/projects/{pid}/mockups",
     "/api/projects/{pid}/mockups/{name}", "/api/projects/{pid}/mockups/{name}/versions",
     "/api/projects/{pid}/mockups/{name}/versions/{ref}",
-    "/api/projects/{pid}/quality", "/api/projects/{pid}/screenshots/{name}", "/api/projects/{pid}/sessions",
+    "/api/projects/{pid}/quality", "/api/projects/{pid}/requirement-files",
+    "/api/projects/{pid}/screenshots/{name}", "/api/projects/{pid}/sessions",
     "/api/projects/{pid}/sessions/{sid}", "/api/projects/{pid}/tree", "/api/projects/{pid}/usage",
     "/api/projects/{pid}/workspaces", "/api/settings", "/api/settings/sections", "/download/model-host/{name}",
 }

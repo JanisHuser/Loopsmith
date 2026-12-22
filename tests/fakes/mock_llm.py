@@ -324,9 +324,12 @@ def stub_reply(system, task, steps, prompt):
     """The designer, the Verifier of a stub and the leaf builder (None for every other agent)."""
     if "You are the designer." in system:
         reqs = "\n".join(sorted(set(re.findall(r"^(REQ-\d+) \[", task.split("ITS REQUIREMENTS")[-1], re.M))))
+        if "THE STORY AND ITS REQUIREMENTS" in task:  # a story that is a folder of files: linked by path
+            reqs = "\n".join(n for n in re.findall(r"^--- docs/requirements/([\w-]+/[\w-]+)\.md$", task, re.M)
+                             if not n.endswith("/story"))
         seq = [tc("link_entry_point", entry="calc.py:main", requirements=reqs),
                tc("finish", summary="main serves these requirements; no new stub needed")]
-        if "REQ-1" in reqs:  # the story that adds and subtracts
+        if "REQ-1" in reqs or "add-two-numbers" in reqs:  # the story that adds and subtracts
             seq = [tc("read_file", path="calc.py"),
                    tc("edit_file", path="calc.py", old="def main(argv):", new=STUBS + "def main(argv):"),
                    tc("edit_file", path="calc.py", old='print(a + b if argv[0] == "add" else a + b)',
@@ -368,6 +371,16 @@ def _requirement_files(msgs, steps, prompt):
     return reply(f"I wrote the story **Calculate in the shell** and its first requirement, `add-two-numbers`, as a "
                  f"draft in `{folder}/`. It is ready for you to agree. Open: subtraction and the help text.",
                  prompt=prompt)
+
+
+def _system_files(steps, prompt):
+    """@architect: the one system of the calculator, as a draft."""
+    if steps == 0:
+        return reply("", [tc("write_file", path="docs/architecture/calculator.md", content=(
+            "---\ntitle: Calculator\nstatus: draft\n---\nAdds and subtracts integers given on the command line.\n\n"
+            "## Stack\nPython, standard library only\n"))], prompt)
+    return reply("I described the one system, **calculator**, as a draft in `docs/architecture/`. It is ready for you "
+                 "to agree.", prompt=prompt)
 
 
 def reply(content="", calls=None, prompt=1000):
@@ -569,6 +582,8 @@ async def chat(req: Request):
         return _designer(task, steps, prompt)
     if "You are the requirements agent" in system:
         return _requirement_files(msgs, steps, prompt)
+    if "You are the system architect" in system:
+        return _system_files(steps, prompt)
     if "interactive elicitation" in system and not START_IMPL.search(task):
         if re.search(r"\b(ready|go ahead|hand (it )?over)\b", task, re.I):
             if steps == 0:

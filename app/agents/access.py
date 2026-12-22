@@ -1,6 +1,6 @@
 """What a run may write: one rule per kind of access (ToolBox mode), no LLM. A rule gets the workspace-relative path and
 returns "" or the refusal, which names what the run can do instead. A new kind of run is a new line in RULES, not a
-branch in ToolBox. What a saved file must look like is in FORMATS (malformed): the requirement and story files.
+branch in ToolBox. What a saved file must look like is in FORMATS (malformed): requirement, story and system files.
 
   builder       everything but .loopsmith/
   verifier      locked tests only (.loopsmith/acceptance/)
@@ -14,13 +14,13 @@ from collections.abc import Callable
 
 from pathlib import Path
 
-from ..project import requirement_files
+from ..project import requirement_files, system_files
 from ..workspace import testfiles
 from ..workspace.shell import PROTECTED
 
 ACCEPTANCE = PROTECTED + "/acceptance"
 REQUIREMENTS = requirement_files.ROOT
-ARCHITECTURE = "docs/architecture"
+ARCHITECTURE = system_files.ROOT
 PLAN_HINT = (" If a command of the plan is wrong (setup, test, start, ready, smoke), load the skill `run-commands` and "
              "correct it with set_run_commands.")
 # What a worker on one stub is told when it writes outside the stub's file (ToolBox.outside).
@@ -83,7 +83,8 @@ def refusal(mode: str, rel: str) -> str:
 
 
 # What a file must look like to be saved, per kind of access: (workspace, path, the text to save) -> "" or the refusal.
-FORMATS: dict[str, Callable[[Path, str, str], str]] = {"requirements": requirement_files.refusal}
+FORMATS: dict[str, Callable[[Path, str, str], str]] = {"requirements": requirement_files.refusal,
+                                                        "architect": system_files.refusal}
 
 
 def malformed(mode: str, root: Path, rel: str, text: str) -> str:

@@ -1,6 +1,7 @@
-# Requirements (proposal)
+# Requirements
 
-Status: proposal. The harness exists in code and is tested, but the loop does not call it yet: see "What exists".
+Status: this is how Loopsmith builds a Python project it starts itself. What of it is built, and what is not yet,
+is in "What exists".
 
 What Loopsmith must become is in this folder: a folder per story, a file per requirement. People and agents read
 and write the same files. `docs/architecture/` holds only the system files.
@@ -43,10 +44,31 @@ Stories: `describe-the-systems`, `design-before-building`, `build-from-stubs`.
 Built and tested. A Python project Loopsmith starts itself is built from stubs, and there is no switch for it: the
 designer writes a story's stubs, the Verifier a locked test per stub, each stub climbs the ladder. The Scrum Master
 plans nothing in such a project. Where no stub can stand for the work, code makes the ticket: one for the project's
-skeleton (the architecture, F0), one per requirement only a reviewer can judge. This runs inside the feature loop, on
-today's requirements (`project.json`, not files) and the Architect's plan (not system files); the story's acceptance
-tests, gates, attack and delivery are unchanged, and what they find after the stubs are filled goes to workers as
-tickets. Such stories run one at a time.
+skeleton (the architecture, F0), one per requirement only a reviewer can judge. This runs inside the feature loop;
+the story's acceptance tests, gates, attack and delivery are unchanged, and what they find after the stubs are filled
+goes to workers as tickets. Such stories run one at a time.
+
+The loop builds from the files (`app/project/filed.py`). A story whose requirements the user all agreed is a feature
+of its own, in the order the stories were agreed; each of its requirement files is a requirement of the project (its
+sentence the description, its examples the acceptance criteria), and keeps the handle the loop names it by (`REQ-7`)
+for as long as the file is there. Nothing is built from a draft: a build with only drafts is refused with what to
+agree. The user agrees on the Requirements page (or `POST .../requirement-files/agree`, `.../systems/agree`); a
+story agreed while the loop runs is a feature at the next iteration boundary. A requirement whose sentence or
+examples changed loses its check and its story is designed again; one that is a draft again is no requirement any
+more. When a requirement passed, code writes `status: done` into its file, with the feature's merge.
+
+The system files are read too (`app/project/system_files.py`): `@architect` saves them only in their format and
+only as drafts, the Architect's plan is told to keep to the agreed ones, and the designer runs once per agreed
+system for a story of files, from the system file and the story's folder, and links entry points to
+`<story>/<name>`. A project built only from files does not start while it has system files and none is agreed.
+
+Two things stand in for what is not built. A project without system files is designed from the Architect's plan
+(stack, layout, contract). And a project that has requirements from before the files (`project.json`) keeps them:
+the files add to them, story by story.
+
+The designer's finish is refused while its design is no contract: a function it added has a body of more than five
+lines, a requirement it was given has no entry point, or an entry point is no function. What it still implemented
+after that is emptied by code and filled by a builder like any stub.
 
 A project that began with the ticket loop and is Python goes on from stubs: for each story not finished, the tickets
 the Scrum Master planned and nobody started are cancelled with the reason, and the designer designs what the story
@@ -65,6 +87,9 @@ decided, not built).
 | The stub plan: states, order, entry points, measures | `app/project/stub_plan.py` |
 | The ladder, disputes, the Reviewer's verdict | `app/loop/stubfill.py` |
 | A story built from stubs, in the feature loop | `app/loop/stubstory.py` |
+| Requirement files and system files: format, reading, agreeing | `app/project/requirement_files.py`, `app/project/system_files.py` |
+| The files as the loop's requirements, stories and features | `app/project/filed.py` |
+| Listing and agreeing, for the Requirements page | `app/api/requirement_files.py`, `app/static/reqfiles.js` |
 
 Once a project has stubs, the agents on its tickets follow the design too (`agents.md`): a worker gets the stubs
 with its task (skill `designed-code`), cannot split its ticket, and disputes a signature or a stub's test instead of
@@ -74,9 +99,11 @@ for tickets, which are the fallback there; the Architect still writes one plan, 
 
 A chat addresses the two authors as `@requirements` and `@architect`. What `@requirements` saves is checked at
 the save (`app/project/requirement_files.py`): the header, title and file name, one sentence, one to five examples
-with `→`, `status: draft`, and a story's `story.md` before its first requirement. The loop does not read these files
-yet: it builds from `project.json`. Not called by the loop yet: the Reviewer of bodies (`BodyReviewer`; today's
-Reviewer still judges each requirement).
+with `→`, `status: draft`, and a story's `story.md` before its first requirement. Not built yet: the New project
+page still drafts requirements into `project.json` instead of opening the `@requirements` chat; a requirement
+cannot be renamed (the path is its identity: a renamed file is a new requirement); the layers and `Talks to` of a
+system file are not held against the stubs by code; stubs are filled one at a time; the Reviewer of bodies
+(`BodyReviewer`) is not called (today's Reviewer still judges each requirement).
 
 Not built: the check of a system file's format, agreeing and renaming a requirement, the stub rules of a system
 file (layers, `Talks to`), TypeScript stubs, the gates and the order of stories, filling stubs side by side through

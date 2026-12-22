@@ -5,8 +5,8 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import (engine, exploitation, files, git, mockups, models, projects, sandbox, sandboxes, sessions, settings,
-                  system, webui)
+from .api import (engine, exploitation, files, git, mockups, models, projects, requirement_files, sandbox, sandboxes,
+                  sessions, settings, system, webui)
 from .api.paths import NOVNC_DIR, STATIC
 from .chat import sessions as chat
 from .core import store
@@ -14,8 +14,8 @@ from .loop import resume
 from .workspace import idle
 
 app = FastAPI(title="Loopsmith")
-for router in (system, projects, sandbox, sandboxes, files, sessions, mockups, git, settings, models, exploitation,
-               engine):
+for router in (system, projects, requirement_files, sandbox, sandboxes, files, sessions, mockups, git, settings,
+               models, exploitation, engine):
     app.include_router(router.router)
 
 

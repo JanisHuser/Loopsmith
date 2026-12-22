@@ -41,7 +41,7 @@ def parse(text: str) -> tuple[dict[str, str], str] | None:
     return fields, m.group(2).strip()
 
 
-def _sentences(text: str) -> int:
+def sentences(text: str) -> int:
     return len([s for s in _SENTENCE_END.split(" ".join(text.split())) if s.strip()])
 
 
@@ -64,8 +64,8 @@ def _statement(text: str, what: str) -> list[str]:
         return [f"the {what} has no sentence: write one sentence below the header"]
     if text.lstrip().startswith("- "):
         return [f"the {what} starts with a list: write its one sentence first"]
-    if _sentences(text) > 1:
-        return [f"the {what} is {_sentences(text)} sentences: one sentence. "
+    if sentences(text) > 1:
+        return [f"the {what} is {sentences(text)} sentences: one sentence. "
                 + ("A second behaviour is a second requirement, in its own file" if what == "requirement" else
                    "Say who wants what, and why; what is checked goes into the requirements")]
     return []
@@ -144,20 +144,63 @@ def refusal(root: Path, rel: str, text: str) -> str:
     return f"not saved, {rel} breaks the format: " + "; ".join(found) + ". Correct that and save it again."
 
 
+def content(text: str) -> dict:
+    """What a requirement or story file says: its title, status ("" for a story), sentence and examples (each
+    without its `- `)."""
+    fields, body = parse(text) or ({}, "")
+    lines = body.splitlines()
+    at = next((i for i, ln in enumerate(lines) if ln.startswith("#")), len(lines))
+    return {"title": fields.get("title", ""), "status": fields.get("status", ""),
+            "sentence": " ".join(" ".join(lines[:at]).split()),
+            "examples": [ln[2:].strip() for ln in lines[at + 1:] if ln.startswith("- ")]}
+
+
 def read(root: Path) -> list[dict]:
-    """The stories of a workspace with their requirements, by folder and file name."""
+    """The stories of a workspace with their requirements, by folder and file name, each with what its file says and
+    whether the file keeps the format (`sound`)."""
     out = []
     for folder in sorted(p for p in (root / ROOT).glob("*") if p.is_dir()):
         story = folder / STORY
-        fields = (parse(story.read_text(errors="replace")) or ({}, ""))[0] if story.is_file() else {}
+        text = story.read_text(errors="replace") if story.is_file() else ""
         reqs = []
         for file in sorted(f for f in folder.glob("*.md") if f.name != STORY):
-            head = (parse(file.read_text(errors="replace")) or ({}, ""))[0]
-            reqs.append({"name": f"{folder.name}/{file.stem}", "title": head.get("title", ""),
-                         "status": head.get("status", "")})
-        out.append({"name": folder.name, "title": fields.get("title", ""), "has_story": story.is_file(),
-                    "requirements": reqs})
+            rel = f"{ROOT}/{folder.name}/{file.name}"
+            said = file.read_text(errors="replace")
+            reqs.append({"name": f"{folder.name}/{file.stem}", **content(said), "sound": not problems(rel, said)})
+        out.append({"name": folder.name, "title": content(text)["title"], "sentence": content(text)["sentence"],
+                    "has_story": story.is_file(), "requirements": reqs})
     return out
+
+
+def with_status(text: str, status: str) -> str:
+    """The file's text with this status in its header."""
+    head, sep, rest = text.replace("\r\n", "\n").partition("\n---")
+    if re.search(r"^status:.*$", head, re.M):
+        head = re.sub(r"^status:.*$", f"status: {status}", head, count=1, flags=re.M)
+    else:
+        head += f"\nstatus: {status}"
+    return head + sep + rest
+
+
+def agree(root: Path, name: str) -> list[str]:
+    """The user agrees a requirement (`<story>/<name>`) or every draft of a story (`<story>`): the files get
+    `status: agreed`. Returns the requirements agreed now. A file that breaks the format is not agreed: ValueError
+    with what to fix, and nothing is changed."""
+    story, _, one = name.strip("/").partition("/")
+    folder = root / ROOT / story
+    if not story or not folder.is_dir() or (one and not (folder / f"{one}.md").is_file()):
+        raise ValueError(f"there is no requirement or story {name!r} in {ROOT}/")
+    if not (folder / STORY).is_file():
+        raise ValueError(f"the story `{story}` has no {STORY}: it says who the story is for, and is written first")
+    files = [folder / f"{one}.md"] if one else sorted(f for f in folder.glob("*.md") if f.name != STORY)
+    drafts = [f for f in files if content(f.read_text(errors="replace"))["status"] == "draft"]
+    broken = [f"{story}/{f.stem}: {why}" for f in drafts
+              for why in problems(f"{ROOT}/{story}/{f.name}", f.read_text(errors="replace"))]
+    if broken:
+        raise ValueError("not agreed, the format is broken: " + "; ".join(broken))
+    for f in drafts:
+        f.write_text(with_status(f.read_text(errors="replace"), "agreed"))
+    return [f"{story}/{f.stem}" for f in drafts]
 
 
 def status(story: dict) -> str:

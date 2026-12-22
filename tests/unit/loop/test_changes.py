@@ -116,3 +116,61 @@ def test_edits_while_running_are_queued(project, monkeypatch):
     assert body["changes"][-1]["kind"] == "edit" and body["changes"][-1]["status"] == "pending"
     r = client.post(f"/api/projects/{project}/changes", json={"text": "dark mode"})
     assert r.json()["changes"][-1]["text"] == "dark mode"
+
+
+STORY = "---\ntitle: Subtract in the shell\n---\nA shell user wants to subtract integers without another program.\n"
+SUB = ("---\ntitle: Subtract two numbers\nstatus: {status}\n---\nThe calculator prints the difference of two "
+       "integers.\n\n## Examples\n- `sub 5 3` → prints 2\n")
+SYSTEM = ("---\ntitle: Calculator\nstatus: draft\n---\nSubtracts integers given on the command line.\n\n"
+          "## Stack\nPython\n")
+
+
+def files(pid, status):
+    folder = store.main_workspace(pid) / "docs/requirements/subtract-in-the-shell"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "story.md").write_text(STORY)
+    (folder / "subtract-two-numbers.md").write_text(SUB.format(status=status))
+
+
+def test_a_story_agreed_while_the_loop_runs_is_a_feature_at_the_next_boundary(project, monkeypatch):
+    p = store.load(project)
+    p["plan"] = {"stack": "py", "contract": "c", "tasks": [], "features": [{"id": "F1", "stories": ["US-1"]}]}
+    feature_plan.normalize(p["plan"], ["REQ-1"], p["stories"])
+    store.save(p)
+    checks = []
+    monkeypatch.setattr(acceptance, "ensure_checks", lambda pid, ev, only=None: checks.append(only))
+    files(project, "draft")
+    assert pipeline.between_iterations(project, threading.Event(), "now") is False and not checks  # a draft: nothing
+    files(project, "agreed")
+    assert pipeline.between_iterations(project, threading.Event(), "now") is True and checks == [None]
+    p = store.load(project)
+    assert [(r["id"], r.get("file")) for r in p["requirements"]] == [
+        ("REQ-1", None), ("REQ-2", "subtract-in-the-shell/subtract-two-numbers")]
+    last = p["plan"]["features"][-1]
+    assert (last["id"], last["folder"], last["requirements"], last["stories"]) == \
+        ("F2", "subtract-in-the-shell", ["REQ-2"], ["US-2"])
+    evs, _ = store.read_events(project, 0)
+    assert any(e["text"].startswith("Requirement files: 1 new: subtract-in-the-shell/subtract-two-numbers")
+               for e in evs)
+    assert pipeline.between_iterations(project, threading.Event(), "now") is False  # read once
+
+
+def test_a_build_does_not_start_from_drafts(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    pid = store.create_project("calc", "a calculator")["id"]
+    started = []
+    monkeypatch.setattr(runner, "launch", lambda *a, **k: started.append(a[0]))
+    with pytest.raises(RuntimeError, match="^no requirements yet$"):
+        pipeline.start_build(pid)
+    files(pid, "draft")
+    with pytest.raises(RuntimeError, match="no story is agreed yet.*subtract-in-the-shell: 1 draft"):
+        pipeline.start_build(pid)
+    files(pid, "agreed")
+    (store.main_workspace(pid) / "docs/architecture").mkdir()
+    (store.main_workspace(pid) / "docs/architecture/calculator.md").write_text(SYSTEM)
+    with pytest.raises(RuntimeError, match="no system is agreed yet.*calculator"):
+        pipeline.start_build(pid)
+    assert not started and store.load(pid)["requirements"][0]["file"] == "subtract-in-the-shell/subtract-two-numbers"
+    (store.main_workspace(pid) / "docs/architecture/calculator.md").write_text(SYSTEM.replace("draft", "agreed"))
+    pipeline.start_build(pid)
+    assert started == [pid]

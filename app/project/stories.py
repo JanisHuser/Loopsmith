@@ -114,7 +114,10 @@ def score(s: dict, w: dict[str, float]) -> float | None:
 
 
 def missing(s: dict, reqs: dict[str, dict], min_clarity: int) -> list[str]:
-    """What keeps a story from being ready for implementation."""
+    """What keeps a story from being ready for implementation. A story that is a folder of requirement files
+    (project/filed.py) is complete by its format: it is here because the user agreed every one of them."""
+    if s.get("folder"):
+        return [] if s.get("requirements") else ["requirements (none agreed)"]
     out = []
     st = s.get("story") or {}
     if not all(st.get(k) for k in PARTS):

@@ -13,7 +13,7 @@ User decisions on a running or stopped loop are in actions.py.
 """
 from ..agents.briefs import all_reqs, req_brief
 from ..core import config, guidance, store
-from ..project import exploits, feature_plan, lifecycle
+from ..project import exploits, feature_plan, filed, lifecycle, system_files
 from ..project.concept import concept_text
 from ..workspace import branches
 from . import (acceptance, analysis, attack, audit, build, changes, delivery, discovery, environment, fixing,
@@ -27,8 +27,17 @@ def start_build(pid: str) -> None:
     if exploits.only(p):
         audit.start(pid)
         return
+    read_files(pid)
+    p = store.load(pid)
+    root = store.main_workspace(pid)
     if not p["requirements"]:
-        raise RuntimeError("no requirements yet")
+        drafts = filed.waiting(root)
+        raise RuntimeError("no requirements yet" if not drafts else
+                           "no story is agreed yet, so there is nothing to build. Agree a story on the Requirements "
+                           "page (its requirements are drafts until you do): " + "; ".join(drafts))
+    if filed.only(p) and (systems := system_files.read(root)) and not system_files.agreed(root):
+        raise RuntimeError("no system is agreed yet: nothing is designed from a draft. Agree a system on the "
+                           "Requirements page: " + ", ".join(s["name"] for s in systems))
     open_ = discovery.incomplete(p)
     if open_:
         what = "; ".join(f"{r['id']}: {', '.join(r['missing'])}" for r in open_)
@@ -43,6 +52,16 @@ def start_build(pid: str) -> None:
     except Exception:
         pass
     runner.launch(pid, run)
+
+
+def read_files(pid: str) -> dict:
+    """The project follows its requirement files (project/filed.py): what the user agreed since the last look is a
+    requirement, a story and a feature now. Returns what changed."""
+    root = store.main_workspace(pid)
+    report = store.mutate(pid, lambda p: filed.sync(p, root))
+    if text := filed.said(report):
+        store.emit(pid, "info", f"Requirement files: {text}")
+    return report
 
 
 def to_development(pid: str) -> None:
@@ -77,7 +96,8 @@ def scope_summary(p: dict) -> str:
 def between_iterations(pid: str, stop_ev, where: str, only: set[str] | None = None) -> bool:
     """Iteration boundary: apply what the user queued while the loop ran (changes.py). New stories go into a feature
     of their own; new or changed requirements get acceptance tests (only those in `only`, when given)."""
-    if not changes.apply(pid, where):
+    read = any(read_files(pid).values())
+    if not changes.apply(pid, where) and not read:
         return False
     p = store.load(pid)
     if (p.get("plan") or {}).get("features"):

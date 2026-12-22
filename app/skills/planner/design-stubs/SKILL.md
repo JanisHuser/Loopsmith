@@ -16,6 +16,9 @@ Rules:
   for; a refusal names its exception and, when a caller shows it, its message.
 - The body is empty: Python `raise NotImplementedError`, TypeScript `throw new Error("not implemented")`. Types,
   constants, data classes and the wiring between modules (imports, route registration) are yours to write in full.
+- You never implement. A function you add, or one that only says "not implemented yet", gets an empty body however
+  small the work looks; only wiring of at most five lines is yours (an entry point that passes its arguments on to a
+  stub). finish is refused while a function you added has more, and what is left then is emptied by code.
 - Small stubs: a body the small model cannot write in one reply should have been two stubs. Split it, and let one
   call the other.
 - A stub that needs other functions of the project names them in the last line of its docstring:

@@ -2,18 +2,22 @@
 requirements of one story, and says which requirements each entry point serves. It answers disputed signatures.
 
 It writes code only: no tests, no requirement or system files (ToolBox mode "designer"). The agent that draws mockups
-is the UI designer (app/agents/ui_designer.py). Whether the stubs fit the system file, and that every requirement has
-an entry point, is checked by code, not here.
+is the UI designer (app/agents/ui_designer.py). Its finish is refused while the design is no contract: a function it
+added has a body, a requirement it was given has no entry point, an entry point is no function. Whether the stubs fit
+the system file is checked by code, not here.
 """
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from ..project.stories import lines
+from ..workspace import stubs
 from . import access
 from .base import ToolAgent
 from .briefs import docs, file_tree
 
 _AGREED = re.compile(r"^status:\s*(agreed|done)\s*$", re.M)
+WIRING = 5  # the lines of body a designer may give a function it adds: an entry point that passes on to a stub
+FINISH_REFUSALS = 3  # finishes refused over a design that is no contract before the run ends
 
 
 class Designer(ToolAgent):
@@ -25,17 +29,56 @@ class Designer(ToolAgent):
     access = "designer"
 
     def __init__(self, pid: str, system: str, story: str, extra: str = "", *, brief: str = "",
-                 known: set[str] | None = None, **kw):
+                 known: set[str] | None = None, needs: Iterable[str] = (), **kw):
         """brief and known: for a project whose requirements are not files yet (project.json): the system and the
-        story's requirements as text, and the requirement ids an entry point may be linked to."""
+        story's requirements as text, and the requirement ids an entry point may be linked to. needs: the
+        requirements this run must give an entry point (those no other system's run serves)."""
         super().__init__(pid, **kw)
         self.role = f"{self.name}:{system}"
         self.system_name, self.story, self.extra = system, story, extra
-        self.brief, self.known = brief, known
+        self.brief, self.known, self.needs = brief, known, list(needs)
         self.links: dict[str, list[str]] = {}  # entry point -> the requirements it serves (<story>/<name>)
+        self.before: dict[str, bool] | None = None  # the functions there were when the run began: name -> empty
 
     def hooks(self) -> dict[str, Callable[..., str]]:
         return {"link_entry_point": self.link_entry_point}
+
+    def make_toolbox(self, **limits):
+        tb = super().make_toolbox(**limits)
+        if self.before is None:
+            self.before = {f.name: f.empty for f in stubs.read(self.workspace())}
+        tb.finish_gate, tb.max_refusals = self.check_finish, FINISH_REFUSALS
+        return tb
+
+    def bodies(self) -> dict[str, int]:
+        """The functions this run gave a body that is more than wiring, each with its lines: they were empty, or not
+        there, when the run began. A filled stub and code that was there keep their bodies."""
+        ws, before, out = self.workspace(), self.before or {}, {}
+        for f in stubs.read(ws):
+            if f.empty or not before.get(f.name, True):
+                continue
+            body = stubs.body_of((ws / f.file).read_text(errors="replace"), f.symbol)
+            if (n := len([ln for ln in body.splitlines() if ln.strip()])) > WIRING:
+                out[f.name] = n
+        return out
+
+    def check_finish(self) -> tuple[bool, str]:
+        """The finish gate: (True, "") for a contract, else (False, what is no contract yet and what to do)."""
+        have = {f.name for f in stubs.read(self.workspace())}
+        linked = {r for reqs in self.links.values() for r in reqs}
+        found = [
+            *(f"{name} has a body of {n} lines. You write the contract, not the code: keep its signature and "
+              f"docstring and make the body `raise NotImplementedError` (edit_file). A builder fills it, against "
+              f"tests of what its docstring says" for name, n in self.bodies().items()),
+            *(f"the requirement {r} has no entry point: call link_entry_point with the function that serves it "
+              f"(file:name) and {r}" for r in self.needs if r not in linked),
+            *(f"the entry point {e} is no function of the project: link the function as file:name or "
+              f"file:Class.method, with the path from the project's root" for e in sorted(self.links)
+              if e not in have)]
+        if not found:
+            return True, ""
+        return False, ("error: finish refused, the design is not a contract yet:\n"
+                       + "\n".join(f"- {x}" for x in found) + "\nCorrect that, then call finish again.")
 
     def link_entry_point(self, entry, requirements) -> str:
         names = lines(requirements)

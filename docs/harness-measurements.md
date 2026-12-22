@@ -62,6 +62,17 @@ own time (the architecture feature is built from tickets and is not counted in i
 |---|---|---|---|---|---|---|---|
 | 22 Dec 06:05–08:48, paused 06:24–06:37 (`42041ee`) | 55 min; one ticket implemented the whole library | 2 (two of four stories had nothing left to design) | 0 of 2 | 0 % | 0 | 2 | 4 of 4, 15 tickets in about 130 min |
 
+| 22 Dec 09:28–10:00, stopped by me (`672f7a4`, no switch, plus the import by code) | 11 min from the start of the build, of which the one skeleton ticket 4 min | 1 (two of three stories: the designer implemented the functions itself, 0 stubs) | 1 of 1, at step 4 | 0 % | 0.6 in its story | 0 | 0 of 3; 3 of 8 requirements met after 26 min |
+
+The same two stubs as run 1, alone, on the code of `672f7a4` (a script that calls the ladder directly, the model
+server shared with another run): `merge_recipes` filled at step 3 after 194 s, `scale_recipe` at step 4 after
+1019 s with one dispute of its test, 2 of 2 filled, 0 at the first call. Run 1 filled 0 of 2.
+
+What the second run showed: the designer (30B) wrote the body of `convert_quantity` and of `round_quantity` itself,
+linked no entry point and finished, in 2 of 3 stories. The story then passed its acceptance test on code no stub
+test had seen. Change: the designer's finish is refused while a function it added has a body of more than five
+lines or a requirement has no entry point, and code empties what is left. Not measured yet with the real models.
+
 What the first run showed, and what `c89958c` changed for each:
 
 | Finding | Count in the first run | Change |

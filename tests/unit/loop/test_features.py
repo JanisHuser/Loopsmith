@@ -769,6 +769,30 @@ def test_a_story_built_from_stubs_is_designed_and_filled_instead_of_planned(proj
     assert order == ["design", "code tickets", "checks", "fill", ("rounds", branch)]  # and no planner
 
 
+def test_a_feature_that_ends_writes_done_into_the_files_of_what_passed(project, monkeypatch):
+    from app.loop import stubstory
+    ws = store.workspace(project)
+    (ws / "docs/requirements/add-in-the-shell").mkdir(parents=True)
+    file = ws / "docs/requirements/add-in-the-shell/add-two-numbers.md"
+    file.write_text("---\ntitle: Add two numbers\nstatus: agreed\n---\nIt adds.\n\n## Examples\n- 2 3 → 5\n")
+
+    def change(p):
+        p["requirements"][0].update(file="add-in-the-shell/add-two-numbers", result={"passed": True})
+    store.mutate(project, change)
+    order = []
+    monkeypatch.setattr(stubstory, "on", lambda p: False)
+    monkeypatch.setattr(features, "_plan", lambda *a: "branch")
+    monkeypatch.setattr(acceptance, "ensure_checks", lambda pid, ev, only: None)
+    monkeypatch.setattr(features, "_rounds", lambda *a: True)
+    monkeypatch.setattr(features, "plan_ahead", lambda *a: None)
+    monkeypatch.setattr(features.delivery, "end_feature",
+                        lambda pid, branch, label: order.append(("merged with", "status: done" in file.read_text())))
+    assert features._run_feature(project, threading.Event(), "F1") is True
+    assert order == [("merged with", True)]  # written before the merge, so development gets it with the feature
+    evs, _ = store.read_events(project, 0)
+    assert any("Done, as their files now say: add-in-the-shell/add-two-numbers" in e["text"] for e in evs)
+
+
 # --------------------------------------------------------------------------- the escalation ladder of a spec'd leaf
 def spec_leaf(pid: str) -> None:
     p = store.load(pid)

@@ -14,7 +14,8 @@ app/                   FastAPI backend, one package per layer, one module per co
   web/                   the web process in front of the engine: main (the engine's routes; READS run here on the
                          files inside store.reads_only, the rest is forwarded), engine (forward, WebSocket relay, the
                          mirrored work queue)
-  api/                   HTTP routes, one router per area (projects, sandbox, git, settings, models, …); deps.py;
+  api/                   HTTP routes, one router per area (projects, requirement_files (list, agree), sandbox, git,
+                         settings, models, …); deps.py;
                          webui (an app of its own on SANDBOX_WEB_PORT: relays the web UI of the app in a sandbox)
   core/                  config (env → Settings page → data/settings.json; FIELDS drives the Settings UI),
                          guidance_defaults + guidance (effective guidance, agent prompt block), store (projects,
@@ -41,7 +42,10 @@ app/                   FastAPI backend, one package per layer, one module per co
                          leaf model, again, builder model, supervisor's diagnosis, the user)
   project/               the project's data and its rules, no LLM: requirements (edits keep checks valid),
                          concept, stories, requirement_files (the format of docs/requirements/<story>/<name>.md
-                         and story.md, refused at the save with what to fix), tickets (pool; reports/QA findings live
+                         and story.md, refused at the save with what to fix; agree: only the user's), system_files
+                         (the same for docs/architecture/<system>.md), filed (the files as what the loop builds: an
+                         agreed story is a feature, its requirement files are requirements that keep their REQ
+                         handle; sync at every look, done written by code), tickets (pool; reports/QA findings live
                          in comments), ticket_deps
                          (dependency rules: what a ticket waits for, its ancestors' dependencies and its sub-tasks
                          included; a circle of waiting is refused where it would be set and opened in data that has
@@ -95,7 +99,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          the stub-based loop's roles (loop/stubstory.py calls the designer, the leaf builder, the
                          stub worker and the ContractVerifier; a chat addresses the authors; the BodyReviewer is
                          not called yet): authors (the chats that write requirement and system files, @requirements
-                         and @architect), designer (the contract as stubs), stubs
+                         and @architect), designer (the contract as stubs; its finish is refused while a function
+                         it added has a body, a requirement has no entry point or an entry point is no function), stubs
                          (LeafBuilder: one body in one call; StubWorker: tools on one stub's file),
                          ContractVerifier, BodyReviewer,
                          exploiter (attacks the app in the arena and proves what it finds; ExploitJudge decides
@@ -133,7 +138,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          colour, shape and icon; lanes.js: the Lanes page's lane map and its error state (a ticket that
                          waits for the user); lanepanel.js: its side bar (a lane or a ticket) and a lane in full;
                          phone.js: the phone layout (head, tab bar, Projects, lane cards, requirements sheet);
-                         requirements.js: the read-only Requirements page, stories and requirements are edited on Stories)
+                         requirements.js: the read-only Requirements page, stories and requirements are edited on Stories;
+                         reqfiles.js: the requirement files and system files on that page, with Agree)
 sandbox/               per-project sandbox image (analyzers are installed here)
 model-host/            stdlib-only helper that runs on the GPU PC
 tests/unit/            pytest suite, mirrors app/ (tests/unit/<package>/test_<module>.py)
@@ -151,6 +157,9 @@ docs/                  design specs
 - A skill gives knowledge and tools; the run gives permission (`access`, `guard` and `grants()` of its class).
   A new kind of write permission is a rule in `agents/access.py`, never a branch in `ToolBox`.
   Checking stays a run of its own: the agent that wrote the code never judges it, whatever skill it loads.
+- Requirement files are the source of what is built (`project/filed.py`): never write a requirement of a story of
+  files into project.json by hand, change the file and let `filed.sync` follow. Only the user agrees (the API route);
+  an agent saves drafts only (`agents/access.FORMATS`), code writes `done`.
 - Once a project has stubs (`stubfill.designed`), every worker on a ticket keeps the design: its stubs come with the
   task (skill `designed-code`), a signature or a stub's test is disputed, never changed, the ticket is not split, and
   the finish gate checks the design (`stubfill.kept`). The ticket QA judge is asked only when a ticket changed more

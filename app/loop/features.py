@@ -45,7 +45,7 @@ from ..agents.briefs import existing_code
 from ..agents.builder import is_contradiction
 from ..core import config, guidance, store, swap
 from ..domain import ladder
-from ..project import clarify, exploits, tickets
+from ..project import clarify, exploits, filed, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, held_elsewhere, later_criteria, number,
                                     pending, ready, scope, summary, task_instruction)
 from ..project.feature_plan import ARCH_ID
@@ -173,11 +173,19 @@ def _run_feature(pid: str, stop_ev, sid: str) -> bool:
     if not _rounds(pid, stop_ev, sid, label, branch):
         return False  # the clone and its branch stay; the next run continues there
     feature = _feature(store.load(pid), sid)
+    _mark_done(pid)
     delivery.end_feature(pid, branch, f"Feature {sid} {feature['status']}")
     plan_ahead(pid, stop_ev)  # one model at a time: the next feature is planned while the planning model is loaded
     store.emit(pid, "feature", f"{label}: {feature['status']}"
                + (f" · carried over: {', '.join(feature['carried'])}" if feature["carried"] else ""), feature=sid)
     return True
+
+
+def _mark_done(pid: str) -> None:
+    """The requirement files of what passed say `done` (project/filed.py). Written where the feature was built, so
+    it reaches development with the feature's merge."""
+    if marked := filed.done(store.load(pid), store.workspace(pid)):
+        store.emit(pid, "info", f"Done, as their files now say: {', '.join(marked)}")
 
 
 def feature_branch(feature: dict) -> str:
