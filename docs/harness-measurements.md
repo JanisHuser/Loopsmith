@@ -49,6 +49,7 @@ the best stretch. More tickets are given up on (9 against 6).
 | A ticket's own test file is never moved or deleted (`1fcc674`, 16:41) | moves undone | 1 ticket lost to it (TKT-66) | 0 attempts | not enough data |
 | The QA agent sends a ticket back at most twice (`bdee92c`, 16:41) | send-backs by the QA agent per ticket | TKT-115: 5, five other tickets: 1 each | TKT-115: 1 of 2 counted | not enough data |
 | Routes that are never reached are named (`8d591ff`, 17:33, epoch 1797870810) | the four tickets about `GET /api/v1/recipes/import` | 0 of 4 done; 17 runs, 95 model minutes, 376 minutes of wall time; 3 given up on | — | baseline only |
+| A planner's container goes with its superseded sub-tasks (`1d7d1d0`, 22 Dec 11:22) | tickets of a designed story that can be worked on after a failed QA round | F2: 0 (TKT-22 blocked behind the failed TKT-115; the story stopped for the user at 11:04, after 38 minutes) | TKT-22 cancelled at the story's next round | not enough data (one story; what its next QA round sends back is not seen yet) |
 
 Changes before 21 Dec 11:19 have no row: no baseline was taken for them.
 
