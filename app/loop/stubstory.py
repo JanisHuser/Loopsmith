@@ -186,7 +186,10 @@ def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
 
 
 def _write_tests(pid: str, stop_ev, sid: str, label: str) -> None:
-    """A locked test for every stub that has none: its ticket does not start without one."""
+    """A locked test for every stub that has none: its ticket does not start without one. A test counts only when
+    it fails on the empty stub (stubfill.red_first, counts); what an earlier round took without that is repaired
+    first (stubfill.unproven)."""
+    stubfill.unproven(pid)
     todo = stub_plan.untested(store.load(pid).get("stub_plan") or stub_plan.new())
     if not todo:
         return
@@ -198,9 +201,10 @@ def _write_tests(pid: str, stop_ev, sid: str, label: str) -> None:
         runner.step(pid, "write_tests", f"QA: writing the test of {name}")
         file, symbol = name.split(":")
         source = stubs.source((ws / file).read_text(errors="replace"), symbol)
-        check = ContractVerifier(pid, name, source, signatures, should_stop=stop_ev.is_set,
-                                 meter=runner.meter(store.load(pid))).write_check()
+        check = ContractVerifier(pid, name, source, signatures, unbuilt=stubfill.red_first(ws, name),
+                                 should_stop=stop_ev.is_set, meter=runner.meter(store.load(pid))).write_check()
         runner.check(stop_ev)
+        check = stubfill.counts(pid, ws, name, check)
         if check and check.get("command"):
             stubfill.tested(pid, name, check["command"])
     store.git_commit(pid, f"{sid}: tests of the stubs")

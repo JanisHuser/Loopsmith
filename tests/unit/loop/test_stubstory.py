@@ -310,3 +310,31 @@ def test_what_the_designer_implemented_itself_is_a_stub_again(pid, monkeypatch):
     assert store.load(pid)["stub_plan"]["stubs"]["calc.py:add"]["state"] == "unfilled"
     evs, _ = store.read_events(pid, 0)
     assert any("The designer wrote 1 body(ies) itself" in e["text"] for e in evs)
+
+
+def test_a_test_that_passes_on_the_empty_stub_is_refused_and_never_taken(pid, monkeypatch):
+    """Red before green, by code: the Verifier of the recipe manager's first stub asserted that the stub raises
+    NotImplementedError. It is told at register_check; registering the same again is not taken either."""
+    told, said = [], []
+
+    def agent(pid, role, system, task, tb, **kw):
+        path = tb.root / "calc.py"
+        if role.startswith("designer:"):
+            path.write_text(ADD + path.read_text().replace(CALC.split("\n\n\n")[0] + "\n", MAIN))
+            tb.execute("link_entry_point", {"entry": "calc.py:main", "requirements": "REQ-1"})
+            return {"ok": True, "result": "add is a stub"}
+        for _ in range(2):
+            told.append(tb.execute("register_check", {"req_id": role.partition(":")[2],
+                                                      "command": 'python3 -c "import calc"'})[0])
+        return {"ok": True, "result": "tested"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    emit = store.emit
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text="", **data: (said.append(text), emit(pid, kind, text,
+                                                                                                    **data))[1])
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")
+    assert told[0].startswith("error: not registered") and "still an empty stub" in told[0]
+    assert "must FAIL now" in told[0] and "register_check again" in told[0]
+    plan = store.load(pid)["stub_plan"]
+    assert plan["stubs"]["calc.py:add"]["check"] == "" and stub_plan.untested(plan) == ["calc.py:add"]
+    assert any("not taken" in t for t in said)

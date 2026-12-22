@@ -2,12 +2,18 @@
 the app and the attack are the gates of a story, once every stub it reaches is filled.
 
 A test that reaches another stub that is still empty does not fail the body: the stub is blocked on that one.
+
+Red before green, checked by code: a body that only raises NotImplementedError never passes (EMPTY), and tests that
+pass on the empty stub prove nothing (proves_nothing). The recipe manager's first stub was "filled" at the third step
+with its body still `raise NotImplementedError`: its locked test expected exactly that, so the two real bodies of
+the leaf model had failed it.
 """
 import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..project import checkrules
 from . import stubs
 from .shell import run_shell
 
@@ -17,6 +23,17 @@ from .shell import run_shell
 # -rN: without the summary at the end, which says every failed comparison a second time and pushed the first failure
 # out of what the next try is shown.
 FRESH = 'export PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS="-vvv --tb=short -rN"; '
+EMPTY = ("{name} is still a stub: its body only raises NotImplementedError. Write the body that does what its "
+         "signature and docstring say.")
+_AGAIN = ("Assert what the signature and the docstring promise (the values returned, the cases refused). Correct the "
+          "test file (write_file, edit_file), run it once (it must FAIL now: the body is not written yet), then call "
+          "register_check again.")
+GREEN = ("error: not registered: `{cmd}` passes although {name} is still an empty stub, so it says nothing about a "
+         "body. Register a command that runs every case (for example `python -m pytest -q <your test file>`; a file "
+         "of test functions run with plain `python` runs none of them), and let no case catch the stub's "
+         "NotImplementedError. " + _AGAIN)
+EXPECTS = ("error: not registered: the test of {name} names NotImplementedError. That is what the EMPTY stub raises, "
+           "not what {name} promises: a test that expects it fails every real body. " + _AGAIN)
 _AT = re.compile(r"^(?:\./)?(.+?\.py):(\d+):", re.M)  # mypy and pyright: file:line: ...
 
 
@@ -69,6 +86,8 @@ def run(ws: Path, name: str, check: str, typecheck: str = "", timeout: int = 300
     project's typecheck, "" for none; `{file}` in it is the stub's file."""
     if not check.strip():
         return Result(False, (), f"{name} has no test: the Verifier writes it before the stub is filled")
+    if _empty(ws, name):
+        return Result(False, (), EMPTY.format(name=name))
     code, out = run_shell(FRESH + check, ws, timeout)
     if code:
         blocked = tuple(stubs.blocked_on(out, name))
@@ -80,3 +99,22 @@ def run(ws: Path, name: str, check: str, typecheck: str = "", timeout: int = 300
         if errors:
             return Result(False, (), f"the tests pass, the typecheck fails in the body:\n{errors[-limit:]}")
     return Result(True, (), "")
+
+
+def _empty(ws: Path, name: str) -> bool:
+    return any(f.name == name and f.empty for f in stubs.read(ws))
+
+
+def proves_nothing(ws: Path, name: str, check: str, timeout: int = 300) -> str:
+    """Why the locked tests `check` of the stub `name` cannot count ('' when they can): they expect what only the
+    empty stub does (NotImplementedError, unless its docstring names that itself), or they pass while it is empty. A
+    stub that has a body by now (a test disputed later) is not run for this."""
+    found = next((f for f in stubs.read(ws) if f.name == name), None)
+    if not check.strip() or found is None:
+        return ""
+    wanted = "NotImplementedError"
+    if wanted not in found.signature and any(wanted in text for text in checkrules.sources(ws, check).values()):
+        return EXPECTS.format(name=name)
+    if not found.empty or run_shell(FRESH + check, ws, timeout)[0]:
+        return ""
+    return GREEN.format(cmd=check, name=name)

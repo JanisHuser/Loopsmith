@@ -86,3 +86,60 @@ def test_a_failure_is_said_once_not_again_in_a_summary(ws):
     (ws / "test_mod.py").write_text("import mod\n\n\ndef test_two():\n    assert mod.two() == 2\n")
     out = stubgate.run(ws, "mod.py:two", "python -m pytest test_mod.py").output
     assert out.count("assert 3 == 2") == 1 and "short test summary" not in out
+
+
+STUB = '''def half(x: int) -> float:
+    """Half of x."""
+    raise NotImplementedError("stub: mod.py:half")
+'''
+HOLLOW = '''import mod
+
+
+def test_half():
+    try:
+        mod.half(4)
+        assert False, "should have raised"
+    except NotImplementedError:
+        pass
+
+
+test_half()
+'''
+TEST = ".loopsmith/acceptance/test_half.py"
+RUN = f"PYTHONPATH=. python3 {TEST}"
+
+
+@pytest.fixture
+def stub(ws):
+    (ws / "mod.py").write_text(MOD + "\n\n" + STUB)
+    (ws / ".loopsmith/acceptance").mkdir(parents=True)
+    return ws
+
+
+def test_a_body_that_only_raises_not_implemented_never_passes(stub):
+    """The recipe manager's first stub was "filled" with `raise NotImplementedError`: its locked test expected it."""
+    (stub / TEST).write_text(HOLLOW)
+    res = stubgate.run(stub, "mod.py:half", RUN)
+    assert not res.passed and res.blocked == () and "still a stub" in res.output and "mod.py:half" in res.output
+    assert stubgate.run(stub, "mod.py:quad", CHECK).passed  # a body beside it is not held to that
+
+
+def test_tests_that_pass_on_the_empty_stub_prove_nothing(stub):
+    (stub / TEST).write_text("import mod\n\n\ndef test_half():\n    assert mod.half(4) == 2\n")
+    green = stubgate.proves_nothing(stub, "mod.py:half", RUN)  # defines the test, runs none
+    assert green.startswith("error: not registered") and "register_check again" in green and "pytest" in green
+    (stub / TEST).write_text("import mod\n\nassert mod.half(4) == 2\n")
+    assert stubgate.proves_nothing(stub, "mod.py:half", RUN) == ""  # red on the empty stub
+    assert stubgate.proves_nothing(stub, "mod.py:quad", 'python3 -c "import mod"') == ""  # it has a body by now
+    assert stubgate.proves_nothing(stub, "mod.py:half", "") == stubgate.proves_nothing(stub, "mod.py:gone", "x") == ""
+
+
+def test_a_test_that_expects_not_implemented_is_refused_unless_the_docstring_promises_it(stub):
+    (stub / TEST).write_text(HOLLOW)
+    why = stubgate.proves_nothing(stub, "mod.py:half", RUN)
+    assert "names NotImplementedError" in why and "fails every real body" in why and "register_check again" in why
+    (stub / "mod.py").write_text(MOD + "\n\n" + STUB.replace('"""Half of x."""', '''"""Half of x.
+
+    Raises NotImplementedError for an odd x."""'''))
+    (stub / TEST).write_text(HOLLOW + "assert mod.half(4) == 2\n")
+    assert stubgate.proves_nothing(stub, "mod.py:half", RUN) == ""  # its own promise, and red now
