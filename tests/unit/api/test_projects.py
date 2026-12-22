@@ -29,6 +29,30 @@ def test_creating_a_project_from_existing_code_starts_the_analysis(client, tmp_p
     assert launched == [analysis.job]
 
 
+STORY = "---\ntitle: Add in the shell\n---\nA shell user wants to add integers without another program.\n"
+ADD = ("---\ntitle: Add two numbers\nstatus: agreed\n---\nThe calculator prints the sum of two integers.\n\n"
+       "## Examples\n- 2 and 3 → 5\n- -2 and 5 → 3\n")
+
+
+def test_a_cloned_repo_brings_its_requirements_as_its_requirement_files(client, tmp_path):
+    """One place holds a requirement: docs/requirements/. The copy an older Loopsmith left in .loopsmith/ is not
+    read."""
+    src = tmp_path / "src"
+    src.mkdir()
+    gitrepo.init(src)
+    old = '{"requirements": [{"id": "R1", "title": "from the copy", "description": "old"}]}'
+    gitrepo.commit(src, {"calc.py": "print(1)\n", ".loopsmith/requirements.json": old,
+                         "docs/requirements/add-in-the-shell/story.md": STORY,
+                         "docs/requirements/add-in-the-shell/add-two-numbers.md": ADD}, "init")
+    c, _ = client
+    p = c.post("/api/projects", json={"name": "calc", "repo": {"mode": "clone", "url": str(src)}}).json()
+    assert [(r["title"], r["file"]) for r in p["requirements"]] == [
+        ("Add two numbers", "add-in-the-shell/add-two-numbers")]
+    assert not (store.lsdir(p["id"]) / "requirements.json").exists()
+    fresh = {"name": "calc2", "repo": {"mode": "clone", "url": str(src), "fresh": True}}
+    assert c.post("/api/projects", json=fresh).json()["requirements"] == []  # asked to start without what was there
+
+
 def test_a_new_project_starts_nothing(client):
     c, launched = client
     assert c.post("/api/projects", json={"name": "calc"}).status_code == 200

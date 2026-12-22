@@ -47,6 +47,9 @@ def create(body: ProjectIn):
     elif body.exploiter and body.exploiter not in exploits.MODES:
         raise HTTPException(400, f"unknown exploiter mode {body.exploiter!r}")
     p = guard(store.create_project, body.name, body.description, body.repo.model_dump())
+    if body.repo.mode in ("clone", "fork") and not body.repo.fresh:  # its requirements are its requirement files
+        pipeline.read_files(p["id"])
+        p = store.load(p["id"])
     if body.exploiter:
         p = store.update(p["id"], exploiter=body.exploiter)
     if exploits.only(p):  # a project that starts empty says what to add before it is attacked

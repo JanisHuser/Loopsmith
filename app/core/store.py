@@ -3,7 +3,9 @@
 Runtime state (status, event log) lives in data/projects/<id>/. Everything worth keeping lives in the
 project's git repo under .loopsmith/ so it travels with the code on GitHub:
 
-  .loopsmith/requirements.json   REQUIREMENTS.md   plan.json   CONTRACT.md   REPORT.md
+  .loopsmith/plan.json   CONTRACT.md   REPORT.md
+  (the requirements are files of the project: docs/requirements/, see project/requirement_files.py. Nothing in
+  .loopsmith/ is a copy of them: one place holds a requirement, GONE)
   .loopsmith/acceptance/         locked acceptance tests (verifier only)
   .loopsmith/sessions/*.json     chats (app/chat/sessions.py)
   .loopsmith/sessions/files/     files uploaded to the chats (app/chat/files.py)
@@ -205,12 +207,11 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
     if not (ws / ".gitignore").exists():
         (ws / ".gitignore").write_text(GITIGNORE)
     p = {
-        "id": pid, "name": name, "description": imported.get("description") or description,
+        "id": pid, "name": name, "description": description,
         "status": "draft", "phase_detail": "", "questions": [], "answers": "",
-        "requirements": imported.get("requirements", []), "plan": imported.get("plan"),
-        **({"stories": imported["stories"]} if "stories" in imported else {}),
+        "requirements": [], "plan": imported.get("plan"),
         "built": bool(imported.get("plan")), "iteration": 0, "max_iterations": None,
-        "history": [], "notes": imported.get("notes", []), "repo": repo_state,
+        "history": [], "notes": [], "repo": repo_state,
         "guidance": imported.get("guidance", {}), "gates": {},
         "created": time.time(), "updated": time.time(),
     }
@@ -220,16 +221,10 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
 
 
 def _import_from_repo(ws: Path) -> dict:
-    """Pick up requirements/plan when cloning a repo Loopsmith worked on before."""
+    """Pick up the plan and the guidance when cloning a repo Loopsmith worked on before. Its requirements are its
+    requirement files (docs/requirements/): the project follows them at its first look (project/filed.py, which
+    the route that creates a project calls). A requirements.json an older Loopsmith left is no source."""
     out = {}
-    f = ws / LS / "requirements.json"
-    if f.exists():
-        data = json.loads(f.read_text())
-        out["requirements"] = data.get("requirements", [])
-        out["description"] = data.get("description", "")
-        out["notes"] = data.get("notes", [])
-        if "stories" in data:
-            out["stories"] = data["stories"]
     f = ws / LS / "plan.json"
     if f.exists():
         out["plan"] = json.loads(f.read_text())
@@ -271,16 +266,20 @@ def save(p: dict) -> None:
         _mirror(p)
 
 
+# Copies of the requirements that Loopsmith wrote into .loopsmith/ at every save. A requirement lives in its file
+# under docs/requirements/ and nowhere else in the repo, so they are not written any more, and one that is still
+# there (an older project, a branch merged in) is removed at the next save.
+GONE = ("requirements.json", "REQUIREMENTS.md")
+
+
 def _mirror(p: dict) -> None:
-    """Write the durable parts into the repo so they are versioned with the code."""
+    """Write the durable parts into the repo so they are versioned with the code. Not the requirements (GONE)."""
     d = workspace(p["id"]) / LS
     if not d.parent.exists():
         return
     d.mkdir(exist_ok=True)
-    (d / "requirements.json").write_text(json.dumps(
-        {"name": p["name"], "description": p["description"], "notes": p.get("notes", []),
-         "stories": p.get("stories", []), "requirements": p["requirements"]}, indent=2))
-    (d / "REQUIREMENTS.md").write_text(render_requirements_md(p))
+    for name in GONE:
+        (d / name).unlink(missing_ok=True)
     if p.get("tickets"):
         (d / "tickets.json").write_text(json.dumps(p["tickets"], indent=2))
     if p.get("decisions"):
@@ -303,32 +302,6 @@ def _mirror(p: dict) -> None:
         g.write_text(json.dumps(p["guidance"], indent=2))
     elif g.exists():
         g.unlink()
-
-
-def render_requirements_md(p: dict) -> str:
-    lines = [f"# {p['name']} — Requirements", "", p["description"], ""]
-    if p.get("stories"):
-        lines += ["# User stories", ""]
-        for st in p["stories"]:
-            lines += [f"## {st['id']}: {st['title']}", f"*{st.get('priority', 'must')} · {st.get('complexity') or '?'} "
-                      f"points · {'ready' if st.get('ready') else 'needs clarification'}*", "",
-                      stories.brief(st), ""]
-        lines += ["# Requirements", ""]
-    for r in p["requirements"]:
-        res = r.get("result") or {}
-        state = "✅ verified" if res.get("passed") else ("❌ failing" if res else "⏳ not verified")
-        kind = "non-functional" if r.get("kind") == "non_functional" else "functional"
-        lines += [f"## {r['id']}: {r['title']}",
-                  f"*{kind} · {r.get('priority', 'must')} · {r.get('verification')} · {state}*",
-                  "", r.get("description", ""), ""]
-        if r.get("story_context"):
-            lines += [f"Part of: {', '.join(r.get('stories') or [])}", ""]
-        lines += ["**Acceptance criteria**"]
-        lines += [f"- {c}" for c in r.get("acceptance_criteria", [])]
-        if (r.get("check") or {}).get("command"):
-            lines += ["", f"Check: `{r['check']['command']}`"]
-        lines.append("")
-    return "\n".join(lines)
 
 
 def update(pid: str, **fields) -> dict:

@@ -209,8 +209,8 @@ For cloned repos, existing findings become a baseline and only new ones count. D
 ### Everything lives in the repo
 
 ```
+docs/requirements/<story>/<name>.md    the requirements: the only place one is written down
 .loopsmith/
-  requirements.json  REQUIREMENTS.md   the spec (with verification status)
   plan.json  CONTRACT.md               architecture + interface contract
   acceptance/                          locked acceptance tests
   quality/                             locked analyzer configs

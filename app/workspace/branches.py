@@ -37,7 +37,8 @@ DEV_BRANCH = "development"
 PREFIX = "loopsmith-ai"
 BASE_KEY = "loopsmithBase"
 # Loopsmith's bookkeeping mirror: rewritten from the project state (outside the repo) on every save
-# (app/core/store.py), so a merge conflict in these is settled by writing them again.
+# (app/core/store.py), so a merge conflict in these is settled by writing them again. The first two are no longer
+# written (store.GONE): a branch from before may still bring them, and the next save removes them.
 REGENERATED = frozenset(f".loopsmith/{n}" for n in (
     "requirements.json", "REQUIREMENTS.md", "tickets.json", "DECISIONS.md", "CONCEPT.md", "plan.json", "CONTRACT.md",
     "guidance.json", "REPORT.md"))  # REPORT.md: written again at every QA (a merge agent spent minutes on it)
