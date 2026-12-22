@@ -35,16 +35,22 @@ def completes(p: dict, t: dict) -> set[str]:
     """Requirements the ticket (or its ancestors) serves for which every other leaf of the feature that serves them
     is DONE: after this ticket, they should be met. Only requirements of its feature or an earlier one: a ticket of
     the groundwork (F0) that names a later feature's requirements prepares them, it does not complete them; nor does
-    one whose requirement tickets of another unfinished feature serve too (feature_plan.held_elsewhere)."""
+    one whose requirement tickets of another unfinished feature serve too (feature_plan.held_elsewhere).
+
+    The bug QA filed because a requirement's check fails answers for that check whoever else is open: the check is
+    all it is for. (The recipe manager's "REQ-2 fails QA" had the check at 10 of 11, undid its own files when the
+    unit tests failed, and passed QA at 1 of 11: the user had gone on with the story, the failed tickets of REQ-2
+    were open again, so it completed nothing and was held to no check of REQ-2.)"""
     feature = _feature(p, t)
     allowed = feature_plan.scope(p["plan"], feature) if feature else None
     elsewhere = feature_plan.held_elsewhere(p, feature)
+    filed_for = t.get("key", "").removeprefix("criteria:") if t["type"] == "bug" else ""
     out = set()
     for key in {*t["requirements"], *(r for a in tickets.ancestors(p, t["id"]) for r in a["requirements"])}:
         if (allowed is not None and key not in allowed) or key in elsewhere:
             continue
         others = [x for x in tickets.owners(p, t["feature"], key) if x["id"] != t["id"]]
-        if all(x["status"] == "done" for x in others):
+        if key == filed_for or all(x["status"] == "done" for x in others):
             out.add(key)
     return out
 

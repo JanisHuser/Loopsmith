@@ -71,6 +71,18 @@ def test_a_feature_that_ended_meanwhile_is_held_only_once_its_work_is_on_this_br
         assert ticket_qa.scope_for(store.load(project), ui) == {"REQ-1", "REQ-2"}  # and it must not regress
 
 
+def test_the_bug_filed_for_a_requirements_check_answers_for_it_whoever_else_is_open(project):
+    """The recipe manager's "REQ-2 fails QA" passed QA with REQ-2's check at 1 of 11: the story had been continued,
+    the failed tickets of REQ-2 were open again, and the bug was held to nothing of REQ-2."""
+    p = store.load(project)
+    bug = tickets.file_bug(p, "F2", "REQ-2", "REQ-2 fails QA", "10 of 11 criteria fail", ["REQ-2"], "round 1")
+    assert [t["status"] for t in tickets.owners(p, "F2", "REQ-2") if t["id"] != bug["id"]] == ["done", "ready"]
+    assert ticket_qa.completes(p, bug) == {"REQ-2"} and "REQ-2" in ticket_qa.scope_for(p, bug)
+    assert ticket_qa.completes(p, tickets.get(p, "TKT-2")) == set()  # an ordinary ticket beside it: as before
+    gate = tickets.file_bug(p, "F2", "gate:tests", "the tests gate fails QA", "1 failed", [], "round 1")
+    assert ticket_qa.completes(p, gate) == set()  # a bug of a gate serves no requirement
+
+
 def test_a_requirement_another_unfinished_feature_serves_too_is_not_completed_here(project):
     """The recipe manager's F1 search ticket was held to REQ-1's web, PDF and Word imports, which F6's tickets build."""
     p = store.load(project)
