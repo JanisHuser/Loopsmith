@@ -9,10 +9,10 @@ def test_a_failing_requirement_and_a_blocking_question_come_first():
     p = {"status": "building", "lanes": {"F2": {}, "F5": {}},
          "requirements": [_req("REQ-1", True), _req("REQ-2", False)],
          "plan": {"features": [{"id": "F2", "requirements": ["REQ-2"]}]}, "tickets": [{"id": "TKT-9", "feature": "F5"}],
-         "clarifications": [{"id": "CLR-1", "ref": "TKT-9", "by": "realist", "status": "open"}]}
+         "clarifications": [{"id": "CLR-1", "ref": "TKT-9", "by": "designer", "status": "open"}]}
     assert headlines.of(p) == {"lanes": 2, "lines": [
         {"tone": "bad", "by": "", "text": "REQ-2 failing in F2"},
-        {"tone": "", "by": "realist", "text": "asks a question that blocks F5"}]}
+        {"tone": "", "by": "designer", "text": "asks a question that blocks F5"}]}
 
 
 def test_several_failures_are_one_line_and_the_reason_for_stopping_leads():

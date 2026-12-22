@@ -45,7 +45,7 @@ def test_agreeing_a_story_makes_its_requirements_the_projects_at_once(client):
     p = store.load(pid)
     assert [(q["id"], q["file"], q["acceptance_criteria"]) for q in p["requirements"]] == [
         ("REQ-1", "calculate-in-the-shell/add-two-numbers", ["`add 2 3` → prints 5"])]
-    assert p["stories"][0]["folder"] == "calculate-in-the-shell" and p["stories"][0]["ready"]
+    assert p["stories"][0]["folder"] == "calculate-in-the-shell"
     story = c.get(f"/api/projects/{pid}/requirement-files").json()["stories"][0]
     assert story["status"] == "agreed" and story["requirements"][0]["id"] == "REQ-1"
     evs, _ = store.read_events(pid, 0)

@@ -32,26 +32,6 @@ def test_with_a_reason_existing_code_may_go(tmp_path):
     assert tb.execute("write_file", {"path": "mod.py", "content": "x = 1\n"})[0].startswith("wrote")
 
 
-def test_a_leaf_models_run_may_rewrite_only_its_leafs_own_files(tmp_path):
-    """The recipe manager's leaf model replaced the app's main.py (543 lines) with 21 of its own for a ticket whose
-    files were user/preferences.py and src/utils/unit_converter.py, with a reason: the app no longer started."""
-    for name in ("main.py", "prefs.py"):
-        (tmp_path / name).write_text(BIG)
-    tb, said = box(tmp_path), []
-    tb.on_rewrite = lambda paths, reason: said.append(paths)
-    tb.own = {"prefs.py", "tests/test_prefs.py"}
-    out = tb.execute("allow_rewrite", {"paths": "main.py\nprefs.py", "reason": "needs the get_preferences route"})[0]
-    assert out.startswith("error: not allowed. main.py: not a file of this ticket (its files: prefs.py, tests/")
-    assert "edit_file" in out and "undo_changes" in out and not tb.rewrites and not said  # the way on, same run
-    assert tb.execute("write_file", {"path": "main.py", "content": "x = 1\n"})[0].startswith("error: refused")
-    assert (tmp_path / "main.py").read_text() == BIG
-    assert tb.execute("edit_file", {"path": "main.py", "old": BIG[:20], "new": "import prefs\n" + BIG[:20]})[0] \
-        .startswith("edited")  # a small edit of another ticket's file needs no permission
-    assert "you may now rewrite or delete prefs.py" in tb.execute(
-        "allow_rewrite", {"paths": "prefs.py", "reason": "the stub goes, the real one comes"})[0]
-    assert tb.execute("write_file", {"path": "prefs.py", "content": "x = 1\n"})[0].startswith("wrote")
-
-
 def test_locked_checks_cannot_be_declared_for_a_rewrite(tmp_path):
     (tmp_path / ".loopsmith/acceptance").mkdir(parents=True)
     (tmp_path / ".loopsmith/acceptance/t.sh").write_text("x")
@@ -664,25 +644,6 @@ def test_a_second_module_of_an_existing_name_is_refused_once(tmp_path):
     assert tb.t_write_file("src/models/vendor.py", "class Vendor:\n    x = 1\n").startswith("wrote ")  # no new file
     assert tb.t_write_file("src/app/models/__init__.py", "").startswith("wrote ")
     assert tb.t_write_file("src/app/models/discount.py", "x = 1\n").startswith("wrote ")
-
-
-def test_a_leaf_models_run_never_creates_a_second_module_of_an_existing_name(tmp_path):
-    """The recipe manager's TKT-83: its ticket named recipes/import_service.py, the app's is
-    src/app/services/import_service.py. Refused once, the leaf model wrote the second one: 15 lines nothing imports.
-    Its own test passed on them, QA passed it, and the ticket was done."""
-    (tmp_path / "src" / "app" / "services").mkdir(parents=True)
-    (tmp_path / "src" / "app" / "services" / "import_service.py").write_text(BIG)
-    tb = box(tmp_path)
-    tb.own = {"recipes/import_service.py", "tests/test_units.py"}
-    for _ in range(3):  # however often it asks
-        out = tb.t_write_file("recipes/import_service.py", "class ImportService: ...\n")
-        assert out.startswith("error: not written. recipes/import_service.py would be a second module named like "
-                              "src/app/services/import_service.py")
-        assert "edit_file" in out and "again" not in out and not (tmp_path / "recipes").exists()
-    assert tb.t_write_file("tests/test_units.py", "def test_x(): assert True\n").startswith("wrote ")
-    assert tb.t_write_file("src/app/services/unit_service.py", "x = 1\n").startswith("wrote ")  # a new name is free
-    assert tb.execute("edit_file", {"path": "src/app/services/import_service.py", "old": BIG[:20],
-                                    "new": "import units\n" + BIG[:20]})[0].startswith("edited")
 
 
 def test_an_acceptance_check_run_by_hand_is_run_as_the_gate_runs_it(tmp_path, monkeypatch):

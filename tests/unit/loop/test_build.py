@@ -43,20 +43,12 @@ def test_a_ticket_run_is_one_commit_named_after_the_ticket_with_the_summary_as_b
     fake_builder(monkeypatch, {"summary": "Adds sub() to calc.py.\nREADME mentions it.", "test_results": "3 passed"})
     ws = store.workspace(pid)
     before = git(ws, "rev-parse", "HEAD")
-    res = build.run_builder(pid, threading.Event(), f"builder:{tid}", f"TICKET {tid}: Add subtraction", squash=True,
+    res = build.run_builder(pid, threading.Event(), f"builder:{tid}", f"TICKET {tid}: Add subtraction",
                             ref=("ticket", tid))
     assert git(ws, "rev-list", "--count", f"{before}..HEAD") == "1"
     assert git(ws, "log", "-1", "--format=%B") == (f"{tid}: Add subtraction\n\nAdds sub() to calc.py.\n"
                                                    f"README mentions it.\n\nTests: 3 passed\nAgent: builder:{tid}")
     assert set(res["report"]["files_changed"]) >= {"calc.py", "README.md"}
-
-
-def test_plan_tasks_and_fixes_get_readable_subjects_too(project):
-    pid, _ = project
-    assert build.work_title(pid, "builder:T2", "T2: Parse the input\ndetails", None) == "T2: Parse the input"
-    assert build.work_title(pid, "fixer:REQ-4", "Requirement REQ-4 FAILS verification", ("story", "REQ-4")) == \
-        "Fix REQ-4"
-    assert build.work_title(pid, "builder:TKT-9", "", ("ticket", "TKT-9")) == "builder:TKT-9"  # unknown ticket
 
 
 def test_only_a_ticket_run_gets_the_finish_gate(project, monkeypatch):
@@ -69,7 +61,7 @@ def test_only_a_ticket_run_gets_the_finish_gate(project, monkeypatch):
     assert callable(gates[0]) and gates[2] is None and gates[3] == (None, "")
     run_checks, listing = gates[1]
     assert "backup copies" in listing  # what the finish will check, for the worker's task
-    monkeypatch.setattr(build.finish_gate, "check", lambda p, t, asked: {"passed": False, "text": t})
+    monkeypatch.setattr(build.finish_gate, "check", lambda p, t: {"passed": False, "text": t})
     passed, text = gates[0]()
     assert not passed and text.startswith("error: finish refused") and tid in text
     assert run_checks() == (False, tid)  # the same checks, without the refusal

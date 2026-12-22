@@ -3,7 +3,9 @@ import pytest
 from app.core import store
 from app.agents import builder
 from app.loop import finish_gate
-from app.project import feature_plan, ticket_failures, tickets
+from app.project import ticket_failures, tickets
+
+from .. import plans
 
 REQS = ["REQ-1", "REQ-2", "REQ-3"]
 
@@ -17,10 +19,10 @@ def project(monkeypatch, tmp_path):
     p["requirements"] = [{"id": r, "title": r, "description": "", "acceptance_criteria": [],
                           "verification": "automated", "priority": "must", "check": {"command": f"bash {r}.sh"}}
                          for r in REQS]
-    p["plan"] = {"stack": "py", "contract": "c", "tasks": [],
+    p["plan"] = {"stack": "py", "contract": "c",
                  "features": [{"id": "F1", "goal": "a", "requirements": ["REQ-1"]},
                               {"id": "F2", "goal": "b", "requirements": ["REQ-2", "REQ-3"]}]}
-    feature_plan.normalize(p["plan"], REQS)
+    plans.fill(p["plan"], REQS)
     p["requirements"][0]["result"] = {"passed": True}
     next(f for f in p["plan"]["features"] if f["id"] == "F1")["status"] = "done"
     tickets.add(p, "F2", "api", requirements=["REQ-2"])
@@ -150,54 +152,18 @@ def test_the_worker_is_told_up_front_what_its_finish_checks(project):
     assert finish_gate.listing(project, "TKT-99") == ""
 
 
-@pytest.mark.parametrize("test, command", [
-    ("tests/test_pdf.py::test_parses_title", "python3 -m pytest -q -rA tests/test_pdf.py::test_parses_title"),
-    ("tests/test_pdf.py", "python3 -m pytest -q -rA tests/test_pdf.py"),
-    ("test/pdf.test.js::parses a title", "node --test --test-name-pattern='parses a title' test/pdf.test.js"),
-    ("test/pdf.test.mjs::parse(x)", "node --test --test-name-pattern='parse\\(x\\)' test/pdf.test.mjs"),
-    ("test/pdf.test.ts", "node --test test/pdf.test.ts")])
-def test_a_done_when_test_runs_on_its_own(test, command):
-    assert finish_gate.done_when_command(test) == command
-
-
-def leaf(pid, done_when):
-    def change(p):
-        tickets.get(p, "TKT-1").update(files=["calc.py"], criteria=["REQ-2.1"], done_when=done_when)
-        return p
-    store.mutate(pid, change)
-
-
-def test_a_leaf_owes_its_done_when_tests(project, monkeypatch):
-    ran = []
-    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: ran.append(cmd) or
-                        ((0, "PASSED") if "test_ok" in cmd else (1, "FAILED tests/test_calc.py::test_bad")))
-    ws = store.workspace(project)
-    (ws / "tests").mkdir()
-    (ws / "tests/test_calc.py").write_text("def test_ok(): pass\n")
-    leaf(project, ["tests/test_calc.py::test_ok", "tests/test_calc.py::test_bad", "tests/test_div.py::test_div"])
-    res = finish_gate.check(project, "TKT-1")
-    assert not res["passed"]
-    assert "done_when tests/test_calc.py::test_ok: PASS" in res["text"]
-    assert "done_when tests/test_calc.py::test_bad: FAIL (exit 1)" in res["text"]
-    assert finish_gate.LEAF_OWN in res["text"]
-    assert "done_when tests/test_div.py::test_div: FAIL (missing)" in res["text"]
-    assert "write this test first" in res["text"]
-    assert len(ran) == 2  # a missing file is not run
-    listing = finish_gate.listing(project, "TKT-1")
-    assert "- done_when tests/test_calc.py::test_bad: `python3 -m pytest -q -rA tests/test_calc.py::test_bad`" \
-        in listing
+def unit_tests(monkeypatch, said):
+    """The unit tests of the project fail with said[0], and pass when there is none."""
+    from app.workspace import phases
+    monkeypatch.setattr(phases, "run_tests", lambda *a, **k: {
+        "skipped": False, "passed": not said, "exit": int(bool(said)), "command": "pytest", "output": "".join(said)})
 
 
 def test_a_refusal_names_first_the_later_feature_a_test_of_the_ticket_asks_for(project, monkeypatch):
     """The architecture of a small library got a ticket "integration tests for complete functionality": its own test
     called a function a later feature builds, and the worker's run ended on the same refusal twice."""
     said = ["E   NotImplementedError: not implemented yet (F2)"]
-    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: (1, said[0]))
-    ws = store.workspace(project)
-    (ws / "tests").mkdir()
-    (ws / "tests/test_all.py").write_text("def test_workflow():\n    scale()\n")
-
-    leaf(project, ["tests/test_all.py::test_workflow"])
+    unit_tests(monkeypatch, said)
     store.mutate(project, lambda p: tickets.get(p, "TKT-1").update(feature="F0"))  # a ticket of the architecture
     text = finish_gate.check(project, "TKT-1")["text"]
     assert text.startswith("FIRST: a test ran into the placeholder of F2 (\"not implemented yet (F2)\")")
@@ -211,14 +177,12 @@ def test_a_refusal_names_first_the_route_the_tickets_test_never_reaches(project,
     """Four leaves of the recipe manager were to serve GET /api/v1/recipes/import, declared below
     /api/v1/recipes/{recipe_id}: each test got that route's 500, three were FAILED for the user, and the supervisor
     called the database error unrelated."""
-    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: (1, "E   assert 500 == 200"))
+    said = ["GET /recipes/import: E   assert 500 == 200"]
+    unit_tests(monkeypatch, said)
     ws = store.workspace(project)
-    (ws / "tests").mkdir()
-    (ws / "tests/test_view.py").write_text('def test_page(client):\n    assert client.get("/recipes/import")\n')
     main = ('@app.get("/recipes/{recipe_id}")\ndef read(recipe_id): ...\n\n\n'
             '@app.get("/recipes/search")\ndef search(): ...\n\n\n@app.get("/recipes/import")\ndef page(): ...\n')
     (ws / "main.py").write_text(main)
-    leaf(project, ["tests/test_view.py::test_page"])
     res = finish_gate.check(project, "TKT-1")
     assert not res["passed"]
     assert res["text"].startswith("FIRST: a route this ticket's checks call is never reached")
@@ -227,60 +191,9 @@ def test_a_refusal_names_first_the_route_the_tickets_test_never_reaches(project,
     (ws / "main.py").write_text(main.replace("@app.get(\"/recipes/import\")\ndef page(): ...\n", ""))
     assert "never reached" not in finish_gate.check(project, "TKT-1")["text"]  # nothing to say: only the failure
     (ws / "main.py").write_text(main)
-    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: (0, "PASSED"))
+    said.clear()
     res = finish_gate.check(project, "TKT-1")
     assert res["passed"] and "never reached" not in res["text"]  # said with a refusal, never a reason for one
-
-
-def test_a_leafs_worker_is_told_where_its_tests_stand_before_its_first_step(project, monkeypatch):
-    """A run on the 8B waited 17 minutes for the GPU, then read the same lines 19 times in 26 seconds and ended
-    without having run a test."""
-    ran = []
-    monkeypatch.setattr(finish_gate.deps, "install", lambda ws: ran.append("deps") or None)
-    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: ran.append(cmd) or (
-        (0, "PASSED") if "test_ok" in cmd else (1, "E   assert add(2, 3) == 5\ntests/test_calc.py:4: AssertionError")))
-    ws = store.workspace(project)
-    (ws / "tests").mkdir()
-    (ws / "tests/test_calc.py").write_text("def test_ok(): pass\n")
-    leaf(project, ["tests/test_calc.py::test_ok", "tests/test_calc.py::test_bad", "tests/test_div.py::test_div"])
-    said = finish_gate.standing(project, "TKT-1")
-    assert said.startswith(finish_gate.STANDS + "\ndone_when tests/test_calc.py::test_ok: PASS")
-    assert "done_when tests/test_calc.py::test_bad: FAIL (exit 1)" in said and "E   assert add(2, 3) == 5" in said
-    assert "done_when tests/test_div.py::test_div: FAIL (missing)" in said and "write this test first" in said
-    assert said.endswith(finish_gate.STANDS_RED) and "edit_file" in said
-    assert ran[0] == "deps" and len(ran) == 3  # the dependencies first, as run_tests does; a missing file is not run
-    leaf(project, ["tests/test_calc.py::test_ok"])
-    said = finish_gate.standing(project, "TKT-1")
-    assert said.endswith(finish_gate.STANDS_GREEN) and "do not write it again" in said and "FAIL" not in said
-
-
-def test_a_ticket_without_tests_of_its_own_is_told_nothing_about_them(project, monkeypatch):
-    monkeypatch.setattr(finish_gate, "run_shell", lambda *a, **k: pytest.fail("nothing to run"))
-    assert finish_gate.standing(project, "TKT-1") == "" and finish_gate.standing(project, "TKT-404") == ""
-
-
-def test_a_node_test_name_that_matches_nothing_fails(project, monkeypatch):
-    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: (0, "ℹ tests 0\nℹ pass 0\n"))
-    (store.workspace(project) / "calc.test.js").write_text("")
-    ok, line = finish_gate.done_when(store.workspace(project), "calc.test.js::adds")
-    assert not ok and "FAIL (not found)" in line and "with exactly that name" in line
-
-
-def test_a_ticket_that_is_no_leaf_owes_no_done_when_tests(project):
-    store.mutate(project, lambda p: tickets.get(p, "TKT-1").update(done_when=["tests/x.py::test_x"]) or p)
-    assert "done_when" not in finish_gate.check(project, "TKT-1")["text"]
-    assert "done_when" not in finish_gate.listing(project, "TKT-1")
-
-
-
-@pytest.mark.parametrize("plan_test, cmd", [
-    ("", "python3 -m pytest -q -rA tests/test_a.py::test_x"),
-    ("npm test", "python3 -m pytest -q -rA tests/test_a.py::test_x"),
-    (".venv/bin/python -m pytest -q tests", ".venv/bin/python -m pytest -q -rA tests/test_a.py::test_x"),
-    ("cd backend && uv run pytest -q", "cd backend && uv run pytest -q -rA tests/test_a.py::test_x"),
-])
-def test_a_done_when_test_runs_the_way_the_plan_runs_pytest(plan_test, cmd):
-    assert finish_gate.done_when_command("tests/test_a.py::test_x", plan_test) == cmd
 
 
 def test_a_ticket_whose_playbook_change_breaks_the_run_is_told_to_put_it_back(project, monkeypatch):
@@ -309,40 +222,6 @@ def test_a_ticket_whose_playbook_change_breaks_the_run_is_told_to_put_it_back(pr
     assert "this ticket changed them" not in finish_gate.check(project, "TKT-1")["text"]  # not the playbooks
 
 
-def test_a_done_when_that_names_the_code_file_is_found_by_the_tests_name(project, monkeypatch):
-    """The recipe manager's TKT-46 owed src/app/db/vendor_repository.py::test_import_log_storage: pytest exit 4."""
-    ran = []
-    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: ran.append(cmd) or (0, "PASSED"))
-    ws = store.workspace(project)
-    (ws / "src").mkdir()
-    (ws / "src/repo.py").write_text("def store(): pass\n")
-    ok, line = finish_gate.done_when(ws, "src/repo.py::test_log_storage")
-    assert not ok and "FAIL (missing)" in line and "is the code, not a test file" in line and "under tests/" in line
-    assert not ran
-    (ws / "tests").mkdir(exist_ok=True)
-    (ws / "tests/test_repo_logging.py").write_text("def test_log_storage():\n    assert True\n")
-    ok, line = finish_gate.done_when(ws, "src/repo.py::test_log_storage")
-    assert ok and "(in tests/test_repo_logging.py)" in line
-    assert ran == ["python3 -m pytest -q -rA tests/test_repo_logging.py::test_log_storage"]
-    (ws / "tests/test_other.py").write_text("def test_log_storage():\n    assert True\n")
-    assert not finish_gate.done_when(ws, "src/repo.py::test_log_storage")[0]  # two of that name: nobody guesses
-
-
-def test_a_done_when_test_written_as_a_method_of_a_test_class_is_the_same_test(project, monkeypatch):
-    """The recipe manager's TKT-60: tests/test_mobile_ui.py::test_import_ui_responsive was in class
-    TestMobileImportUI, pytest answered exit 4, and the ticket failed its whole ladder on it."""
-    ran = []
-    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: ran.append(cmd) or
-                        ((0, "PASSED") if "TestUI::test_fits" in cmd else (4, "ERROR: not found")))
-    ws = store.workspace(project)
-    (ws / "tests").mkdir(exist_ok=True)
-    (ws / "tests/test_ui.py").write_text("class TestUI:\n    def test_fits(self):\n        assert True\n")
-    ok, line = finish_gate.done_when(ws, "tests/test_ui.py::test_fits")
-    assert ok and "PASS" in line and ran[-1].endswith("tests/test_ui.py::TestUI::test_fits")
-    ok, line = finish_gate.done_when(ws, "tests/test_ui.py::test_missing")
-    assert not ok and "FAIL (exit 4)" in line
-
-
 def test_a_check_that_cannot_pass_is_not_held_against_the_ticket(project):
     """A worker cannot fix a check that cannot pass whatever the code does, and its finish is not refused over it."""
     acc = store.workspace(project) / ".loopsmith" / "acceptance"
@@ -362,91 +241,11 @@ def test_a_check_that_cannot_pass_is_not_held_against_the_ticket(project):
 def criteria_result(failing, passing=()):
     out = "\n".join(f"FAILED t.py::test_{c.replace('-', '_').replace('.', '_')}_x - got 500 for {c}" for c in failing)
     return {"exit": 1, "passed": False, "output": out, "summary": "",
-            "criteria": {"passed": False, "by": "criteria", "later": [],
+            "criteria": {"passed": False, "by": "criteria",
                          "criteria": {**{c: False for c in failing}, **{c: True for c in passing}}}}
 
 
 GREEN = {"exit": 0, "passed": True, "output": "", "summary": "", "criteria": {}}
-
-
-def own_leaf(project, monkeypatch, criteria, failing):
-    store.mutate(project, lambda p: tickets.get(p, "TKT-1").update(files=["calc.py"], criteria=criteria) or p)
-    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
-        criteria_result(failing.get(req["id"]), ["REQ-9.9"]) if failing.get(req["id"]) else GREEN))
-
-
-def test_the_last_leaf_of_a_requirement_is_held_to_its_own_criteria_and_no_others(project, monkeypatch):
-    """The recipe manager's TKT-42: its own three criteria passed, its done_when tests and the unit tests passed, and
-    its finish was refused for eight criteria of tickets that were done."""
-    own_leaf(project, monkeypatch, ["REQ-2.3"], {"REQ-2": ["REQ-2.1", "REQ-2.2"]})
-    res = finish_gate.check(project, "TKT-1", set())
-    assert res["passed"], res["text"]
-    assert "REQ-2 check: PASS for this ticket's criteria" in res["text"]
-    assert "REQ-2 check: FAIL for REQ-2.1, REQ-2.2" in res["text"] and "not held against it" in res["text"]
-    assert not [t for t in tickets.for_feature(store.load(project), "F2") if t["type"] == "bug"]  # QA files it
-    own_leaf(project, monkeypatch, ["REQ-2.3"], {"REQ-2": ["REQ-2.1", "REQ-2.3"]})
-    for asked in (set(), {"REQ-2"}, None):  # it completes REQ-2: its own criterion is held every time
-        res = finish_gate.check(project, "TKT-1", asked)
-        assert not res["passed"] and "REQ-2 check: FAIL for REQ-2.3 (this ticket's own criteria" in res["text"]
-        assert "got 500 for REQ-2.3" in res["text"] and "got 500 for REQ-2.1" not in res["text"]
-        assert "FAIL for REQ-2.1 (`bash REQ-2.sh`). They are not criteria of this ticket" in res["text"]
-        assert "call finish again" not in res["text"]
-
-
-def test_a_leaf_is_asked_once_a_run_for_its_own_criteria_while_other_tickets_are_open(project, monkeypatch):
-    """Of the 25 criteria of the recipe manager's REQ-2 and REQ-4, 19 failed the check, 17 of them criteria of
-    tickets that were done on unit tests with a mocked database: one route that answered 500 took seven with it."""
-    store.mutate(project, lambda p: tickets.add(p, "F2", "more", requirements=["REQ-2"]) and p)
-    own_leaf(project, monkeypatch, ["REQ-2.3"], {"REQ-2": ["REQ-2.1", "REQ-2.3"]})
-    assert "REQ-2 check, for REQ-2.3: `bash REQ-2.sh`" in finish_gate.listing(project, "TKT-1")
-    asked: set[str] = set()
-    res = finish_gate.check(project, "TKT-1", asked)
-    assert not res["passed"] and "REQ-2 check: FAIL for REQ-2.3 (this ticket's own criteria" in res["text"]
-    assert "(TKT-3 is still open), call finish again" in res["text"] and "REQ-2.1" not in res["text"].split("`:")[0]
-    assert asked == {"REQ-2"}
-    res = finish_gate.check(project, "TKT-1", asked)  # the same run's next finish
-    assert res["passed"] and "REQ-2.3 of this ticket still FAIL" in res["text"] and "TKT-3 is" in res["text"]
-    assert finish_gate.check(project, "TKT-1")["passed"]  # after the merge: said, not held
-    assert not finish_gate.check(project, "TKT-1", set())["passed"]  # run_checks, and the next run
-    own_leaf(project, monkeypatch, ["REQ-2.3"], {"REQ-2": ["REQ-2.1"]})  # the others' fail, its own passes
-    res = finish_gate.check(project, "TKT-1", set())
-    assert res["passed"] and "REQ-2 check: PASS for this ticket's criteria" in res["text"]
-    assert "REQ-2.1" not in res["text"]
-
-
-def test_a_lane_halts_repair_is_held_to_what_the_lane_halted_on(project, monkeypatch):
-    """The recipe manager's vendor lane halted on six tests of REQ-4's check ("no such table: vendors"). Its repair
-    ticket followed a diagnosis that named another defect, changed a column's default and passed its finish gate,
-    which held a ticket without a requirement to no check."""
-    acc = ".loopsmith/acceptance/test_req_3.py"
-
-    def change(p):
-        p["requirements"][2]["check"] = {"command": f"python -m pytest -q {acc}"}
-        fix = tickets.add(p, "F2", "Repair: the id has no default", kind="bug", by="supervisor", priority="A")
-        fix["repairs"] = [f"{acc}::test_REQ_3_1_adds", f"{acc}::test_REQ_3_4_lists", "tests/test_api.py::test_x"]
-        return fix["id"]
-    tid = store.mutate(project, change)
-    assert finish_gate.repairs(store.load(project), tickets.get(store.load(project), tid)) == {
-        "REQ-3": ["REQ-3.1", "REQ-3.4"]}
-    assert finish_gate.repairs(store.load(project), tickets.get(store.load(project), "TKT-1")) == {}
-    assert (f"- REQ-3 check, for REQ-3.1, REQ-3.4: `python -m pytest -q {acc}` (what the lane halted on"
-            in finish_gate.listing(project, tid))
-    now = {"REQ-3": ["REQ-3.1", "REQ-3.2"]}
-    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
-        criteria_result(now.get(req["id"]), ["REQ-3.4"]) if now.get(req["id"]) else GREEN))
-    res = finish_gate.check(project, tid)
-    assert not res["passed"] and "REQ-3 check: FAIL for REQ-3.1 (`" in res["text"], res["text"]
-    assert "this ticket is the repair" in res["text"] and "got 500 for REQ-3.1" in res["text"]
-    now["REQ-3"] = ["REQ-3.2"]  # what the lane halted on passes; the criterion that still fails is another ticket's
-    res = finish_gate.check(project, tid)
-    assert res["passed"] and "REQ-3 check: PASS for what this repair is for" in res["text"], res["text"]
-    now["REQ-3"] = []
-    assert finish_gate.check(project, tid)["passed"]
-    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: (
-        {"exit": 1, "passed": False, "output": "boom", "summary": "", "criteria": {"passed": False, "by": "exit"}}
-        if req["id"] == "REQ-3" else GREEN))  # a check that does not say which criteria fail: all of it
-    res = finish_gate.check(project, tid)
-    assert not res["passed"] and "REQ-3 check: FAIL for the check (`" in res["text"]
 
 
 def test_an_acceptance_check_named_in_the_shell_is_run_as_qa_runs_it(project, monkeypatch):
@@ -454,7 +253,7 @@ def test_an_acceptance_check_named_in_the_shell_is_run_as_qa_runs_it(project, mo
     for REQ-2's test and was answered with its own gate, "All of it passes"."""
     ran = []
 
-    def run_check(ws, req, later=None, plan=None):
+    def run_check(ws, req, plan=None):
         ran.append(req["id"])
         return {**criteria_result(["REQ-3.1"]), "summary": "1 of 2 criteria"} if req["id"] == "REQ-3" else GREEN
     monkeypatch.setattr(finish_gate.verify, "run_check", run_check)
@@ -470,26 +269,6 @@ def test_an_acceptance_check_named_in_the_shell_is_run_as_qa_runs_it(project, mo
     assert finish_gate.by_hand(project, "TKT-1", "pytest .loopsmith/acceptance/") == ""  # no check named: the gate
     assert finish_gate.by_hand(project, "", "pytest .loopsmith/acceptance/test_REQ-1.py").startswith(
         "REQ-1 check: PASS")  # the judge of a requirement: no ticket
-
-
-def test_a_check_run_by_hand_says_which_failing_criteria_are_the_leafs_own(project, monkeypatch):
-    """The recipe manager's TKT-21 (REQ-2.1, .3, .5) had its three criteria passing after five minutes, went on with
-    REQ-2.4, another ticket's, and lost its work on the way."""
-    now = {"result": criteria_result(["REQ-3.1"], ["REQ-3.2"])}
-    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: now["result"])
-    store.mutate(project, lambda p: [r["check"].update(command=f"pytest .loopsmith/acceptance/test_{r['id']}.py -q")
-                                     for r in p["requirements"]] and p)
-    command = "pytest .loopsmith/acceptance/test_REQ-3.py"
-    assert "YOUR criteria" not in finish_gate.by_hand(project, "TKT-1", command)  # no specified leaf: the whole check
-    store.mutate(project, lambda p: tickets.get(p, "TKT-1").update(files=["a.py"], criteria=["REQ-3.2"]) or p)
-    out = finish_gate.by_hand(project, "TKT-1", command)
-    assert "YOUR criteria of REQ-3 (REQ-3.2) all PASS now" in out and "(REQ-3.1) is not this ticket's" in out
-    assert "run_checks now, then finish" in out
-    now["result"] = criteria_result(["REQ-3.1", "REQ-3.2"])
-    out = finish_gate.by_hand(project, "TKT-1", command)
-    assert "this ticket's own: REQ-3.2. Not this ticket's, leave them: REQ-3.1." in out and "all PASS" not in out
-    now["result"] = criteria_result(["REQ-3.2"])
-    assert "ticket's" not in finish_gate.by_hand(project, "TKT-1", command)  # only its own fail: nothing to tell apart
 
 
 def test_what_the_app_logged_is_kept_when_a_failing_check_is_shortened():

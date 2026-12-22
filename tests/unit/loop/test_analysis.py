@@ -4,7 +4,7 @@ import pytest
 
 from app.agents.analyst import Analyst
 from app.core import store
-from app.loop import actions, analysis, discovery, pipeline, runner
+from app.loop import actions, analysis, pipeline, runner
 from app.project import notes
 from tests.unit import gitrepo
 
@@ -96,18 +96,16 @@ def test_the_job_puts_the_status_back(cloned, agent):
     assert p["status"] == "draft" and "Codebase analysed" in p["phase_detail"]
 
 
-def test_drafting_and_the_loop_analyse_first(cloned, monkeypatch):
+def test_a_build_analyses_first(cloned, monkeypatch):
     order = []
     monkeypatch.setattr(analysis, "ensure", lambda pid, ev, force=False: order.append("analysis"))
-    monkeypatch.setattr(discovery, "think", lambda pid: order.append("thinker"))
-    monkeypatch.setattr(discovery, "realize", lambda pid: order.append("realist") or [])
-    discovery.draft(cloned, threading.Event())
-    assert order == ["analysis", "thinker", "realist"]
-    order.clear()
-    monkeypatch.setattr(pipeline, "between_iterations", lambda *a, **k: order.append("changes"))
-    monkeypatch.setattr(pipeline, "_approved_until_build", lambda *a: order.append("plan") and False)
+    monkeypatch.setattr(pipeline, "read_files", lambda pid: order.append("requirements"))
+    monkeypatch.setattr(pipeline.planning, "make_plan", lambda *a: order.append("plan"))
+    for module, name in ((pipeline.environment, "configure"), (pipeline.plan_repair, "heal"),
+                         (pipeline, "to_development"), (pipeline.features, "start")):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
     pipeline.run(cloned, threading.Event())
-    assert order == ["analysis", "changes", "plan"]
+    assert order == ["analysis", "requirements", "plan"]
 
 
 def test_analyse_on_request_only_for_existing_code(projects, cloned, monkeypatch):

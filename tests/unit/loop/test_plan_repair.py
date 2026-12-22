@@ -111,10 +111,8 @@ def test_the_build_checks_the_plan_before_anyone_builds_on_it(project, monkeypat
     for name, module in (("ensure", pipeline.analysis), ("configure", pipeline.environment), ("heal", plan_repair),
                          ("start", pipeline.features)):
         monkeypatch.setattr(module, name, lambda *a, _n=name, **k: calls.append(_n))
-    monkeypatch.setattr(pipeline, "between_iterations", lambda *a, **k: False)
-    monkeypatch.setattr(pipeline, "_approved_until_build", lambda *a: True)
     monkeypatch.setattr(pipeline, "to_development", lambda pid: None)
-    store.mutate(project[0], lambda p: p["plan"].update(features=[{"id": "F0"}]))
+    store.mutate(project[0], lambda p: p["plan"].update(features=[{"id": "F0", "goal": "g", "requirements": [], "status": "todo"}]))
     pipeline.run(project[0], threading.Event())
     assert calls == ["ensure", "configure", "heal", "start"]
 

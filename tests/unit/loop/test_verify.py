@@ -88,26 +88,6 @@ def test_send_back_hands_on_the_tickets_the_reviewer_named(project, monkeypatch)
     assert seen["concerned"] == {"REQ-1": ["TKT-3"]}
 
 
-def test_send_back_says_what_the_check_found_for_a_tickets_own_criteria(project, monkeypatch):
-    seen = {}
-    monkeypatch.setattr(features.tickets, "feature_findings", lambda *a, **kw: seen.update(kw) or [])
-    store.mutate(project, lambda p: p["requirements"][0].update(check={"command": "pytest acc"}))
-    check = {"command": "pytest acc", "exit": 1, "passed": False, "app": "",
-             "output": "FAILED acc/test_req_1.py::test_REQ_1_1_adds - assert 500 == 201\n"
-                       "FAILED acc/test_req_1.py::test_REQ_1_2_lists - assert 404 == 200",
-             "criteria": {"passed": False, "by": "criteria", "later": [],
-                          "criteria": {"REQ-1.1": False, "REQ-1.2": False, "REQ-1.3": True}}}
-    failed = {"id": "REQ-1", "passed": False, "outcome": "FAIL", "check": check, "verdict": None}
-    features.send_back(project, threading.Event(), "F1", [failed], [], {}, "F1 QA round 1")
-    own = seen["own"]
-    mine = own("REQ-1", {"id": "TKT-1", "files": ["a.py"], "criteria": ["REQ-1.1"]})
-    assert "this ticket's criteria REQ-1.1 FAIL" in mine and "test_REQ_1_1_adds" in mine
-    assert "test_REQ_1_2_lists" not in mine  # another ticket's
-    assert own("REQ-1", {"id": "TKT-2", "files": ["b.py"], "criteria": ["REQ-1.3"]}) == ""  # its criteria pass
-    assert own("REQ-1", {"id": "TKT-3", "files": [], "criteria": []}) is None  # no leaf with criteria: as before
-    assert own("REQ-1", {"id": "TKT-4", "files": ["c.py"], "criteria": []}) is None
-
-
 def test_a_requirements_code_is_what_its_tickets_changed(project, tmp_path):
     from app.project import tickets
     from tests.unit.gitrepo import commit, init
@@ -206,19 +186,9 @@ def test_a_failing_check_withdraws_qas_open_question(project, unsure):
 TAP = "ok 1 - REQ-1.1 adds\nnot ok 2 - REQ-1.2 imports from the web\n"
 
 
-def test_a_check_is_held_to_the_criteria_of_its_feature(monkeypatch, tmp_path):
-    ran = []
-    monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, t: ran.append(cmd) or (1, TAP))
-    req = {**REQ, "acceptance_criteria": ["adds", "imports from the web"], "check": {"command": "pytest t.py"}}
-    early = verify.run_check(tmp_path, req, {"REQ-1.2", "REQ-7.1"})
-    assert early["passed"] and "not held now: REQ-1.2" in early["summary"] and ran == ["pytest t.py -rA"]
-    whole = verify.run_check(tmp_path, req)
-    assert not whole["passed"] and whole["summary"].startswith("criteria failing: REQ-1.2")
-
-
 def test_a_criterion_taken_on_since_the_review_is_reviewed(project, reviews):
     def check(*held):
-        v = {"passed": True, "by": "criteria", "criteria": dict.fromkeys(held, True), "later": []}
+        v = {"passed": True, "by": "criteria", "criteria": dict.fromkeys(held, True)}
         return {"exit": 0, "passed": True, "output": "", "criteria": v, "summary": ""}
     p = store.load(project)
     p["requirements"][0].update(acceptance_criteria=["a", "b"], check={"command": "t"})
@@ -304,7 +274,7 @@ def test_a_check_that_cannot_pass_is_not_run(project, monkeypatch, tmp_path):
     monkeypatch.setattr(store, "workspace", lambda pid: tmp_path)
     p = {"iteration": 1, "plan": plan}
     good = {**REQ, "id": "REQ-2", "check": {"command": "bash check.sh"}}
-    checks = verify._run_checks(project, threading.Event(), p, [req, good], set())
+    checks = verify._run_checks(project, threading.Event(), p, [req, good])
     assert list(checks) == ["REQ-2"] and ran == ["bash check.sh"]  # REQ-1 has no check result: the reviewer judges
     assert ("warn", said[0][1]) == said[0] and said[0][1].startswith("REQ-1 check not run, it says nothing about")
     counts = {**req, "check": {"command": 'echo "verified" && [ -f .loopsmith/acceptance/req_4.test.mjs ] && grep -c '
@@ -347,12 +317,12 @@ def test_a_failing_check_run_with_the_app_says_what_the_app_logged(tmp_path, mon
     out = "FAILED t.py::test_REQ_1_1_adds - assert 500 == 201\n1 failed"
     monkeypatch.setattr(verify.phases, "run_app", lambda ws, run, **k: {
         "after_ready": f"{out}\n{verify._CHECK_EXIT}1", "log": log})
-    c = verify.run_check(tmp_path, req, None, {"run": {"start": "uvicorn app:app"}})
+    c = verify.run_check(tmp_path, req, {"run": {"start": "uvicorn app:app"}})
     assert not c["passed"] and c["app"].endswith("  POST /api/v1/vendors/ -> 500")
     assert c["output"].startswith(verify.WITH_APP) and c["output"].endswith(c["app"])
     monkeypatch.setattr(verify.phases, "run_app", lambda ws, run, **k: {
         "after_ready": f"PASSED t.py::test_REQ_1_1_adds\n1 passed\n{verify._CHECK_EXIT}0", "log": log})
-    c = verify.run_check(tmp_path, req, None, {"run": {"start": "uvicorn app:app"}})
+    c = verify.run_check(tmp_path, req, {"run": {"start": "uvicorn app:app"}})
     assert c["passed"] and c["app"] == "" and "vendors" not in c["output"]  # a passing check needs no log
 
 
@@ -365,13 +335,13 @@ def test_a_check_that_imports_the_app_says_what_a_missing_table_means(tmp_path, 
     out = ("E   sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) no such table: recipes\n"
            "FAILED t.py::test_REQ_1_1_lists - sqlalchemy.exc.OperationalError\n1 failed")
     monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, limit: (1, out))
-    c = verify.run_check(tmp_path, req, None, {"run": {}})
+    c = verify.run_check(tmp_path, req, {"run": {}})
     assert c["app"].startswith("What the check's output says about the app:\n  -> The app has no table `recipes`")
     assert c["output"].endswith(c["app"])  # the gate keeps it whole when it shortens the rest (failing_output)
     monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, limit: (1, "FAILED t.py::test_REQ_1_1_lists\n1 failed"))
-    assert verify.run_check(tmp_path, req, None, {"run": {}})["app"] == ""
+    assert verify.run_check(tmp_path, req, {"run": {}})["app"] == ""
     monkeypatch.setattr(verify, "run_shell", lambda cmd, ws, limit: (0, "no such table: x\n1 passed"))
-    assert verify.run_check(tmp_path, req, None, {"run": {}})["app"] == ""  # a passing check needs no hint
+    assert verify.run_check(tmp_path, req, {"run": {}})["app"] == ""  # a passing check needs no hint
 
 
 def test_the_line_that_names_the_error_is_kept_when_details_follow_it():

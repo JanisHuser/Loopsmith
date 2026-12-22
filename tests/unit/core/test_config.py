@@ -60,19 +60,6 @@ def test_settings_come_in_table_of_contents_order():
     assert len(seen) == len(config.FIELDS)
 
 
-def test_settings_saved_under_the_old_sprint_names_still_apply(monkeypatch):
-    monkeypatch.setenv("SPRINT_MAX_ITERATIONS", "7")
-    monkeypatch.setenv("BUILD_MODE", "sprints")
-    assert config.FEATURE_MAX_ITERATIONS == 7 and config.BUILD_MODE == "features"
-    monkeypatch.delenv("SPRINT_MAX_ITERATIONS")
-    config.SETTINGS_FILE.write_text('{"SPRINT_ON_FAIL": "carry_over"}')
-    config._cache["mtime"] = None
-    assert config.FEATURE_ON_FAIL == "carry_over"
-    assert next(r for r in config.public() if r["key"] == "FEATURE_ON_FAIL")["source"] == "settings"
-    config.update({"FEATURE_ON_FAIL": "stop"})  # saving under the new name drops the old one
-    assert config.FEATURE_ON_FAIL == "stop" and "SPRINT_ON_FAIL" not in config.SETTINGS_FILE.read_text()
-
-
 def test_the_leaf_worker_falls_back_to_the_builder_model_then_the_default(monkeypatch):
     monkeypatch.setenv("LLM_MODEL", "default-model")
     assert config.model_for("leaf:TKT-3") == "default-model"
@@ -80,7 +67,7 @@ def test_the_leaf_worker_falls_back_to_the_builder_model_then_the_default(monkey
     assert config.model_for("leaf:TKT-3") == "coder-30b" and config.model_for("builder:TKT-3") == "coder-30b"
     monkeypatch.setenv("MODEL_LEAF", "coder-7b")
     assert config.model_for("leaf:TKT-3") == "coder-7b" and config.model_for("builder:TKT-3") == "coder-30b"
-    assert ("MODEL_LEAF", "Leaf worker") in config.ROLES and config.FIELDS["MODEL_LEAF"][0] == "Models per role"
+    assert ("MODEL_LEAF", "Stub filler") in config.ROLES and config.FIELDS["MODEL_LEAF"][0] == "Models per role"
     leaf = next(r for r in config.role_models() if r["key"] == "MODEL_LEAF")
     assert leaf["effective"] == "coder-7b"
 

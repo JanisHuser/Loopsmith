@@ -243,18 +243,6 @@ def test_a_role_the_mac_does_not_take_stays_on_the_default(monkeypatch):
         assert a.worker.url == b.worker.url == config.LLM_BASE_URL
 
 
-def test_the_loop_can_keep_a_run_off_the_slow_worker(monkeypatch):
-    monkeypatch.setenv("LLM_PARALLEL", "1")
-    monkeypatch.setenv("LLM_WORKERS", f"{MAC} roles=leaf")
-    with workers.placed("leaf:T1"):
-        with workers.placed("leaf:T2", default_only=True) as kept:
-            assert kept.worker.url == config.LLM_BASE_URL
-        with workers.only_default(), workers.placed("leaf:T3") as kept:
-            assert kept.worker.url == config.LLM_BASE_URL and kept.default_only
-        with workers.placed("leaf:T4") as free:
-            assert free.worker.url == MAC
-
-
 def test_a_down_mac_gets_no_new_runs_and_a_run_moves_off_it(monkeypatch):
     monkeypatch.setenv("LLM_PARALLEL", "1")
     monkeypatch.setenv("LLM_WORKERS", f"{MAC} roles=leaf")
@@ -266,8 +254,6 @@ def test_a_down_mac_gets_no_new_runs_and_a_run_moves_off_it(monkeypatch):
             assert q.worker.url == config.LLM_BASE_URL
         workers.mark_down(p.worker)
         assert workers.move(p, p.worker) and p.worker.url == MAC  # both down: the other one is tried anyway
-    with workers.placed("leaf:T4", default_only=True) as only:
-        assert not workers.move(only, only.worker)
 
 
 def _held_elsewhere(role: str) -> threading.Event:
@@ -294,38 +280,6 @@ def _wait_for(cond) -> bool:
 
 def _runs_on(url: str) -> int:
     return sum(m["runs"] for r in workers.status()["workers"] if r["url"] == url for m in r["per_model"])
-
-
-def test_a_run_on_the_mac_moves_to_the_default_once_a_slot_frees_there(monkeypatch):
-    monkeypatch.setenv("LLM_PARALLEL", "1")
-    monkeypatch.setenv("LLM_WORKERS", f"{MAC} model=small roles=leaf")
-    other = _held_elsewhere("leaf:T1")
-    with workers.placed("leaf:T2") as p:
-        assert p.worker.url == MAC
-        assert not workers.promote(p)  # the default's slot is T1's
-        other.set()
-        assert _wait_for(lambda: workers.promote(p))
-        assert p.worker.url == config.LLM_BASE_URL and p.moves == 1
-        assert (_runs_on(config.LLM_BASE_URL), _runs_on(MAC)) == (1, 0)
-        assert not workers.promote(p)  # on the default it stays
-        with workers.placed("leaf:T3") as q:
-            assert q.worker.url == MAC  # the Mac's slot is free again
-    assert _wait_for(lambda: _runs_on(config.LLM_BASE_URL) + _runs_on(MAC) == 0)
-
-
-def test_a_down_default_takes_no_run_up(monkeypatch):
-    monkeypatch.setenv("LLM_PARALLEL", "1")
-    monkeypatch.setenv("LLM_WORKERS", f"{MAC} roles=leaf")
-    other = _held_elsewhere("leaf:T1")
-    with workers.placed("leaf:T2") as p:
-        assert p.worker.url == MAC
-        other.set()
-        assert _wait_for(lambda: _runs_on(config.LLM_BASE_URL) == 0)
-        default = next(w for w in workers.pool() if workers.is_default(w))
-        workers.mark_down(default)
-        assert not workers.promote(p) and p.worker.url == MAC
-        workers.mark_up(default)
-        assert workers.promote(p)
 
 
 def test_a_placement_covers_the_calls_of_its_role_only():

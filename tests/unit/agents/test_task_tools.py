@@ -11,7 +11,7 @@ def project(monkeypatch, tmp_path):
     pid = store.create_project("calc", "a calculator")["id"]
     p = store.load(pid)
     top = tickets.add(p, "S1", "Calculator", "story", "Add and subtract", ["2+2 is 4"])
-    tickets.add(p, "S1", "Parser", parent=top["id"])
+    tickets.add(p, "S1", "Parser")
     ticket_thread.comment(p, top["id"], "user", "use Decimal")
     store.save(p)
     return pid
@@ -20,9 +20,9 @@ def project(monkeypatch, tmp_path):
 def test_read_task_reads_the_own_ticket_or_another_one(project):
     h = task_tools.hooks(project, "builder:TKT-1", "TKT-1")
     own = h["read_task"]()
-    assert own.startswith("TICKET TKT-1 (story, priority B): Calculator") and "- TKT-2 [backlog] Parser" in own
+    assert own.startswith("TICKET TKT-1 (story, priority B): Calculator")
     assert "Comments: 1 — read them with read_comments." in own
-    assert h["read_task"]("tkt-2").startswith("TICKET TKT-2 (task, priority B): Parser\nPart of: TKT-1 Calculator")
+    assert h["read_task"]("tkt-2").startswith("TICKET TKT-2 (task, priority B): Parser")
     assert h["read_task"]("TKT-9").startswith("error:")
 
 
@@ -64,7 +64,7 @@ def test_a_comment_takes_nothing_back_that_another_lane_changed_meanwhile(projec
     lane's ticket transition in between was gone."""
     import threading
     other = []
-    comment = tickets.comment
+    comment = ticket_thread.comment
 
     def slow_comment(p, tid, by, text):  # another lane moves TKT-1 while this one is in the middle of its comment
         t = threading.Thread(target=lambda: store.mutate(
@@ -74,7 +74,7 @@ def test_a_comment_takes_nothing_back_that_another_lane_changed_meanwhile(projec
         t.join(0.3)  # it waits for this lane's step to end
         return comment(p, tid, by, text)
 
-    monkeypatch.setattr(tickets, "comment", slow_comment)
+    monkeypatch.setattr(ticket_thread, "comment", slow_comment)
     h = task_tools.hooks(project, "builder:TKT-2", "TKT-2")
     assert h["write_comment"]("done") == "comment 1 added to TKT-2"
     other[0].join(5)

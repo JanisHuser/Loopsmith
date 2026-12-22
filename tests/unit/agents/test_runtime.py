@@ -623,11 +623,6 @@ def test_a_run_is_placed_for_all_its_calls_and_on_the_mac_takes_no_gpu_turn(monk
     with workers.placed("leaf:T0"):  # the GPU's one slot is taken
         assert runtime.loop("p", "leaf:T1", [{"role": "user", "content": "t"}], tb)["ok"]
     assert seen == [(mac, {})] * 3
-    seen.clear()
-    tb = ToolBox(tmp_path, "builder", ["list_files", "finish"])
-    with workers.only_default():  # the loop keeps this one off the slow worker
-        assert runtime.loop("p", "leaf:T2", [{"role": "user", "content": "t"}], tb)["ok"]
-    assert seen == [(config.LLM_BASE_URL, {config.model_for("leaf:T2"): 1})] * 3
 
 
 def test_reading_what_the_run_has_not_seen_is_progress_up_to_a_limit(tmp_path):

@@ -1,7 +1,7 @@
 import pytest
 
-from app.agents import (analyst, architect, authors, base, chat, designer, devops, judge, merger, qa, realist,
-                        reviewer, scrum_master, stubs, supervisor, thinker, verifier)
+from app.agents import (analyst, architect, base, chat, designer, devops, judge, merger, qa, reviewer, stubs,
+                        supervisor, verifier)
 from app.core import store
 from app.project import skills
 
@@ -17,8 +17,7 @@ def pid(monkeypatch, tmp_path):
 
 
 # their classes are found through base.Agent (roles)
-MODULES = (analyst, architect, authors, designer, devops, merger, qa, realist, reviewer, scrum_master, stubs,
-           supervisor, thinker, verifier)
+MODULES = (analyst, architect, designer, devops, merger, qa, reviewer, stubs, supervisor, verifier)
 
 
 class Reader(base.ToolAgent):
@@ -105,17 +104,15 @@ def test_every_chat_has_its_skills_and_the_question_rules(pid):
         assert "SKILL: chat-rules" in text and "ask_user" in text and "api-style" in text, mode
         assert f"you are @{cls.handle}" in text and f"@{cls.handle} (" not in text
     tb = chat.CHATS["build"](pid).toolbox
-    assert {"debugging", "quality", "run-commands"} <= set(tb.offered) and "split-ticket" not in tb.offered
+    assert {"debugging", "quality", "run-commands"} <= set(tb.offered)
     ask = chat.CHATS["ask"](pid).toolbox
     assert "use_skill" in ask.names and "quality" not in ask.offered
 
 
 def test_no_placeholder_is_left_in_a_prompt(pid):
-    used = {"environment-setup": {"apply_dev": "x", "apply_prod": "y"}, "stories": {"criteria": "clarity"},
-            "story-changes": {"criteria": "clarity"}}
+    used = {"environment-setup": {"apply_dev": "x", "apply_prod": "y"}}
     for name in skills.load():
         assert "{{" not in skills.text(name, pid, **used.get(name, {})), name
-    assert "scores{clarity},dod" in skills.text("story-changes", pid, criteria="clarity")
 
 
 def test_a_run_does_not_start_while_a_restart_is_announced_and_a_chat_does(pid, monkeypatch):

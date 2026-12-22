@@ -79,7 +79,7 @@ def _fresh(name: str, handle: str, said: dict, prev: dict | None) -> dict:
 
 def _requirements(p: dict, live: list[dict], report: dict) -> dict[str, str]:
     """p["requirements"] follows the files. Returns the handle of every requirement file that is built."""
-    by_file = {r[FILE]: r for r in p["requirements"]}
+    by_file = {r.get(FILE) or r["id"]: r for r in p["requirements"]}  # one of an older Loopsmith has no file
     n = _last(p)
     out: list[dict] = []
     handles = {}
@@ -105,7 +105,7 @@ def _requirements(p: dict, live: list[dict], report: dict) -> dict[str, str]:
 def _stories(p: dict, live: list[dict], handles: dict[str, str]) -> dict[str, dict]:
     """p["stories"] follows the folders. Returns the story of every folder that is built."""
     have = p.get("stories") or []
-    by_folder = {s[FOLDER]: s for s in have}
+    by_folder = {s.get(FOLDER): s for s in have}
     out: list[dict] = []
     built = {}
     for story in live:

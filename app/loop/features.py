@@ -265,7 +265,7 @@ def _instruction(p: dict, sid: str, t: dict) -> str:
     if cp := ticket_thread.latest_checkpoint(t):
         work += (f"\n\nCHECKPOINT OF THE LAST RUN ON THIS TICKET (its changes are on this branch):\n{cp}\n"
                  f"Continue from its next steps. Do not read again what it already lists unless you need exact lines.")
-    if feature and feature["id"] == ARCH_ID and stubstory.on(p):
+    if feature and feature["id"] == ARCH_ID and stubstory.on(p) and not existing_code(p):
         work += stubstory.SKELETON
     return task_instruction(p["plan"], feature, work, existing_code(p)) if feature else work
 

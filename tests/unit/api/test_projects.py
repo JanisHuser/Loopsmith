@@ -35,22 +35,17 @@ ADD = ("---\ntitle: Add two numbers\nstatus: agreed\n---\nThe calculator prints 
 
 
 def test_a_cloned_repo_brings_its_requirements_as_its_requirement_files(client, tmp_path):
-    """One place holds a requirement: docs/requirements/. The copy an older Loopsmith left in .loopsmith/ is not
-    read."""
+    """One place holds a requirement: docs/requirements/."""
     src = tmp_path / "src"
     src.mkdir()
     gitrepo.init(src)
-    old = '{"requirements": [{"id": "R1", "title": "from the copy", "description": "old"}]}'
-    gitrepo.commit(src, {"calc.py": "print(1)\n", ".loopsmith/requirements.json": old,
+    gitrepo.commit(src, {"calc.py": "print(1)\n",
                          "docs/requirements/add-in-the-shell/story.md": STORY,
                          "docs/requirements/add-in-the-shell/add-two-numbers.md": ADD}, "init")
     c, _ = client
     p = c.post("/api/projects", json={"name": "calc", "repo": {"mode": "clone", "url": str(src)}}).json()
     assert [(r["title"], r["file"]) for r in p["requirements"]] == [
         ("Add two numbers", "add-in-the-shell/add-two-numbers")]
-    assert not (store.lsdir(p["id"]) / "requirements.json").exists()
-    fresh = {"name": "calc2", "repo": {"mode": "clone", "url": str(src), "fresh": True}}
-    assert c.post("/api/projects", json=fresh).json()["requirements"] == []  # asked to start without what was there
 
 
 def test_a_new_project_starts_nothing(client):
@@ -87,17 +82,6 @@ def test_a_project_that_is_only_attacked_can_start_empty_and_says_what_to_add(cl
     assert p["exploiter"] == "only" and p["repo"]["mode"] == repo and launched == []
     assert "no app to attack yet" in p["phase_detail"] and "Exploitation" in p["phase_detail"]
     assert "no app to attack yet" in c.post(f"/api/projects/{p['id']}/build").json()["detail"]
-
-
-def test_feature_routes_keep_their_old_sprint_urls(client, monkeypatch):
-    c, _ = client
-    calls = []
-    monkeypatch.setattr(api.actions, "reopen_feature", lambda pid, sid: calls.append(("reopen", sid)) or {})
-    monkeypatch.setattr(api.actions, "skip_feature", lambda pid, sid: calls.append(("skip", sid)) or {})
-    for url in ("/api/projects/x/features/F1/reopen", "/api/projects/x/sprints/F2/reopen",
-                "/api/projects/x/features/F3/skip", "/api/projects/x/sprints/F4/skip"):
-        assert c.post(url).status_code == 200
-    assert calls == [("reopen", "F1"), ("reopen", "F2"), ("skip", "F3"), ("skip", "F4")]
 
 
 def test_archive_and_restore_a_project(client):

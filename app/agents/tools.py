@@ -705,7 +705,6 @@ class ToolBox:
         """What read_file answers where there is no file to read, with what to do next."""
         if full.is_dir():
             return f"error: {path} is a directory. list_files(path=\"{path}\") shows what is in it."
-        rel = self._rel(full)
         return f"error: {path} does not exist. list_files shows what does; search without path looks everywhere."
 
     def t_write_file(self, path: str, content: str):

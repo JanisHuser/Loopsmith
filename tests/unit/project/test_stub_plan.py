@@ -176,21 +176,9 @@ def test_a_function_of_the_story_that_no_entry_point_reaches_is_left_out():
     assert '"not implemented yet (F1)"' in said and "`# @calls Service.create`" in said and "Delete it" in said
 
 
-def test_the_unfilled_stubs_of_a_story_designed_again_start_their_ladder_over():
-    p = plan()
-    sp.sync(p, [F(A, calls=(B,)), F(B), F(C), F("m.py:d")], "api", "eat")
-    for name, step in ((A, 0), (B, sp.USER), (C, sp.BIG), ("m.py:d", sp.USER)):
-        p["stubs"][name].update(step=step, failure="x")
-    sp.fill(p, C)
-    assert sp.start_over(p, "cook") == [B]  # not the filled one, not another story's, not one that never tried
-    assert (p["stubs"][B]["step"], p["stubs"][B]["failure"]) == (0, "") and p["stubs"][C]["step"] == sp.BIG
-    assert p["stubs"]["m.py:d"]["step"] == sp.USER and sp.ready(p) == [B]
-
-
 def test_a_failed_try_keeps_its_body():
     p = plan()
     sp.failed(p, B, "assert 1 == 2", "return 1")
     assert (p["stubs"][B]["failure"], p["stubs"][B]["body"]) == ("assert 1 == 2", "return 1")
     sp.failed(p, B, "refused: no body")
     assert p["stubs"][B]["body"] == ""
-

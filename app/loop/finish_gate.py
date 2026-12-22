@@ -104,11 +104,9 @@ def _unit_tests(pid: str, t: dict, ws: Path, plan: dict, lines: list[str]) -> bo
     return True
 
 
-def _plan_test(p: dict) -> str:
-    return str(((p.get("plan") or {}).get("test") or {}).get("command") or "")
-
-
 ACCEPTANCE_FILE = re.compile(r"\.loopsmith/acceptance/[\w./-]*\w")
+
+
 def run_gate(ws: Path, p: dict) -> dict:
     """The run gate in `ws`: the plan's app started in a sandbox of its own, ready, smoke (which never blocks)."""
     g, plan = guidance.effective(p), p.get("plan") or {}
@@ -157,8 +155,7 @@ def by_hand(pid: str, tid: str, command: str, told: str = "") -> str:
         elif c["passed"]:
             out.append(f"{r['id']} check: PASS (`{cmd}`){note}")
         else:
-            out.append(f"{r['id']} check: FAIL (exit {c['exit']}) (`{cmd}`){note}\n{failing_output(c)}"
-                      )
+            out.append(f"{r['id']} check: FAIL (exit {c['exit']}) (`{cmd}`){note}\n{failing_output(c)}")
     return "\n\n".join(out) + f"\n\n{BY_HAND}{told}"
 
 

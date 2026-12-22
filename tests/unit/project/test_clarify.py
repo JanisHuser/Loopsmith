@@ -23,8 +23,6 @@ def test_blocking_question_blocks_the_ticket_until_answered(p):
     tickets.take(p, "S1", "w")
     c = clarify.ask(p, "ticket", t["id"], "Which date format?", "builder:TKT-1")
     assert c["status"] == "open" and t["status"] == "blocked" and t["waiting_on"] == c["id"]
-    tickets.refresh(p, "S1")
-    assert t["status"] == "blocked"  # dependencies do not unblock a question
     assert clarify.ask(p, "ticket", t["id"], "again?", "w") is c  # one open question per ticket
     clarify.answer(p, c["id"], "ISO 8601")
     assert t["status"] == "ready" and not t["waiting_on"] and "A: ISO 8601" in t["description"]
@@ -36,7 +34,7 @@ def test_blocking_question_blocks_the_ticket_until_answered(p):
 def test_assumption_does_not_block(p):
     t = tickets.add(p, "S1", "parse")
     c = clarify.ask(p, "ticket", t["id"], "Locale?", "w", assumption="en-US")
-    assert c["status"] == "assumed" and t["status"] == "backlog"
+    assert c["status"] == "assumed" and t["status"] == "ready"
     assert clarify.pending(p) == [c] and p["decisions"][-1]["kind"] == "assumption"
 
 
@@ -64,13 +62,11 @@ def test_finish_report_and_verdict_outcomes(tmp_path):
     assert v["outcome"] == "FAIL" and v["repro_steps"] == ["run add 2 3", "prints 6"]
 
 
-def test_outcome_and_fix_items_skip_needs_review():
+def test_what_nobody_can_check_needs_the_user_and_is_no_defect():
     nr = {"outcome": "NEEDS_REVIEW"}
     assert verify.outcome(False, None, nr) == "NEEDS_REVIEW"
     assert verify.outcome(False, {"passed": False}, nr) == "FAIL"  # a failing check is a defect
     assert verify.outcome(True, None, None) == "PASS"
-    p = {"requirements": [{"id": "REQ-1", "title": "a", "acceptance_criteria": []}]}
-    assert fixing.fix_items(p, [{"id": "REQ-1", "outcome": "NEEDS_REVIEW"}], [], {}, False) == []
 
 
 def test_changed_files(tmp_path):
