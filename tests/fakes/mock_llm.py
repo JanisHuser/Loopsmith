@@ -262,7 +262,7 @@ def on_refused_finish(msgs):
     last = str(msgs[-1].get("content") or "")
     if not last.startswith("error: finish refused"):
         return None
-    if "design: FAIL" in last:  # STUB_LOOP: the rewrite of calc.py removed the stubs of the design
+    if "design: FAIL" in last:  # a project built from stubs: the rewrite of calc.py removed the stubs of the design
         return tc("undo_changes", paths="calc.py")
     failing = re.findall(r"^(REQ-\d+) check: FAIL", last, re.M)
     if "REQ-2" in failing and "else a - b)" not in json.dumps(msgs):
@@ -312,7 +312,7 @@ def merger_reply(task, msgs, prompt):
     return reply("", [tc("read_file", path=todo[0])], prompt)
 
 
-# The stub loop (setting STUB_LOOP, app/loop/stubstory.py): the designer makes add and sub stubs that main calls, the
+# A project built from stubs (app/loop/stubstory.py): the designer makes add and sub stubs that main calls, the
 # Verifier tests each, the leaf fills them. The first body of sub is deliberately wrong, so its second call shows.
 STUBS = ('def add(a: int, b: int) -> int:\n    """Return a + b."""\n    raise NotImplementedError\n\n\n'
          'def sub(a: int, b: int) -> int:\n    """Return a - b."""\n    raise NotImplementedError\n\n\n')

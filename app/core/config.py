@@ -157,10 +157,6 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                         "before the lane goes on (0 = never)"),
     "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
                               "a worker writes a short status update to its ticket at least this often (0 = off)"),
-    "STUB_LOOP": ("Features", "Build stories from stubs", "bool", False,
-                  "a story is designed as typed functions with empty bodies, and each body is written in one model "
-                  "call and checked by its own tests, instead of planning the story into tickets. Only for Python "
-                  "projects Loopsmith starts itself; stories are then built one at a time"),
     "FEATURE_ON_FAIL": ("Features", "When a feature fails QA", "select", "stop",
                        "stop = the loop stops after the feature's QA rounds, or when its requirements pass but a "
                        "ticket is not done, and asks you (continue = more rounds, or "

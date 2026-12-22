@@ -163,7 +163,9 @@ def _run_feature(pid: str, stop_ev, sid: str) -> bool:
     from_stubs = stubstory.applies(p, feature)  # designed as stubs and filled, instead of planned into tickets
     if from_stubs:
         stubstory.design(pid, stop_ev, feature, label)
-    branch = feature_branch(feature) if from_stubs else _plan(pid, stop_ev, feature, label)
+    if stubstory.on(p):  # no planner: code makes the tickets no stub stands for
+        stubstory.planned(pid, feature, label)
+    branch = feature_branch(feature) if stubstory.on(p) else _plan(pid, stop_ev, feature, label)
     if feature["requirements"]:  # locked before a worker takes the first ticket
         acceptance.ensure_checks(pid, stop_ev, only=set(feature["requirements"]))
     if from_stubs:
@@ -208,7 +210,7 @@ def plan_ahead(pid: str, stop_ev) -> None:
     todo = ahead(p["plan"], runner.lanes_running(pid))
     with store.on_main(pid):  # the Scrum Master reads what is merged so far; the checks' copy is main's
         for feature in todo:
-            if not stubstory.applies(p, feature):  # a story built from stubs gets a design, not tickets
+            if not stubstory.on(p):  # a project built from stubs has no planner: only its checks are written ahead
                 _plan(pid, stop_ev, feature, f"Feature {feature['id']}: {feature['goal']}")
         acceptance.ensure_checks(pid, stop_ev, only={r for f in todo for r in f["requirements"]})
 

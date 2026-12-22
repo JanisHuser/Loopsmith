@@ -37,7 +37,6 @@ class Go:
 @pytest.fixture
 def pid(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
-    monkeypatch.setenv("STUB_LOOP", "true")
     p = store.create_project("calc", "a calculator")
     p["requirements"] = [{"id": r, "title": r, "description": "adds", "acceptance_criteria": ["2 + 3 is 5"],
                           "verification": kind, "priority": "must"}
@@ -79,16 +78,33 @@ def team(monkeypatch, gaps_first=False):
     return runs
 
 
-def test_only_python_projects_loopsmith_started_and_stories_checked_by_tests(pid, monkeypatch):
+def test_a_python_project_loopsmith_started_is_built_from_stubs_and_no_other(pid):
     p = store.load(pid)
     assert stubstory.on(p) and stubstory.applies(p, feature(pid)) and not stubstory.applies(p, feature(pid, "F2"))
+    assert stubstory.automated(p, {"requirements": ["REQ-1", "REQ-2"]}) == ["REQ-1"]
     assert not stubstory.on({**p, "plan": {**p["plan"], "stack": "TypeScript"}})
     named = {**p["plan"], "stack": "fastapi-service", "test": {"command": "python -m pytest -v"}}
     assert stubstory.on({**p, "plan": named})  # the stack is the name of a layout: its tests say it is Python
     assert not stubstory.on({**p, "plan": {**named, "test": {"command": "npm test"}}})
-    assert not stubstory.on({**p, "repo": {"mode": "clone"}})
-    monkeypatch.setenv("STUB_LOOP", "false")
-    assert not stubstory.on(p)
+    assert not stubstory.on({**p, "repo": {"mode": "clone"}})  # code that existed before has no contracts
+
+
+def test_where_no_stub_stands_for_the_work_code_makes_the_ticket_once(pid, monkeypatch):
+    """No Scrum Master in such a project: the architecture is one ticket, a requirement for a reviewer is one."""
+    said = []
+    monkeypatch.setattr(store, "emit", lambda pid, kind, text="", **data: said.append(text))
+    store.mutate(pid, lambda p: feature_plan.normalize(p["plan"], ["REQ-1", "REQ-2"]))
+    arch = feature(pid, feature_plan.ARCH_ID)
+    made = stubstory.planned(pid, arch, "Feature F0")
+    t = store.load(pid)["tickets"][0]
+    assert made == [t["id"]] and (t["title"], t["created_by"], t["feature"]) == ("Project skeleton", "loopsmith", "F0")
+    assert "one test that imports the package" in t["description"] and "1 ticket(s)" in said[0]
+    assert stubstory.planned(pid, arch, "Feature F0") == []
+    assert stubstory.planned(pid, feature(pid), "Feature F1") == []  # its requirement is checked by a test: stubs
+    review = stubstory.planned(pid, feature(pid, "F2"), "Feature F2")
+    t = store.load(pid)["tickets"][1]
+    assert review == [t["id"]] and t["title"] == "REQ-2: REQ-2" and t["requirements"] == ["REQ-2"]
+    assert "Acceptance criteria" in t["description"] and stubstory.planned(pid, feature(pid, "F2"), "F2") == []
 
 
 def test_the_architecture_of_a_project_built_from_stubs_is_a_skeleton_without_the_stories_code(pid, monkeypatch):
@@ -101,8 +117,7 @@ def test_the_architecture_of_a_project_built_from_stubs_is_a_skeleton_without_th
     assert "BUILT FROM STUBS" in features._instruction(p, "F0", arch) and "no function body with logic" in \
         features._instruction(p, "F0", arch)
     assert "BUILT FROM STUBS" not in features._instruction(p, "F1", story)
-    monkeypatch.setenv("STUB_LOOP", "false")
-    assert "BUILT FROM STUBS" not in features._instruction(p, "F0", arch)
+    assert "BUILT FROM STUBS" not in features._instruction({**p, "repo": {"mode": "clone"}}, "F0", arch)
 
 
 def test_a_story_is_designed_once_and_every_stub_it_reaches_gets_a_test(pid, monkeypatch):
@@ -162,7 +177,7 @@ def test_a_stop_ends_the_filling(pid, monkeypatch):
         stubstory.fill(pid, Stop(), "F1", "Feature F1")
 
 
-def test_stories_built_from_stubs_run_one_at_a_time(pid, monkeypatch):
+def test_a_story_built_from_stubs_runs_alone_and_first(pid, monkeypatch):
     launched = []
     monkeypatch.setattr(features, "_launch", lambda pid, sid: launched.append(sid))
 
@@ -176,32 +191,26 @@ def test_stories_built_from_stubs_run_one_at_a_time(pid, monkeypatch):
     assert features.schedule(pid) == [] and launched == ["F1"]
     monkeypatch.setattr(runner, "lanes_running", lambda pid: {"F2"})
     assert features.schedule(pid) == []  # and it waits until the lanes are empty
-    monkeypatch.setenv("STUB_LOOP", "false")
+    store.mutate(pid, lambda p: p.update(repo={"mode": "clone"}))
     monkeypatch.setattr(runner, "lanes_running", lambda pid: {"F1"})
-    assert features.schedule(pid) == ["F2"]  # without stubs, beside the running F1
+    assert features.schedule(pid) == ["F2"]  # a project of the ticket loop: beside the running F1
 
 
-def test_a_story_whose_tickets_were_started_stays_a_ticket_story_and_planned_ones_give_way(pid, monkeypatch):
-    """The stub loop switched on in a project that is half built: the recipe manager had two stories with tickets in
-    work and one planned ahead."""
+def test_tickets_a_scrum_master_planned_before_give_way_to_the_design(pid, monkeypatch):
+    """A project that began with the ticket loop: the recipe manager had stories with planned tickets, some in work."""
     from app.project import tickets
 
     def plan(p):
-        tickets.add(p, "F1", "planned ahead", "story")
-        tickets.add(p, "F1", "another", "story")
+        for name in ("planned", "in work", "tried"):
+            tickets.add(p, "F1", name, "story")
+        tickets.add(p, "F1", "REQ-1 fails QA", "bug", by="qa")
+        p["tickets"][1]["status"], p["tickets"][2]["attempts"] = "in_progress", 1
     store.mutate(pid, plan)
-    p = store.load(pid)
-    assert stubstory.applies(p, feature(pid)) and stubstory.turn(p, [feature(pid)], set()) == [feature(pid)]
-    store.mutate(pid, lambda p: p["tickets"][0].update(status="in_progress"))
-    assert not stubstory.applies(store.load(pid), feature(pid))  # somebody works on it: tickets
-    assert stubstory.turn(store.load(pid), [feature(pid), feature(pid, "F2")], {"F9"}) == \
-        [feature(pid), feature(pid, "F2")]  # stories built from tickets run side by side
-    store.mutate(pid, lambda p: p["tickets"][0].update(status="backlog"))
     said = []
     monkeypatch.setattr(store, "emit", lambda pid, kind, text="", **data: said.append(text))
     team(monkeypatch)
     stubstory.design(pid, Go(), feature(pid), "Feature F1")
     p = store.load(pid)
-    assert [t["status"] for t in p["tickets"]] == ["cancelled", "cancelled"]
-    assert "built from stubs" in p["tickets"][0]["history"][-1]["note"] and "2 ticket(s) planned" in said[0]
-    assert stubstory.applies(p, feature(pid))  # designed: its own later tickets do not change what it is
+    assert [t["status"] for t in p["tickets"]] == ["cancelled", "in_progress", "backlog", "backlog"]
+    assert "built from stubs" in p["tickets"][0]["history"][-1]["note"] and "1 ticket(s) planned" in said[0]
+    assert stubstory.applies(p, feature(pid))

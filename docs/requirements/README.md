@@ -40,12 +40,21 @@ Stories: `describe-the-systems`, `design-before-building`, `build-from-stubs`.
 
 ## What exists
 
-Built and tested, for Python projects. With the setting **Build stories from stubs** (`STUB_LOOP`, off by default)
-the loop builds a story from stubs instead of tickets: the designer writes the stubs, the Verifier a locked test per
-stub, each stub climbs the ladder. This runs inside today's feature loop, on today's requirements (`project.json`,
-not files) and the Architect's plan (not system files); the story's acceptance tests, gates, attack and delivery are
-unchanged, and what they find after the stubs are filled goes to workers as tickets. The architecture (F0) and a
-story with a requirement only a reviewer can judge are still planned into tickets. Stories then run one at a time.
+Built and tested. A Python project Loopsmith starts itself is built from stubs, and there is no switch for it: the
+designer writes a story's stubs, the Verifier a locked test per stub, each stub climbs the ladder. The Scrum Master
+plans nothing in such a project. Where no stub can stand for the work, code makes the ticket: one for the project's
+skeleton (the architecture, F0), one per requirement only a reviewer can judge. This runs inside the feature loop, on
+today's requirements (`project.json`, not files) and the Architect's plan (not system files); the story's acceptance
+tests, gates, attack and delivery are unchanged, and what they find after the stubs are filled goes to workers as
+tickets. Such stories run one at a time.
+
+A project that began with the ticket loop and is Python goes on from stubs: for each story not finished, the tickets
+the Scrum Master planned and nobody started are cancelled with the reason, and the designer designs what the story
+still lacks into the code that exists. Tickets that are done or in work stay.
+
+The ticket loop with its Scrum Master is left for two cases: a project with code that existed before (cloned or
+forked: it has no contracts), and a project in another language (stubs are read from Python only; TypeScript is
+decided, not built).
 
 | Part | Where |
 |---|---|
@@ -60,9 +69,8 @@ story with a requirement only a reviewer can judge are still planned into ticket
 Once a project has stubs, the agents on its tickets follow the design too (`agents.md`): a worker gets the stubs
 with its task (skill `designed-code`), cannot split its ticket, and disputes a signature or a stub's test instead of
 changing it; the finish gate refuses a ticket that removed a stub, changed a signature or broke a filled stub's
-tests; the ticket QA judge is asked only when a ticket changed more than Python code. The Scrum Master still plans
-the architecture (F0) and stories with a review-only requirement; Supervisor and Merger run only for tickets, which
-are the fallback there; the Architect still writes one plan, not system files.
+tests; the ticket QA judge is asked only when a ticket changed more than Python code. Supervisor and Merger run only
+for tickets, which are the fallback there; the Architect still writes one plan, not system files.
 
 A chat addresses the two authors as `@requirements` and `@architect`. What `@requirements` saves is checked at
 the save (`app/project/requirement_files.py`): the header, title and file name, one sentence, one to five examples

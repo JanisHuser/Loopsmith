@@ -757,14 +757,16 @@ def test_a_story_built_from_stubs_is_designed_and_filled_instead_of_planned(proj
     from app.loop import stubstory
     order = []
     monkeypatch.setattr(stubstory, "applies", lambda p, f: True)
+    monkeypatch.setattr(stubstory, "on", lambda p: True)
     monkeypatch.setattr(stubstory, "design", lambda pid, ev, f, label: order.append("design"))
+    monkeypatch.setattr(stubstory, "planned", lambda pid, f, label: order.append("code tickets"))
     monkeypatch.setattr(stubstory, "fill", lambda pid, ev, sid, label: order.append("fill"))
     monkeypatch.setattr(features, "_plan", lambda *a: order.append("plan"))
     monkeypatch.setattr(acceptance, "ensure_checks", lambda pid, ev, only: order.append("checks"))
     monkeypatch.setattr(features, "_rounds", lambda *a: order.append(("rounds", a[4])) or False)
     assert features._run_feature(project, threading.Event(), "F1") is False
     branch = features.feature_branch(store.load(project)["plan"]["features"][1])
-    assert order == ["design", "checks", "fill", ("rounds", branch)]
+    assert order == ["design", "code tickets", "checks", "fill", ("rounds", branch)]  # and no planner
 
 
 # --------------------------------------------------------------------------- the escalation ladder of a spec'd leaf
@@ -868,10 +870,9 @@ def test_with_one_model_at_a_time_every_feature_is_planned_and_checked_before_an
     features.plan_ahead(project, threading.Event())
     assert order == ["F0", "F1", "F2", ("checks", {"REQ-1", "REQ-2"})]  # in plan order, the architecture first
     order.clear()
-    monkeypatch.setenv("STUB_LOOP", "true")  # a story built from stubs gets a design, not tickets: only its checks
-    store.mutate(project, lambda p: p["plan"].update(stack="Python 3"))
+    store.mutate(project, lambda p: p["plan"].update(stack="Python 3"))  # built from stubs: no planner, only checks
     features.plan_ahead(project, threading.Event())
-    assert order == ["F0", ("checks", {"REQ-1", "REQ-2"})]
+    assert order == [("checks", {"REQ-1", "REQ-2"})]
 
 
 def test_the_ticket_for_the_loaded_model_is_taken_first(project, monkeypatch):

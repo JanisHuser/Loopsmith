@@ -367,20 +367,18 @@ def for_feature(p: dict, sid: str) -> list[dict]:
 
 
 UNSTARTED = ("backlog", "ready", "blocked")
-
-
-def started(p: dict, sid: str) -> bool:
-    """Whether work on the feature's tickets has begun: one was taken, tried or has ended."""
-    return any(t["status"] not in (*UNSTARTED, "cancelled") or t.get("attempts") for t in for_feature(p, sid))
+PLANNER = "scrum-master"
+CODE = "loopsmith"  # who made a ticket no agent planned: the skeleton, a requirement only a reviewer can judge
 
 
 def supersede(p: dict, sid: str, why: str) -> list[str]:
-    """Cancel the tickets of a feature that were planned and never started: the feature is built another way (from
-    stubs). Returns their ids. A ticket somebody worked on stays."""
-    gone = [t for t in for_feature(p, sid) if t["status"] in UNSTARTED and not t.get("attempts")]
+    """Cancel the tickets the Scrum Master planned for a feature and nobody started: the feature is built from stubs.
+    Returns their ids. A ticket somebody worked on stays, and so does one QA, a supervisor or code made."""
+    gone = [t for t in for_feature(p, sid)
+            if t["status"] in UNSTARTED and not t.get("attempts") and t.get("created_by") == PLANNER]
     for t in gone:
         t["status"] = "cancelled"
-        t["history"].append({"t": _now(), "status": "cancelled", "by": "scrum-master", "note": why})
+        t["history"].append({"t": _now(), "status": "cancelled", "by": CODE, "note": why})
     return [t["id"] for t in gone]
 
 

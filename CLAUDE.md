@@ -119,8 +119,9 @@ app/                   FastAPI backend, one package per layer, one module per co
                          commands do not work, keeping only what provably gets further), discovery, environment,
                          changes (queued edits), actions (user decisions), stubfill (a design becomes the stub
                          plan; a stub climbs the ladder until its gate passes; at the dispute step code asks the
-                         Verifier and the designer itself), stubstory (a story built from stubs
-                         instead of tickets, inside its feature's job: setting STUB_LOOP, off by default),
+                         Verifier and the designer itself), stubstory (how a Python project Loopsmith
+                         starts is built: a story from stubs, inside its feature's job; no Scrum Master, code
+                         makes the tickets no stub stands for: the skeleton, a requirement for a reviewer),
                          delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)
   chat/                  chats: sessions (turns as queue items, a saved per-chat queue for messages sent while busy,
@@ -234,8 +235,9 @@ LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LOOPSMITH_ENGINE=http://127.0.0.1:
   a setup command that fails (plan repair corrects it) and builds a calculator with a deliberate bug and a deliberately
   broken check: the finish gate refuses the worker's finish, it
   fixes the bug and disputes the check, so the fix and dispute paths both run.
-  With `STUB_LOOP=true` the stories checked by tests are built from stubs: the designer makes `add` and `sub` stubs,
-  the first body of `sub` is deliberately wrong, so the second step of the ladder runs.
+  The calculator is a Python project Loopsmith starts, so it is built from stubs: the architecture is one ticket
+  made by code, the designer makes `add` and `sub` stubs, the first body of `sub` is deliberately wrong, so the
+  second step of the ladder runs.
 - After UI changes, check the page in the browser (Settings → Development guidance; New project (`#/new`); project tabs
   Lanes (open a lane, a ticket, the full view), Requirements (open one), Chat (answer a question card; open a screen under Mockups in the chat sidebar,
   draw a box in the full-screen studio, send markups), Code, Sandboxes, Exploitation (its lanes and the setup form), the menu of the project's name → Full log, Stories, Guidance, Quality incl. the

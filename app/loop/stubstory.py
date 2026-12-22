@@ -1,28 +1,35 @@
-"""A story built from stubs instead of tickets (setting STUB_LOOP), inside its feature's lane: the designer writes
-the story's functions with empty bodies, the Verifier writes a locked test per stub, and every stub is filled along
-the ladder (app/loop/stubfill.py). Everything around it stays the feature loop's (app/loop/features.py): the
-acceptance tests of the requirements, the gates of the story, the attack, delivery. What those find after the stubs
-are filled goes to workers as tickets, as before.
+"""How a Python project Loopsmith starts itself is built: from stubs, not from a Scrum Master's plan. Inside a
+story's lane the designer writes the story's functions with empty bodies, the Verifier writes a locked test per stub,
+and every stub is filled along the ladder (app/loop/stubfill.py): a ticket is one unfilled stub. Everything around it
+stays the feature loop's (app/loop/features.py): the acceptance tests of the requirements, the gates of the story,
+the attack, delivery. What those find after the stubs are filled goes to workers as tickets.
 
-Only for Python projects Loopsmith starts itself, and only for a story whose requirements are all checked by a test:
-the architecture (F0) and a story with a requirement only a reviewer can judge are planned into tickets as before. The
-requirements are still the project's (project.json): the designer gets them as text and links entry points to
-their ids. Stubs are designed in the story's clone, so such a story runs alone (turn, for features.schedule).
+Where no stub can stand for the work, code makes the ticket, never a planner (planned): the architecture (F0) is one
+ticket for the project's skeleton, and a requirement only a reviewer can judge (a README, a look) is one ticket.
+
+Not for a project with code that existed before (cloned, forked: it has no contracts) and not for another language
+(stubs are read from Python only): those keep the ticket loop with its Scrum Master. The requirements are still the
+project's (project.json): the designer gets them as text and links entry points to their ids. Stubs are designed in
+the story's clone, so such a story runs alone (turn, for features.schedule).
 """
 import re
 
-from ..agents.briefs import existing_code
+from ..agents.briefs import existing_code, req_brief
 from ..agents.designer import Designer
 from ..agents.verifier import ContractVerifier
-from ..core import config, store
+from ..core import store
 from ..project import stub_plan, tickets
+from ..project.feature_plan import ARCH_ID
 from ..workspace import clones, stubs
 from . import runner, stubfill
 
-TYPECHECK = "mypy --ignore-missing-imports --no-error-summary --no-color-output {file} 2>&1"
+# var-annotated is off: a local the typecheck cannot infer (`seen = defaultdict(float)`) breaks no contract, and
+# cost the 8B its first call on a body whose tests passed.
+TYPECHECK = ("mypy --ignore-missing-imports --no-error-summary --no-color-output --disable-error-code var-annotated "
+             "{file} 2>&1")
 
 
-# What the architecture ticket of a project built from stubs is told besides (features.py): the stub loop's first run
+# What a ticket of the architecture of such a project is told besides (features.py): the stub loop's first run
 # with real models got an architecture that implemented every function, so two stories had nothing left to design.
 SKELETON = ("\n\nTHE STORIES OF THIS PROJECT ARE BUILT FROM STUBS, after the architecture: a designer writes each "
             "story's functions with their types and docstrings, and each body is written and tested on its own. So "
@@ -30,7 +37,7 @@ SKELETON = ("\n\nTHE STORIES OF THIS PROJECT ARE BUILT FROM STUBS, after the arc
             "nothing of a story: no function body with logic, and no test that calls a function of a later feature. "
             "A function the contract names is at most its signature and `raise NotImplementedError(\"not "
             "implemented yet (F<n>)\")`.")
-PLANNED = "planned before the stub loop was switched on: the story is built from stubs instead"
+PLANNED = "planned by the Scrum Master before: the story is built from stubs instead"
 _PYTEST = re.compile(r"\bpytest\b|\bpython3? -m unittest\b")
 
 
@@ -43,17 +50,51 @@ def python(plan: dict) -> bool:
 
 
 def on(p: dict) -> bool:
-    """Whether this project's stories are built from stubs."""
-    return bool(config.STUB_LOOP) and not existing_code(p) and python(p.get("plan") or {})
+    """Whether this project is built from stubs: Python, and started by Loopsmith."""
+    return not existing_code(p) and python(p.get("plan") or {})
+
+
+def automated(p: dict, feature: dict) -> list[str]:
+    """The feature's requirements that a test checks: the ones its stubs are designed for."""
+    mine = feature.get("requirements") or []
+    return [r["id"] for r in p["requirements"] if r["id"] in mine and r["verification"] == "automated"]
 
 
 def applies(p: dict, feature: dict) -> bool:
-    """A story whose requirements are all checked by a test. One with a requirement that only a reviewer can judge
-    (a README, a look) is planned into tickets as before: no stub would stand for that work. So is a story whose
-    tickets were started before the stub loop was switched on: it stays what it is."""
-    reqs = [r for r in p["requirements"] if r["id"] in (feature.get("requirements") or [])]
-    return (on(p) and bool(reqs) and all(r["verification"] == "automated" for r in reqs)
-            and (bool(feature.get("designed")) or not tickets.started(p, feature["id"])))
+    """A story with a requirement checked by a test is designed as stubs. One that has only requirements a reviewer
+    can judge, and the architecture, get their tickets from code (planned)."""
+    return on(p) and bool(automated(p, feature))
+
+
+SKELETON_TITLE = "Project skeleton"
+SKELETON_TICKET = ("Set the project up so that its stories can be designed into it: the package and its modules as the "
+                   "plan's layout says, the plan's setup command and test command working, one test that imports the "
+                   "package and passes, and the plan's run command if it has one. Done when the plan's test command "
+                   "exits 0 in a fresh checkout.")
+
+
+def planned(pid: str, feature: dict, label: str) -> list[str]:
+    """The tickets of a feature no stub stands for, made by code once: the skeleton for the architecture, one ticket
+    per requirement only a reviewer can judge. Returns the ids of the new ones."""
+    sid = feature["id"]
+
+    def add(p: dict) -> list[str]:
+        have = {t["key"] for t in tickets.for_feature(p, sid)}
+        new = []
+        if sid == ARCH_ID and not tickets.for_feature(p, sid):
+            new.append(tickets.add(p, sid, SKELETON_TITLE, "task", SKELETON_TICKET, by=tickets.CODE, key="skeleton"))
+        for r in p["requirements"]:
+            key = f"review:{r['id']}"
+            if r["id"] in (feature.get("requirements") or []) and r["verification"] != "automated" \
+                    and key not in have:
+                new.append(tickets.add(p, sid, f"{r['id']}: {r['title']}", "story", req_brief(r),
+                                       requirements=[r["id"]], by=tickets.CODE, key=key))
+        return [t["id"] for t in new]
+    made = store.mutate(pid, add)
+    if made:
+        store.emit(pid, "feature", f"{label}: {len(made)} ticket(s) where no stub stands for the work "
+                   f"({', '.join(made)})", feature=sid)
+    return made
 
 
 def turn(p: dict, todo: list[dict], running: set[str]) -> list[dict]:
@@ -74,7 +115,9 @@ def _system(p: dict) -> str:
 
 def design(pid: str, stop_ev, feature: dict, label: str) -> None:
     """The designer's run for the story, once, and the locked tests of its stubs. A design with gaps is sent back to
-    the designer once; what is still missing then shows in the story's gates."""
+    the designer once; what is still missing then shows in the story's gates. Tickets a Scrum Master planned for the
+    story before (a project that began with the ticket loop) and nobody started are cancelled: the design is the
+    plan."""
     sid = feature["id"]
     if not feature.get("designed"):
         gone: list[str] = []
@@ -90,14 +133,15 @@ def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
     sid, extra = feature["id"], ""
     for _ in range(2):
         p = store.load(pid)
+        reqs = automated(p, feature)  # the others are a reviewer's: no entry point serves them
         runner.phase(pid, "planning", f"{label} · design")
         runner.step(pid, "feature_planning", f"Designer: the stubs of {sid}")
-        made = Designer(pid, _system(p), sid, extra, brief=stubfill.design_brief(p, feature),
-                        known=set(feature["requirements"]), should_stop=stop_ev.is_set,
+        brief = stubfill.design_brief(p, {**feature, "requirements": reqs})
+        made = Designer(pid, _system(p), sid, extra, brief=brief, known=set(reqs), should_stop=stop_ev.is_set,
                         meter=runner.meter(p)).design()
         runner.check(stop_ev)
         reopened = stubfill.take_design(pid, _system(p), sid, made["links"], TYPECHECK)
-        gaps = stub_plan.gaps(store.load(pid)["stub_plan"], feature["requirements"])
+        gaps = stub_plan.gaps(store.load(pid)["stub_plan"], reqs)
         if not gaps:
             break
         extra = "\n\nYOUR DESIGN HAS GAPS. Close them, then finish:\n" + "\n".join(f"- {g}" for g in gaps)
