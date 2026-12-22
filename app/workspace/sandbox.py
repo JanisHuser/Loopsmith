@@ -31,7 +31,8 @@ first start applies the profile's playbooks and saves the result as the project'
 old .loopsmith/sandbox/setup.sh.
 
 Storage: in Docker, Loopsmith's data lives on a named volume (LOOPSMITH_DATA_VOLUME) and the sandbox mounts the
-project's sub-path of it. Running Loopsmith natively, set LOOPSMITH_DATA_HOST_PATH to bind-mount instead.
+project's sub-path of it. Started without Docker, its data folder is mounted (LOOPSMITH_DATA_HOST_PATH: that folder's
+path as the Docker daemon knows it, when it is another one).
 """
 import os
 import re
@@ -49,7 +50,8 @@ from .provision import SandboxError
 from .provision import terraform as tf
 
 DATA_VOLUME = os.environ.get("LOOPSMITH_DATA_VOLUME", "")
-DATA_HOST_PATH = os.environ.get("LOOPSMITH_DATA_HOST_PATH", "")
+IN_DOCKER = Path("/.dockerenv").exists()
+DATA_HOST_PATH = os.environ.get("LOOPSMITH_DATA_HOST_PATH", "" if IN_DOCKER else str(config.DATA_DIR))
 BUILD_CONTEXT = Path(__file__).resolve().parents[2] / "sandbox"
 LABEL = "loopsmith.project"
 DISPLAY = ":99"
@@ -73,13 +75,15 @@ def _docker():
 
 
 def enabled() -> bool:
-    return config.SANDBOX == "container" and bool(DATA_VOLUME or DATA_HOST_PATH)
+    """Whether commands run in sandboxes. When they should and cannot (problem), they do not run at all."""
+    return bool(config.SANDBOX == "container")
 
 
 def problem() -> str:
-    """Why commands run unsandboxed although sandboxes are wanted; '' when they do not. Asks no Docker."""
-    if config.SANDBOX == "container" and not (DATA_VOLUME or DATA_HOST_PATH):
-        return "no LOOPSMITH_DATA_VOLUME / LOOPSMITH_DATA_HOST_PATH configured; commands run unsandboxed"
+    """Why no sandbox can be made; '' when one can. Asks no Docker."""
+    if enabled() and not (DATA_VOLUME or DATA_HOST_PATH):
+        return ("Loopsmith runs in Docker and does not know where its data is: set LOOPSMITH_DATA_VOLUME (the name of "
+                "the volume) or LOOPSMITH_DATA_HOST_PATH (the folder on the host)")
     return ""
 
 
@@ -277,6 +281,7 @@ def ensure_image():
             raise SandboxError(f"could not build sandbox image: {e}") from e
 
 
+MAX_PROCESSES = 4096  # a command that starts processes without end stops here
 MOUNTS = "v3"  # one read-write mount of the workspace (v2 had .loopsmith/ read-only on top)
 
 
@@ -330,7 +335,7 @@ def _create(s: provision.SandboxSpec, pid: str) -> None:
     _docker().containers.create(
         s.image, name=s.name, working_dir=s.working_dir, labels=s.labels, init=s.init, mounts=[mount],
         hostname=s.hostname, shm_size=s.shm_size, mem_limit=s.memory,
-        nano_cpus=int(s.cpus * 1e9) if s.cpus else None, environment=s.env)
+        nano_cpus=int(s.cpus * 1e9) if s.cpus else None, environment=s.env, pids_limit=MAX_PROCESSES)
 
 
 def _destroy(sandbox_name: str, pid: str) -> None:
@@ -355,6 +360,8 @@ def ensure(pid: str, sid: str = "", prof: str | None = None):
     """Return the running sandbox container of the project's main workspace (or feature sid's clone) for the
     profile (default: the current one), creating and provisioning it if needed."""
     import docker
+    if why := problem():
+        raise SandboxError(why)
     prof = effective_profile(pid, sid, prof)
     sandbox_name = name(pid, sid, prof)
     env_tag = playbooks.env_tag(pid, prof, workspace_dir(pid, sid), config.SANDBOX_IMAGE)

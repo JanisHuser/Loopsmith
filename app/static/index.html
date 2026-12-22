@@ -23,9 +23,11 @@
     <button class="nav-item" id="nav-debug"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>Debug</button>
   </div>
   <div id="health" class="health"></div>
+  <button class="nav-item" id="btn-signout">Sign out</button>
 </aside>
 
 <main id="main">
+  <p id="unprotected" class="unprotected" role="alert" hidden>Commands of every project run unprotected inside Loopsmith: it was started with SANDBOX=off.</p>
   <!-- PROJECTS: the start screen on a phone and behind the logo on a tablet (phone.js); elsewhere the sidebar lists them -->
   <section id="m-home" hidden></section>
   <div id="empty" class="empty">
@@ -237,7 +239,7 @@
       </svg>
       <div class="cx-head">
         <div class="cx-repo" id="repo-info"></div>
-        <label class="cx-ws" id="cx-ws-wrap" hidden title="A feature is built in a clone of its own: its commits reach the main workspace when it ends">
+        <label class="cx-ws" id="cx-ws-wrap" hidden title="A story is built in a clone of its own: its commits reach the main workspace when it ends">
           Showing <select id="cx-ws" aria-label="Checkout to show"></select></label>
         <span class="spacer"></span>
         <div class="cx-seg" id="cx-mode" role="tablist">
@@ -252,7 +254,7 @@
         <button class="cx-btn primary" id="btn-publish" hidden><svg class="ico"><use href="#i-push"/></svg>Push to GitHub</button>
         <details class="cx-menu" id="cx-more"><summary class="cx-btn ghost icon" title="More" aria-label="More"><svg class="ico"><use href="#i-more"/></svg></summary>
           <div class="cx-menu-pop right">
-            <label><input type="checkbox" id="auto-push"> Push each finished feature</label>
+            <label><input type="checkbox" id="auto-push"> Push each finished story</label>
             <hr><div class="cx-keys"><kbd>j</kbd> <kbd>k</kbd> next / previous commit · <kbd>/</kbd> search</div>
           </div></details>
       </div>
@@ -500,12 +502,12 @@
           <fieldset><legend>What the team does</legend>
             <div class="np-modes np-work">
               <label><span><input type="radio" name="work" value="off">Build</span><small>Plan, build and QA. Nobody attacks the app</small></label>
-              <label><span><input type="radio" name="work" value="features" checked>Build and attack</span><small>The exploiter must fail to break each feature before it is delivered</small></label>
+              <label><span><input type="radio" name="work" value="features" checked>Build and attack</span><small>The exploiter must fail to break each story before it is delivered</small></label>
               <label><span><input type="radio" name="work" value="only">Attack only</span><small>Finds and proves bugs in an app, existing or added later. Changes none of its code</small></label></div>
           </fieldset>
           <fieldset><legend>Repository</legend>
             <div class="np-modes">
-              <label><span><input type="radio" name="mode" value="new" checked>New GitHub repo</span><small>Loopsmith creates it and pushes each finished feature</small></label>
+              <label><span><input type="radio" name="mode" value="new" checked>New GitHub repo</span><small>Loopsmith creates it and pushes each finished story</small></label>
               <label><span><input type="radio" name="mode" value="clone">Existing repo</span><small>The code is analysed first; work happens on a branch</small></label>
               <label><span><input type="radio" name="mode" value="fork">Fork repo</span><small>Forked into your account; the original becomes upstream</small></label>
               <label><span><input type="radio" name="mode" value="none">Local only</span><small>No GitHub; you can push it later</small></label></div>

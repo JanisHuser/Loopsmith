@@ -75,17 +75,17 @@ def skip_feature(pid: str, sid: str) -> dict:
     p = store.load(pid)
     feature = next((s for s in (p.get("plan") or {}).get("features") or [] if s["id"] == sid), None)
     if feature is None or feature["status"] in ("done", "carried"):
-        raise RuntimeError(f"{sid} is not an open feature")
+        raise RuntimeError(f"{sid} is not an open story")
     feature_plan.carry_over(p, sid, "skipped by the user")
     store.save(p)
     store.git_commit(pid, f"feature {sid} skipped")
     branch = features.feature_branch(feature)
     if clones.exists(pid, sid):  # what it built goes on, like a carry-over
         with store.in_feature(pid, sid):
-            delivery.end_feature(pid, branch, f"Feature {sid} skipped")
+            delivery.end_feature(pid, branch, f"Story {sid} skipped")
     elif branches.exists(store.workspace(pid), branch):
-        delivery.end_feature(pid, branch, f"Feature {sid} skipped")
-    store.emit(pid, "feature", f"Feature {sid} skipped by you: the loop continues with the next feature", feature=sid)
+        delivery.end_feature(pid, branch, f"Story {sid} skipped")
+    store.emit(pid, "feature", f"Story {sid} skipped by you: the loop goes on with the next story", feature=sid)
     return store.load(pid)
 
 
@@ -98,17 +98,17 @@ def reopen_feature(pid: str, sid: str) -> dict:
     plan_features = (p.get("plan") or {}).get("features") or []
     feature = next((s for s in plan_features if s["id"] == sid), None)
     if feature is None or feature["status"] not in ("done", "carried"):
-        raise RuntimeError(f"{sid} is not a finished feature")
+        raise RuntimeError(f"{sid} is not a finished story")
     for s in plan_features:
         if s["status"] == "active" and s["id"] != sid:
             s["status"] = "todo"  # a later feature that had started waits again
     feature.update(status="active", carried=[])
     features.go_on(p, sid, "story reopened")
-    decisions.log(p, "decision", f"Feature {sid} reopened: its open tickets are built and QA-checked again before "
+    decisions.log(p, "decision", f"Story {sid} reopened: its open tickets are built and QA-checked again before "
                   f"the next feature", "user")
     store.save(p)
     store.git_commit(pid, f"feature {sid} reopened")
-    store.emit(pid, "feature", f"Feature {sid} reopened by you", feature=sid)
+    store.emit(pid, "feature", f"Story {sid} reopened by you", feature=sid)
     return store.load(pid)
 
 

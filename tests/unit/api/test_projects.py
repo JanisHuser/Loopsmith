@@ -1,11 +1,9 @@
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import projects as api
 from app.core import store
 from app.loop import analysis, runner
-from tests.unit import gitrepo
+from tests.unit import gitrepo, signed
 
 
 @pytest.fixture
@@ -15,7 +13,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "launch", lambda pid, target, *a: launched.append(target))
     app = FastAPI()
     app.include_router(api.router)
-    return TestClient(app), launched
+    return signed.client(app), launched
 
 
 def test_creating_a_project_from_existing_code_starts_the_analysis(client, tmp_path):

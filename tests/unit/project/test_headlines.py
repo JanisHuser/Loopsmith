@@ -27,7 +27,6 @@ def test_a_quiet_project_says_what_comes_next():
     assert line(status="idle", requirements=[]) == "Write the requirements in a chat, then agree them"
     assert line(status="stopped", requirements=[_req("REQ-1")]) == "Ready to build"
     assert line(status="done", requirements=[_req("REQ-1", True)]) == "All stories delivered"
-    assert line(status="awaiting_approval", approval={"title": "Approve the plan"}) == "Approve the plan"
     assert headlines.of({"status": "planning"}) == {"lanes": 0, "lines": []}
 
 

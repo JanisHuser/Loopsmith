@@ -1,9 +1,9 @@
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import requirement_files as api
 from app.core import store
+
+from .. import signed
 
 STORY = "---\ntitle: Calculate in the shell\n---\nA shell user wants to add integers without another program.\n"
 ADD = ("---\ntitle: Add two numbers\nstatus: draft\n---\nThe calculator prints the sum of two integers.\n\n"
@@ -23,7 +23,7 @@ def client(monkeypatch, tmp_path):
     (ws / "docs/architecture/calculator.md").write_text(SYSTEM)
     app = FastAPI()
     app.include_router(api.router)
-    return TestClient(app), pid
+    return signed.client(app), pid
 
 
 def test_the_files_are_listed_and_a_draft_is_no_requirement_of_the_project(client):

@@ -9,6 +9,7 @@ const state = { pid: null, project: null, tab: "features", openReqs: new Set(), 
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts,
     body: opts.body ? JSON.stringify(opts.body) : undefined });
+  if (r.status === 401) { location.href = "/signin"; throw new Error("Signed out"); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
   return data;
@@ -191,8 +192,10 @@ async function loadHealth() {
   $("#health").innerHTML =
     (h.llm.ok ? "" : `<div class="health-row" title="${esc(`LLM unreachable: ${h.llm.error || h.llm.base_url}`)}">Model${dot(false)}<span class="hv">unreachable</span></div>`)
     + `<div class="health-row" title="GitHub">GitHub${h.github.configured && !h.github.login ? dot(false) : ""}<span class="hv">${h.github.configured ? esc(h.github.login || "error") : "no token"}</span></div>`;
+  $("#unprotected").hidden = h.sandbox.mode !== "off";
   state.health = h;
 }
+$("#btn-signout").onclick = guard(async () => { await fetch("/signout", { method: "POST" }); location.href = "/signin"; });
 
 // --------------------------------------------------------------- new project
 function openNew() { showPage("new"); }
@@ -202,7 +205,7 @@ const NEXT_STEPS = [["requirements", "Requirements", "Asks what the product must
   ["designer", "Designer", "Writes the story's functions with empty bodies; the Verifier locks a test for each."],
   ["builder", "Builder", "Fills one body after the other until its test passes, then the whole story is checked and delivered."]];
 // Where "Build and attack" and "Attack only" differ from that.
-const ATTACK_STEP = ["exploiter", "Exploiter", "Attacks a copy of each finished feature in a sandbox without a network. What it breaks goes back to the workers."];
+const ATTACK_STEP = ["exploiter", "Exploiter", "Attacks a copy of each finished story in a sandbox without a network. What it breaks goes back to the workers."];
 const AUDIT_STEPS = [["architect", "Analyst", "Reads the repository: what the app does, how it starts, what it promises."],
   ["devops", "DevOps", "Installs it in an isolated sandbox and gets it running."],
   ["exploiter", "Exploiter", "Attacks it there, without a network, and proves every bug with a script."],

@@ -2,7 +2,8 @@
 
 The app runs inside the sandbox; its requests and WebSockets are relayed there through app/workspace/tunnel.py. It
 gets its own port because it is code an agent wrote: on another origin it cannot read Loopsmith's API, and its
-absolute paths (/static/…, /api/…) keep working. /__loopsmith/open/<project>?box=… picks the sandbox this browser sees
+absolute paths (/static/…, /api/…) keep working. /__loopsmith/ping answers whether the browser reaches the port.
+/__loopsmith/open/<project>?box=… picks the sandbox this browser sees
 (a cookie, so one at a time per browser) and goes to the app. Until the app answers, a page that reloads itself is
 shown.
 
@@ -28,6 +29,7 @@ from starlette.responses import FileResponse, StreamingResponse
 
 from ..core import config, store
 from ..workspace import demo, sandbox, tunnel
+from . import access
 from .paths import STATIC
 from .sandbox import _box, app_config
 
@@ -40,6 +42,7 @@ WS_OWN = {"host", "origin", "cookie", "sec-websocket-key", "sec-websocket-versio
 TIMEOUT = {"connect": 10.0, "read": None, "write": 60.0, "pool": 60.0}  # no read limit: event streams stay open
 
 app = FastAPI(title="Loopsmith demo", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(access.Guard, pages=False, open_paths=("/__loopsmith/ping",))
 _transport: httpx.AsyncHTTPTransport | None = None
 _started = threading.Event()
 _INSPECT = b'<script src="/__loopsmith/inspect.js"></script>'
@@ -98,8 +101,9 @@ def _target(conn: Request | WebSocket) -> Target | None:
 
 
 def _cookies(value: str) -> str:
-    """The app's cookies, without ours."""
-    return "; ".join(c for c in (x.strip() for x in value.split(";")) if c and not c.startswith(f"{COOKIE}="))
+    """The app's cookies, without ours: with the one of a signed-in browser the app could act as the user."""
+    ours = (f"{COOKIE}=", f"{access.COOKIE}=")
+    return "; ".join(c for c in (x.strip() for x in value.split(";")) if c and not c.startswith(ours))
 
 
 def _local(url: str, host: str, port: int) -> str:
@@ -174,12 +178,6 @@ def _waiting(title: str, text: str, status: int = 503) -> HTMLResponse:
         "<body style='margin:0;display:grid;place-content:center;height:100vh;text-align:center;background:#1b1f24;"
         f"color:#c9d1d9;font:14px system-ui'><b>{escape(title)}</b><p>{escape(text)}</p>", status,
         {"Cache-Control": "no-store"})
-
-
-@app.get("/__loopsmith/ping")
-def ping():
-    """The Sandboxes page asks whether the browser reaches this port."""
-    return Response(status_code=204)
 
 
 @app.get("/__loopsmith/inspect.js")

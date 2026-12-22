@@ -127,7 +127,7 @@ def run_feature(pid: str, stop_ev, sid: str) -> bool:
         build.remirror(pid, f"bookkeeping on {branch}")
         ok = _run_feature(pid, stop_ev, sid)
     if not ok:
-        label = f"Feature {sid}"
+        label = f"Story {sid}"
         store.mutate(pid, lambda p: p.update(halted=sid, status="needs_attention",
                                              phase_detail=(p.get("lanes") or {}).get(sid, {}).get("detail")
                                              or f"{label} fails QA: waiting for you"))
@@ -138,7 +138,7 @@ def _run_feature(pid: str, stop_ev, sid: str) -> bool:
     """One feature, inside its lane (store.in_feature). False when it failed QA and waits for the user."""
     p = _save_feature(pid, sid, status="active")
     feature = _feature(p, sid)
-    label = f"Feature {sid}: {feature['goal']}"
+    label = f"Story {sid}: {feature['goal']}"
     store.emit(pid, "feature", f"{label} started", feature=sid)
     from_stubs = stubstory.applies(p, feature)
     if from_stubs:
@@ -153,7 +153,7 @@ def _run_feature(pid: str, stop_ev, sid: str) -> bool:
         return False  # the clone and its branch stay; the next run continues there
     feature = _feature(store.load(pid), sid)
     _mark_done(pid)
-    delivery.end_feature(pid, branch, f"Feature {sid} {feature['status']}")
+    delivery.end_feature(pid, branch, f"Story {sid} {feature['status']}")
     store.emit(pid, "feature", f"{label}: {feature['status']}"
                + (f" · carried over: {', '.join(feature['carried'])}" if feature["carried"] else ""), feature=sid)
     return True
@@ -376,7 +376,7 @@ def _settle(pid: str, sid: str, results: list[dict], gates: dict, label: str) ->
                if isinstance(g, dict) and g.get("passed") and not g.get("skipped")}
     closed = store.mutate(pid, lambda p: tickets.settle_verified(p, sid, passed, label))
     if closed:
-        store.emit(pid, "info", f"Feature {sid}: {', '.join(closed)} done: what "
+        store.emit(pid, "info", f"Story {sid}: {', '.join(closed)} done: what "
                                 f"{'it was' if len(closed) == 1 else 'they were'} for passes QA, although "
                                 f"{'its' if len(closed) == 1 else 'their'} own attempts ran out", feature=sid)
     return closed
@@ -393,9 +393,9 @@ def _open_work(pid: str, sid: str, label: str, rounds: int, last: bool) -> bool 
         if tickets.ready(p, sid) and not last:
             return None
         runner.phase(pid, "needs_attention",
-                     f"Feature {sid}: its requirements pass, but {', '.join(open_)} "
+                     f"Story {sid}: its requirements pass, but {', '.join(open_)} "
                      f"{'is' if len(open_) == 1 else 'are'} not done. Continue to build the failed tickets again (with "
-                     f"a new failure budget), or skip the feature.")
+                     f"a new failure budget), or skip the story.")
         store.git_commit(pid, f"feature {sid}: open tickets, waiting for you")
         return False
     store.mutate(pid, lambda p: tickets.close_feature(p, sid))
@@ -477,10 +477,10 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
                                     f"neither the code nor a check changed since round {round_no - 1} failed"
                                     + (f" ({idle})" if idle else ""), feature=sid)
             return _ends(pid, sid, rounds - 1,
-                         f"Feature {sid} fails QA ({', '.join(what)}) and no ticket of it can be worked on"
+                         f"Story {sid} fails QA ({', '.join(what)}) and no ticket of it can be worked on"
                          f"{': ' + idle if idle else ''}. Another round would judge the same code with the same "
                          f"checks, so none is run. Give those tickets what they wait for or add guidance, then "
-                         f"continue, or skip the feature.")
+                         f"continue, or skip the story.")
         results, gates = verify.verify(pid, stop_ev, scope=held, smoke_blocks=False,
                                        label=f"{sid} r{rounds}")
         failing = [r for r in results if not r["passed"]]
@@ -503,8 +503,8 @@ def _rounds(pid: str, stop_ev, sid: str, label: str, branch: str = "") -> bool:
         seen = state  # as it was judged: a check revised on the way back is a change
         if round_no == budget:
             return _ends(pid, sid, rounds,
-                         f"Feature {sid} fails QA after {rounds} round(s): {', '.join(what)}. Add guidance or fix "
-                         f"the stories, then continue (another {budget} rounds), or skip the feature.")
+                         f"Story {sid} fails QA after {rounds} round(s): {', '.join(what)}. Add guidance or fix "
+                         f"the requirements, then continue (another {budget} rounds), or skip the story.")
         store.mutate(pid, lambda p: p.update(iteration=p["iteration"] + 1))
         _save_feature(pid, sid, rounds=rounds)
     return False

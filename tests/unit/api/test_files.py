@@ -1,13 +1,13 @@
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import files as files_api
 from app.api import git as git_api
 from app.core import store
 from app.workspace import branches, clones
 
 from ..gitrepo import git
+
+from .. import signed
 
 BRANCH = "loopsmith-ai/feature-1/add"
 
@@ -26,7 +26,7 @@ def client(monkeypatch, tmp_path):
     git(main, "commit", "-qm", "calculator")
     features = [{"id": "F1", "goal": "Add", "status": "active"}]
     store.mutate(pid, lambda p: p.update(plan={"contract": "", "features": features}))
-    return TestClient(app), pid
+    return signed.client(app), pid
 
 
 def test_the_code_tab_shows_a_running_features_work_from_its_clone(client):

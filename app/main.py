@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import (engine, exploitation, files, git, mockups, models, projects, requirement_files, sandbox, sandboxes,
+from .api import (access, engine, exploitation, files, git, mockups, models, projects, requirement_files, sandbox, sandboxes,
                   sessions, settings, system, webui)
 from .api.paths import NOVNC_DIR, STATIC
 from .chat import sessions as chat
@@ -23,6 +23,7 @@ for router in (system, projects, requirement_files, sandbox, sandboxes, files, s
 def recover_interrupted():
     """A restart kills running loops: they are marked, so the UI offers 'Continue loop' instead of looking busy, or
     queued again by themselves (RESUME_ON_START, loop/resume.py)."""
+    access.key()  # made now when there is none, so that its first log line shows it
     resume.recover()
     for row in store.list_projects():
         chat.drain_project(row["id"])  # messages queued for a loop or a turn the restart ended
@@ -35,6 +36,9 @@ async def no_cache(request, call_next):
     resp = await call_next(request)
     resp.headers["Cache-Control"] = "no-cache"
     return resp
+
+
+app.add_middleware(access.Guard)  # the last one added is the first one asked
 
 
 # --------------------------------------------------------------------------- UI

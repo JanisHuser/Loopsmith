@@ -8,6 +8,8 @@ from app.core import store
 from app.loop import workqueue
 from app.web import engine, main
 
+from .. import signed
+
 
 @pytest.fixture
 def projects(monkeypatch, tmp_path):
@@ -18,7 +20,7 @@ def projects(monkeypatch, tmp_path):
 
 def web(monkeypatch, transport) -> TestClient:
     monkeypatch.setattr(main, "engine", engine.Engine("http://engine", transport))
-    return TestClient(main.app)
+    return signed.client(main.app)
 
 
 def routes(app) -> dict[tuple[str, str], object]:
@@ -52,7 +54,7 @@ def test_a_read_writes_nothing(projects, monkeypatch):
         store.emit("calc", "info", "a read that writes")
     main.app.router.add_api_route("/api/test-write", writes)
     try:
-        c = TestClient(main.app, raise_server_exceptions=True)
+        c = signed.client(main.app, raise_server_exceptions=True)
         with pytest.raises(RuntimeError, match="only reads"):
             c.get("/api/test-write")
     finally:

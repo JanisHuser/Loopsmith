@@ -4,7 +4,7 @@
      feature serves them, and they belong to its feature or an earlier one) plus the ones that passed before
      (regressions), with the project's test and run gates. A gate blocks the ticket only when the ticket owes it
      (see owed_gates): a gate that already failed before the ticket started is the feature's to fix (one bug
-     ticket per gate, filed by the feature's QA round), not every ticket's;
+     ticket per gate, filed by the story's QA round), not every ticket's;
   2. a bug about an exploit: the exploit is fired again (app/loop/attack.py);
   3. when all of that passes, the ticket QA agent (app/agents/qa.py) judges the ticket itself ("Done when"); in a
      project designed as stubs only a ticket that changed more than code is judged (judged).
@@ -88,14 +88,14 @@ def round_info(results: list[dict], gates: dict, not_owed: list[str] | None = No
              phases.summary("run", gates.get("run")).split("\n")[0] if gates.get("run") else "run: off"]
     if not_owed:
         lines.append(f"Failing gate(s) {', '.join(not_owed)}: not this ticket's to fix (failing before it started, "
-                     f"or the app never ran yet; the feature's QA covers them). Do not fail the ticket for them.")
+                     f"or the app never ran yet; the story's QA covers them). Do not fail the ticket for them.")
     lines += [f"{r['id']}: {'PASS' if r['passed'] else r.get('outcome', 'FAIL')}" for r in results]
     return "\n".join(lines)
 
 
 JUDGED_OUT = ("QA: this ticket's checks pass (the acceptance checks in its scope, the tests, the run). The QA agent "
               "sent it back {n} times since it was last given to a worker and is not asked again: from here its "
-              "checks decide. The feature's QA round holds the feature's requirements.")
+              "checks decide. The story's QA round holds the story's requirements.")
 
 
 def judged_out(t: dict) -> bool:
@@ -148,7 +148,7 @@ def check(pid: str, stop_ev, tid: str, changed: list[str]) -> tuple[bool, list[s
         n = int(t.get("judge_fails") or 0)
         store.mutate(pid, lambda p: ticket_thread.comment(p, tid, "qa", JUDGED_OUT.format(n=n)))
         store.emit(pid, "info", f"{tid}: its checks pass; the QA agent sent it back {n} times and is not asked "
-                                f"again (the feature's QA round holds its requirements)")
+                                f"again (the story's QA round holds its requirements)")
         return True, []
     runner.step(pid, "review", f"QA: reviewing {tid} against its ticket")
     verdict = TicketQA(pid, tid, changed, round_info(results, gates, [k for k in failing if k not in owed]),

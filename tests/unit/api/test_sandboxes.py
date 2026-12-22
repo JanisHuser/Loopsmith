@@ -1,13 +1,13 @@
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import sandbox as sandbox_api
 from app.api import sandboxes as api
 from app.core import store
 from app.workspace import branches, clones, leases, sandbox
 
 from ..gitrepo import git
+
+from .. import signed
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def client(monkeypatch, tmp_path):
     (main / "calc.py").write_text("print(1)\n")
     git(main, "add", "-A")
     git(main, "commit", "-qm", "calculator")
-    yield TestClient(app), pid
+    yield signed.client(app), pid
     leases._boxes.clear()
 
 

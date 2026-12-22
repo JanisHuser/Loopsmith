@@ -15,13 +15,14 @@ import websockets
 from fastapi import Request, WebSocket
 from fastapi.responses import JSONResponse, Response
 
+from ..api import access
 from ..api.webui import pump
 from ..loop import workqueue
 
 URL = os.environ.get("LOOPSMITH_ENGINE", "http://127.0.0.1:8091").rstrip("/")
 LIVE_TTL = 0.5  # seconds a mirrored queue is good for: the UI polls about once a second
 TIMEOUT = httpx.Timeout(600, connect=3)  # some commands run long (a sandbox build, a push)
-HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "accept-encoding"}
+HOP = {"authorization", "cookie", "origin", "sec-fetch-site", "host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "accept-encoding"}
 PASSED_BACK = ("content-type", "content-disposition", "location", "etag", "last-modified")
 
 
@@ -36,10 +37,15 @@ class Engine:
         return JSONResponse({"detail": f"the engine is not running at {self.url}: start it with "
                                        f"`uvicorn app.main:app --host 127.0.0.1 --port 8091`"}, 503)
 
+    @staticmethod
+    def key() -> dict[str, str]:
+        """This process checked who asks (api/access.py); to the engine it signs in with the key both hold."""
+        return {"authorization": f"Bearer {access.key()}"}
+
     async def forward(self, request: Request) -> Response:
         """The request as it came, to the engine; its answer as it came back."""
         url = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-        headers = {k: v for k, v in request.headers.items() if k not in HOP}
+        headers = {k: v for k, v in request.headers.items() if k not in HOP} | self.key()
         call = self.client.request(request.method, url, headers=headers, content=await request.body())
         try:  # in a context of its own: the engine is the writer, whatever this process forbids itself
             r = await asyncio.create_task(call, context=contextvars.Context())
@@ -55,7 +61,7 @@ class Engine:
             return
         self.checked = time.monotonic()
         try:
-            r = await self.client.get("/engine/live", timeout=3)
+            r = await self.client.get("/engine/live", timeout=3, headers=self.key())
             r.raise_for_status()
             items = r.json()["items"]
             self.up = True
@@ -72,7 +78,8 @@ class Engine:
         """A WebSocket (the sandbox desktop's VNC) to the same route of the engine."""
         protocols = [websockets.Subprotocol(s) for s in ws.scope.get("subprotocols", [])] or None
         try:
-            upstream = await websockets.connect(self.ws_url(ws), subprotocols=protocols, max_size=None, proxy=None)
+            upstream = await websockets.connect(self.ws_url(ws), subprotocols=protocols, max_size=None, proxy=None,
+                                                additional_headers=self.key())
         except (OSError, TimeoutError, websockets.WebSocketException):
             await ws.close(code=1011)
             return

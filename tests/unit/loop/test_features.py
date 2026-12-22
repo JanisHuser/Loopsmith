@@ -439,7 +439,7 @@ def test_a_failing_feature_stops_the_loop_and_resumes_with_a_fresh_budget(projec
     p = store.load(project)
     s = p["plan"]["features"][1]
     assert (s["status"], s["rounds"]) == ("active", 2) and p["status"] == "needs_attention"
-    assert "Feature F1 fails QA after 2 round(s): REQ-2" in p["phase_detail"]
+    assert "Story F1 fails QA after 2 round(s): REQ-2" in p["phase_detail"]
     assert (p["tickets"][0]["status"], p["tickets"][0]["priority"]) == ("ready", "A")  # waits, not FAILED
     assert features._rounds(project, threading.Event(), "F1", "Feature F1") is True  # "continue": 2 more rounds
     s = store.load(project)["plan"]["features"][1]
@@ -475,7 +475,7 @@ def test_skip_feature_carries_it_over(project, monkeypatch):
     actions.skip_feature(project, "F1")
     s = store.load(project)["plan"]["features"][1]
     assert s["status"] == "carried" and s["carried"] == ["REQ-1", "REQ-2"]
-    with pytest.raises(RuntimeError, match="not an open feature"):
+    with pytest.raises(RuntimeError, match="not an open story"):
         actions.skip_feature(project, "F1")
 
 
@@ -503,8 +503,8 @@ def test_reopen_a_carried_feature(project, monkeypatch):
     assert [s["status"] for s in p["plan"]["features"]] == ["active", "todo"]
     assert [(t["status"], t["priority"]) for t in p["tickets"]] == [("ready", "A"), ("ready", "A")]
     assert [ticket_failures.failures_counted(t) for t in p["tickets"]] == [0, 0]  # else the next stumble fails them again
-    assert p["decisions"][-1]["text"].startswith("Feature F0 reopened")
-    with pytest.raises(RuntimeError, match="not a finished feature"):
+    assert p["decisions"][-1]["text"].startswith("Story F0 reopened")
+    with pytest.raises(RuntimeError, match="not a finished story"):
         actions.reopen_feature(project, "F1")
 
 
@@ -727,7 +727,7 @@ def test_a_qa_round_that_would_judge_the_same_as_the_failed_one_before_is_not_ru
     p = store.load(project)
     assert len(calls) == 1 and runs == [] and p["plan"]["features"][1]["rounds"] == 1
     assert p["status"] == "needs_attention"
-    assert "Feature F1 fails QA (REQ-2) and no ticket of it can be worked on" in p["phase_detail"]
+    assert "Story F1 fails QA (REQ-2) and no ticket of it can be worked on" in p["phase_detail"]
     assert f"{tid} waits for your answer" in p["phase_detail"]
     assert "Another round would judge the same code with the same checks" in p["phase_detail"]
     assert [t for k, t in said if k == "warn" and "QA round 2/6 not run" in t]

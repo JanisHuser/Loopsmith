@@ -18,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core import livecalls, store, usage
-from tests.unit import gitrepo
+from tests.unit import gitrepo, signed
 
 HERE = Path(__file__).parent / "contract"
 PID = "calc-b87f0e"
@@ -155,7 +155,7 @@ def client(request, tmp_path, monkeypatch):
         from app.web import engine, main
         monkeypatch.setattr(main, "engine", engine.Engine("http://engine", httpx.ASGITransport(app=app)))
         app = main.app
-    return TestClient(app), refs
+    return signed.client(app), refs
 
 
 def answer(c: TestClient, url: str) -> dict:

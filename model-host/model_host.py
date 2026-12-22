@@ -16,6 +16,7 @@ import tarfile
 import zipfile
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -606,8 +607,11 @@ def main():
         saved = json.loads(STATE_FILE.read_text()).get("llama_server") or ""
         if Path(saved).exists():
             ARGS.llama_server = saved
-    if not ARGS.token:
-        print("WARNING: no --token set; anyone on the network can control this host.", file=sys.stderr)
+    if len(ARGS.token) < 12 or ARGS.token.lower().replace("_", "-") in ("change-me-please", "change-me"):
+        made = secrets.token_urlsafe(24)
+        sys.exit(f"The model host does not start without a token of its own: whoever knows it controls this machine's "
+                 f"models. Here is one, made just now:\n\n    {made}\n\nPass it with --token (or HOST_TOKEN, or $Token "
+                 f"in start-model-host.ps1) and enter the same one in Loopsmith: Settings > Model host token.")
     Path(ARGS.models_dir).mkdir(parents=True, exist_ok=True)
     if ARGS.autostart:
         try:

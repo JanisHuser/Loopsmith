@@ -162,7 +162,7 @@ def test_the_qa_agent_sends_a_ticket_back_only_so_often(project, monkeypatch):
     assert ticket_qa.check(project, threading.Event(), "TKT-3", ["calc.py"]) == (True, [])  # its checks decide
     assert len(asked) == 2  # the agent is not run a third time
     said = tickets.get(store.load(project), "TKT-3")["comments"][-1]
-    assert said["by"] == "qa" and "sent it back 2 times" in said["text"] and "feature's QA round" in said["text"]
+    assert said["by"] == "qa" and "sent it back 2 times" in said["text"] and "story's QA round" in said["text"]
     fake_verify(monkeypatch, failing=["REQ-3"])  # a failing check still fails it: only the agent is bounded
     assert ticket_qa.check(project, threading.Event(), "TKT-3", ["calc.py"])[0] is False
 

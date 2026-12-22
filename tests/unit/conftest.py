@@ -4,6 +4,7 @@ import tempfile
 # config.py creates its data directory at import time: point it somewhere disposable before anything imports app.
 os.environ.setdefault("LOOPSMITH_DATA", tempfile.mkdtemp(prefix="loopsmith-test-"))
 os.environ["SANDBOX"] = "off"
+os.environ["LOOPSMITH_KEY"] = "the-key-of-the-tests"
 
 import pytest
 

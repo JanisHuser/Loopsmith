@@ -1059,11 +1059,6 @@
         "string"
        ]
       },
-      "problem": {
-       "types": [
-        "string"
-       ]
-      },
       "storage": {
        "types": [
         "string"

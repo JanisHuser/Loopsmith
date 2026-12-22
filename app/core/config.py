@@ -11,6 +11,11 @@ DATA_DIR = Path(os.environ.get("LOOPSMITH_DATA", "./data")).resolve()
 PROJECTS_DIR = DATA_DIR / "projects"
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_FILE = DATA_DIR / "settings.json"
+# container: every command of a project runs in a sandbox of its own; off: inside Loopsmith, unprotected. Chosen where
+# Loopsmith is started and never by a request, so it is no setting.
+SANDBOX = os.environ.get("SANDBOX", "container").strip().lower() or "container"
+if SANDBOX not in ("container", "off"):
+    raise RuntimeError(f"SANDBOX={SANDBOX}: it is container (the default) or off")
 
 # key: (group, label, type, default, help[, options])
 # types: str, int, float, secret, text (multi-line), bool, select (options = allowed values)
@@ -128,8 +133,6 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                          "before every QA round DevOps checks that the app starts in a fresh prod sandbox (base + "
                          "prod playbooks only); when it does not but does in the dev sandbox, the DevOps agent fixes "
                          "the playbooks, up to this many times (0 = check only)"),
-    "SANDBOX": ("Sandbox", "Command isolation", "str", "container",
-                "container = each project runs its commands in its own Docker container; off = inside Loopsmith"),
     "SANDBOX_IMAGE": ("Sandbox", "Sandbox image", "str", "loopsmith-sandbox:3", "built automatically from sandbox/Dockerfile"),
     "SANDBOX_MAX": ("Sandbox", "Sandboxes in use at once", "int", 4,
                     "an agent requests a sandbox with its first command and gives it back when it is done; beyond "
@@ -276,7 +279,11 @@ def update(changes: dict) -> None:
     with _lock:
         data = json.loads(SETTINGS_FILE.read_text() or "{}") if SETTINGS_FILE.exists() else {}
         for k, v in changes.items():
-            if k not in FIELDS or v is None:
+            if k == "SANDBOX":
+                raise ValueError("the sandbox is switched off only where Loopsmith is started: SANDBOX=off")
+            if k not in FIELDS:
+                raise ValueError(f"{k} is no setting")
+            if v is None:
                 continue
             kind = FIELDS[k][2]
             if v == "" and kind not in ("secret", "text"):

@@ -165,6 +165,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(provision, "get", lambda name=None: fake)
     monkeypatch.setattr(sandbox, "uses_terraform", lambda: False)
     monkeypatch.setattr(sandbox, "DATA_HOST_PATH", "/data")
+    monkeypatch.setattr(sandbox.config, "SANDBOX", "container")
     monkeypatch.setattr(store, "emit", lambda *a, **k: None)
     return ws, containers, fake
 
@@ -390,3 +391,16 @@ def test_the_arena_is_a_workspace_of_its_own():
         assert sandbox.arena_box(sid) == box and sandbox.is_arena(box)
         assert sandbox.key_for(sandbox.workspace_dir("p", box)) == ("p", box)
     assert not sandbox.is_arena("F2") and not sandbox.is_arena("")
+
+
+def test_a_sandbox_that_cannot_be_made_runs_nothing_instead_of_running_it_unprotected(box, monkeypatch):
+    monkeypatch.setattr(sandbox, "DATA_HOST_PATH", "")
+    monkeypatch.setattr(sandbox, "DATA_VOLUME", "")
+    assert sandbox.enabled() and "LOOPSMITH_DATA_VOLUME" in sandbox.problem()
+    with pytest.raises(sandbox.SandboxError, match="does not know where its data is"):
+        sandbox.ensure("p1")
+
+
+def test_no_request_switches_the_sandbox_off():
+    with pytest.raises(ValueError, match="where Loopsmith is started"):
+        sandbox.config.update({"SANDBOX": "off"})

@@ -14,6 +14,7 @@ from fastapi.routing import APIRoute, APIWebSocketRoute
 from starlette.routing import Mount
 
 from .. import main as engine_app
+from ..api import access
 from ..core import store
 from .engine import Engine
 
@@ -72,3 +73,4 @@ async def reads_here(request: Request, call_next):
 
 
 _assemble()
+app.add_middleware(access.Guard)

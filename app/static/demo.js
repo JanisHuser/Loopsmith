@@ -173,7 +173,7 @@ async function copyToDemo(b) {
   toast(`Your demo now has ${source === "main" ? "the latest verified code" : `${source}'s work in progress`}: start the app.`);
 }
 async function stopWorker(b) {
-  if (!confirm(`Stop the worker building ${b.box}? The other features go on; nothing new starts until you continue the loop.`)) return;
+  if (!confirm(`Stop the worker building ${b.box}? Nothing new starts until you continue the loop.`)) return;
   demo.data = await api(`/api/projects/${state.pid}/sandboxes/lanes/${encodeURIComponent(b.box)}/stop`, { method: "POST" });
   renderSandboxes();
 }
