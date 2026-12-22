@@ -89,3 +89,16 @@ def test_every_empty_body_names_its_stub_so_that_a_test_can_say_what_it_reached(
            'E   NotImplementedError: stub: recipes/scale.py:Scaler.scale\nstub: recipes/units.py:to_grams')
     assert stubs.blocked_on(out, own="recipes/scale.py:Scaler.scale") == ["recipes/units.py:to_grams"]
     assert stubs.blocked_on("AssertionError: 299 != 300") == []
+
+
+def test_the_imports_of_a_module_are_read_and_missing_ones_added_below_them():
+    text = '"""A module."""\nimport re\nfrom typing import (\n    List,\n)\n\n\ndef f() -> None:\n    import os\n'
+    assert stubs.imports(text) == ["import re", "from typing import (\n    List,\n)"]  # not the one inside f
+    out = stubs.add_imports(text, ["from typing import Dict", "import re", "from typing import Dict"])
+    assert out.split("\n")[5] == "from typing import Dict" and out.count("import re") == 1
+    assert out.count("from typing import Dict") == 1 and stubs.add_imports(out, ["import re"]) == out
+    bare = stubs.add_imports("def f() -> None:\n    pass\n", ["import math"])
+    assert bare == "import math\n\ndef f() -> None:\n    pass\n"
+    doc = stubs.add_imports('"""Doc."""\n\nX = 1\n', ["import math"])
+    assert doc == '"""Doc."""\nimport math\n\nX = 1\n'
+    assert stubs.add_imports("def broken(:\n", ["import math"]) == "def broken(:\n" and stubs.imports("def (:") == []

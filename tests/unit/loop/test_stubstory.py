@@ -83,9 +83,26 @@ def test_only_python_projects_loopsmith_started_and_stories_checked_by_tests(pid
     p = store.load(pid)
     assert stubstory.on(p) and stubstory.applies(p, feature(pid)) and not stubstory.applies(p, feature(pid, "F2"))
     assert not stubstory.on({**p, "plan": {**p["plan"], "stack": "TypeScript"}})
+    named = {**p["plan"], "stack": "fastapi-service", "test": {"command": "python -m pytest -v"}}
+    assert stubstory.on({**p, "plan": named})  # the stack is the name of a layout: its tests say it is Python
+    assert not stubstory.on({**p, "plan": {**named, "test": {"command": "npm test"}}})
     assert not stubstory.on({**p, "repo": {"mode": "clone"}})
     monkeypatch.setenv("STUB_LOOP", "false")
     assert not stubstory.on(p)
+
+
+def test_the_architecture_of_a_project_built_from_stubs_is_a_skeleton_without_the_stories_code(pid, monkeypatch):
+    """The first run with real models: a ticket of F0 implemented the whole library, and the designer of two stories
+    found nothing left to design."""
+    from app.loop import features
+    from app.project import tickets
+    p = store.load(pid)
+    arch, story = (tickets.add(p, sid, "work", "story") for sid in ("F0", "F1"))
+    assert "BUILT FROM STUBS" in features._instruction(p, "F0", arch) and "no function body with logic" in \
+        features._instruction(p, "F0", arch)
+    assert "BUILT FROM STUBS" not in features._instruction(p, "F1", story)
+    monkeypatch.setenv("STUB_LOOP", "false")
+    assert "BUILT FROM STUBS" not in features._instruction(p, "F0", arch)
 
 
 def test_a_story_is_designed_once_and_every_stub_it_reaches_gets_a_test(pid, monkeypatch):

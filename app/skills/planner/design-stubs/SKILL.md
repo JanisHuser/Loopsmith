@@ -11,6 +11,9 @@ Rules:
   written again.
 - A stub is a complete signature: every parameter and the result typed, no `Any`. The docstring says what the body
   does, what it returns and when it refuses: it is all the builder knows.
+- Everything the result depends on is a parameter, or stated in the docstring with its value: who reads only the
+  stub must be able to compute the result of every call. Scaling "to 6 servings" needs the servings the recipe is
+  for; a refusal names its exception and, when a caller shows it, its message.
 - The body is empty: Python `raise NotImplementedError`, TypeScript `throw new Error("not implemented")`. Types,
   constants, data classes and the wiring between modules (imports, route registration) are yours to write in full.
 - Small stubs: a body the small model cannot write in one reply should have been two stubs. Split it, and let one

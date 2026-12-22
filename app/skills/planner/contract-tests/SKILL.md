@@ -11,6 +11,9 @@ Rules:
   is not tested.
 - The tests of a STUB check what its signature and docstring promise: the results, and the cases it refuses.
   Pre- and postconditions are cases of the test, not assertions in the body. Do not test how the body does it.
+- Every expected value follows from the signature and the docstring alone. If you had to assume something the
+  stub does not say to compute it (what a quantity is per, a default, a rounding rule, the text of an error
+  message), do not test it: test what is stated, and say in finish what the stub leaves open.
 - The builder sees your tests. Use several inputs per case where a body could return the expected value without
   computing it.
 - A test that needs another stub calls it for real: no mocks of the project's own code.

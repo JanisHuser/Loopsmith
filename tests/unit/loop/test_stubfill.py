@@ -105,22 +105,39 @@ def test_a_run_with_tools_gives_its_body_and_nothing_else_it_changed(pid, monkey
         seen.update(role=role, task=task, tools=tb.names, offered=set(tb.offered))
         ws = tb.root
         text = (ws / "mod.py").read_text()
-        text = text.replace(f'raise NotImplementedError("stub: {DOUBLE}")', "return x * 2")
-        (ws / "mod.py").write_text(text.replace("def quad(x: int) -> int:", "def quad(x: str) -> str:"))
-        return {"ok": True, "result": "done"}
+        text = text.replace(f'raise NotImplementedError("stub: {DOUBLE}")', "return math.floor(x) * 2")
+        text = text.replace("def quad(x: int) -> int:", "def quad(x: str) -> str:")
+        (ws / "mod.py").write_text("import math\n" + text)
+        return {"ok": True, "result": "it needed math"}
 
     monkeypatch.setattr(base, "run_agent", agent)
     assert stubfill.step(pid, DOUBLE) == "filled"
     text = (store.workspace(pid) / "mod.py").read_text()
-    assert "return x * 2" in text and "def quad(x: int) -> int:" in text
+    assert "return math.floor(x) * 2" in text and "def quad(x: int) -> int:" in text
+    assert text.startswith("import math\n")  # the import its body needs stays: without it the gate fails on the name
     assert seen["role"] == f"builder:{DOUBLE}" and "AssertionError" in seen["task"]
-    assert "disputed-signature" not in seen["offered"]  # the dispute is the next step
-    assert plan(pid)["stubs"][DOUBLE]["filled_step"] == stub_plan.TOOLS
+    assert {"disputed-signature", "disputed-test"} <= seen["offered"]  # its skill names them: they are there
+    s = plan(pid)["stubs"][DOUBLE]
+    assert s["filled_step"] == stub_plan.TOOLS and s["said"] == "it needed math"
+
+
+def test_an_import_the_typecheck_names_is_added_by_code_and_the_gate_runs_again(pid, monkeypatch):
+    """The designer's model filled merge_recipes with a `Dict` the file did not import: the tests passed, the
+    typecheck named the import, and three more tries were spent on it."""
+    missing = ('{file}:3: error: Name "Dict" is not defined  [name-defined]\\n{file}:3: note: Did you forget to import '
+               'it from "typing"? (Suggestion: "from typing import Dict")\\n')
+    typecheck = f"grep -q '^from typing import Dict' {{file}} || printf '{missing}'"
+    store.mutate(pid, lambda p: p["stub_plan"].update(typecheck=typecheck))
+    answers(monkeypatch, "seen: Dict[int, int] = {x: x * 2}\nreturn seen[x]")
+    assert stubfill.step(pid, DOUBLE) == "filled"
+    text = (store.workspace(pid) / "mod.py").read_text()
+    assert text.startswith("from typing import Dict\n") and "seen: Dict[int, int]" in text
+    assert plan(pid)["stubs"][DOUBLE]["filled_step"] == stub_plan.LEAF
 
 
 def test_a_disputed_test_is_answered_in_the_run_and_the_new_test_gates_it(pid, monkeypatch):
     store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(
-        step=4, check='python3 -c "import mod; assert mod.double(3) == 7"'))
+        step=3, check='python3 -c "import mod; assert mod.double(3) == 7"'))
     said = []
 
     def agent(pid, role, system, task, tb, **kw):
@@ -138,11 +155,11 @@ def test_a_disputed_test_is_answered_in_the_run_and_the_new_test_gates_it(pid, m
     assert stubfill.step(pid, DOUBLE) == "filled"
     s = plan(pid)["stubs"][DOUBLE]
     assert "corrected" in said[0] and "The test changed" in said[0]
-    assert (s["check"], s["disputes"], s["changed"], s["filled_step"]) == (CHECKS[DOUBLE], 1, 0, stub_plan.DISPUTE)
+    assert (s["check"], s["disputes"], s["changed"], s["filled_step"]) == (CHECKS[DOUBLE], 1, 0, stub_plan.TOOLS)
 
 
 def test_a_disputed_signature_is_decided_by_the_designer_and_the_plan_follows(pid, monkeypatch):
-    store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(step=4))
+    store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(step=3))
     said = []
 
     def agent(pid, role, system, task, tb, **kw):
@@ -161,6 +178,74 @@ def test_a_disputed_signature_is_decided_by_the_designer_and_the_plan_follows(pi
     assert "floats are doubled too" in said[0] and "The signature changed." in said[0]
     assert "x: float" in s["signature"] and (s["disputes"], s["changed"]) == (1, 1)
     assert "def double(x: float) -> float:" in (store.workspace(pid) / "mod.py").read_text()
+
+
+def test_at_the_dispute_step_code_asks_the_verifier_and_a_corrected_test_is_filled_in_one_call(pid, monkeypatch):
+    """The worker on scale_recipe wrote twice that its tests assume a recipe for two servings, loaded the skill of the
+    dispute and never called its tool: the stub went to the user."""
+    wrong = 'python3 -c "import mod; assert mod.double(3) == 7"'
+    store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(
+        step=4, check=wrong, failure="YOUR LAST BODY:\nreturn x * 2\n\nassert 6 == 7", said="the test wants 7"))
+    asked = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        asked.append((role.split(":")[0], task))
+        tb.execute("register_check", {"req_id": DOUBLE, "command": CHECKS[DOUBLE]})
+        return {"ok": True, "result": "3 doubled is 6: corrected"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    calls = answers(monkeypatch, "return x * 2")
+    assert stubfill.step(pid, DOUBLE) == "filled"
+    assert [who for who, _ in asked] == ["verifier"]  # the test changed: nobody else is asked, no worker runs
+    assert "Four tries by two models" in asked[0][1] and "assert 6 == 7" in asked[0][1]
+    assert "WHAT THE LAST WORKER SAID:\nthe test wants 7" in asked[0][1]
+    assert calls[0]["model"] == config.model_for("designer") and "SINCE THEN:\n3 doubled is 6" in calls[0]["user"]
+    s = plan(pid)["stubs"][DOUBLE]
+    assert (s["check"], s["disputes"], s["filled_step"]) == (CHECKS[DOUBLE], 1, stub_plan.DISPUTE)
+
+
+def test_a_test_that_stays_sends_the_signature_to_the_designer_and_a_new_signature_gets_new_tests(pid, monkeypatch):
+    store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(step=4, failure="3.5 must work"))
+    asked = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        asked.append(role.split(":")[0])
+        path = tb.root / "mod.py"
+        if role.startswith("designer:"):
+            path.write_text(path.read_text().replace("def double(x: int) -> int:", "def double(x: float) -> float:"))
+            return {"ok": True, "result": "floats are doubled too"}
+        if asked.count("verifier") == 1:
+            return {"ok": True, "result": "the test follows the docstring"}
+        check = 'python3 -c "import mod; assert mod.double(3.5) == 7.0"'
+        tb.execute("register_check", {"req_id": DOUBLE, "command": check})
+        return {"ok": True, "result": "written for floats"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    calls = answers(monkeypatch, "return x * 2")
+    assert stubfill.step(pid, DOUBLE) == "filled"
+    assert asked == ["verifier", "designer", "verifier"]
+    s = plan(pid)["stubs"][DOUBLE]
+    assert "x: float" in s["signature"] and "3.5" in s["check"] and s["filled_step"] == stub_plan.DISPUTE
+    assert "def double(x: float) -> float:" in calls[0]["user"] and "floats are doubled too" in calls[0]["user"]
+
+
+def test_when_test_and_signature_stay_a_worker_with_tools_goes_on(pid, monkeypatch):
+    store.mutate(pid, lambda p: p["stub_plan"]["stubs"][DOUBLE].update(step=4, failure="assert 5 == 6"))
+    asked = []
+
+    def agent(pid, role, system, task, tb, **kw):
+        asked.append(role.split(":")[0])
+        if role.startswith("builder:"):
+            assert "SINCE THE DISPUTE:" in task and "both are right" in task
+            (tb.root / "mod.py").write_text((tb.root / "mod.py").read_text().replace(
+                f'raise NotImplementedError("stub: {DOUBLE}")', "return x * 2"))
+        return {"ok": True, "result": "both are right"}
+
+    monkeypatch.setattr(base, "run_agent", agent)
+    answers(monkeypatch, "return x + 2")
+    assert stubfill.step(pid, DOUBLE) == "filled"
+    assert asked == ["verifier", "designer", "builder"]
+    assert plan(pid)["stubs"][DOUBLE]["filled_step"] == stub_plan.DISPUTE
 
 
 def test_after_every_step_the_stub_waits_for_the_user(pid, monkeypatch):

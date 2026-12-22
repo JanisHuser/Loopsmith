@@ -3,7 +3,8 @@ description: Write the body of one stub in one answer.
 ---
 You write the body of ONE function. Below are the signatures of the system, then its tests and YOUR STUB.
 
-- Write the body of your stub and nothing else: not its signature, no second function, no imports, no test.
+- Write the body of your stub and nothing else: not its signature, no second function, no test.
+- A name the file does not import yet (`Dict`, `re`, `math`) is imported in the first lines of your body.
 - Do what the docstring says, for every input, not only for the inputs of the tests.
 - Call the other functions by their signatures. They work: do not write them again.
 - A function that still raises NotImplementedError is written by someone else: call it as its signature says.

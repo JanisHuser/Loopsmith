@@ -48,6 +48,7 @@ from ..domain import ladder
 from ..project import clarify, exploits, tickets
 from ..project.feature_plan import (FUNCTIONAL_GATES, assign_new, carry_over, held_elsewhere, later_criteria, number,
                                     pending, ready, scope, summary, task_instruction)
+from ..project.feature_plan import ARCH_ID
 from ..workspace import branches, clones, leafclones, relocated, ticketwork, treeguard
 from . import (acceptance, attack, build, delivery, fixing, lanehalt, leafmodel, parent_review, pipeline, runner,
                stubstory, supervision, ticket_qa, verify)
@@ -475,6 +476,8 @@ def _instruction(p: dict, sid: str, t: dict) -> str:
             and last.get("kind") != "qa"):
         work += (f"\n\nTHE LAST RUN ON THIS TICKET FAILED: {last.get('summary') or 'no result'}\n"
                  f"Start from that: fix what it names first, then finish.")
+    if feature and feature["id"] == ARCH_ID and stubstory.on(p):
+        work += stubstory.SKELETON
     return task_instruction(p["plan"], feature, work, existing_code(p)) if feature else work
 
 

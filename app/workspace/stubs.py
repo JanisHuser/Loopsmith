@@ -185,6 +185,36 @@ def splice(text: str, symbol: str, body: str) -> str:
     return "\n".join(rows)
 
 
+def imports(text: str) -> list[str]:
+    """The import statements at the top level of a module, each as it stands in the file. [] when it does not
+    parse."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    return [seg for n in tree.body if isinstance(n, ast.Import | ast.ImportFrom)
+            and (seg := ast.get_source_segment(text, n))]
+
+
+def add_imports(text: str, lines: list[str]) -> str:
+    """The module with these import statements, below the imports it has (below its docstring when it has none). One
+    it has already is not added again."""
+    have = set(imports(text))
+    new = [ln for ln in dict.fromkeys(lines) if ln not in have]
+    if not new:
+        return text
+    try:
+        body = ast.parse(text).body
+    except SyntaxError:
+        return text
+    last = [n for n in body if isinstance(n, ast.Import | ast.ImportFrom)]
+    doc = body[:1] if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) else []
+    at = (last[-1].end_lineno if last else doc[0].end_lineno if doc else 0) or 0
+    rows = text.split("\n")
+    rows[at:at] = new + ([""] if not last and at < len(rows) and rows[at].strip() else [])
+    return "\n".join(rows)
+
+
 def empty_body(name: str) -> str:
     return f'raise NotImplementedError("{MARK}{name}")'
 

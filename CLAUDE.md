@@ -82,7 +82,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          database files git ignores in a clone: cleared before a leaf's next run and before a merge
                          is tested, so a check runs on what a fresh checkout has),
                          stubs (the functions a designer left empty, what each calls, a body from an answer and
-                         into its file), stubgate (the gate of one stub: its tests and the typecheck of its body)
+                         into its file, a module's imports), stubgate (the gate of one stub: its tests and the
+                         typecheck of its body; the imports a typecheck asks for, which code adds)
   agents/                one base agent (base.py: Agent, with ToolAgent for runs with tools and OneShot for one JSON
                          answer); a role is a subclass that declares its skills, tools, permissions and task; judge.py
                          is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control
@@ -117,7 +118,8 @@ app/                   FastAPI backend, one package per layer, one module per co
                          "only"), plan_repair (corrects a plan whose
                          commands do not work, keeping only what provably gets further), discovery, environment,
                          changes (queued edits), actions (user decisions), stubfill (a design becomes the stub
-                         plan; a stub climbs the ladder until its gate passes), stubstory (a story built from stubs
+                         plan; a stub climbs the ladder until its gate passes; at the dispute step code asks the
+                         Verifier and the designer itself), stubstory (a story built from stubs
                          instead of tickets, inside its feature's job: setting STUB_LOOP, off by default),
                          delivery (what reaches the remote: a
                          feature once it ends; branch flow in workspace/branches.py)

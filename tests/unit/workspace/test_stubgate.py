@@ -65,3 +65,20 @@ def test_a_failed_comparison_is_shown_whole_even_when_the_check_says_quiet(ws):
     (ws / "test_mod.py").write_text(f'import mod\n\n\ndef test_export():\n    assert mod.export() == "{rows}"\n')
     out = stubgate.run(ws, "mod.py:export", "python -m pytest -q test_mod.py").output
     assert "2,sugar,250\\n3,salt,20\\n' == 'id,name,grams\\n1,flour,500\\n2,sugar,250\\n3,salt,20'" in out
+
+
+def test_the_imports_a_typecheck_asks_for_are_read_from_its_output():
+    out = ('m.py:26: error: Name "Dict" is not defined  [name-defined]\n'
+           'm.py:26: note: Did you forget to import it from "typing"? (Suggestion: "from typing import Dict")\n'
+           'm.py:30: error: Name "re" is not defined  [name-defined]\n'
+           'm.py:31: error: Name "to_grams" is not defined  [name-defined]\n'
+           'm.py:32: error: Name "Dict" is not defined  [name-defined]\n')
+    assert stubgate.missing_imports(out) == ["from typing import Dict", "import re"]  # to_grams is the project's own
+    assert stubgate.missing_imports("m.py:3: error: Incompatible return value type") == []
+
+
+def test_a_failure_is_said_once_not_again_in_a_summary(ws):
+    (ws / "mod.py").write_text('def two() -> int:\n    """Two."""\n    return 3\n')
+    (ws / "test_mod.py").write_text("import mod\n\n\ndef test_two():\n    assert mod.two() == 2\n")
+    out = stubgate.run(ws, "mod.py:two", "python -m pytest test_mod.py").output
+    assert out.count("assert 3 == 2") == 1 and "short test summary" not in out

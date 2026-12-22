@@ -4,6 +4,7 @@ the app and the attack are the gates of a story, once every stub it reaches is f
 A test that reaches another stub that is still empty does not fail the body: the stub is blocked on that one.
 """
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,8 +14,24 @@ from .shell import run_shell
 # A body is replaced within the same second and may have the same length: Python would run the old one from its cache.
 # pytest abbreviates both sides of a failed comparison ('id,name,gram...20'), and the part it leaves out is often the
 # fault: -vvv shows them whole even where the check itself says -q, --tb=short keeps the traceback to the failing line.
-FRESH = 'export PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS="-vvv --tb=short"; '
+# -rN: without the summary at the end, which says every failed comparison a second time and pushed the first failure
+# out of what the next try is shown.
+FRESH = 'export PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS="-vvv --tb=short -rN"; '
 _AT = re.compile(r"^(?:\./)?(.+?\.py):(\d+):", re.M)  # mypy and pyright: file:line: ...
+
+
+_SUGGESTED = re.compile(r'Suggestion: "((?:from [\w.]+ )?import [\w., ]+)"')  # mypy, for a name of the standard library
+_UNDEFINED = re.compile(r'Name "(\w+)" is not defined')
+
+
+def missing_imports(output: str) -> list[str]:
+    """The import statements a typecheck's output asks for: the ones it suggests, and `import x` for an undefined name
+    that is a module of the standard library. Code adds them: a body is all its builder may write."""
+    found = _SUGGESTED.findall(output)
+    named = {m for line in found for m in re.findall(r"\w+", line.split("import", 1)[1])}
+    found += [f"import {name}" for name in _UNDEFINED.findall(output)
+              if name in sys.stdlib_module_names and name not in named]
+    return list(dict.fromkeys(found))
 
 
 @dataclass(frozen=True)

@@ -9,6 +9,8 @@ the architecture (F0) and a story with a requirement only a reviewer can judge a
 requirements are still the project's (project.json): the designer gets them as text and links entry points to
 their ids. Stubs are designed in the story's clone, so stories run one at a time (features.schedule).
 """
+import re
+
 from ..agents.briefs import existing_code
 from ..agents.designer import Designer
 from ..agents.verifier import ContractVerifier
@@ -20,10 +22,28 @@ from . import runner, stubfill
 TYPECHECK = "mypy --ignore-missing-imports --no-error-summary --no-color-output {file} 2>&1"
 
 
+# What the architecture ticket of a project built from stubs is told besides (features.py): the stub loop's first run
+# with real models got an architecture that implemented every function, so two stories had nothing left to design.
+SKELETON = ("\n\nTHE STORIES OF THIS PROJECT ARE BUILT FROM STUBS, after the architecture: a designer writes each "
+            "story's functions with their types and docstrings, and each body is written and tested on its own. So "
+            "the skeleton holds the package, its modules, the test setup and one test that imports the package, and "
+            "nothing of a story: no function body with logic, and no test that calls a function of a later feature. "
+            "A function the contract names is at most its signature and `raise NotImplementedError(\"not "
+            "implemented yet (F<n>)\")`.")
+_PYTEST = re.compile(r"\bpytest\b|\bpython3? -m unittest\b")
+
+
+def python(plan: dict) -> bool:
+    """Whether the plan's code is Python: its stack says so, or its tests run with pytest. (The recipe manager's
+    stack is the name of its layout, `fastapi-service`.)"""
+    test = plan.get("test")
+    command = str(test.get("command", "")) if isinstance(test, dict) else str(test or "")
+    return "python" in str(plan.get("stack", "")).lower() or bool(_PYTEST.search(command))
+
+
 def on(p: dict) -> bool:
     """Whether this project's stories are built from stubs."""
-    plan = p.get("plan") or {}
-    return bool(config.STUB_LOOP) and not existing_code(p) and "python" in str(plan.get("stack", "")).lower()
+    return bool(config.STUB_LOOP) and not existing_code(p) and python(p.get("plan") or {})
 
 
 def applies(p: dict, feature: dict) -> bool:

@@ -5,7 +5,8 @@ their states are kept by project/stub_plan.py.
   take_design   after a designer's run: the empty bodies are marked, the plan follows the code
   tested        the Verifier's locked test of a stub
   step          one try of one stub: "filled", "failed" (the next step is due), "blocked" (it waits for another
-                stub, no try counted) or "user" (every step is used up)
+                stub, no try counted) or "user" (every step is used up). A worker with tools may dispute from its
+                first run; at the dispute step code asks the Verifier and the designer itself, before the worker
   fill          steps until the stub is filled or cannot go on by itself
   reviewed      the Reviewer's verdict on the bodies of a requirement
   kept          what a ticket worker's changes did to the design (the finish gate asks)
@@ -96,10 +97,14 @@ def tested(pid: str, name: str, check: str) -> None:
 def _brief(ws: Path, name: str, check: str) -> Stub:
     """What whoever fills the stub gets: the stub as it stands, the system's signatures, its tests."""
     file, symbol = name.split(":")
-    tests = "\n\n".join(f"{t}:\n{(ws / t).read_text(errors='replace')}" for t in dict.fromkeys(_TESTS.findall(check))
-                        if (ws / t).is_file())
     return Stub(name, file, stubs.source((ws / file).read_text(errors="replace"), symbol),
-                stubs.signatures(stubs.read(ws)), f"{tests}\n\nThey run with: {check}")
+                stubs.signatures(stubs.read(ws)), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
+
+
+def _tests_of(ws: Path, check: str) -> str:
+    """The locked test files a check runs, each under its path."""
+    return "\n\n".join(f"{t}:\n{(ws / t).read_text(errors='replace')}" for t in dict.fromkeys(_TESTS.findall(check))
+                       if (ws / t).is_file())
 
 
 def _put(ws: Path, name: str, body: str) -> None:
@@ -114,20 +119,24 @@ def _leaf(pid: str, ws: Path, stub: Stub, failure: str, big: bool) -> str:
     return body
 
 
-def _worker(pid: str, ws: Path, stub: Stub, failure: str, dispute: bool, should_stop: Callable[[], bool]) -> str:
-    """A run with tools on the stub's file. Only the body of the stub is taken from it: whatever else it changed in
-    the file is as it was before."""
+def _worker(pid: str, ws: Path, stub: Stub, failure: str, should_stop: Callable[[], bool]) -> str:
+    """A run with tools on the stub's file. Only the body of the stub and the imports it added are taken from it:
+    whatever else it changed in the file is as it was before. (A worker filled merge_recipes with a `Dict` it
+    imported; the import was dropped with the rest, and the gate failed on the name.) What it said at the end is kept
+    for the dispute step."""
     path, symbol = ws / stub.file, stub.name.split(":")[1]
     with _lock(ws, stub.file):
         before = [path.read_text(errors="replace")]  # the dispute of a signature replaces it
-        answers = _disputes(pid, ws, stub, before) if dispute else None
+        answers = _disputes(pid, ws, stub, before)  # from its first run on: its skill names the dispute
         try:
-            StubWorker(pid, stub, failure, disputes=answers, should_stop=should_stop).build()
-            body = stubs.body_of(path.read_text(errors="replace"), symbol)
+            ran, _ = StubWorker(pid, stub, failure, disputes=answers, should_stop=should_stop).build()
+            left = path.read_text(errors="replace")
+            body = stubs.body_of(left, symbol)
         except ValueError:
             path.write_text(before[0])
             raise
-        path.write_text(stubs.splice(before[0], symbol, body))
+        path.write_text(stubs.add_imports(stubs.splice(before[0], symbol, body), stubs.imports(left)))
+    store.mutate(pid, lambda p: _plan(p)["stubs"].get(stub.name, {}).update(said=str(ran.get("result") or "")))
     return body
 
 
@@ -189,19 +198,20 @@ def step(pid: str, name: str, should_stop: Callable[[], bool] = lambda: False) -
     if n >= stub_plan.USER:
         store.emit(pid, "warn", f"{name} was not filled by any step: it waits for you", stub=name)
         return "user"
+    if n == stub_plan.DISPUTE and (out := _asked(pid, ws, name)):
+        return out
     s = store.load(pid)["stub_plan"]["stubs"][name]
     stub = _brief(ws, name, s["check"])
     try:
         body = _leaf(pid, ws, stub, s["failure"], n == stub_plan.BIG) if n <= stub_plan.BIG else \
-            _worker(pid, ws, stub, s["failure"], n == stub_plan.DISPUTE, should_stop)
+            _worker(pid, ws, stub, s["failure"], should_stop)
     except ValueError as e:  # an answer that is no body counts as a try
         why = f"refused: {e}"
         store.mutate(pid, lambda p: stub_plan.failed(_plan(p), name, why))
         return "failed"
-    plan = store.load(pid)["stub_plan"]
-    if name not in plan["stubs"]:  # a dispute removed it
+    res = _gate(pid, ws, name)
+    if res is None:  # a dispute removed it
         return "failed"
-    res = stubgate.run(ws, name, plan["stubs"][name]["check"], plan["typecheck"], int(config.COMMAND_TIMEOUT))
     if res.passed:
         store.mutate(pid, lambda p: stub_plan.fill(_plan(p), name))
         store.emit(pid, "info", f"{name} filled at step {n}", stub=name)
@@ -212,6 +222,85 @@ def step(pid: str, name: str, should_stop: Callable[[], bool] = lambda: False) -
         return "blocked"
     store.mutate(pid, lambda p: stub_plan.failed(_plan(p), name, f"YOUR LAST BODY:\n{body}\n\n{res.output}"))
     return "failed"
+
+
+def _gate(pid: str, ws: Path, name: str) -> stubgate.Result | None:
+    """The stub's gate, None when the stub is gone. A typecheck that fails only for an import it names is repaired by
+    code, once: the import goes to the top of the file, and the gate runs again."""
+    plan = store.load(pid)["stub_plan"]
+    if name not in plan["stubs"]:
+        return None
+    check, typecheck, limit = plan["stubs"][name]["check"], plan["typecheck"], int(config.COMMAND_TIMEOUT)
+    res = stubgate.run(ws, name, check, typecheck, limit)
+    if not res.passed and not res.blocked and (need := stubgate.missing_imports(res.output)):
+        file = name.split(":")[0]
+        with _lock(ws, file):
+            (ws / file).write_text(stubs.add_imports((ws / file).read_text(errors="replace"), need))
+        store.emit(pid, "info", f"{name}: added {'; '.join(need)}", stub=name)
+        res = stubgate.run(ws, name, check, typecheck, limit)
+    return res
+
+
+EVIDENCE = ("Four tries by two models did not pass the locked tests of {name}. Decide whether a correct body can pass "
+            "them from what the stub says alone: a test that expects a value the signature and the docstring do not "
+            "determine (an assumption only the test makes) is wrong, or the stub lacks a parameter or a sentence.\n\n"
+            "{failure}{said}")
+SAID_TAIL = 1500
+
+
+def _asked(pid: str, ws: Path, name: str) -> str:
+    """The ladder's dispute step, opened by code: the Verifier looks at its test and, when the test stays, the
+    designer at the signature; a stub with a new signature gets its test written again. Then one answer of the
+    designer's model for the stub as it is now. "filled", "blocked", or "" when a worker with tools has to go on.
+    (The worker on scale_recipe wrote twice that the tests assume a recipe for two servings, which no parameter
+    gives, loaded the skill of the dispute, and never called its tool.)"""
+    s = store.load(pid)["stub_plan"]["stubs"][name]
+    said = f"\n\nWHAT THE LAST WORKER SAID:\n{s['said'][-SAID_TAIL:]}" if s.get("said") else ""
+    evidence = EVIDENCE.format(name=name, failure=s["failure"], said=said)
+    stub, path, tests = _brief(ws, name, s["check"]), ws / name.split(":")[0], _tests_of(ws, s["check"])
+    with _lock(ws, stub.file):
+        ask = _disputes(pid, ws, stub, [path.read_text(errors="replace")])
+        answer = ask["dispute_test"](evidence)
+        check = _check(pid, name)
+        if check == s["check"] and _tests_of(ws, check) == tests:  # the test stays: is it the signature?
+            answer += "\n\n" + ask["dispute_signature"](f"{evidence}\n\nTHE VERIFIER KEEPS ITS TEST:\n{answer}")
+            check = _check(pid, name)
+            if check is None:
+                return "failed"  # the designer took the stub away
+            now = _brief(ws, name, check)
+            if now.source != stub.source:  # the tests were written against the old signature
+                again = _disputes(pid, ws, now, [path.read_text(errors="replace")])
+                answer += "\n\n" + again["dispute_test"](
+                    f"The designer changed {name} after a dispute. Write its tests for the stub as it is now.")
+    store.emit(pid, "dispute", f"{name}: four tries failed, its test and signature were looked at again", stub=name)
+    check = _check(pid, name)
+    if check is None:
+        return "failed"
+    try:
+        body = _leaf(pid, ws, _brief(ws, name, check), f"{s['failure']}\n\nSINCE THEN:\n{answer}", True)
+    except ValueError:
+        return ""
+    res = _gate(pid, ws, name)
+    if res is not None and res.passed:
+        store.mutate(pid, lambda p: stub_plan.fill(_plan(p), name))
+        store.emit(pid, "info", f"{name} filled at step {stub_plan.DISPUTE}, after the dispute", stub=name)
+        return "filled"
+    if res is None:
+        return "failed"
+    _put(ws, name, stubs.empty_body(name))
+    if res.blocked:
+        blocked = res.blocked
+        store.mutate(pid, lambda p: stub_plan.not_counted(_plan(p), name, blocked))
+        return "blocked"
+    why = f"YOUR LAST BODY:\n{body}\n\n{res.output}\n\nSINCE THE DISPUTE:\n{answer}"
+    store.mutate(pid, lambda p: stub_plan.failed(_plan(p), name, why))
+    return ""
+
+
+def _check(pid: str, name: str) -> str | None:
+    """The command of the stub's tests as the plan has it now, None when the stub is gone."""
+    s = store.load(pid)["stub_plan"]["stubs"].get(name)
+    return None if s is None else str(s["check"])
 
 
 def fill(pid: str, name: str, should_stop: Callable[[], bool] = lambda: False) -> str:
