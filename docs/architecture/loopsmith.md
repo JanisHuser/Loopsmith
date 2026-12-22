@@ -15,8 +15,9 @@ Python, FastAPI, vanilla JavaScript without a build step
 - github (external): HTTPS, git
 
 ## Layers
+- web
 - api
 - chat
 - loop
 - agents
-- workspace, project, core
+- workspace, project, domain, core

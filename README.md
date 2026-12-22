@@ -4,8 +4,8 @@
 
 **Build software with local coding models. Requirements in, verified code out.**
 
-Loopsmith plans, builds and fixes your project, and keeps looping until **every requirement passes**
-independent verification.
+You agree what the product must do. A big model designs it, a small fast one fills it in, and code checks **every
+requirement** before anything is delivered.
 
 [![Docker images](https://github.com/JanisHuser/Loopsmith/actions/workflows/docker.yml/badge.svg)](https://github.com/JanisHuser/Loopsmith/actions/workflows/docker.yml)
 [![ghcr.io](https://img.shields.io/badge/ghcr.io-janishuser%2Floopsmith-2496ED?logo=docker&logoColor=white)](https://github.com/JanisHuser/Loopsmith/pkgs/container/loopsmith)
@@ -21,27 +21,28 @@ independent verification.
 
 ```mermaid
 flowchart LR
-    R[💬 Requirements chat] --> P[🗺️ Plan + contract]
-    P --> A[🔒 Locked acceptance checks<br/><i>independent verifier</i>]
-    A --> B[🛠️ Build / fix<br/><i>builder agent</i>]
-    B --> V{✅ Verify EVERY requirement<br/>checks + reviewer + gates}
-    V -- failures fed back --> B
-    V -- all green --> D[🎉 Done: REPORT.md + commit]
-    V -- out of budget --> N[🙋 Needs attention<br/>you steer]
-    N --> R
+    R[💬 Requirements chat<br/><i>you agree them</i>] --> D[📐 Design<br/><i>typed functions, empty bodies</i>]
+    D --> T[🔒 Locked tests<br/><i>independent Verifier</i>]
+    T --> F[🧩 Fill the stubs<br/><i>small model, one body per call</i>]
+    F --> G{✅ Gates<br/>every requirement, tests, the running app}
+    G --> X[🥷 Attack<br/><i>a copy without a network</i>]
+    X --> M[🎉 Delivered<br/>one story, merged and pushed]
+    G & X -- what fails goes back --> F
+    M --> D
 ```
 
 ## ✨ Highlights
 
-- 🔒 **Tamper-proof checks**: acceptance tests are written before the code and locked, so the builder can't game them.
-- 🧑‍⚖️ **Independent reviewer** judges every requirement, catching stubs and hard-coded answers.
-- 🧱 **Four kinds of guidance** (structure, test, quality, run) enforced as gates on every round.
-- 📦 **One sandbox per feature**: every feature is built in its own git clone and container, side by side with the
-  others, with a live desktop you can watch.
-- 🎨 **Mockups**: a designer agent draws UI screens; you mark changes right on the preview.
+- 📄 **Requirements are files** in your repository, one sentence and a few examples each. Nothing is built from a draft, and
+  only you agree one.
+- 📐 **Design before code**: a big model writes the signatures, a small one writes one function body per call.
+- 🔒 **Tamper-proof tests**: written before the code, from your examples, and locked for whoever writes it.
+- 🧑‍⚖️ **Independent review** of every requirement, and an exploiter that tries to break the app before you get it.
+- 🧱 **Four kinds of guidance** (structure, test, quality, run), checked by tools and not by a model.
+- 📦 **One sandbox per story**: a git clone and a container of its own, with a live desktop you can watch.
+- 🎨 **Screens first**: a designer agent draws the UI; you mark what must change right on the preview.
 - 🖥️ **Runs on your GPU**: download, size-check and start GGUF models from the browser.
-- 🐙 **Everything in git**: spec, plan, checks and reports live in the repo; every agent step is a commit.
-- 💸 **Cost tracking**: tokens, time and energy cost per phase, requirement and iteration.
+- 🔑 **Yours alone**: every request needs the access key, and nothing is reachable from outside until you say so.
 
 ---
 
@@ -56,12 +57,17 @@ curl -fsSLO https://raw.githubusercontent.com/JanisHuser/Loopsmith/main/docker-c
 docker compose up -d
 ```
 
-Open **http://localhost:8090**. A setup wizard connects your model (with a connection test), GitHub and cost
-tracking. No `.env` needed.
+Open **http://localhost:8090** and enter the access key. Loopsmith made it at its first start:
+
+```bash
+docker compose exec loopsmith cat /data/access.key
+```
+
+A setup wizard then connects your model (with a connection test), GitHub and cost tracking. No `.env` needed.
 
 > [!TIP]
 > On Windows, clone or unzip the repo and run `start-loopsmith.ps1` (as Administrator the first time). It pulls the
-> latest image, starts the stack and opens port 8090 so other PCs on your network can reach it.
+> latest image, starts the stack and opens port 8090 to your network. It prints how to see the access key.
 
 ### Pick your stack
 
@@ -106,7 +112,7 @@ to GitHub Container Registry:
 | Image | Built from | Platforms | Purpose |
 |---|---|---|---|
 | `ghcr.io/janishuser/loopsmith` | `Dockerfile` | amd64, arm64 | the web app |
-| `ghcr.io/janishuser/loopsmith-sandbox` | `sandbox/Dockerfile` | amd64, arm64 | per-project sandbox, pulled on first use |
+| `ghcr.io/janishuser/loopsmith-sandbox` | `sandbox/Dockerfile` | amd64, arm64 | the sandboxes, pulled on first use |
 | `ghcr.io/janishuser/loopsmith-modelhost` | `model-host/Dockerfile` | amd64 | model host + llama.cpp CUDA |
 
 | Trigger | Tags |
@@ -134,8 +140,9 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build  
 ```
 
 > [!IMPORTANT]
-> Loopsmith gets the Docker socket so it can manage project sandboxes; the sandboxes never get it. Treat the
-> Loopsmith UI as admin access to the host: keep it on a private network or behind an authenticating reverse proxy.
+> Loopsmith gets the Docker socket so it can manage project sandboxes; the sandboxes never get it. Whoever has the access
+> key controls Docker on this machine. Out of the box Loopsmith listens on this machine only; `LOOPSMITH_BIND=0.0.0.0`
+> opens it to your network, still with the key. Use it over the internet only through HTTPS.
 
 ---
 
@@ -146,35 +153,31 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build  
 2. **Get a model** (optional). On **Models**, download a recommended coding model from Hugging Face. Each
    quantisation shows whether it **fits in VRAM**, needs **GPU + RAM offload** or is **too large**. Press **Run**
    and Loopsmith starts llama-server and switches to it. With Ollama, pull a model and press **Use in Loopsmith**.
-3. **Create a project**: a new private GitHub repo, a clone of an existing repo (work happens on a
-   `loopsmith/<project>` branch) or local only.
-4. **Draft requirements.** In the **Requirements** chat the assistant interviews you a few questions at a time and
-   writes, edits and deletes requirements as you go.
-5. **Sketch the UI** (optional). On **Mockups** the designer agent draws screens; draw a box on the preview, type
-   what should change and send the markups back.
-6. **Set guidance.** **Settings → Development guidance** holds the defaults; the project's **Guidance** tab
-   overrides them (layout preset, test policy, quality gates, run commands).
-7. **Run the loop** from **Work**. Watch tickets move, follow live model calls on **Workspace → Debug**, and see
-   the requirement × iteration matrix on **Quality**.
-8. **Try the result.** **Sandboxes** → **Start app** runs it in a sandbox of your own. See its web UI right in the
-   page (**Browser**, with its console), what it prints (**Console**) or the sandbox's **Desktop (VNC)**.
-9. **Ship it.** Every step is a commit; with auto-push on, it is pushed right away. Open a PR from the repo tab.
-   If the loop runs out of budget, the project goes to *needs attention*: add guidance or edit requirements and
-   run again.
+3. **Create a project**: local only, a new private GitHub repo, or a clone or fork of an existing one (work happens on a
+   branch of its own, and the existing architecture stays).
+4. **Say what it must do.** A new project opens the requirements chat. `@requirements` asks a few questions at a time and
+   saves stories and requirements as files. `@architect` describes the systems, if you want a say in them.
+5. **Sketch the UI** (optional). Under **Mockups** in the chat a designer agent draws screens; draw a box on the preview,
+   type what should change and send it back.
+6. **Agree.** On **Requirements**, agree the stories you want built. Everything else stays a draft.
+7. **Build.** The **Lanes** show each story from its design to the delivery, with its stubs, tickets and what needs you.
+   Change or agree requirements at any time: they count from the next story on.
+8. **Try the result.** **Sandboxes → Start app** runs the delivered code, or a story in work, in a sandbox of your own: its
+   web UI right in the page, its console, or the sandbox's desktop.
+9. **Ship it.** A delivered story is merged into `development` and pushed. Open a pull request from the repo tab: it lists
+   the stories and their requirements. What fails for good waits for you, and says for what.
 
 ### Project tabs at a glance
 
 | Tab | What it's for |
 |---|---|
-| **Lanes** | the features with their tickets, what needs you, and the loop: plan, build, verify, report |
-| **Requirements** | requirements chat and the spec with its verification status |
-| **Chat** | Requirements, Ask, Build, Mockup and Implementation chats; questions from the assistant arrive as answer cards. Chat turns and loop jobs share one work queue, chats first |
-| **Mockups** | designer agent screens and your markups |
-| **Guidance** | per-project structure, test, quality and run overrides |
-| **Quality** | gates, goals, findings and the requirement matrix |
+| **Lanes** | one lane per story: design, tests, build, gates, attack, merge; its stubs and tickets; what needs you |
+| **Requirements** | the requirement and system files with **Agree**, and where each requirement stands |
+| **Chat** | the agents by name (`@requirements`, `@architect`, `@builder`, …), their questions as cards, the mockups |
 | **Code** | files, git history, sandbox status and reset |
-| **Sandboxes** | your demo and every lane's sandbox, each as Browser, Console or Desktop (`/desktop/<project-id>` opens the desktop full screen) |
-| **Usage** | tokens, time and cost per phase, requirement, iteration and session |
+| **Sandboxes** | your demo and every running sandbox, as browser, console or desktop |
+| **Exploitation** | what is attacked and how, what was proved, with its script |
+| **⋯ Guidance, Quality, Usage** | the project's own rules; gates and findings; tokens, time and cost, and the numbers of each story |
 
 ---
 
@@ -182,82 +185,71 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build  
 
 | Mechanism | Why |
 |---|---|
-| **Locked acceptance checks** | A separate *verifier* agent writes tests under `.loopsmith/acceptance/` from the acceptance criteria and the contract **before** any code exists. The builder can read them but gets a permission error if it tries to edit them. |
-| **Independent reviewer** | Each requirement is also judged by a read-only reviewer agent (changes its commands make to the code are undone). It catches stubs, hard-coded outputs and criteria that tests miss. Set `REVIEW_MODEL` to use a different model as the judge. |
-| **Disputes** | If a check is wrong, the builder can dispute it (skill `disputed-check`): the verifier reviews it right away, and the builder goes on with the answer. After a check fails 2 rounds in a row, the reviewer inspects the check itself. A check marked invalid goes back to the verifier, never to the builder. |
-| **Regression checks** | Every round re-runs **all** checks, not just the ones being fixed. |
-| **Stall handling** | If a round brings no progress, the builder is told to step back and find the root cause. Once the iteration budget is used up, the project goes to *needs attention*. |
-| **Traceability** | A requirement × iteration matrix in the UI, plus `.loopsmith/REPORT.md` in the repo. |
+| **Only you agree** | An agent saves drafts and cannot agree one. A changed requirement is a draft again, and its test is written anew. |
+| **Contracts as code** | The design is typed functions with `@serves`, `@calls` and `@refuses` lines above them. Code refuses a design with gaps, and a body that does what its contract does not say. |
+| **Locked tests** | The *Verifier* writes them from the examples before the code exists. A test that passes on an empty function is not taken. The builder can read them and not change them; it disputes a wrong one. |
+| **A fixed ladder** | A function that fails goes from the small model to the big one, to a run with tools, to a dispute, to you. No step is tried twice. |
+| **Independent review** | A read-only *Reviewer* judges every requirement: stubs, hard-coded answers, what the tests miss. Give it another model than the builder. |
+| **Regression** | A story is delivered only when the requirements of all stories before it still pass, the whole test suite passes and the real app starts. |
+| **The attack** | An *Exploiter* attacks a copy of the app in a sandbox without a network. A break-in counts when Loopsmith's own run of the script repeats it. |
+| **A report per round** | A requirement × round matrix in the UI, `.loopsmith/REPORT.md` in the repository. |
 
-### Development guidance: structure, test, quality, run
+### Guidance: structure, test, quality, run
 
-Every agent follows configurable guidance in four areas, and every verification round checks all four as
-**gates** next to the per-requirement checks:
-
-| Area | What you configure | Checked by |
+| Area | What you set | Checked by |
 |---|---|---|
-| **Structure** | layout preset (python-package, fastapi-service, node-ts, react-vite, custom), rules (`require`, `forbid`, `tests`, `naming`, `layers`, `max`), policy | planner layout validation + structure check |
-| **Test** | test policy, tests after every change, builder writes unit tests | the project's own test suite + coverage |
-| **Quality** | lint, types, complexity, function/file length, coverage, duplication, security, secrets, suppression budget | ruff, mypy, eslint, prettier, tsc, jscpd, gitleaks |
-| **Run** | run policy, ready/smoke timeouts | start → ready → smoke → always stop |
+| **Structure** | a layout (python-package, fastapi-service, node-ts, react-vite, custom), rules, a policy | the structure check |
+| **Test** | the policy, tests after every change | the project's own suite, coverage |
+| **Quality** | lint, types, complexity, length, coverage, duplication, security, secrets, suppressions | ruff, mypy, eslint, prettier, tsc, jscpd, gitleaks |
+| **Run** | the policy, the time to get ready and to try the main path | start → ready → smoke → always stop |
 
-Test and run are separate: tests never start the app, and running the app never counts as a test. Structure and
-quality gates are `off`, `report` or `block`. Analyzer configs are generated into `.loopsmith/quality/` and locked.
-For cloned repos, existing findings become a baseline and only new ones count. Details:
-[`docs/development-guidance.md`](docs/development-guidance.md).
+Tests never start the app, and a running app never counts as a test. The structure and quality gates are `off`, `report` or
+`block`. In code that was there before, only new findings count. **Settings** hold the defaults, a project's **Guidance**
+page overrides them. Structure rules are lines like these:
+
+```
+require:  README.md, tests/, pyproject.toml
+forbid:   *.bak, *_old.*
+naming:   files=snake_case  classes=PascalCase
+layers:   api -> services -> repository
+max:      depth=4  files_per_dir=20
+```
 
 ### Everything lives in the repo
 
 ```
 docs/requirements/<story>/<name>.md    the requirements: the only place one is written down
+docs/architecture/<system>.md          the systems, their stack and their layers
+docs/notes/*.md                        notes every agent reads
+docs/mockups/                          UI screens and their marks
+ansible/{base,dev,prod}.yml            what the sandboxes hold
 .loopsmith/
-  plan.json  CONTRACT.md               architecture + interface contract
-  acceptance/                          locked acceptance tests
-  quality/                             locked analyzer configs
-  sessions/*.json                      chat sessions
-  REPORT.md                            latest verification report + token usage
-docs/notes/*.md                        project notes all agents read
-.loopsmith/skills/<name>/SKILL.md      the project's own agent skills (see Skills)
-docs/mockups/                          UI mockups and markups
+  acceptance/                          the locked tests
+  quality/                             the locked settings of the analyzers
+  sessions/                            the chats
+  skills/<name>/SKILL.md               the project's own skills
+  plan.json  CONTRACT.md  DECISIONS.md  REPORT.md
 ```
 
-If you clone a repo Loopsmith has worked on before, it picks up the existing requirements and plan.
+Clone such a repository on another machine with Loopsmith, and it goes on from there.
 
-### Sandboxes and the live desktop
+### Sandboxes
 
-Each project gets its own long-lived container (`loopsmith-sbx-<project>`) that sees only that project's main
-workspace, and every feature being built gets one of its own (`loopsmith-sbx-<project>-<feature>`) that sees only the
-feature's clone. Features whose prerequisites are finished are built side by side, as many as there are queue workers;
-each clone is collected into `development` when its feature ends and then thrown away. Agent commands, setup commands
-and acceptance checks run in the sandbox of the workspace they belong to. Workspaces are mounted read-write; the
-locked checks are kept outside every sandbox and restored before they run.
+Every command an agent runs, every test and the app itself run in a container that sees one checkout and nothing else: the
+main copy, a story's clone, or your own demo. `SANDBOX_MAX` of them are in use at once; an unused one is removed. The DevOps
+agent writes what a project needs into three playbooks (`base`, `dev`, `prod`); the first sandbox of a kind applies them and is
+saved as an image, so the next one starts in seconds. The app must also start in a fresh `prod` sandbox that holds none of
+the build tools. **Code → Sandbox → Rebuild image** drops the saved images.
 
-Sandboxes are created with Terraform (`SANDBOX_PROVIDER`, `docker` for now; `TERRAFORM_BIN`), or with the Docker SDK
-when no terraform binary is installed. The DevOps agent records what a project needs as three Ansible playbooks in
-its repo: `ansible/base.yml` (OS packages, runtimes), `dev.yml` (build, test and lint tools) and `prod.yml` (only
-what the app needs to run). Feature, chat and test sandboxes get base + dev; the run gate runs in a separate
-`…-prod` sandbox with base + prod. The first sandbox of each kind applies the playbooks and is saved as the
-project's provisioned image (`loopsmith-env/<project>:<dev|prod>-<hash>`); later sandboxes start from it in seconds
-until a playbook changes. **Code → Sandbox → Rebuild image** drops the cached images.
-The sandbox runs a virtual desktop with a window manager, Chromium and xterm, shown live on **Sandboxes** through noVNC.
-VNC traffic goes through Loopsmith and `docker exec`, so no port of a sandbox is opened.
-
-The **Browser** view shows the app's web UI itself, relayed the same way. Loopsmith serves it on a port of its own
-(`SANDBOX_WEB_PORT`, 8091): the app is code an agent wrote, and on another origin it cannot reach Loopsmith's API. If
-that port is not reachable from your browser, the page says so and shows the desktop. A browser looks at one sandbox at
-a time. Lane sandboxes are read-only: only GET requests get through.
-
----
+The sandbox has a virtual desktop with a browser, shown live through noVNC; no port of a sandbox is opened. The app's web
+UI is relayed on a port of its own (`SANDBOX_WEB_PORT`, 8091): it is code an agent wrote, and from another origin it cannot
+act on Loopsmith.
 
 ### Skills
 
-Every agent is the same base agent. What it is for comes from its skills: folders in `app/skills/` with a `SKILL.md`
-(when to use it, the tools it needs, the instructions). A run starts with the skills for its job and loads others
-when it gets stuck, e.g. `environment` for a missing package or `split-ticket` for a ticket that is too big. What an
-agent may change is set by its run, never by a skill: reviewers stay read-only and locked checks stay locked.
-
-Add your own in the project repo, `.loopsmith/skills/<name>/SKILL.md`; with the name of a built-in skill it replaces
-that skill's text:
+What an agent knows comes from skills: folders in `app/skills/` with a `SKILL.md`. A run starts with those for its job and loads
+others when it gets stuck. What it may change is set by its run, never by a skill. Add your own in the project,
+`.loopsmith/skills/<name>/SKILL.md`; with the name of a built-in one it replaces that one's text:
 
 ```markdown
 ---
@@ -266,6 +258,8 @@ jobs: work, review
 ---
 Routes are plural nouns. Every route has a test for its error cases.
 ```
+
+---
 
 ## ⚙️ Configuration
 
@@ -276,19 +270,31 @@ over environment variables. Secrets are write-only in the UI. To preset defaults
 | Variable | Default | |
 |---|---|---|
 | `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` | `http://localhost:8080/v1` | any OpenAI-compatible endpoint (usually set by the wizard) |
-| `REVIEW_MODEL` | same as `LLM_MODEL` | separate judge model |
+| `MODEL_PLANNING`, `MODEL_BUILDER`, `MODEL_LEAF`, `MODEL_TESTS`, `MODEL_REVIEW`, … | `LLM_MODEL` | the model per kind of run: the strongest for the design, a small fast one for the bodies (`MODEL_LEAF`), another than the builder for the review |
+| `LLM_WORKERS` | | more model servers, one per line |
+| `LLM_SWAP` | `false` | the default server holds one model at a time: models take turns |
 | `CONTEXT_BUDGET` | `48000` | keep below the server's context size |
 | `MAX_ITERATIONS` / `MAX_AGENT_STEPS` | `6` / `60` | loop and agent budgets |
 | `MODEL_HOST_URL` / `MODEL_HOST_TOKEN` | | model host for the Models page |
 | `OLLAMA_URL` | | Ollama instead of the model host |
 | `GITHUB_TOKEN` / `GITHUB_OWNER` | | fine-grained PAT: *Contents* + *Pull requests* RW (+ *Administration* RW to create repos) |
-| `SANDBOX` / `SANDBOX_IMAGE` | `container` / set by compose | `off` runs commands in the Loopsmith container |
+| `SANDBOX_IMAGE` | set by compose | the image of the sandboxes |
 | `SANDBOX_CPUS` / `SANDBOX_MEMORY` | `4` / `6g` | limits per sandbox |
 | `PRICE_INPUT_PER_M` / `PRICE_OUTPUT_PER_M` | `0` | API cost |
 | `GPU_WATTS` / `KWH_PRICE` / `COST_CURRENCY` | `0` / `0` / `CHF` | energy cost of running locally, e.g. `300` W at `0.30` per kWh |
 
-Compose-only variables: `LOOPSMITH_TAG`, `LOOPSMITH_REGISTRY`, `LOOPSMITH_PORT` (default `8090`), `LOOPSMITH_APP_PORT`
-(the web UI of sandboxed apps, default `8091`), `HF_TOKEN`.
+Only in the environment, never in the UI:
+
+| Variable | Default | |
+|---|---|---|
+| `LOOPSMITH_BIND` | `127.0.0.1` | the address compose opens the ports on; `0.0.0.0` for your network |
+| `LOOPSMITH_KEY` | made at the first start | the access key, instead of the one in `/data/access.key` |
+| `LOOPSMITH_HOSTS` | | host names Loopsmith is opened under, besides localhost and IP addresses, separated by commas |
+| `SANDBOX` | `container` | `off` runs every command unprotected, where Loopsmith runs. Every page says so |
+| `LOOPSMITH_PORT` / `LOOPSMITH_APP_PORT` | `8090` / `8091` | the UI; the web UI of sandboxed apps |
+| `LOOPSMITH_TAG` / `LOOPSMITH_REGISTRY` / `HF_TOKEN` | | images; gated Hugging Face models |
+
+A program uses the key as `Authorization: Bearer <key>`.
 
 <details>
 <summary><b>Separate GPU PC (Windows) with the model host</b></summary>
@@ -326,8 +332,8 @@ MoE experts, so big MoE models run slower than with llama.cpp's `--n-cpu-moe`.
 <details>
 <summary><b>Tips for local models</b></summary>
 
-- Keep requirements small and atomic. Each requirement gets its own fresh, short context, which small models
-  handle much better than one giant conversation.
+- Keep requirements small: one sentence, one behaviour. The design gets better, and every function smaller.
+- Give the small model only the bodies (`MODEL_LEAF`) and the strongest one the design (`MODEL_PLANNING`).
 - Put conventions and decisions in project notes (`docs/notes/`). Every agent reads them.
 - Use **Guidance** to steer all agents, e.g. "use FastAPI", "no external database".
 - Keep `CONTEXT_BUDGET` below the server's `-c`. Old tool outputs are elided when the budget is exceeded.
@@ -344,13 +350,12 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest pytest
 .venv/bin/ruff check app tests && .venv/bin/mypy      # quality
 ```
 
-**Try it without a GPU:** `tests/fakes/mock_llm.py` is a scripted fake model that builds a small calculator. Its
-first build ships a deliberate bug and one acceptance check is broken on purpose, so you can watch both the fix
-loop and the dispute path.
+Run it from source, with a model server of your own:
 
 ```bash
-.venv/bin/uvicorn tests.fakes.mock_llm:app --port 8081 &
-LOOPSMITH_DATA=/tmp/loopsmith-dev SANDBOX=off LLM_BASE_URL=http://127.0.0.1:8081/v1 LLM_MODEL=mock .venv/bin/uvicorn app.main:app --port 8090
+LOOPSMITH_DATA=/tmp/loopsmith-dev LLM_BASE_URL=http://127.0.0.1:11434/v1 LLM_MODEL=qwen3:8b .venv/bin/uvicorn app.main:app --port 8090
+cat /tmp/loopsmith-dev/access.key
 ```
 
-See [`CLAUDE.md`](CLAUDE.md) for the code layout and the structure / test / quality / run rules for contributors.
+[`docs/requirements/`](docs/requirements/README.md) says what Loopsmith does, [`docs/design.md`](docs/design.md) how and why.
+[`CLAUDE.md`](CLAUDE.md) holds the code layout and the rules for contributors.

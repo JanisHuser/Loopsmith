@@ -86,7 +86,8 @@ function serverLoad(w) {
 }
 async function loadModelServers() {
   const r = await api("/api/models/servers").catch((e) => ({ servers: [], error: e.message }));
-  setHtml($("#model-servers"), (r.error ? `<p class="small bad-text">More model servers: ${esc(r.error)}</p>` : "") + r.servers.map((w) => serverCard(w, r.swap)).join(""));
+  setHtml($("#model-servers"), (r.error ? `<p class="small bad-text">More model servers: ${esc(r.error)}</p>` : "") + (r.unserved?.length ? `<p class="small bad-text">No server runs the model of: ${esc(r.unserved.map((g) => GROUP_LABEL[g] || g).join(", "))}. Their calls get another model, or fail.</p>` : "")
+    + r.servers.map((w) => serverCard(w, r.swap)).join(""));
 }
 // More servers are lines of the LLM_WORKERS setting.
 $("#btn-add-server").onclick = () => window.openSetting("LLM_WORKERS");

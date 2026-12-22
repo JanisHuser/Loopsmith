@@ -81,13 +81,6 @@ def _create(owner: str, name: str, private: bool, description: str, me: str) -> 
     return r.json()["clone_url"]
 
 
-def create_repo(name: str, private: bool = True, description: str = "") -> str:
-    if not config.GITHUB_TOKEN:
-        raise RuntimeError("GITHUB_TOKEN is not set")
-    me = _login()
-    return _create(config.GITHUB_OWNER or me, repo_name(name), private, description, me)
-
-
 def ensure_repo(name: str, private: bool = True, description: str = "", reuse: bool = False) -> tuple[str, bool]:
     """The repo loopsmith-<name> under GITHUB_OWNER (or the token's user), created now. One that exists is somebody's:
     it is used only when the user said so (reuse). Returns (clone URL, created)."""

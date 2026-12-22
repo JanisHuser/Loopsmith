@@ -160,7 +160,8 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
             ws.mkdir(parents=True)
             subprocess.run(["git", "init", "-q", "-b", "main"], cwd=ws)
             if repo_state["mode"] == "new":
-                url = github.create_repo(repo.get("name") or _slug(name), bool(repo.get("private", True)), description)
+                url, _ = github.ensure_repo(repo.get("name") or _slug(name), bool(repo.get("private", True)),
+                                            description)
                 subprocess.run(["git", "remote", "add", "origin", url], cwd=ws)
                 repo_state.update(url=url, branch="main", base="main")
     except Exception:

@@ -37,6 +37,10 @@ def _lock(ws: Path, file: str) -> threading.Lock:
         return _locks.setdefault(f"{ws}:{file}", threading.Lock())
 
 
+AT_STEP = {stub_plan.LEAF: "at the first call", stub_plan.AGAIN: "at the second try", stub_plan.BIG: "by the big model",
+           stub_plan.TOOLS: "by a worker with tools", stub_plan.DISPUTE: "after a dispute", stub_plan.USER: "at last"}
+
+
 def _plan(p: dict) -> dict:
     plan: dict = p.setdefault("stub_plan", stub_plan.new())
     return plan
@@ -264,7 +268,7 @@ def step(pid: str, name: str, should_stop: Callable[[], bool] = lambda: False) -
         return "failed"
     if res.passed:
         store.mutate(pid, lambda p: stub_plan.fill(_plan(p), name))
-        store.emit(pid, "info", f"{name} filled at step {n}", stub=name)
+        store.emit(pid, "info", f"{name} filled {AT_STEP[n]}", stub=name)
         return "filled"
     _put(ws, name, stubs.empty_body(name))
     if res.blocked:
@@ -355,7 +359,7 @@ def _asked(pid: str, ws: Path, name: str) -> str:
     res = _gate(pid, ws, name)
     if res is not None and res.passed:
         store.mutate(pid, lambda p: stub_plan.fill(_plan(p), name))
-        store.emit(pid, "info", f"{name} filled at step {stub_plan.DISPUTE}, after the dispute", stub=name)
+        store.emit(pid, "info", f"{name} filled {AT_STEP[stub_plan.DISPUTE]}", stub=name)
         return "filled"
     if res is None:
         return "failed"

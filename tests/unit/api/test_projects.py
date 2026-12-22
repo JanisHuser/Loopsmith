@@ -72,7 +72,7 @@ def test_a_project_that_is_only_attacked_can_start_empty_and_says_what_to_add(cl
     c, launched = client
     if repo == "new":
         url = "https://github.com/me/target.git"  # no GitHub in tests
-        monkeypatch.setattr(api.store.github, "create_repo", lambda *a, **k: url)
+        monkeypatch.setattr(api.store.github, "ensure_repo", lambda *a, **k: (url, True))
     body = {"name": "target", "exploiter": "only", "repo": {"mode": repo}}
     assert "sandboxes" in c.post("/api/projects", json=body).json()["detail"]
     monkeypatch.setattr(api.sandbox, "enabled", lambda: True)

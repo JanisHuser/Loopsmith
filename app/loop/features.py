@@ -166,7 +166,8 @@ def _run_feature(pid: str, stop_ev, sid: str) -> bool:
     feature = _feature(store.load(pid), sid)
     _mark_done(pid)
     delivery.end_feature(pid, branch, f"Story {sid} {feature['status']}")
-    store.emit(pid, "feature", f"{label}: {feature['status']}", feature=sid)
+    new = [r["title"] for r in store.load(pid)["requirements"] if r["id"] in feature["requirements"]]
+    store.emit(pid, "feature", f"{label}: delivered" + (f". New: {'; '.join(new)}" if new else ""), feature=sid)
     return True
 
 
