@@ -8,7 +8,7 @@ import pytest
 
 from app.agents import base
 from app.core import llm, store
-from app.loop import actions, pipeline, workqueue
+from app.loop import actions, pipeline, runner, workqueue
 from app.project import feature_plan, numbers
 
 from ..gitrepo import git
@@ -89,16 +89,21 @@ def team(monkeypatch):
         ran.append(role)
         kind, _, ref = role.partition(":")
         end = {"summary": "done"}
-        if kind == "builder" and ref != "TKT-1":  # what no step of the ladder could do, a worker cannot either
+        if kind == "builder" and "Say in calc.py what it is" in task:
+            text = (tb.root / "calc.py").read_text()
+            (tb.root / "calc.py").write_text(f'"""A calculator."""\n{text}')
+        elif kind == "builder" and ref != "TKT-1":  # what no step of the ladder could do, a worker cannot either
             return {"ok": False, "tool": None, "result": "stopped at the step limit"}
-        if kind == "builder":
+        elif kind == "builder":
             (tb.root / "tests").mkdir(exist_ok=True)
             (tb.root / "calc.py").write_text(START)
             (tb.root / "tests/test_calc.py").write_text("import calc\n\n\ndef test_it():\n    assert calc.main\n")
         elif kind == "designer" and "disputes its signature" in system + task:
             pass  # the signature stays
         elif kind == "designer":
-            design(tb.root / "calc.py", "sub" if "Subtract in the shell" in task else "add")
+            name = "sub" if "Subtract in the shell" in task else "add"
+            if f"def {name}(" not in (tb.root / "calc.py").read_text():  # nothing new to design
+                design(tb.root / "calc.py", name)
         elif kind == "merger":  # what the other story delivered, with its body, and this one's design
             file = tb.root / "calc.py"
             file.write_text(START)
@@ -113,10 +118,12 @@ def team(monkeypatch):
             else:
                 says = re.search(r"Print the result of `(\w+)", system + task) if name == "main" else None
                 op = says[1] if says else "sub" if ref == "REQ-2" else "add"
-                result = 5 if op == "sub" else 9
-                called = "main" if name == "main" else f"{name.replace('-', '_')}_1_prints"
-                test = (f"def test_{called}(capsys):\n    assert calc.main(['{op}', '7', '2']) == 0\n"
-                        f"    assert capsys.readouterr().out.strip() == '{result}'\n")
+                n = next((len(r["acceptance_criteria"]) for r in store.load(pid)["requirements"] if r["id"] == ref), 1)
+                called = ["main"] if name == "main" else [f"{ref.replace('-', '_')}_{k + 1}" for k in range(n)]
+                test = "\n\n".join(
+                    f"def test_{c}(capsys):\n    assert calc.main(['{op}', '{7 + k}', '2']) == 0\n"
+                    f"    assert capsys.readouterr().out.strip() == '{eval(f'{7 + k} {OPS[op]} 2')}'\n"
+                    for k, c in enumerate(called))
             file.write_text(f"import calc\n\n\n{test}")
             command = f"{PY} -m pytest -q -rA -p no:cacheprovider {file.relative_to(tb.root)}"
             said = tb.execute("register_check", {"req_id": ref, "command": command})[0]
@@ -185,6 +192,63 @@ def test_what_the_user_agrees_after_the_build_is_built_by_the_next_one(project, 
     p = store.load(project)
     assert p["status"] == "done" and [f["status"] for f in p["plan"]["features"]] == ["done"] * 3, p["phase_detail"]
     assert team.count("planning") == 1 and "return a - b" in (ws / "calc.py").read_text()
+
+
+def built(pid: str) -> dict:
+    """The build runs until it ends; the project then. It has to be done."""
+    pipeline.start_build(pid)
+    assert workqueue.wait_idle(120, pid=pid)
+    p = store.load(pid)
+    assert p["status"] == "done", "\n".join(e["text"] for e in store.read_events(pid, 0)[0][-40:])
+    return p
+
+
+def test_a_requirement_agreed_again_with_one_more_example_gets_a_new_test_and_keeps_the_code(project, team):
+    built(project)
+    ws, ran = store.main_workspace(project), len(team)
+    code = (ws / "calc.py").read_text()
+    req = ws / "docs/requirements/subtract-in-the-shell/print-a-difference.md"
+    req.write_text(req.read_text().replace("status: done", "status: agreed") + "- `sub 8 2` → prints 6\n")
+    p = built(project)
+    assert team[ran:].count("verifier:REQ-2") == 1 and not [r for r in team[ran:] if r.startswith("leaf")], team[ran:]
+    assert len(p["requirements"][1]["acceptance_criteria"]) == 2 and (ws / "calc.py").read_text() == code
+    assert "status: done" in req.read_text()
+
+
+def test_a_remark_on_a_delivered_story_is_a_ticket_and_reaches_development(project, team):
+    built(project)
+    actions.reopen_feature(project, "F1", "Say in calc.py what it is")
+    p = built(project)
+    assert p["tickets"][-1]["status"] == "done" and p["tickets"][-1]["feature"] == "F1", p["tickets"][-1]
+    assert (store.main_workspace(project) / "calc.py").read_text().startswith('"""A calculator."""')
+
+
+def test_a_stopped_build_goes_on_where_it_was(project, team, monkeypatch):
+    def stops(role, asked, tries):
+        if role.endswith(":sub") and tries.count(role) == 1:
+            runner.stop(project)
+        return right(role, asked, tries)
+    monkeypatch.setitem(globals(), "body", stops)
+    pipeline.start_build(project)
+    assert workqueue.wait_idle(120, pid=project)
+    p = store.load(project)
+    assert p["status"] == "stopped" and p["plan"]["features"][1]["status"] == "done", (p["status"], p["phase_detail"])
+    built(project)
+    assert team.count("designer:" + project) == 2 and team.count("verifier:REQ-2") == 1
+
+
+def test_a_story_designed_anew_leaves_nothing_of_its_first_design(project, team, monkeypatch):
+    monkeypatch.setitem(globals(), "body", lambda role, asked, tries: "return a * b" if role.endswith(":sub")
+                        else right(role, asked, tries))
+    pipeline.start_build(project)
+    assert workqueue.wait_idle(120, pid=project)
+    assert store.load(project)["halted"] == "F2"
+    monkeypatch.setitem(globals(), "body", right)
+    actions.restart_feature(project, "F2")
+    p = store.load(project)
+    assert list(p["stub_plan"]["stubs"]) == ["calc.py:add", "calc.py:main"] and not p["stub_plan"]["aside"]
+    built(project)
+    assert team.count("designer:" + project) >= 3
 
 
 def test_a_skipped_story_is_built_after_the_one_behind_it(project, team, monkeypatch):
