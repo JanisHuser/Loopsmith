@@ -36,13 +36,14 @@ from ..agents import context as leaf
 from ..core import guidance, store
 from ..domain import checks as criteria_checks
 from ..domain import leaves
-from ..project import tickets
+from ..project import feature_plan, tickets
 from ..workspace import clones, deps, phases, routes, sandbox, structure, ticketwork
 from ..workspace.shell import IGNORE_DIRS, run_shell
 from . import acceptance, stubfill, ticket_qa, verify
 
 OUTPUT_TAIL = 1500
 CHANGED_SHOWN = 30
+PLACEHOLDER = re.compile(r"not implemented yet \((F\d+)\)")  # what the architecture leaves for a later feature
 BACKUP = re.compile(r"(\.(bak|backup|orig|old|fixed|rej|swp|tmp)|~)$", re.IGNORECASE)
 
 
@@ -113,8 +114,9 @@ def check(pid: str, tid: str, asked: set[str] | None = None) -> dict:
     if stubfill.designed(p) and (broken := stubfill.kept(pid, changed_files(ws, t["id"]))):
         failed = True
         lines.append("design: FAIL. Your ticket changed stubs of the design:\n" + "\n".join(f"- {b}" for b in broken))
-    if failed and (never := unreached(ws, t, "\n".join(lines))):
-        lines.insert(0, f"FIRST: {never}\n")  # the cause, before the outputs it explains
+    if failed:  # the cause, before the outputs it explains
+        whole = "\n".join(lines)
+        lines[:0] = [f"FIRST: {why}\n" for why in (unreached(ws, t, whole), later_work(p, t, whole)) if why]
     store.emit(pid, "check", f"{tid} finish gate: {'FAIL' if failed else 'PASS'}", passed=not failed)
     return {"passed": not failed, "text": "\n".join(x for x in lines if x) or "nothing to check for this ticket"}
 
@@ -447,6 +449,23 @@ def unreached(ws: Path, t: dict, said: str) -> str:
         return ""
     return ("a route this ticket's checks call is never reached, whatever its function does:\n"
             + "\n".join(f"- {x}" for x in found[:5]))
+
+
+def later_work(p: dict, t: dict, said: str) -> str:
+    """Said first in a refusal: what the checks said (`said`) shows the placeholder of a feature that is built later,
+    so a test asks this ticket for another feature's work. '' when there is none.
+    The architecture (F0) of a small library got a ticket "integration tests for complete functionality": its own
+    test called a function F1 builds. The worker saw that, wrote it into two comments, and its run ended on the same
+    refusal: nothing told it that the test was its own to change."""
+    later = {s["id"] for s in feature_plan.pending(p.get("plan") or {})} - {t.get("feature")}
+    hit = sorted(set(PLACEHOLDER.findall(said)) & later)
+    if not hit:
+        return ""
+    return (f"a test ran into the placeholder of {', '.join(hit)} (\"not implemented yet ({hit[0]})\"): that part "
+            f"is built later, by another ticket. Never implement it here, and no test of this ticket may need it. If "
+            f"the failing test is one this ticket wrote, change it so that it checks only what this ticket delivers "
+            f"(the modules import, the functions exist and are wired): the finished behaviour is tested by "
+            f"{hit[0]}'s tickets. If it is a locked check, load the skill `disputed-check` and dispute it.")
 
 
 def changed_files(ws, tid: str) -> list[str]:

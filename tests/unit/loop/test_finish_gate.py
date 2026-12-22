@@ -188,6 +188,25 @@ def test_a_leaf_owes_its_done_when_tests(project, monkeypatch):
         in listing
 
 
+def test_a_refusal_names_first_the_later_feature_a_test_of_the_ticket_asks_for(project, monkeypatch):
+    """The architecture of a small library got a ticket "integration tests for complete functionality": its own test
+    called a function a later feature builds, and the worker's run ended on the same refusal twice."""
+    said = ["E   NotImplementedError: not implemented yet (F2)"]
+    monkeypatch.setattr(finish_gate, "run_shell", lambda cmd, ws, timeout: (1, said[0]))
+    ws = store.workspace(project)
+    (ws / "tests").mkdir()
+    (ws / "tests/test_all.py").write_text("def test_workflow():\n    scale()\n")
+
+    leaf(project, ["tests/test_all.py::test_workflow"])
+    store.mutate(project, lambda p: tickets.get(p, "TKT-1").update(feature="F0"))  # a ticket of the architecture
+    text = finish_gate.check(project, "TKT-1")["text"]
+    assert text.startswith("FIRST: a test ran into the placeholder of F2 (\"not implemented yet (F2)\")")
+    assert "checks only what this ticket delivers" in text and "`disputed-check`" in text
+    for own_or_done in ("F0", "F1"):  # the ticket's own feature, and one that is finished: a gap, not later work
+        said[0] = f"E   NotImplementedError: not implemented yet ({own_or_done})"
+        assert "FIRST" not in finish_gate.check(project, "TKT-1")["text"]
+
+
 def test_a_refusal_names_first_the_route_the_tickets_test_never_reaches(project, monkeypatch):
     """Four leaves of the recipe manager were to serve GET /api/v1/recipes/import, declared below
     /api/v1/recipes/{recipe_id}: each test got that route's 500, three were FAILED for the user, and the supervisor

@@ -761,6 +761,12 @@ class ToolBox:
 
     def t_list_files(self, path: str = ".", depth: int = 3):
         base = self._path(path)
+        if not base.is_dir():  # a folder nothing was written to yet is asked for before the first write
+            if base.is_file():
+                return f"error: {path} is a file. read_file(path=\"{path}\") shows it."
+            near = next((p for p in base.parents if p.is_dir()), self.root)
+            return (f"error: there is no directory {path} yet: write_file creates it with the first file in it. "
+                    f"list_files(path=\"{self._rel(near) or '.'}\") shows what is there.")
         lines = []
 
         def walk(d: Path, level: int):

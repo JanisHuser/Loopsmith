@@ -33,6 +33,11 @@ The format:
   Nothing else: no notes, no further sections, no further header fields.
 - The examples are binding: they become the test. What no example states is not required.
 - A requirement names no system, no technology and no signature. It belongs to exactly one story.
+- An example has a concrete input and a concrete result somebody can observe: `2 cups of flour → 240 g`. A line
+  that says the sentence again ("the unit is converted → it works") is no example. No example stands in two
+  requirements.
+- The files say what the product must do, not what the code does today: write them from what the user says and from
+  the requirements in the project state. You do not need the code or its tests for that.
 - You write `status: draft`, always. Only the user agrees a requirement. Changing the sentence or the examples of an
   agreed or done requirement makes it a draft again: say so before you do it.
 

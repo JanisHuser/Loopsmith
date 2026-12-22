@@ -297,6 +297,16 @@ def test_search_in_a_path_that_does_not_exist_says_so(tmp_path):
     assert out.startswith("error: src/missing.py does not exist") and "list_files" in out
 
 
+def test_listing_a_directory_that_does_not_exist_says_so_and_where_to_look(tmp_path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/a.md").write_text("x\n")
+    tb = ToolBox(tmp_path, "reviewer", ["list_files"])
+    out = tb.t_list_files("docs/requirements/cook")
+    assert out.startswith("error: there is no directory docs/requirements/cook yet") and 'path="docs"' in out
+    assert "write_file creates it" in out and 'read_file(path="docs/a.md")' in tb.t_list_files("docs/a.md")
+    assert tb.t_list_files("docs") == "a.md"
+
+
 def test_asking_for_a_skill_the_run_started_with_says_it_is_loaded(tmp_path):
     """An 8B leaf called use_skill("implement") four times in one run: "no skill 'implement'" each time."""
     tb = ToolBox(tmp_path, "builder", ["use_skill", "write_file", "finish"])
