@@ -34,7 +34,7 @@ AGE = 120  # seconds a waiting call keeps its rank; then it goes before newer ca
 
 def rank(role: str | None) -> int:
     """Which waiting call gets a free slot first: 0 for work on a ticket in flight (leaf, builder, QA, review,
-    supervisor), 1 for planning and writing checks ahead (requirements, planning, tests). A leaf waited 40 minutes
+    supervisor), 1 for planning and writing checks ahead (requirements, planning, tests). A worker waited 40 minutes
     behind the planning of six later features on one GPU slot otherwise."""
     return 1 if workers.group_of(role) in ("requirements", "planning", "tests") else 0
 

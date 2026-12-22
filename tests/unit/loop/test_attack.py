@@ -186,7 +186,7 @@ def test_an_unfinished_hunt_is_not_clean(pid, world):
 
 
 @pytest.mark.parametrize("mode, lane, hunts", [("off", "", 0), ("final", "F1", 0), ("final", "", 1),
-                                               ("features", "F1", 1)])
+                                               ("stories", "F1", 1)])
 def test_the_setting_says_what_is_attacked(pid, world, monkeypatch, mode, lane, hunts):
     monkeypatch.setenv("EXPLOITER", mode)
     monkeypatch.setattr(attack.store, "lane", lambda pid: lane)
@@ -199,7 +199,7 @@ def test_the_projects_own_choice_wins_over_the_setting(pid, world, monkeypatch):
     attack.check(pid, EV())
     assert world["hunts"] == 0
     monkeypatch.setenv("EXPLOITER", "off")
-    actions.set_exploiter(pid, "features")
+    actions.set_exploiter(pid, "stories")
     attack.check(pid, EV())
     assert world["hunts"] == 1
 

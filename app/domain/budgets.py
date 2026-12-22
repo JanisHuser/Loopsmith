@@ -1,4 +1,4 @@
-"""A ticket's budget as a ledger that only counts up (harness-architecture §5.2).
+"""A ticket's budget as a ledger that only counts up.
 
 `runs` (worker runs that did not finish) and `failures` (of any kind: a run, QA) are counted for the ticket's
 whole life; nothing resets them. More attempts are a grant, recorded with who gave it, why, and where the counters
@@ -48,9 +48,3 @@ def since_grant(t: dict, kind: str) -> int:
     b = _read(t)
     last = b["grants"][-1] if b["grants"] else {}
     return b[kind] - int(last.get(kind) or 0)
-
-
-def used(t: dict) -> dict:
-    """Lifetime counts and grants, for metrics."""
-    b = _read(t)
-    return {**{k: b[k] for k in KINDS}, "grants": len(b["grants"])}

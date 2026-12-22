@@ -60,7 +60,7 @@ def test_the_next_worker_starts_with_the_skill_the_diagnosis_asks_for(project, m
     diagnosis(monkeypatch, {"category": "environment", "cause": "sqlalchemy is not installed"})
     fail(pid, tid, 3, "ModuleNotFoundError: No module named 'sqlalchemy'")
     assert supervision.before_work(pid, threading.Event(), tid) is True
-    assert builder.start_skills(store.load(pid), f"builder:{tid}", ("ticket", tid)) == ["implement", "environment"]
+    assert builder.start_skills(store.load(pid), ("ticket", tid)) == ["implement", "environment"]
 
 
 def test_a_question_for_the_user_blocks_the_ticket(project, monkeypatch):

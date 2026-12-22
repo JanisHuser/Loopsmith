@@ -134,7 +134,7 @@ async function applyRoute(hash) {
       let [, pid, tab = "features", sid] = parts;
       const studio = tab === "mockups" ? sid || null : null;  // a mockup opens in the studio over the chat
       if (tab === "mockups") sid = null;
-      tab = TAB_ALIAS[tab] || tab;  // old URLs
+      tab = TAB_ALIAS[tab] || tab;
       if (pid !== state.pid || state.page !== "project") {
         state.tab = tab;
         try { await openProject(pid); } catch (e) { toast(`Project not found: ${pid}`, true); showPage("empty"); return; }
@@ -335,9 +335,8 @@ $("#btn-delete-project").onclick = guard(async () => {
 });
 
 // --------------------------------------------------------------- tabs
-// Older tab names (and URLs) land on the tab that took their content over. The Work tab became the Lanes tab (its id is "features").
-const TAB_ALIAS = { lanes: "features", work: "features", overview: "features", loop: "features", board: "features", tickets: "features", sprints: "features", reqs: "requirements", conversations: "chat", mockups: "chat",
-  knowledge: "code", files: "code", stories: "requirements", repo: "code", desktop: "demo", app: "demo", sandboxes: "demo" };
+// Other words for a tab: the Lanes tab's id is "features", the Sandboxes tab's "demo"; a mockup opens over the chat.
+const TAB_ALIAS = { lanes: "features", mockups: "chat", sandboxes: "demo" };
 function switchTab(tab) {
   tab = TAB_ALIAS[tab] || tab;
   if (!document.getElementById(`tab-${tab}`)?.matches(".tab")) tab = "features";  // a link to a tab that does not exist
@@ -555,7 +554,7 @@ document.addEventListener("click", (e) => {  // a ticket in the plan opens its p
   const li = e.target.closest("[data-ticket]");
   if (li && li.closest("#plan")) window.openTicket?.(li.dataset.ticket);
 });
-// Traceability matrix: one column per verification round ("F1 r2" = feature F1, QA round 2; "TKT-3 QA" = QA of one ticket; "it 5" = hardening).
+// Traceability matrix: one column per verification round ("F1 r2" = feature F1, gate round 2; "TKT-3 QA" = QA of one ticket; "it 5" = the last check).
 const roundLabel = (h) => h.label || `it ${h.iteration}`;
 function matrixHtml(p, its) {
   return `<table class="data-table matrix"><tr><th>Story</th><th>Req</th><th>Title</th><th>Check</th>${its.map((h) => `<th class="c" title="iteration ${h.iteration}">${esc(roundLabel(h))}</th>`).join("")}<th>Now</th></tr>` +
@@ -1060,13 +1059,13 @@ window.openFile = guard(async (path) => {
 // --------------------------------------------------------------- usage
 // Usage: totals as metric cards, one breakdown table at a time (by agent, requirement, …), steps below.
 const USAGE_VIEWS = [["by_phase", "By agent", "Agent"], ["by_tool", "By tool", "Tool"], ["by_requirement", "By requirement", "Requirement"], ["by_model", "By model", "Model"],
-  ["by_iteration", "By iteration", "Iteration"], ["by_session", "By chat", "Chat"]];
+  ["by_story", "By story", "Story"], ["by_session", "By chat", "Chat"]];
 const usageView = { cur: "by_phase", agent: "" };
 const cap = (k) => k.charAt(0).toUpperCase() + k.slice(1);
 async function loadUsage() {
-  const u = await api(`/api/projects/${state.pid}/usage`);
+  const [u, n] = await Promise.all([api(`/api/projects/${state.pid}/usage`), api(`/api/projects/${state.pid}/metrics`)]);
   state.usage = u; state.usageAt = Date.now();
-  renderUsage();
+  renderUsage(); renderNumbers(n);
   setTimeout(() => renderSteps("#usage-steps"), 0);
 }
 $("#btn-usage-reset")?.addEventListener("click", guard(async () => {
@@ -1118,6 +1117,24 @@ function renderUsage() {
   $$("#usage [data-usage-view]").forEach((b) => b.onclick = () => { usageView.cur = b.dataset.usageView; renderUsage(); });
   const pick = $("#usage-agent");
   if (pick) pick.onchange = () => { usageView.agent = pick.value; renderUsage(); };
+}
+// Did a change of Loopsmith help? The numbers of each story, the project's last, and what each stub took.
+const LADDER = ["one call", "two calls", "the big model", "a run with tools", "a dispute"];
+function renderNumbers(n) {
+  const rows = [...n.stories, n.project], kinds = Object.keys(n.project.kinds);
+  const cell = (v, text = v) => `<td class="n${v ? "" : " muted"}">${text}</td>`;
+  const steps = (r) => Object.entries(r.at_step).filter(([, c]) => c).map(([s, c]) => `${LADDER[s - 1]}: ${c}`).join(", ") || "no stub filled yet";
+  setHtml($("#usage-numbers"), `<div class="usage-table-wrap"><table class="usage-table"><thead><tr><th>Story</th><th class="n">Stubs filled</th>
+      <th class="n">Per minute</th><th class="n">At the first call</th><th class="n">Requirements per hour</th><th class="n">Disputes</th>
+      ${kinds.map((k) => `<th class="n">${esc(k)}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr class="${r.id ? "" : "sum"}"><td>${r.id ? `<b class="mono">${esc(r.id)}</b> ` : ""}${esc(r.goal)}</td>
+      ${cell(r.filled, `${r.filled} of ${r.stubs}`)}${cell(r.per_minute)}<td class="n" title="${esc(steps(r))}">${r.first_call}%</td>${cell(r.per_hour)}
+      ${cell(r.disputes, r.disputes ? `${r.disputes}, ${r.changed} changed a signature` : 0)}
+      ${kinds.map((k) => { const a = r.kinds[k]; return `<td class="n${a.calls ? "" : " muted"}" title="${num(a.calls)} calls, ${ktok(a.tokens)} tokens">${a.minutes} min</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
+    ${n.stubs.length ? `<details class="disclosure"><summary>What each stub took</summary><div class="usage-table-wrap"><table class="usage-table"><thead><tr><th>Stub</th><th>Story</th>
+      <th>Step</th><th class="n">Calls</th><th class="n">Tokens</th><th class="n">Time</th></tr></thead><tbody>${n.stubs.map((s) => `<tr><td class="mono">${esc(s.name)}</td><td>${esc(s.story)}</td>
+      <td>${s.state === "filled" ? `filled at ${s.step}, ${LADDER[s.step - 1] || ""}` : s.step ? `not filled, at ${s.step}` : "not started"}</td>
+      ${cell(s.calls)}${cell(s.tokens, ktok(s.tokens))}${cell(s.minutes, `${s.minutes} min`)}</tr>`).join("")}</tbody></table></div></details>` : ""}`);
 }
 // By tool: per agent and tool, what its outputs cost in the prompts that sent them again, and the tool calls themselves.
 function toolTable(u) {

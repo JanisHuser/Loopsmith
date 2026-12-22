@@ -22,6 +22,7 @@ The rules of the feature plan are in app/project/feature_plan.py, those of the t
 import hashlib
 import json
 import threading
+import time
 
 from ..agents.briefs import existing_code
 from ..core import config, guidance, store, swap
@@ -163,6 +164,8 @@ def _mark_done(pid: str) -> None:
     """The requirement files of what passed say `done` (project/filed.py). Written where the feature was built, so
     it reaches development with the feature's merge."""
     if marked := filed.done(store.load(pid), store.workspace(pid)):
+        store.mutate(pid, lambda p: [r.setdefault("done_at", time.time()) for r in p["requirements"]
+                                     if r[filed.FILE] in marked])
         store.emit(pid, "info", f"Done, as their files now say: {', '.join(marked)}")
 
 

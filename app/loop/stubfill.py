@@ -11,8 +11,7 @@ their states are kept by project/stub_plan.py.
   kept          what a ticket worker's changes did to the design (the finish gate asks)
   worker_disputes  the designer's and the Verifier's answers for a worker on a ticket
 
-stub_plan.ready(plan) names the stubs that may be filled side by side; who runs them, and in which lane, is the
-loop's. Two bodies for one file never collide: code puts each into the file as it is then, under the file's lock.
+stub_plan.ready(plan) names the stubs that may be filled now. Two bodies for one file never collide: code puts each into the file as it is then, under the file's lock.
 """
 import re
 import threading

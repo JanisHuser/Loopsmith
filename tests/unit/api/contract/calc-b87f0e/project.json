@@ -943,7 +943,9 @@
         "filled_at": 1797615096.0,
         "filled_step": 1,
         "why": "",
-        "body": ""
+        "body": "",
+        "disputes": 0,
+        "changed": 0
       },
       "calc.py:sub": {
         "file": "calc.py",
@@ -959,7 +961,9 @@
         "filled_at": 1797615096.0,
         "filled_step": 1,
         "why": "",
-        "body": ""
+        "body": "",
+        "disputes": 0,
+        "changed": 0
       }
     },
     "links": {

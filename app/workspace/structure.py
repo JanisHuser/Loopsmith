@@ -224,7 +224,7 @@ def stray(files: list[str], path: str) -> list[str]:
     """Where the project's code lives, when the new source file `path` would start a top-level directory that has
     none (less than a tenth of it counts as none: one stray file does not make a home); [] otherwise, also for a
     project with hardly any code, a test, a file at the top, or a language the project has no file of yet. The recipe
-    manager's app is in src/app/; 25 open leaves of one feature named recipes/, sync/, db/, auth/ and user/ at the
+    manager's app is in src/app/; 25 open tickets named recipes/, sync/, db/, auth/ and user/ at the
     top, and 20 of two others app/."""
     p = path.replace("\\", "/").lstrip("./")
     code = _code(files)

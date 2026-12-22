@@ -427,24 +427,7 @@ def test_a_judge_that_never_decides_has_no_verdict(monkeypatch, tmp_path):
     assert res["tool"] is None and not res["ok"] and len(offered) == 4 + runtime.VERDICT_CALLS
 
 
-def test_every_run_is_recorded(monkeypatch, tmp_path):
-    from app.core import store
-    from app.domain import runs
-    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path)
-    monkeypatch.setattr(runs, "_counters", {})
-    (tmp_path / "p" / "ws").mkdir(parents=True)
-    call = {"id": "c1", "type": "function", "function": {"name": "list_files", "arguments": "{}"}}
-    scripted(monkeypatch, [{"role": "assistant", "content": "", "tool_calls": [call]},
-                           {"role": "assistant", "content": "Done."}])
-    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}]
-    runtime.loop("p", "chat-requirements", messages, ToolBox(tmp_path / "p" / "ws", "reviewer", ["list_files"]),
-                 mode="chat", tag={"session": "s1"})
-    [row] = runs.read("p")
-    assert row["role"] == "chat-requirements" and row["session"] == "s1" and row["outcome"] == "finished"
-    assert row["tools"] == {"list_files": 1} and row["steps"] == 1
-
-
-# ---- no progress ends a worker's run (docs/build-loop-redesign.md §7)
+# ---- no progress ends a worker's run
 def test_two_refused_finishes_for_the_same_reason_end_the_run_as_no_progress(monkeypatch, tmp_path):
     scripted(monkeypatch, [call("finish", '{"summary": "done"}'), call("list_files"),
                            call("finish", '{"summary": "done now"}'), call("finish", '{"summary": "never"}')])
@@ -594,15 +577,8 @@ def test_a_test_run_through_the_shell_is_held_to_the_same_rule(tmp_path):
 def test_only_workers_runs_are_held_to_the_no_progress_rule():
     assert runtime.watches_progress("leaf:TKT-1", "task", "finish")
     assert runtime.watches_progress("builder:TKT-1", "task", "finish")
-    assert runtime.watches_progress("fixer:REQ-1", "task", "finish")
     assert not runtime.watches_progress("qa:TKT-1", "task", "submit_verdict")
     assert not runtime.watches_progress("chat-build", "chat", "finish")
-
-
-def test_a_run_without_progress_is_recorded_as_such():
-    from app.domain import runs
-    assert runs.outcome({"ok": False, "tool": None, "result": "no progress: x", "no_progress": True},
-                        "finish") == "no_progress"
 
 
 # ---- a run stays on one model server (core/workers.py, core/swap.py)

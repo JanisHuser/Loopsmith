@@ -59,7 +59,7 @@ _BUILTIN = re.compile(r"^\s*-?\s*(?:ansible\.builtin\.)?(?:command|shell):\s*['\
 _CLONE = re.compile(r"\bgit clone\b|^\s*-?\s*(?:ansible\.builtin\.)?git:\s*$", re.M)
 _PLACEHOLDER = re.compile(r"your[-_]?(?:user ?name|org|repo|project)|example\.com/", re.I)
 _NPM_MODULE = re.compile(r"^\s*-?\s*(?:community\.general\.)?npm:\s*$", re.M)
-# file: with content: (TKT-11's leaf wrote package.json so): the parameters of a file task, then content among them
+# file: with content: (TKT-11's worker wrote package.json so): the parameters of a file task, then content among them
 _FILE_CONTENT = re.compile(r"^(?P<i>[ \t]*)(?:-[ \t]+)?(?:ansible\.builtin\.)?file:[ \t]*\n"
                            r"(?:(?P=i)[ \t]+\S.*\n)*?(?P=i)[ \t]+content:", re.M)
 MISTAKES = (

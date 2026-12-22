@@ -1,4 +1,4 @@
-"""The web process's line to the engine (docs/build-loop-redesign.md §4): forward a request, relay a WebSocket,
+"""The web process's line to the engine: forward a request, relay a WebSocket,
 mirror the work queue.
 
 LOOPSMITH_ENGINE says where the engine listens (default http://127.0.0.1:8091). When it does not answer, a forwarded

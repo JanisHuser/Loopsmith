@@ -1,4 +1,4 @@
-"""The web process: the UI and the API it calls, apart from the engine (docs/build-loop-redesign.md §4).
+"""The web process: the UI and the API it calls, apart from the engine.
 
     uvicorn app.main:app --host 127.0.0.1 --port 8091     the engine: runs all work, the only writer of data/
     uvicorn app.web.main:app --port 8090                   the web process (LOOPSMITH_ENGINE: where the engine is)
@@ -21,7 +21,7 @@ from .engine import Engine
 # Reads that need only the files (and the mirrored queue). The rest need the engine: what only it has in memory (live
 # model calls, model servers, Ollama pulls), the sandboxes it holds, or it changes something.
 READS = {
-    "/", "/api/chat-agents", "/api/debug/cost", "/api/guidance/presets", "/api/models/roles", "/api/projects",
+    "/", "/api/chat-agents", "/api/debug/cost", "/api/models/roles", "/api/projects",
     "/api/projects/{pid}", "/api/projects/{pid}/chat-files", "/api/projects/{pid}/chat-files/{name}",
     "/api/projects/{pid}/events", "/api/projects/{pid}/exploitation", "/api/projects/{pid}/file",
     "/api/projects/{pid}/git", "/api/projects/{pid}/git/branches", "/api/projects/{pid}/git/commit/{ref}",

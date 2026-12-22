@@ -173,17 +173,16 @@ def test_a_repeated_refusal_brings_the_debugging_skill(ticket):
     assert "same failure as last time (REQ-2)" in outs[2] and outs[4] == "s"
 
 
-@pytest.mark.parametrize("change, role, skills", [
-    ({}, "builder:TKT-1", []),
-    ({"reopens": 2}, "builder:TKT-1", ["debugging"]),
-    ({"key": "gate:run"}, "builder:TKT-1", ["run-commands"]),
-    ({"comments": [{"kind": "diagnosis", "text": "Diagnosis (too_big): x"}]}, "builder:TKT-1", ["split-ticket"]),
-    ({}, "fixer:quality", ["quality"])])
-def test_the_skills_a_worker_starts_with(ticket, change, role, skills):
+@pytest.mark.parametrize("change, skills", [
+    ({}, []),
+    ({"reopens": 2}, ["debugging"]),
+    ({"key": "gate:run"}, ["run-commands"]),
+    ({"comments": [{"kind": "diagnosis", "text": "Diagnosis (too_big): x"}]}, ["split-ticket"])])
+def test_the_skills_a_worker_starts_with(ticket, change, skills):
     pid, tid = ticket
     p = store.load(pid)
     tickets.get(p, tid).update(change)
-    assert builder.start_skills(p, role, ("ticket", tid)) == ["implement", *skills]
+    assert builder.start_skills(p, ("ticket", tid)) == ["implement", *skills]
 
 
 def test_a_worker_is_the_base_agent_with_skills(ticket, monkeypatch):

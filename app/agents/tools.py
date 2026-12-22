@@ -34,7 +34,7 @@ PLAYBOOK_FILES = {f"{playbooks.PLAYBOOK_DIR}/{k}.yml" for k in playbooks.KINDS} 
 # A package installed into the sandbox's system (not into the workspace): gone with the sandbox.
 HAND_INSTALL = re.compile(r"\b(?:pip3?|python3?\s+-m\s+pip|uv\s+pip)\s+install\b|\bapt(?:-get)?\s+install\b"
                           r"|\bnpm\s+(?:i|install)\b[^;&|]*\s(?:-g|--global)\b")
-INSTALLED_HERE = ("\n[installed in this sandbox only: a new sandbox (the other leaves, QA, the feature branch after "
+INSTALLED_HERE = ("\n[installed in this sandbox only: a new sandbox (QA's, the story's after "
                   "the merge) will not have it. Make it last: a package the code imports goes into the project's "
                   "dependency file (requirements.txt, package.json), which Loopsmith installs in every sandbox before "
                   "the tests; an OS package or tool goes into the playbooks (skill `environment`).]")
@@ -328,7 +328,7 @@ def numbered(text: str, start: int | None = None, end: int | None = None) -> str
     return "\n".join(f"{i:5}| {rows[i - 1]}" for i in range(s, e + 1))
 
 
-# A small model read a 102-line file ten lines per step (TKT-23's leaf: nine reads, then ended as idle).
+# A small model read a 102-line file ten lines per step (TKT-23's worker: nine reads, then ended as idle).
 READ_MIN = 80  # lines a read shows at least; a file up to twice that is shown whole
 
 
@@ -419,7 +419,7 @@ class ToolBox:
         self.refusals = 0  # how often the gate refused finish in this run
         self.max_refusals = 0  # after this many the run ends as failed (0 = no limit)
         self.ended = ""  # set when the run must end as failed: why (runtime ends it after this call)
-        # files the agent was given in full at the start (a leaf's bundle, app/agents/context.py): rel path -> digest.
+        # files the agent was given in full at the start (app/agents/context.py): rel path -> digest.
         # Its first read_file of one that is unchanged says so instead of repeating it; known_as names where it is.
         self.known: dict[str, str] = {}
         self.numbered: dict[str, str] = {}  # the files whose line numbers the run has seen, as they were then

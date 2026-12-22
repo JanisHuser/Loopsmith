@@ -41,7 +41,7 @@ class Item:
     on_cancel: Callable[[], None] | None = None  # called when the item is stopped before it started
     on_done: Callable[[], None] | None = None  # called after the item ran or was cancelled, once it left the queue
     id: str = ""
-    lane: str = ""  # a task's feature: tasks of one project in different lanes run side by side
+    lane: str = ""  # a task's story
     state: str = "queued"  # queued | running | finishing (ended; its on_done runs, then it leaves the queue)
     queued: float = field(default_factory=time.time)
     started: float | None = None

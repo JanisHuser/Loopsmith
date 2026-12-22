@@ -66,7 +66,7 @@ class ToolAgent(Agent):
     guard: ClassVar[bool] = False  # what its shell commands change is checked and undone (ToolBox)
     job: ClassVar[str] = ""  # it may load more skills, those made for this job (skills.JOBS); "": none
     terminal: ClassVar[str] = "finish"
-    max_steps: int | None = None  # None: the configured limit; an instance may set its own (a worker on a leaf)
+    max_steps: int | None = None  # None: the configured limit; an instance may set its own (a worker on a stub)
     waits_for_restart: ClassVar[bool] = True  # its run does not start while a restart is announced (core/drain.py)
     options: ClassVar[dict[str, Any]] = {}  # further options of runtime.loop
 

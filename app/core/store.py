@@ -265,7 +265,7 @@ def update(pid: str, **fields) -> dict:
 
 
 def mutate(pid: str, fn: Callable[[dict], T]) -> T:
-    """Load, change and save the project as one step, so features running side by side never overwrite each
+    """Load, change and save the project as one step, so a lane and a request never overwrite each
     other's changes. Returns what fn returned."""
     with _lock:
         p = load(pid)

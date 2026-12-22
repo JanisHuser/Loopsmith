@@ -59,7 +59,7 @@ def merge_lock(pid: str) -> threading.Lock:
 
 
 def _checks_lock(pid: str) -> threading.Lock:
-    """Held while the authoritative copy of the checks is read or written: lanes sync and publish side by side."""
+    """Held while the authoritative copy of the checks is read or written, by a lane or by the project's own job."""
     with _guard:
         return _check_locks.setdefault(pid, threading.Lock())
 
@@ -209,7 +209,7 @@ def _restore(pid: str, ws: Path) -> bool:
 def publish_checks(pid: str, message: str) -> None:
     """The Verifier just wrote checks in the current workspace: what it changed there since the workspace was synced
     goes into the authoritative copy, and into main (when the Verifier worked in a feature's clone), where it is
-    committed. Only the files it wrote, changed or deleted: features write checks side by side, and a copy of the
+    committed. Only the files it wrote, changed or deleted: another one may write checks meanwhile, and a copy of the
     whole folder took out again what another lane had published meanwhile. A workspace that was never synced (a
     project's first checks) publishes all it has."""
     ws = store.workspace(pid)

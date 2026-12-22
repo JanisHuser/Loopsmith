@@ -55,7 +55,7 @@ def missing_hint(output: str, ws: Path) -> str:
 
 
 def playbooks_hint(pid: str, tid: str) -> str:
-    """Said when a run fails on a sandbox whose playbooks failed, and ticket `tid` changed them: TKT-11's leaf run had
+    """Said when a run fails on a sandbox whose playbooks failed, and ticket `tid` changed them: TKT-11's worker run had
     rewritten base.yml (a package Debian does not have), its own code was done, and it kept rewriting the playbook
     instead of putting it back. '' when the ticket changed no playbook."""
     if not tid:
@@ -183,10 +183,9 @@ DIAGNOSED = {"environment": "environment", "too_big": "split-ticket", "code": "d
 GATES = {"run": "run-commands", "quality": "quality", "structure": "quality", "tests": "debugging"}
 
 
-def start_skills(p: dict, role: str, ref: tuple[str, str] | None) -> list[str]:
+def start_skills(p: dict, ref: tuple[str, str] | None) -> list[str]:
     t = tickets.get(p, ref[1]) if ref is not None and ref[0] == "ticket" else None
-    kind, _, gate = role.partition(":")
-    found = [GATES.get(gate, "")] if kind == "fixer" else []
+    found = []
     if t is not None:
         m = re.match(r"Diagnosis \((\w+)\)", ticket_thread.latest_diagnosis(t))
         found.append(DIAGNOSED.get(m.group(1), "") if m else "")
@@ -285,7 +284,7 @@ class Builder(ToolAgent):
 
     # ---- its prompt and tools
     def first_skills(self) -> list[str]:
-        return [n for n in start_skills(self.project, self.role, self.ref)
+        return [n for n in start_skills(self.project, self.ref)
                 if n in self.skills or n in self.toolbox.offered]
 
     def task(self) -> str:

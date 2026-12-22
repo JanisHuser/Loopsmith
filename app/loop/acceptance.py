@@ -134,8 +134,7 @@ _guard = threading.Lock()
 
 
 def _one_at_a_time(pid: str, rid: str) -> threading.Lock:
-    """Features run side by side and each looks at the checks of the features before it: the check of one
-    requirement is written again by one lane at a time; the next one finds it done."""
+    """The check of one requirement is written again by one job at a time; the next one finds it done."""
     with _guard:
         return _rewriting.setdefault((pid, rid), threading.Lock())
 

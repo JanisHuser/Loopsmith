@@ -1,15 +1,12 @@
 """Projects: creating, archiving and deleting them, their tickets, the agents' questions and the build."""
-import time
-
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from ..chat import implementation, sessions
 from ..core import store, usage
-from ..domain import metrics, runs
 from ..loop import actions, analysis, audit, pipeline, runner
-from ..project import board, exploits, headlines
+from ..project import board, exploits, headlines, numbers
 from ..workspace import sandbox, screenshots
 from .deps import guard, project
 
@@ -29,7 +26,7 @@ class ProjectIn(BaseModel):
     name: str
     description: str = ""
     repo: RepoIn = RepoIn()
-    exploiter: str = ""  # features | final | off | only (attack an existing repo, build nothing); "": the setting
+    exploiter: str = ""  # stories | final | off | only (attack an existing repo, build nothing); "": the setting
 
 
 @router.get("/api/projects")
@@ -258,14 +255,9 @@ def get_usage(pid: str):
 
 
 @router.get("/api/projects/{pid}/metrics")
-def get_metrics(pid: str, since: float | None = None, until: float | None = None):
-    """Runs per role group and per ticket: calls, tokens, time, outcomes, refused finishes (app/domain/metrics.py).
-    With since and/or until (epoch seconds): that stretch of time alone, with what came of the tickets in it
-    (metrics.window), to set the stretch before a harness change against the one after."""
-    p = guard(store.load, pid)
-    if since is None and until is None:
-        return metrics.summary(p)
-    return metrics.window(p, runs.read(pid), since or 0.0, until if until is not None else time.time())
+def get_metrics(pid: str):
+    """Whether a change of Loopsmith helped: the numbers of each story (app/project/numbers.py)."""
+    return numbers.of(guard(store.load, pid), usage.calls(pid))
 
 
 @router.post("/api/projects/{pid}/usage/reset")

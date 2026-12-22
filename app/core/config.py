@@ -43,12 +43,12 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "LLM_SWAP": ("Model", "One model at a time on the default server", "bool", False,
                  "the default model server holds one model at a time and loads the one a call names (llama-server "
                  "router mode with --models-max 1, or Ollama): Loopsmith gives the models turns, does all the work a "
-                 "loaded model has before switching, and plans every feature ahead on the planning model"),
+                 "loaded model has before switching"),
     "SWAP_MAX_HOLD": ("Model", "Longest model turn (s)", "int", 1800,
                       "with one model at a time: after this long a model takes no new runs while another waits"),
     "SWAP_LINGER": ("Model", "Model turn grace (s)", "int", 20,
                     "with one model at a time: a model that just went idle keeps its turn this long, for the next "
-                    "ticket of a lane"),
+                    "call of the story"),
     "MODEL_LEAF": ("Models per role", "Stub filler (one body per call)", "str", "",
                    "a fast 7-8B coder that fits the GPU; empty = the builder model"),
     "MODEL_TESTS": ("Models per role", "Test-writer (locked acceptance tests)", "str", "", "strong and thorough"),
@@ -77,7 +77,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                      "on the default model server; calls beyond this (and beyond the slots of the other model "
                      "servers) wait, chats first; raise it when the server serves several requests at once "
                      "(llama-server --parallel N); 0 = no limit"),
-    "MAX_ITERATIONS": ("Loop", "Max fix iterations per run", "int", 6, ""),
+    "MAX_ITERATIONS": ("Loop", "Rounds of the last check", "int", 6,
+                       "after the last story the whole project is checked; what fails goes back to the workers, this "
+                       "often at most"),
     "RESUME_ON_START": ("Loop", "Continue interrupted builds when Loopsmith starts", "bool", False,
                         "a build that was running when Loopsmith stopped (a restart, a reboot, a new version) is "
                         "queued again by itself, at most 3 times an hour; off = it waits for Continue loop"),
@@ -85,46 +87,46 @@ FIELDS: dict[str, tuple[Any, ...]] = {
     "AGENT_STEP_ROUNDS": ("Loop", "Step-limit rounds per worker run", "int", 3,
                           "at the step limit a worker writes a checkpoint (changes, next steps), its conversation is "
                           "compacted to it and it gets the step limit again; after this many rounds it must report"),
-    "TASK_MAX_RETRIES": ("Features", "Retries per ticket", "int", 1,
+    "TASK_MAX_RETRIES": ("Stories", "Retries per ticket", "int", 1,
                          "a worker run that does not finish goes back to READY this many times, then FAILED"),
-    "TICKET_QA_MAX_FAILS": ("Features", "QA failures per ticket", "int", 3,
+    "TICKET_QA_MAX_FAILS": ("Stories", "QA failures per ticket", "int", 3,
                             "a ticket that fails QA goes back to the backlog with priority A; after this many failures "
                             "in a row it is FAILED instead (0 = no limit)"),
-    "TICKET_JUDGE_ROUNDS": ("Features", "Times the QA agent sends a ticket back", "int", 2,
+    "TICKET_JUDGE_ROUNDS": ("Stories", "Times the QA agent sends a ticket back", "int", 2,
                             "a ticket that names no files is read by the QA agent once its checks pass. The agent "
                             "sends it back at most this many times since the ticket was last given to a worker; "
-                            "after that its checks decide, as for a specified leaf, and the feature's QA round holds "
-                            "the feature's requirements (0 = no limit)"),
-    "TICKET_MAX_FAILURES": ("Features", "Failures per ticket (in all)", "int", 8,
+                            "after that its checks decide, and the gates of the story hold its requirements (0 = no "
+                            "limit)"),
+    "TICKET_MAX_FAILURES": ("Stories", "Failures per ticket (in all)", "int", 8,
                             "every failure of a ticket counts: a worker run that does not finish, a QA failure, the "
-                            "feature's QA sending it back. After this many the ticket is FAILED and waits for you; "
-                            "nothing resets the count except you giving it to a worker, continuing a feature that "
+                            "story's gates sending it back. After this many the ticket is FAILED and waits for you; "
+                            "nothing resets the count except you giving it to a worker, continuing a story that "
                             "stopped for you or reopening it (0 = no limit)"),
-    "FINISH_MAX_REFUSALS": ("Features", "Refused finishes per worker run", "int", 3,
+    "FINISH_MAX_REFUSALS": ("Stories", "Refused finishes per worker run", "int", 3,
                             "a worker whose finish QA's checks refuse this many times in one run stops there: the "
                             "run counts as a failure of the ticket (so a stuck ticket reaches the supervisor) instead "
                             "of trying to finish again and again (0 = no limit)"),
-    "TICKET_SUPERVISE_AFTER": ("Features", "Supervisor after same-reason failures", "int", 3,
+    "TICKET_SUPERVISE_AFTER": ("Stories", "Supervisor after same-reason failures", "int", 3,
                                "a ticket that fails this many times in a row for the same reason (the same tests, "
                                "checks, missing modules or gate) gets a supervisor's diagnosis before its next worker "
                                "run; a stuck ticket about to be FAILED gets one first. Workers get 3 runs to follow a "
                                "diagnosis, even past the other limits (0 = never)"),
-    "WORKER_STATUS_MINUTES": ("Features", "Worker status update every (min)", "int", 5,
+    "WORKER_STATUS_MINUTES": ("Stories", "Worker status update every (min)", "int", 5,
                               "a worker writes a short status update to its ticket at least this often (0 = off)"),
-    "FEATURE_MAX_ITERATIONS": ("Features", "Gate rounds per story", "int", 3,
+    "FEATURE_MAX_ITERATIONS": ("Stories", "Gate rounds per story", "int", 3,
                               "after this many rounds of its gates a story that still fails waits for you"),
-    "EXPLOITER": ("Exploiter", "Attack the app before delivery", "select", "features",
+    "EXPLOITER": ("Exploiter", "Attack the app before delivery", "select", "stories",
                   "once everything else passes, the exploiter attacks a throwaway copy of the app in a sandbox without "
-                  "a network and proves each defect with a script; what it proves goes back to the workers. features = "
-                  "before every feature is delivered, and the whole project at the end; final = only the whole project "
-                  "(features are delivered before); off. Needs sandboxes",
-                  ["features", "final", "off"]),
+                  "a network and proves each defect with a script; what it proves goes back to the workers. stories = "
+                  "before every story is delivered, and the whole project at the end; final = only the whole project "
+                  "(stories are delivered before); off. Needs sandboxes",
+                  ["stories", "final", "off"]),
     "EXPLOITER_BLOCKS_FROM": ("Exploiter", "Severity that blocks", "select", "medium",
                               "exploits of at least this severity must be fixed before delivery; smaller ones are only "
                               "listed (Quality page, REPORT.md)",
                               ["low", "medium", "high", "critical"]),
     "EXPLOITER_MAX_HUNTS": ("Exploiter", "Searches for new exploits", "int", 2,
-                            "how often it looks for new exploits in one feature (or the whole project) until that "
+                            "how often it looks for new exploits in one story (or the whole project) until that "
                             "holds; after that only the known ones are fired again, so fixing always comes to an end"),
     "COMMAND_TIMEOUT": ("Loop", "Shell command timeout (s)", "int", 300, ""),
     "TOOL_OUTPUT_LIMIT": ("Loop", "Tool output limit (chars)", "int", 8000, "longer outputs are truncated"),
@@ -173,7 +175,7 @@ GUIDANCE_KEYS = list(GUIDANCE_FIELDS)
 SECTIONS: dict[str, tuple[str, list[str]]] = {
     "Models": ("Which models the agents use and where they run.", ["Model", "Models per role", "Model host"]),
     "Workflow": ("How the loop plans, builds and verifies, and where it waits for you.",
-                 ["Loop", "Queue", "Features", "Exploiter"]),
+                 ["Loop", "Queue", "Stories", "Exploiter"]),
     "Development guidance": ("Defaults for every project: how code is structured, tested, checked and run. "
                              "Each project can override them in its Guidance tab.",
                              ["Guidance · Structure", "Guidance · Test", "Guidance · Quality", "Guidance · Run"]),

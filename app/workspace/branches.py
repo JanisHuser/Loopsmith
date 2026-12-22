@@ -93,7 +93,7 @@ def head(ws: Path) -> str:
 
 def code(ws: Path) -> str:
     """What HEAD holds besides Loopsmith's own records (REGENERATED, the chats), as one value: a commit that only
-    saves those, as before every leaf's start and merge, leaves it as it was. '' without a commit."""
+    saves those, as before a merge, leaves it as it was. '' without a commit."""
     r = _git(ws, "ls-tree", "-r", "HEAD")
     if r.returncode != 0:
         return ""
@@ -148,8 +148,8 @@ def _take(ws: Path, path: str, data: bytes | None) -> None:
     _ok(ws, "add", "--", path)
 
 
-# A Python test file: leaves add their tests to the same one (tests/test_repositories.py held every repository's), so
-# a conflict in it is mostly two sides adding tests; the merge agent spent 18 minutes on one and left markers
+# A Python test file: a story and a chat add their tests to the same one (tests/test_repositories.py held every
+# repository's), so a conflict in it is mostly two sides adding tests; the merge agent spent 18 minutes on one and left markers
 _PY_TEST = re.compile(r"(?:^|/)(?:tests?/.*|test_[^/]*|[^/]*_test)\.py$")
 
 
@@ -160,8 +160,8 @@ _IMPORTS = (ast.Import, ast.ImportFrom)
 def py_union(ours: str, theirs: str) -> str | None:
     """Both sides' tests in one Python file: `theirs` as it is, with the imports, functions, classes and other
     statements only `ours` has added (a name both have keeps theirs). Whole definitions, never interleaved lines: two
-    leaves that each rewrote the same tests into their own (shopping list, meal plan) make a line union that does not
-    parse. None when a side or the result does not parse."""
+    branches that each rewrote the same tests into their own (shopping list, meal plan) make a line union that does
+    not parse. None when a side or the result does not parse."""
     try:
         mine, other = ast.parse(ours), ast.parse(theirs)
     except (SyntaxError, ValueError):

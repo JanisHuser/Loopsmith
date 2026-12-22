@@ -267,7 +267,6 @@ tr.gate-row:hover td { background: var(--panel2); }
 /* product concept + user stories */
 .story { border-left: 3px solid var(--accent); padding: 4px 10px; margin-bottom: 8px; background: var(--panel2); border-radius: 4px; }
 
-/* lifecycle + approvals */
 
 #decisions table { width: 100%; border-collapse: collapse; } #decisions td, #decisions th { padding: 3px 6px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
 

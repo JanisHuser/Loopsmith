@@ -59,7 +59,7 @@
       </nav>
     </header>
 
-    <!-- LANES (the tab id stays "features"; #/p/<id>/work and /overview land here): what needs you, then the lane map (lanes.js). -->
+    <!-- LANES (tab id "features"): what needs you, then the lane map (lanes.js). -->
     <div class="tab" id="tab-features">
       <div id="next-step"></div>
       <div class="lm-scroll"><section id="lane-map" aria-label="Lanes"></section></div>
@@ -339,6 +339,10 @@
       <div class="usage-head"><div><h2>Usage</h2><p>Resource consumption for this project.</p></div><div class="title-actions"><span class="usage-model" id="usage-model" hidden></span>
         <button class="btn" id="btn-usage-reset" title="Start this project's statistics from zero">Reset</button></div></div>
       <div id="usage"></div>
+      <section class="usage-history" aria-labelledby="numbers-title">
+        <div class="usage-history-head"><div><h2 id="numbers-title">Per story</h2><div class="subtle">Compare two stories to see whether a change of a setting or a model helped.</div></div></div>
+        <div class="surface usage-steps-box" id="usage-numbers"></div>
+      </section>
       <section class="usage-history">
         <div class="usage-history-head">
           <div><h2>Execution history</h2><div class="subtle" id="steps-total"></div></div>
@@ -502,7 +506,7 @@
           <fieldset><legend>What the team does</legend>
             <div class="np-modes np-work">
               <label><span><input type="radio" name="work" value="off">Build</span><small>Plan, build and QA. Nobody attacks the app</small></label>
-              <label><span><input type="radio" name="work" value="features" checked>Build and attack</span><small>The exploiter must fail to break each story before it is delivered</small></label>
+              <label><span><input type="radio" name="work" value="stories" checked>Build and attack</span><small>The exploiter must fail to break each story before it is delivered</small></label>
               <label><span><input type="radio" name="work" value="only">Attack only</span><small>Finds and proves bugs in an app, existing or added later. Changes none of its code</small></label></div>
           </fieldset>
           <fieldset><legend>Repository</legend>

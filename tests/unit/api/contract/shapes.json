@@ -949,47 +949,6 @@
   "status": 200,
   "type": "application/json"
  },
- "/api/guidance/presets": {
-  "shape": {
-   "keys": {
-    "auto": {
-     "types": [
-      "string"
-     ]
-    },
-    "custom": {
-     "types": [
-      "string"
-     ]
-    },
-    "fastapi-service": {
-     "types": [
-      "string"
-     ]
-    },
-    "node-ts": {
-     "types": [
-      "string"
-     ]
-    },
-    "python-package": {
-     "types": [
-      "string"
-     ]
-    },
-    "react-vite": {
-     "types": [
-      "string"
-     ]
-    }
-   },
-   "types": [
-    "object"
-   ]
-  },
-  "status": 200,
-  "type": "application/json"
- },
  "/api/health": {
   "shape": {
    "keys": {
@@ -2724,9 +2683,19 @@
             "list"
            ]
           },
+          "changed": {
+           "types": [
+            "number"
+           ]
+          },
           "check": {
            "types": [
             "string"
+           ]
+          },
+          "disputes": {
+           "types": [
+            "number"
            ]
           },
           "failure": {
@@ -2801,9 +2770,19 @@
             "list"
            ]
           },
+          "changed": {
+           "types": [
+            "number"
+           ]
+          },
           "check": {
            "types": [
             "string"
+           ]
+          },
+          "disputes": {
+           "types": [
+            "number"
            ]
           },
           "failure": {
@@ -3951,73 +3930,31 @@
  "/api/projects/{pid}/metrics": {
   "shape": {
    "keys": {
-    "by_group": {
+    "project": {
      "keys": {
-      "builder": {
+      "at_step": {
        "keys": {
-        "calls": {
+        "1": {
          "types": [
           "number"
          ]
         },
-        "completion": {
+        "2": {
          "types": [
           "number"
          ]
         },
-        "finishes": {
+        "3": {
          "types": [
           "number"
          ]
         },
-        "outcomes": {
-         "keys": {
-          "failed": {
-           "types": [
-            "number"
-           ]
-          },
-          "finished": {
-           "types": [
-            "number"
-           ]
-          }
-         },
-         "types": [
-          "object"
-         ]
-        },
-        "prompt": {
+        "4": {
          "types": [
           "number"
          ]
         },
-        "prompt_per_call": {
-         "types": [
-          "number"
-         ]
-        },
-        "refused": {
-         "types": [
-          "number"
-         ]
-        },
-        "refused_share": {
-         "types": [
-          "number"
-         ]
-        },
-        "runs": {
-         "types": [
-          "number"
-         ]
-        },
-        "seconds": {
-         "types": [
-          "number"
-         ]
-        },
-        "steps": {
+        "5": {
          "types": [
           "number"
          ]
@@ -4027,26 +3964,51 @@
         "object"
        ]
       },
-      "reviewer": {
+      "changed": {
+       "types": [
+        "number"
+       ]
+      },
+      "disputes": {
+       "types": [
+        "number"
+       ]
+      },
+      "filled": {
+       "types": [
+        "number"
+       ]
+      },
+      "first_call": {
+       "types": [
+        "number"
+       ]
+      },
+      "goal": {
+       "types": [
+        "string"
+       ]
+      },
+      "id": {
+       "types": [
+        "string"
+       ]
+      },
+      "kinds": {
        "keys": {
-        "calls": {
-         "types": [
-          "number"
-         ]
-        },
-        "completion": {
-         "types": [
-          "number"
-         ]
-        },
-        "finishes": {
-         "types": [
-          "number"
-         ]
-        },
-        "outcomes": {
+        "Attack": {
          "keys": {
-          "finished": {
+          "calls": {
+           "types": [
+            "number"
+           ]
+          },
+          "minutes": {
+           "types": [
+            "number"
+           ]
+          },
+          "tokens": {
            "types": [
             "number"
            ]
@@ -4056,44 +4018,156 @@
           "object"
          ]
         },
-        "prompt": {
+        "Builder": {
+         "keys": {
+          "calls": {
+           "types": [
+            "number"
+           ]
+          },
+          "minutes": {
+           "types": [
+            "number"
+           ]
+          },
+          "tokens": {
+           "types": [
+            "number"
+           ]
+          }
+         },
          "types": [
-          "number"
+          "object"
          ]
         },
-        "prompt_per_call": {
+        "Design": {
+         "keys": {
+          "calls": {
+           "types": [
+            "number"
+           ]
+          },
+          "minutes": {
+           "types": [
+            "number"
+           ]
+          },
+          "tokens": {
+           "types": [
+            "number"
+           ]
+          }
+         },
          "types": [
-          "number"
+          "object"
          ]
         },
-        "refused": {
+        "Other": {
+         "keys": {
+          "calls": {
+           "types": [
+            "number"
+           ]
+          },
+          "minutes": {
+           "types": [
+            "number"
+           ]
+          },
+          "tokens": {
+           "types": [
+            "number"
+           ]
+          }
+         },
          "types": [
-          "number"
+          "object"
          ]
         },
-        "refused_share": {
+        "Review": {
+         "keys": {
+          "calls": {
+           "types": [
+            "number"
+           ]
+          },
+          "minutes": {
+           "types": [
+            "number"
+           ]
+          },
+          "tokens": {
+           "types": [
+            "number"
+           ]
+          }
+         },
          "types": [
-          "number"
+          "object"
          ]
         },
-        "runs": {
+        "Stub filler": {
+         "keys": {
+          "calls": {
+           "types": [
+            "number"
+           ]
+          },
+          "minutes": {
+           "types": [
+            "number"
+           ]
+          },
+          "tokens": {
+           "types": [
+            "number"
+           ]
+          }
+         },
          "types": [
-          "number"
+          "object"
          ]
         },
-        "seconds": {
+        "Tests": {
+         "keys": {
+          "calls": {
+           "types": [
+            "number"
+           ]
+          },
+          "minutes": {
+           "types": [
+            "number"
+           ]
+          },
+          "tokens": {
+           "types": [
+            "number"
+           ]
+          }
+         },
          "types": [
-          "number"
-         ]
-        },
-        "steps": {
-         "types": [
-          "number"
+          "object"
          ]
         }
        },
        "types": [
         "object"
+       ]
+      },
+      "per_hour": {
+       "types": [
+        "number"
+       ]
+      },
+      "per_minute": {
+       "types": [
+        "number"
+       ]
+      },
+      "stubs": {
+       "types": [
+        "number"
        ]
       }
      },
@@ -4101,181 +4175,301 @@
       "object"
      ]
     },
-    "by_ticket": {
-     "keys": {
-      "TKT-1": {
-       "keys": {
-        "budget": {
-         "keys": {
-          "failures": {
-           "types": [
-            "number"
-           ]
-          },
-          "grants": {
-           "types": [
-            "number"
-           ]
-          },
-          "runs": {
-           "types": [
-            "number"
-           ]
-          }
+    "stories": {
+     "items": {
+      "keys": {
+       "at_step": {
+        "keys": {
+         "1": {
+          "types": [
+           "number"
+          ]
          },
-         "types": [
-          "object"
-         ]
-        },
-        "calls": {
-         "types": [
-          "number"
-         ]
-        },
-        "completion": {
-         "types": [
-          "number"
-         ]
-        },
-        "finishes": {
-         "types": [
-          "number"
-         ]
-        },
-        "outcomes": {
-         "keys": {
-          "failed": {
-           "types": [
-            "number"
-           ]
-          },
-          "finished": {
-           "types": [
-            "number"
-           ]
-          }
+         "2": {
+          "types": [
+           "number"
+          ]
          },
-         "types": [
-          "object"
-         ]
+         "3": {
+          "types": [
+           "number"
+          ]
+         },
+         "4": {
+          "types": [
+           "number"
+          ]
+         },
+         "5": {
+          "types": [
+           "number"
+          ]
+         }
         },
-        "prompt": {
-         "types": [
-          "number"
-         ]
-        },
-        "prompt_per_call": {
-         "types": [
-          "number"
-         ]
-        },
-        "refused": {
-         "types": [
-          "number"
-         ]
-        },
-        "refused_share": {
-         "types": [
-          "number"
-         ]
-        },
-        "runs": {
-         "types": [
-          "number"
-         ]
-        },
-        "seconds": {
-         "types": [
-          "number"
-         ]
-        },
-        "steps": {
-         "types": [
-          "number"
-         ]
-        }
+        "types": [
+         "object"
+        ]
        },
-       "types": [
-        "object"
-       ]
-      }
+       "changed": {
+        "types": [
+         "number"
+        ]
+       },
+       "disputes": {
+        "types": [
+         "number"
+        ]
+       },
+       "filled": {
+        "types": [
+         "number"
+        ]
+       },
+       "first_call": {
+        "types": [
+         "number"
+        ]
+       },
+       "goal": {
+        "types": [
+         "string"
+        ]
+       },
+       "id": {
+        "types": [
+         "string"
+        ]
+       },
+       "kinds": {
+        "keys": {
+         "Attack": {
+          "keys": {
+           "calls": {
+            "types": [
+             "number"
+            ]
+           },
+           "minutes": {
+            "types": [
+             "number"
+            ]
+           },
+           "tokens": {
+            "types": [
+             "number"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         },
+         "Builder": {
+          "keys": {
+           "calls": {
+            "types": [
+             "number"
+            ]
+           },
+           "minutes": {
+            "types": [
+             "number"
+            ]
+           },
+           "tokens": {
+            "types": [
+             "number"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         },
+         "Design": {
+          "keys": {
+           "calls": {
+            "types": [
+             "number"
+            ]
+           },
+           "minutes": {
+            "types": [
+             "number"
+            ]
+           },
+           "tokens": {
+            "types": [
+             "number"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         },
+         "Other": {
+          "keys": {
+           "calls": {
+            "types": [
+             "number"
+            ]
+           },
+           "minutes": {
+            "types": [
+             "number"
+            ]
+           },
+           "tokens": {
+            "types": [
+             "number"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         },
+         "Review": {
+          "keys": {
+           "calls": {
+            "types": [
+             "number"
+            ]
+           },
+           "minutes": {
+            "types": [
+             "number"
+            ]
+           },
+           "tokens": {
+            "types": [
+             "number"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         },
+         "Stub filler": {
+          "keys": {
+           "calls": {
+            "types": [
+             "number"
+            ]
+           },
+           "minutes": {
+            "types": [
+             "number"
+            ]
+           },
+           "tokens": {
+            "types": [
+             "number"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         },
+         "Tests": {
+          "keys": {
+           "calls": {
+            "types": [
+             "number"
+            ]
+           },
+           "minutes": {
+            "types": [
+             "number"
+            ]
+           },
+           "tokens": {
+            "types": [
+             "number"
+            ]
+           }
+          },
+          "types": [
+           "object"
+          ]
+         }
+        },
+        "types": [
+         "object"
+        ]
+       },
+       "per_hour": {
+        "types": [
+         "number"
+        ]
+       },
+       "per_minute": {
+        "types": [
+         "number"
+        ]
+       },
+       "stubs": {
+        "types": [
+         "number"
+        ]
+       }
+      },
+      "types": [
+       "object"
+      ]
      },
      "types": [
-      "object"
+      "list"
      ]
     },
-    "total": {
-     "keys": {
-      "calls": {
-       "types": [
-        "number"
-       ]
-      },
-      "completion": {
-       "types": [
-        "number"
-       ]
-      },
-      "finishes": {
-       "types": [
-        "number"
-       ]
-      },
-      "outcomes": {
-       "keys": {
-        "failed": {
-         "types": [
-          "number"
-         ]
-        },
-        "finished": {
-         "types": [
-          "number"
-         ]
-        }
+    "stubs": {
+     "items": {
+      "keys": {
+       "calls": {
+        "types": [
+         "number"
+        ]
        },
-       "types": [
-        "object"
-       ]
+       "minutes": {
+        "types": [
+         "number"
+        ]
+       },
+       "name": {
+        "types": [
+         "string"
+        ]
+       },
+       "state": {
+        "types": [
+         "string"
+        ]
+       },
+       "step": {
+        "types": [
+         "number"
+        ]
+       },
+       "story": {
+        "types": [
+         "string"
+        ]
+       },
+       "tokens": {
+        "types": [
+         "number"
+        ]
+       }
       },
-      "prompt": {
-       "types": [
-        "number"
-       ]
-      },
-      "prompt_per_call": {
-       "types": [
-        "number"
-       ]
-      },
-      "refused": {
-       "types": [
-        "number"
-       ]
-      },
-      "refused_share": {
-       "types": [
-        "number"
-       ]
-      },
-      "runs": {
-       "types": [
-        "number"
-       ]
-      },
-      "seconds": {
-       "types": [
-        "number"
-       ]
-      },
-      "steps": {
-       "types": [
-        "number"
-       ]
-      }
+      "types": [
+       "object"
+      ]
      },
      "types": [
-      "object"
+      "list"
      ]
     }
    },
@@ -5608,72 +5802,6 @@
  "/api/projects/{pid}/usage": {
   "shape": {
    "keys": {
-    "by_iteration": {
-     "keys": {
-      "iteration 0": {
-       "keys": {
-        "calls": {
-         "types": [
-          "number"
-         ]
-        },
-        "completion": {
-         "types": [
-          "number"
-         ]
-        },
-        "cost": {
-         "keys": {
-          "api": {
-           "types": [
-            "number"
-           ]
-          },
-          "energy": {
-           "types": [
-            "number"
-           ]
-          },
-          "total": {
-           "types": [
-            "number"
-           ]
-          }
-         },
-         "types": [
-          "object"
-         ]
-        },
-        "ms": {
-         "types": [
-          "number"
-         ]
-        },
-        "prompt": {
-         "types": [
-          "number"
-         ]
-        },
-        "tok_per_s": {
-         "types": [
-          "number"
-         ]
-        },
-        "tokens": {
-         "types": [
-          "number"
-         ]
-        }
-       },
-       "types": [
-        "object"
-       ]
-      }
-     },
-     "types": [
-      "object"
-     ]
-    },
     "by_model": {
      "keys": {
       "mock": {
@@ -6463,6 +6591,12 @@
      ]
     },
     "by_session": {
+     "keys": {},
+     "types": [
+      "object"
+     ]
+    },
+    "by_story": {
      "keys": {},
      "types": [
       "object"
