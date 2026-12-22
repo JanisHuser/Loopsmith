@@ -166,6 +166,14 @@ class Progress:
         return (f"{IDLE_STEPS} tool steps without a file change, a new test result or anything new read."
                 + (f" Latest test result:\n{self.last}" if self.last else " No tests were run."))
 
+    def forgot(self) -> None:
+        """The run's history was replaced by its checkpoint: what it read is gone from its context, so reading it
+        again is finding out, not idling. Of the recipe manager's 73 runs ended as idle, 25 ended within 20 tool
+        steps of a checkpoint; TKT-137's run was ended 80 seconds after its compaction, on the 15 reads and one
+        test run it needed to see the code again. Test results stay seen: the same result twice says nothing new."""
+        self.read.clear()
+        self.idle = 0
+
     def same_result(self, name: str, out: str) -> str:
         """What a failing test result is given besides when the run has seen exactly this result before: of 335
         test runs of the recipe manager's 8B leaf runs 206 returned a result the run already had, mostly right
@@ -522,7 +530,14 @@ class _Run:
     def compacted(self, summary: str) -> None:
         self.checkpoint = summary
         self.compactions += 1
-        self.seen.clear()  # the outputs it pointed to are gone
+        self.forgot()
+
+    def forgot(self) -> None:
+        """The history is replaced by the checkpoint: the outputs a repeat pointed to are gone, and so is what the
+        run had read."""
+        self.seen.clear()
+        if self.progress is not None:
+            self.progress.forgot()
 
     def must_decide(self) -> bool:
         """A judge that filled its context twice would only read the same things again: its verdict now."""
@@ -571,7 +586,7 @@ def _next_round(pid: str, role: str, tag: dict, messages: list[dict], tools: Too
     if summary:
         state.checkpoint = summary
         messages[_head(messages):] = [_compacted(summary, tools)]
-        state.seen.clear()
+        state.forgot()
     note = NEXT_ROUND.format(n=rnd + 1, rounds=rounds, limit=limit, term=terminal)
     messages.append({"role": "user", "content": note})
     store.emit(pid, "info", f"step limit of round {rnd}/{rounds} reached: "

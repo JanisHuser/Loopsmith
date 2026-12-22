@@ -493,6 +493,32 @@ def test_a_new_test_result_is_progress_the_same_one_is_not(tmp_path):
     assert not watch.after("run_tests", "tests: FAIL 2", tb) and watch.idle == 0
 
 
+def test_after_a_compaction_reading_the_code_again_is_no_idling(monkeypatch, tmp_path):
+    """The recipe manager's TKT-137: compacted to its checkpoint, the run read the files it had worked on again and
+    was ended as idle 80 seconds later, 15 tool steps without a change. What it read before is gone with the
+    history, so the count starts again and a file it had read is new once more; a test result is not."""
+    tb = ToolBox(tmp_path, "builder", ["read_file", "run_tests", "finish"])
+    watch = runtime.Progress()
+    assert not watch.after("read_file", "1| x = 1", tb) and not watch.after("run_tests", "tests: FAIL 3", tb)
+    for _ in range(runtime.IDLE_STEPS - 1):
+        assert not watch.after("read_file", "1| x = 1", tb)
+    watch.forgot()
+    assert watch.idle == 0 and not watch.read
+    assert not watch.after("read_file", "1| x = 1", tb) and watch.idle == 0  # new to the run again
+    assert not watch.after("run_tests", "tests: FAIL 3", tb) and watch.idle == 1  # said before, and in the checkpoint
+    # in a run: the compaction at 90 % of the context resets the count
+    monkeypatch.setenv("CONTEXT_BUDGET", "2000")
+    (tmp_path / "a.py").write_text("x = 1\n" * 1000)
+    seen = []
+    forgot = runtime.Progress.forgot
+    monkeypatch.setattr(runtime.Progress, "forgot", lambda self: (seen.append(len(self.read)), forgot(self))[1])
+    scripted(monkeypatch, [tool_call("read_file", '{"path": "a.py"}', "r1"),
+                           {"role": "assistant", "content": "Key facts: a.py is long"},
+                           call("finish", '{"summary": "ok"}')])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "t"}]
+    assert runtime.loop("p", "builder:TKT-1", messages, tb)["ok"] and seen == [1]
+
+
 def test_a_failing_test_result_seen_before_says_so(monkeypatch, tmp_path):
     """Of 335 test runs of the recipe manager's 8B leaf runs 206 returned a result the run already had: one run
     edited the same string 14 times and got the same SyntaxError of its test file each time."""
