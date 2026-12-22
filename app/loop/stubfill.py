@@ -418,7 +418,7 @@ def kept(pid: str, changed: list[str]) -> list[str]:
         if now is None:
             out.append(f"{name} is gone. It is a stub of the design: put it back with edit_file, or the whole file "
                        f"with undo_changes.")
-        elif now.signature != s["signature"]:
+        elif not stub_plan.same_signature(now.signature, s["signature"]):
             out.append(f"the signature of {name} changed. The design says:\n{s['signature']}\nPut it back. If "
                        f"the designed signature is wrong, dispute it afterwards: dispute_signature (skill "
                        f"`designed-code`).")
@@ -447,7 +447,7 @@ def worker_disputes(pid: str,
         if s is None:
             return err
         now = next((f for f in stubs.read(ws) if f.name == name), None)
-        if now is None or now.signature != s["signature"]:
+        if now is None or not stub_plan.same_signature(now.signature, s["signature"]):
             return (f"error: {name} is not as it was designed. Put it back first (edit_file, or undo_changes for the "
                     f"whole file), then dispute it again: the designer changes a signature, not you. The design "
                     f"says:\n{s['signature']}")

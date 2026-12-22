@@ -298,6 +298,8 @@ def test_a_changed_signature_a_missing_stub_and_a_broken_body_each_name_the_way_
     assert "mod.py:double fails its own tests" in broken[0] and "dispute_test" in broken[0]
     assert len(broken) == 2 and broken[1].startswith("mod.py:quad fails")  # it calls double
     assert stubfill.kept(pid, ["other.py"]) == []  # only the stubs of the files the ticket changed are run
+    path.write_text(text.replace('"""Twice x."""', '"""Twice x."""   '))  # a space a merge left: no change
+    assert stubfill.kept(pid, ["mod.py"]) == []
     path.write_text(text.replace("def double(x: int) -> int:", "def double(x: int, y: int = 0) -> int:"))
     broken = stubfill.kept(pid, [])
     assert "the signature of mod.py:double changed" in broken[0] and "dispute_signature" in broken[0]

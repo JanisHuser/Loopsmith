@@ -142,3 +142,20 @@ def test_an_entry_point_that_is_no_function_is_a_gap():
     p = plan()
     sp.link(p, {"nowhere.py:main": ["REQ-1"]})
     assert any("nowhere.py:main is no function" in g for g in sp.gaps(p, ["REQ-1"]))
+
+
+def test_spaces_at_the_end_of_a_line_are_no_change_of_a_signature():
+    """The recipe manager's TKT-115 passed every check and was refused three times for a signature that differed from
+    the design by one space on two empty lines of its docstring, left by a merge."""
+    designed = 'def b(x: int) -> int:\n    """Twice x.\n    \n    Args: x\n    """'
+    merged = 'def b(x: int) -> int:\n    """Twice x.\n     \n    Args: x  \n    """\n'
+    assert sp.same_signature(designed, merged) and sp.same_signature(merged, designed)
+    assert not sp.same_signature(designed, designed.replace("x: int", "x: float"))
+    assert not sp.same_signature(designed, designed.replace("    Args", "   Args"))  # an indentation is not the end
+    p = sp.new()
+    sp.sync(p, [F(B, signature=designed)])
+    sp.begin(p, B)
+    sp.fill(p, B)
+    assert sp.sync(p, [F(B, False, signature=merged)]) == [] and p["stubs"][B]["state"] == "filled"
+    assert p["stubs"][B]["signature"] == designed
+

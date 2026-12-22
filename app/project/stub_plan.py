@@ -43,6 +43,13 @@ def _reopen(plan: dict, name: str, why: str) -> bool:
     return True
 
 
+def same_signature(a: str, b: str) -> bool:
+    """Whether two signatures say the same: spaces at the end of a line are no change. (A merge left one more space on
+    two empty lines of a docstring; the recipe manager's TKT-115, with every check passing, was refused "the signature
+    changed" three times, shown a design that looked letter for letter like its code.)"""
+    return [row.rstrip() for row in a.rstrip().split("\n")] == [row.rstrip() for row in b.rstrip().split("\n")]
+
+
 def sync(plan: dict, found: Iterable[Found], system: str = "", story: str = "", only_linked: bool = False) -> list[str]:
     """Bring the plan in line with the code. A function is taken up when it is found empty, for `system` and `story`
     (the first story that reaches a stub fills it); with only_linked, only when an entry point of the plan reaches
@@ -61,7 +68,7 @@ def sync(plan: dict, found: Iterable[Found], system: str = "", story: str = "", 
             s = stubs[f.name] = {"file": f.file, "state": UNFILLED, "why": "", "step": 0, "signature": f.signature,
                                  "system": system, "story": story, "check": "", "failure": "", "disputes": 0,
                                  "changed": 0, "started": 0.0, "filled_at": 0.0, "filled_step": 0}
-        if s["signature"] != f.signature:
+        if not same_signature(s["signature"], f.signature):
             s["signature"] = f.signature
             changed.add(f.name)
             reopened += [f.name] * _reopen(plan, f.name, "its signature changed")
