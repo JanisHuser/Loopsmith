@@ -5,7 +5,7 @@ import threading
 
 from ..agents.verifier import Verifier, dispute_note, flaw_note, hollow
 from ..core import store
-from ..project import checkrules, feature_plan, tickets
+from ..project import checkrules, feature_plan, filed, tickets
 from ..workspace import appstate, clones, deps
 from ..workspace.shell import run_shell
 from . import runner
@@ -103,7 +103,22 @@ def _missing(req: dict) -> bool:
     """No check yet, or one that runs no acceptance test (hollow: an echo was REQ-1's locked check); a check left
     empty on purpose ("no automated check") is not written again."""
     chk = req.get("check")
+    if chk and not chk.get("command") and req.get(filed.FILE):
+        return chk.get("tries", 0) < CHECK_TRIES
     return not chk or bool(chk.get("command") and hollow(chk["command"]))
+
+
+CHECK_TRIES = 3  # so often the Verifier is asked for the check of a requirement file before it is left to the review
+
+
+def _none(req: dict) -> dict:
+    """What is recorded when the Verifier wrote no check that counts. A requirement file's examples are binding, so
+    its check is asked for again where checks are next ensured (the story's start, the next round), CHECK_TRIES
+    times in all: by then the stubs, or the code, are there to write it against."""
+    out: dict = {"command": "", "description": "no automated check"}
+    if req.get(filed.FILE):
+        out["tries"] = (req.get("check") or {}).get("tries", 0) + 1
+    return out
 
 
 FLAW_TRIES = 2  # so often in a row the Verifier is asked to write a check again that cannot pass
@@ -195,7 +210,7 @@ def ensure_checks(pid: str, stop_ev, only: set[str] | None = None) -> None:
             store.emit(pid, "warn", f"{req['id']}: the new check says nothing about the code and is not "
                                     f"taken:\n{checkrules.note(found)}")
             chk = None
-        set_req(pid, req["id"], check=chk or {"command": "", "description": "no automated check"})
+        set_req(pid, req["id"], check=chk or _none(req))
     if todo:
         _publish(pid)
     for req, _ in flawed:

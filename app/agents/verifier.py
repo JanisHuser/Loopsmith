@@ -7,7 +7,7 @@ import json
 from collections.abc import Callable
 
 from ..core import store
-from ..project import checkrules, notes
+from ..project import checkrules, filed, notes
 from ..workspace.shell import PROTECTED
 from .base import ToolAgent
 from .briefs import req_brief, user_notes
@@ -18,6 +18,14 @@ hollow = checkrules.hollow
 
 OUTPUT_SHOWN = 2500
 FINISH_REFUSALS = 3  # finishes refused over a check that cannot count before the run ends
+# RecipeManager2's Verifier of "Create a recipe" (five examples) wrote tests of `assert True`, was refused at
+# register_check twice and called finish: "placeholder assertions because the implementation does not exist yet".
+# The finish was taken, and the requirement was "judged by review only".
+NO_CHECK = ("error: finish refused: no check is registered for {id}, so nothing would test it.{why}\nThat the code "
+            "does not exist yet is expected, and no reason for a placeholder: the test CALLS the code as the contract "
+            "names it and asserts what each example states, so it FAILS now. A failure on the import, on a refused "
+            "connection or on an assertion is right; `assert True` is not. Write the test like that (write_file), "
+            "run it once and call register_check with its command; then finish.")
 
 
 def _last_output(req: dict) -> str:
@@ -63,6 +71,13 @@ class Verifier(ToolAgent):
         self.unbuilt = unbuilt
         self.early = ""  # the test files (their mark) that passed too early, as they were when it was told
         self.registered: dict = {}
+        self.refusal = ""  # what register_check answered when it last refused a check in this run
+
+    def owes_a_check(self) -> bool:
+        """Whether the run may not end without a registered check: the requirement is a requirement file, whose
+        examples are binding (they become the test), or a register_check of this run was refused, so it set out to
+        write one. Without either a requirement may still be left to the review, as before."""
+        return bool(self.req.get(filed.FILE) or self.refusal)
 
     def hooks(self):
         return {"register_check": self.register_check}
@@ -84,6 +99,10 @@ class Verifier(ToolAgent):
         requirement's own when it registered none (a test file can be changed after register_check, and a check
         that cannot pass cannot be upheld either). (passed, the refusal)."""
         command = (self.registered or self.req.get("check") or {}).get("command") or ""
+        if not command and self.owes_a_check():
+            last = self.refusal.removeprefix("error: ")
+            why = f" register_check refused your last one:\n{last}" if last else ""
+            return False, NO_CHECK.format(id=self.req["id"], why=why)
         bad = self._flaws(command, strict=bool(self.registered)) if command else []
         if not bad:
             return True, ""
@@ -92,6 +111,11 @@ class Verifier(ToolAgent):
                        f"register_check with its command; then finish.")
 
     def register_check(self, req_id, command, description="") -> str:
+        out = self._register(req_id, command, description)
+        self.refusal = out if out.startswith("error:") else ""
+        return out
+
+    def _register(self, req_id, command, description="") -> str:
         if req_id != self.req["id"]:
             return f"error: you are working on {self.req['id']} only"
         if why := hollow(command, self.toolbox.root):
@@ -150,6 +174,9 @@ class ContractVerifier(Verifier):
     (subject: its file) or a stub (subject: its source). signatures: those of the system; check: the one it registered
     before, when it is disputed."""
     skills = ("contract-tests",)
+
+    def owes_a_check(self) -> bool:
+        return True  # a stub without a locked test is never filled
 
     def __init__(self, pid: str, target: str, subject: str, signatures: str, check: dict | None = None, **kw):
         super().__init__(pid, {"id": target, "check": check}, **kw)

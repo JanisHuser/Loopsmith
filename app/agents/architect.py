@@ -19,7 +19,7 @@ def validate_plan(d) -> None:
         t.setdefault("requirements", [])
         t["done"] = False
     d.setdefault("stack", "")
-    d.setdefault("setup_command", "")
+    d["setup_command"] = plan_commands.cleaned(str(d.get("setup_command") or ""))  # no stdlib module as a package
     d["test"] = {"command": str((d.get("test") or {}).get("command") or "")}
     run = d.get("run") or {}
     d["run"] = {k: str(run.get(k) or "") for k in ("start", "ready", "smoke")}

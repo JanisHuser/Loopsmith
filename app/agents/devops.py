@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..core import config, store
 from ..workspace import sandbox
-from ..workspace.playbooks import KINDS, PLAYBOOK_DIR, apply_command, playbook_paths
+from ..workspace.playbooks import KINDS, PLAYBOOK_DIR, PROFILES, apply_command, playbook_paths
 from ..workspace.shell import run_shell
 from .base import ToolAgent
 from .briefs import commands
@@ -20,12 +20,15 @@ SCRIPT = "sandbox/setup.sh"  # under .loopsmith/: the old single setup script, s
 __all__ = ["KINDS", "PLAYBOOK_DIR", "EnvironmentSetup", "ProdRepair", "apply_command", "playbook_paths",
            "write_playbook_hook"]
 CHECK_TIMEOUT = 120
+RUN_TIMEOUT = 900  # a playbook run at its save: installing a runtime takes minutes
+RUN_AT_SAVE = PROFILES["dev"]  # base and dev are what the sandbox of the run is made of; prod has check_prod
+_NO_PACKAGE = re.compile(r"No package matching '([A-Za-z0-9][A-Za-z0-9+.-]*)' is available")
 
 DEFS.setdefault("write_playbook", _fn(
     "write_playbook",
     "Save one of the project's Ansible playbooks (hosts: localhost, connection: local). base: OS packages, runtimes; "
-    "dev: test, build and lint tools, test databases, browser drivers; prod: only what the app needs to run. Refused "
-    "when the syntax check fails.",
+    "dev: test, build and lint tools, test databases, browser drivers; prod: only what the app needs to run. base "
+    "and dev are run when they are saved: one that fails is not saved.",
     {"kind": {"type": "string", "enum": list(KINDS)},
      "content": {"type": "string", "description": "the whole playbook (YAML)"}},
     ["kind", "content"]))
@@ -79,6 +82,14 @@ def mistakes(text: str) -> list[str]:
     return [why for rx, why in MISTAKES if rx.search(text)]
 
 
+def _back(path: Path, old: str | None) -> None:
+    """A refused playbook leaves the one before it, or none."""
+    if old is None:
+        path.unlink()
+    else:
+        path.write_text(old)
+
+
 def write_playbook_hook(ws: Path, written: dict | None = None,
                         shell: Callable[[str, Path, int], tuple[int, str]] = run_shell) -> Callable[..., str]:
     """The write_playbook tool: saves ansible/<kind>.yml after a syntax check; a failing playbook is refused and the
@@ -104,14 +115,43 @@ def write_playbook_hook(ws: Path, written: dict | None = None,
         if rc == 127:  # no ansible here (sandbox off, local run): keep it, say it is unchecked
             note = "; not syntax-checked (ansible-playbook is not installed here)"
         elif rc != 0:
-            if old is None:
-                path.unlink()
-            else:
-                path.write_text(old)
+            _back(path, old)
             return f"error: {rel} failed `ansible-playbook --syntax-check`; not saved:\n{out.strip()[-3000:]}"
+        if rc == 0 and kind in RUN_AT_SAVE and (failed := _run(kind, rel, old is not None)):
+            _back(path, old)
+            return failed
         if written is not None:
             written[kind] = len(text)
         return f"saved {rel} ({len(text)} characters){note}"
+
+    def _run(kind: str, rel: str, had_one: bool) -> str:
+        """The refusal when the playbook fails as it runs in the sandbox, '' when it runs through. RecipeManager2's
+        dev.yml was saved twice with a package apt does not have (python3-distutils, then firefox): the sandbox
+        made from it failed in the background, and the agent found out by running the playbook by hand."""
+        rc, out = shell(apply_command([kind]), ws, RUN_TIMEOUT)
+        if rc in (0, 127):
+            return ""
+        kept = "the playbook before it is kept" if had_one else "nothing is saved"
+        return (f"error: not saved; {rel} fails when it runs in the sandbox (exit {rc}), {kept}:\n"
+                f"{out.strip()[-2000:]}{_names(out)}\nCorrect the task that failed and save the whole playbook again.")
+
+    def _names(out: str) -> str:
+        """What a refusal says besides when the run ended on apt not finding a package: the names apt has that are
+        close to it. A hint from ansible's own error, never a reason to refuse: whether a playbook is saved is decided
+        by its run alone (it may add the source its packages come from)."""
+        missing = sorted(set(_NO_PACKAGE.findall(out)))
+        if not missing:
+            return ""
+        rows = []
+        for name in missing:
+            _, near = shell(f"apt-cache search --names-only -- {name.split('-')[-1]} | cut -d' ' -f1 | head -8", ws,
+                            CHECK_TIMEOUT)
+            close = ", ".join(near.split()[:8])
+            rows.append(f"- the sandbox's package sources have no `{name}`"
+                        + (f"; names close to it: {close}" if close else ""))
+        return ("\n" + "\n".join(rows) + "\nUse the name the sources have (run_command: `apt-cache policy <name>` "
+                "prints nothing for a name they lack), or, when the package comes from another source, add that "
+                "source in a task before this one. Leave out what the plan's commands do not need.")
 
     return write_playbook
 

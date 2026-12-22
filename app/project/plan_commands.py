@@ -6,6 +6,7 @@ them. A correction may never switch a gate off: no command is dropped, made a no
 """
 import copy
 import re
+import sys
 
 RUN_KEYS = ("start", "ready", "smoke")
 KEYS = ("setup", "test", *RUN_KEYS)
@@ -14,6 +15,56 @@ _HIDES = re.compile(r"(\|\||;)\s*(true|:|exit\s+0|echo\b[^;&|]*)\s*;?\s*$")
 _INSTALL = re.compile(r"^(\S*python[\d.]*\s+-m\s+)?(uv\s+)?(pip[\d.]*|npm|pnpm|yarn|apt|apt-get|poetry)\s+"
                       r"(-\S+\s+)*(install|ci|i|add|update)\b|^uv\s+sync\b")
 _PREPARES = re.compile(r"^(cd|export|mkdir|source|\.|set)\b")
+
+
+_PIP = re.compile(r"^((?:\S*python[\d.]*\s+-m\s+)?(?:uv\s+)?pip[\d.]*\s+install)\s+(.*)$")
+_TAKES_A_VALUE = frozenset({"-r", "--requirement", "-c", "--constraint", "-e", "--editable", "-i", "--index-url",
+                            "--extra-index-url", "-f", "--find-links", "-t", "--target", "--prefix", "--root"})
+_PARTS = re.compile(r"(\s*(?:&&|\|\||;|\n)\s*)")
+
+
+def _stdlib(word: str) -> str:
+    """The standard-library module a word of a pip install names, '' when it names a package (or is no name)."""
+    if word.startswith(("-", ".", "/")) or "/" in word:
+        return ""
+    name = re.split(r"[\[=<>!~;@]", word.strip("'\""), maxsplit=1)[0].lower().replace("-", "_")
+    return name if name in sys.stdlib_module_names else ""
+
+
+def _installs(part: str) -> tuple[str, list[str], list[str]]:
+    """Of one command: its `pip install` ('' when it is none), the words it keeps and the standard-library modules
+    among its packages."""
+    m = _PIP.match(part.strip())
+    if not m:
+        return "", [], []
+    keep, gone, value = [], [], False
+    for word in m.group(2).split():
+        if not value and (name := _stdlib(word)):
+            gone.append(name)
+        else:
+            keep.append(word)
+        value = word in _TAKES_A_VALUE
+    return m.group(1), keep, gone
+
+
+def not_packages(command: str) -> list[str]:
+    """What a command installs with pip that is part of Python itself (sqlite3, json): no such package exists, so the
+    command fails. (RecipeManager2's plan: `pip install fastapi uvicorn sqlite3 pytest coverage`, exit 1.)"""
+    return [name for part in _PARTS.split(command) for name in _installs(part)[2]]
+
+
+def cleaned(command: str) -> str:
+    """The command without the standard-library modules its pip installs name; an install that names nothing else
+    goes with them. For a plan as it is saved (the Architect's): one that has such a command already is corrected by
+    the plan's repair, which runs the command and sees it fail."""
+    parts = _PARTS.split(command)
+    out: list[str] = []
+    for n in range(0, len(parts), 2):
+        pip, keep, gone = _installs(parts[n])
+        text = parts[n] if not gone else (f"{pip} {' '.join(keep)}" if any(not w.startswith("-") for w in keep) else "")
+        if text.strip() or not gone:
+            out += ([parts[n - 1]] if out and n else []) + [text]
+    return "".join(out).strip()
 
 
 def of(plan: dict | None) -> dict[str, str]:

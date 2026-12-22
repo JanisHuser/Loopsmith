@@ -17,6 +17,11 @@ base image; apt tasks use update_cache):
   When the plan needs a package that none of them names yet, add it to the dependency file (edit_file or write_file;
   those files are the only ones you may write). The playbooks are for the rest: OS packages, runtimes, tools.
 - Look first: which tools exist already (`which`, `--version`). Put only what is missing into the playbooks.
+- write_playbook RUNS base and dev in the sandbox when you save them: one that fails is not saved, and you get
+  ansible's error. The sandbox is Debian: a package of its own sources has Debian's name (`apt-cache policy
+  <name>` prints nothing for a name they lack); one from another source needs a task that adds the source
+  first. Install only what the plan's commands need: no browser and no driver for a service without a user
+  interface.
 - Each task runs in a new shell: a task that only runs cd or source changes nothing (use `args: chdir:`), and
   /workspace is the project already (never clone it).
 - Apply base and dev in your sandbox exactly as the pipeline does: `{{apply_dev}}`; it must succeed. Then check that

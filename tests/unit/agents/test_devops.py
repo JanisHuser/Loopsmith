@@ -47,6 +47,43 @@ def test_a_failing_syntax_check_is_refused_and_the_old_playbook_kept(tmp_path):
     assert bad("prod", BOOK).startswith("error:") and not devops.playbook_paths(tmp_path)["prod"].exists()
 
 
+APT = BOOK.replace("tasks: []\n", "tasks:\n    - apt:\n        name: [python3-dev, firefox]\n")
+
+
+def test_a_playbook_that_fails_when_it_runs_is_not_saved(tmp_path):
+    """RecipeManager2's dev.yml was saved with `python3-distutils`, then with `firefox`: the sandbox made from it
+    failed in the background both times, and the agent learned it by running the playbook by hand."""
+    calls = []
+
+    def shell(cmd, cwd, timeout):
+        calls.append(cmd)
+        if "--syntax-check" in cmd:
+            return 0, "playbook: ok"
+        if cmd.startswith("apt-cache search"):
+            return 0, "firefox-esr\nfirefox-esr-l10n-de\n"
+        failing = "firefox]" in (tmp_path / "ansible" / "dev.yml").read_text()
+        return (2, "TASK [apt]\nfatal: [localhost]: FAILED! => {\"msg\": \"No package matching 'firefox' is "
+                   "available\"}") if failing and "dev.yml" in cmd else (0, "ok=1")
+    written: dict = {}
+    hook = devops.write_playbook_hook(tmp_path, written, shell=shell)
+    out = hook("dev", APT)
+    assert out.startswith("error: not saved; ansible/dev.yml fails when it runs in the sandbox (exit 2), nothing is")
+    assert "No package matching 'firefox'" in out and "names close to it: firefox-esr, firefox-esr-l10n-de" in out
+    assert "add that source in a task before this one" in out  # a hint: the run alone decided
+    assert "apt-cache policy" in out and not written and not devops.playbook_paths(tmp_path)["dev"].exists()
+    assert calls[1] == devops.apply_command(["dev"]) and calls[2].startswith("apt-cache search --names-only -- firefox")
+    good = APT.replace("firefox", "firefox-esr")
+    assert hook("dev", good).startswith("saved ansible/dev.yml") and set(written) == {"dev"}
+    out = hook("dev", APT)  # the one that ran stays when a later one fails
+    assert "the playbook before it is kept" in out and devops.playbook_paths(tmp_path)["dev"].read_text() == good
+    repo = "    - apt_repository:\n        repo: deb https://packages.example.org stable main\n"
+    source = APT.replace("    - apt:", repo + "    - apt:").replace("firefox", "a-package-of-that-source")
+    assert hook("dev", source).startswith("saved ansible/dev.yml")  # no name is read from the text: it ran through
+    calls.clear()
+    assert hook("prod", APT).startswith("saved ansible/prod.yml")  # prod has its own check, in a fresh prod sandbox
+    assert calls == ["ansible-playbook --syntax-check -i localhost, -c local ansible/prod.yml"]
+
+
 def test_without_ansible_the_playbook_is_kept_unchecked(tmp_path):
     hook = devops.write_playbook_hook(tmp_path, shell=lambda c, w, t: (127, "ansible-playbook: command not found"))
     assert "not syntax-checked" in hook("base", BOOK)

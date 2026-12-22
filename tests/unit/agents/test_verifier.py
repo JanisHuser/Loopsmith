@@ -119,6 +119,34 @@ def test_the_verifier_cannot_finish_on_a_check_that_cannot_count(pid):
     assert v._result() is None  # a run that ended on refused finishes left the file like this: not taken
 
 
+def test_a_verifier_that_owes_a_check_cannot_finish_without_one(pid):
+    """RecipeManager2's "Create a recipe": tests of `assert True`, refused at register_check twice, then finish with
+    "placeholder assertions because the implementation does not exist yet". It was taken: review only."""
+    p = store.load(pid)
+    p["plan"] = {"test": {"command": "python -m pytest -v"}, "contract": ""}
+    store.save(p)
+    ws = store.workspace(pid)
+    (ws / "pyproject.toml").write_text("")
+    acc = ws / ".loopsmith" / "acceptance"
+    acc.mkdir(parents=True, exist_ok=True)
+    (acc / "test_req_4.py").write_text("def test_REQ_4_1_adds():\n    assert True\n")
+    command = "python -m pytest -q -rA .loopsmith/acceptance/test_req_4.py"
+    v = Verifier(pid, {"id": "REQ-4", "title": "Vendors", "acceptance_criteria": ["adds"]})
+    assert not v.owes_a_check()
+    assert v.register_check("REQ-4", command).startswith("error: not registered") and v.owes_a_check()
+    out, done = v.toolbox.execute("finish", {"summary": "placeholders, the code does not exist yet"})
+    assert not done and out.startswith("error: finish refused: no check is registered for REQ-4")
+    assert "register_check refused your last one" in out and "`assert True`" in out and "FAILS now" in out
+    (acc / "test_req_4.py").write_text("def test_REQ_4_1_adds():\n    assert add('x') == 1\n")
+    assert v.register_check("REQ-4", command).startswith("check registered") and v.refusal == ""
+    assert v.toolbox.execute("finish", {"summary": "done"}) == ("done", True)
+    filed = Verifier(pid, {"id": "REQ-5", "title": "Scale", "file": "cook/scale-a-recipe"})  # its examples are binding
+    out, done = filed.toolbox.execute("finish", {"summary": "cannot be tested yet"})
+    assert not done and "no check is registered for REQ-5" in out and "refused your last one" not in out
+    stub = ContractVerifier(pid, "mod.py:double", "def double(x): ...", "sigs")
+    assert stub.owes_a_check() and not stub.toolbox.execute("finish", {"summary": "later"})[1]
+
+
 def test_the_loops_probe_can_refuse_a_command_that_meets_the_rules(pid):
     ws = store.workspace(pid)
     (ws / "pyproject.toml").write_text("")

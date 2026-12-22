@@ -152,6 +152,24 @@ def test_a_check_corrected_in_its_file_counts_as_written_again(pid, flawed, monk
     assert not any("put aside" in text for _, text in flawed)
 
 
+def test_the_check_of_a_requirement_file_is_asked_for_again_where_checks_are_next_ensured(pid, monkeypatch):
+    """A requirement file's examples are binding: RecipeManager2's "Create a recipe" got no check from its Verifier
+    and was left to the review for good. One the user typed into the project may still be."""
+    def filed(p):
+        p["requirements"] = [{"id": "REQ-1", "title": "typed", "verification": "automated"},
+                             {"id": "REQ-2", "title": "a file", "verification": "automated", "file": "cook/scale"}]
+    store.mutate(pid, filed)
+    asked = []
+    monkeypatch.setattr(acceptance, "write_check", lambda pid, ev, req, extra="": asked.append(req["id"]))
+    monkeypatch.setattr(acceptance, "run_setup", lambda pid: None)
+    for _ in range(5):
+        acceptance.ensure_checks(pid, threading.Event())
+    assert asked == ["REQ-1"] + ["REQ-2"] * acceptance.CHECK_TRIES
+    typed, of_file = store.load(pid)["requirements"]
+    assert typed["check"] == {"command": "", "description": "no automated check"}
+    assert of_file["check"] == {"command": "", "description": "no automated check", "tries": acceptance.CHECK_TRIES}
+
+
 def test_a_new_check_that_cannot_pass_is_not_taken(pid, flawed, monkeypatch):
     acceptance.set_req(pid, "REQ-2", check=None)
     acc = store.workspace(pid) / ".loopsmith" / "acceptance"

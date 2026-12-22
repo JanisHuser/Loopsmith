@@ -20,4 +20,7 @@ What you install by hand is gone with the sandbox. Two files make it last, and y
 3. Save the WHOLE playbook with write_playbook, existing tasks included, with the package in it. Every play:
    `hosts: localhost`, `connection: local`. Each task runs in a new shell: a task that only runs cd or source
    changes nothing (use `args: chdir:`), and /workspace is the project already (never clone it).
-4. Your next command runs in a sandbox rebuilt from it. Run what failed again, then go on with your task.
+4. base and dev are run when they are saved: a playbook that fails is not saved, and the answer holds ansible's
+   error. A package of Debian's own sources has Debian's name (`apt-cache policy <name>` prints nothing for a
+   name they lack); one from another source needs a task that adds the source first.
+5. Your next command runs in a sandbox rebuilt from it. Run what failed again, then go on with your task.
