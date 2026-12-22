@@ -87,7 +87,12 @@ app/                   FastAPI backend, one package per layer, one module per co
                          is tested, so a check runs on what a fresh checkout has),
                          stubs (the functions a designer left empty, what each calls, a body from an answer and
                          into its file, a module's imports), stubgate (the gate of one stub: its tests and the
-                         typecheck of its body; the imports a typecheck asks for, which code adds)
+                         typecheck of its body; the imports a typecheck asks for, which code adds; a body held to
+                         its contract lines, a test held to the refusals they state),
+                         contracts (the contract lines above a function, read in any language: @serves, @calls,
+                         @refuses), contractwatch (a stub's tests run under a watcher; its report against the lines),
+                         watchers/<language>/ (what runs inside the sandbox beside the tests and reports what each
+                         function called and what left it; python: a pytest plugin)
   agents/                one base agent (base.py: Agent, with ToolAgent for runs with tools and OneShot for one JSON
                          answer); a role is a subclass that declares its skills, tools, permissions and task; judge.py
                          is the base of the read-only judges, chat.py's ChatAgent of the chats; no run control
