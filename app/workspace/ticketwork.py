@@ -4,6 +4,7 @@ A ticket is worked on in several runs, each committed as "TKT-n: <title>" (app/l
 what the last one left, so a mistake of an earlier run looks like code that was always there. The commits tell them
 apart: the ticket started at the parent of its first one.
 """
+import difflib
 import re
 import subprocess
 from pathlib import Path
@@ -72,3 +73,16 @@ def undo(ws: Path, tid: str, base: str, path: str) -> str:
     treeguard.restore(ws, base, {path})
     return f"{path}: " + ("removed, it did not exist before your ticket" if before is None else
                           "back as it was before your ticket")
+
+
+def lost(ws: Path, base: str, path: str) -> int:
+    """How many lines of `path` the ticket added or changed since it started: what undo() takes away. 0 when that
+    cannot be told (no start, no such file)."""
+    full = ws / path
+    if not base or not full.is_file():
+        return 0
+    before = (treeguard.read(ws, base, path) or "").splitlines()
+    now = full.read_text(errors="replace").splitlines()
+    return sum(1 for row in difflib.unified_diff(before, now, lineterm="", n=0)
+               if row[:1] in "+-" and not row.startswith(("+++", "---")))
+

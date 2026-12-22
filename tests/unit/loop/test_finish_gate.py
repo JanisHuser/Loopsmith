@@ -472,6 +472,26 @@ def test_an_acceptance_check_named_in_the_shell_is_run_as_qa_runs_it(project, mo
         "REQ-1 check: PASS")  # the judge of a requirement: no ticket
 
 
+def test_a_check_run_by_hand_says_which_failing_criteria_are_the_leafs_own(project, monkeypatch):
+    """The recipe manager's TKT-21 (REQ-2.1, .3, .5) had its three criteria passing after five minutes, went on with
+    REQ-2.4, another ticket's, and lost its work on the way."""
+    now = {"result": criteria_result(["REQ-3.1"], ["REQ-3.2"])}
+    monkeypatch.setattr(finish_gate.verify, "run_check", lambda ws, req, later=None, plan=None: now["result"])
+    store.mutate(project, lambda p: [r["check"].update(command=f"pytest .loopsmith/acceptance/test_{r['id']}.py -q")
+                                     for r in p["requirements"]] and p)
+    command = "pytest .loopsmith/acceptance/test_REQ-3.py"
+    assert "YOUR criteria" not in finish_gate.by_hand(project, "TKT-1", command)  # no specified leaf: the whole check
+    store.mutate(project, lambda p: tickets.get(p, "TKT-1").update(files=["a.py"], criteria=["REQ-3.2"]) or p)
+    out = finish_gate.by_hand(project, "TKT-1", command)
+    assert "YOUR criteria of REQ-3 (REQ-3.2) all PASS now" in out and "(REQ-3.1) is not this ticket's" in out
+    assert "run_checks now, then finish" in out
+    now["result"] = criteria_result(["REQ-3.1", "REQ-3.2"])
+    out = finish_gate.by_hand(project, "TKT-1", command)
+    assert "this ticket's own: REQ-3.2. Not this ticket's, leave them: REQ-3.1." in out and "all PASS" not in out
+    now["result"] = criteria_result(["REQ-3.2"])
+    assert "ticket's" not in finish_gate.by_hand(project, "TKT-1", command)  # only its own fail: nothing to tell apart
+
+
 def test_what_the_app_logged_is_kept_when_a_failing_check_is_shortened():
     """The vendor bug's worker read "expected 201, got 500" for seven criteria; the app's reason was cut off."""
     app = "What the app logged while the check ran:\nPOST /api/v1/vendors/ 500 (7x)\nno such table: vendors"

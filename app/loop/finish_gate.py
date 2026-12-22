@@ -347,6 +347,24 @@ def failing_output(c: dict) -> str:
 BY_HAND = ("This is the check as QA runs it: all of it, whichever test of it you named, against the app started fresh "
            "from the code.")
 HELD_TO = " What your finish is held to is listed in your task; run_checks runs exactly that."
+# The recipe manager's TKT-21 (REQ-2.1, .3, .5) had all three passing after five minutes, went on with REQ-2.4, which
+# was never its own, and lost its work on the way; its finish would have passed.
+YOURS_PASS = ("\nYOUR criteria of {rid} ({own}) all PASS now. What still fails ({theirs}) is not this ticket's: do "
+              "not work on it, a bug of the feature has it. Call run_checks now, then finish.")
+YOURS_FAIL = "\nOf what fails, this ticket's own: {mine}. Not this ticket's, leave them: {theirs}."
+
+
+def _whose(t: dict | None, rid: str, c: dict) -> str:
+    """For a specified leaf, which of a failing check's criteria are its own: said right under the result."""
+    parts = ticket_qa.split(t, c) if t else None
+    if not parts or not parts[1]:
+        return ""
+    mine, theirs = parts
+    said = (c.get("criteria") or {}).get("criteria") or {}
+    own = [x for x in (t or {}).get("criteria") or [] if said.get(x) is True]
+    if mine:
+        return YOURS_FAIL.format(mine=", ".join(mine), theirs=", ".join(theirs))
+    return YOURS_PASS.format(rid=rid, own=", ".join(own), theirs=", ".join(theirs)) if own else ""
 
 
 def by_hand(pid: str, tid: str, command: str, told: str = "") -> str:
@@ -375,7 +393,8 @@ def by_hand(pid: str, tid: str, command: str, told: str = "") -> str:
         elif c["passed"]:
             out.append(f"{r['id']} check: PASS (`{cmd}`){note}")
         else:
-            out.append(f"{r['id']} check: FAIL (exit {c['exit']}) (`{cmd}`){note}\n{failing_output(c)}")
+            out.append(f"{r['id']} check: FAIL (exit {c['exit']}) (`{cmd}`){note}\n{failing_output(c)}"
+                       + _whose(t, r["id"], c))
     return "\n\n".join(out) + f"\n\n{BY_HAND}{told}"
 
 

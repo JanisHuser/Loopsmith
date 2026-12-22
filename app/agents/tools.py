@@ -361,6 +361,14 @@ INTACT_SHARE = 0.1  # with no more than this gone, a file still has what it had 
 REWRITE_SHARE = 0.5  # the most of an existing file's words that may go without a reason
 REWRITE_HINT = ("If the code really has to go, call allow_rewrite with the path and the reason, then do it again. "
                 "Otherwise keep it and change only what your task needs.")
+UNDO_ASKS = 10  # lines of the ticket's work in a file this run edited, from which undo_changes says first what goes
+# The recipe manager's TKT-137 and TKT-21 each had REQ-2's check at 10 of 11 criteria, broke the file with one edit by
+# line numbers, called undo_changes "to revert my changes" and were back at the code the ticket started from.
+UNDO_FIRST = ("not undone yet: undo_changes puts {rel} back as it was BEFORE YOUR TICKET. Everything this ticket "
+              "changed in it goes ({n} lines, this run's edits and the earlier runs'), not only your last edit, and "
+              "the checks that passed with it fail again. If only your last edit went wrong: read_file that part "
+              "and correct it with edit_file or replace_lines. If the whole file has to go back, call undo_changes "
+              "again with the same path.")
 UNDO_HINT = " To take back all your ticket changed in it, call undo_changes."
 # The recipe manager's leaf model replaced the app's main.py (543 lines) with 21 of its own, three tickets in two
 # days, each with a reason ("requires adding the get_preferences function"): the app no longer started in its clone,
@@ -491,6 +499,7 @@ class ToolBox:
         self.on_rewrite: Callable[[list[str], str], None] | None = None
         self.ticket = ""  # builder on a ticket: its id, and the commit it started from (ticketwork.start)
         self.ticket_start = ""
+        self.undo_told: set[str] = set()  # files whose undo_changes was answered with what it takes away (UNDO_FIRST)
         self._start: str | None = None  # builder: the workspace when the run first changed it (treeguard.snapshot)
         self._moved: dict[str, str] = {}  # existing code the run moved: new path -> the path it had
         self._originals: dict[str, str | None] = {}  # rel path -> its text at the start of the run, None: not there
@@ -748,8 +757,9 @@ class ToolBox:
         if not rels:
             return "error: give the files to put back"
         self._snapshot()  # the start of the run, if this is its first change
-        self.changes += 1
-        return "\n".join(self._undo(rel) for rel in rels)
+        out = [self._undo(rel) for rel in rels]
+        self.changes += any(not said.startswith("not undone yet") for said in out)
+        return "\n".join(out)
 
     def _undo(self, rel: str) -> str:
         """One file back as it was before the ticket; a leaf's playbook as the feature branch has it (its playbooks
@@ -757,6 +767,10 @@ class ToolBox:
         if rel.startswith(f"{playbooks.PLAYBOOK_DIR}/") and leafclones.is_leaf(self.root):
             done = leafclones.from_feature(self.root, [rel])
             return f"{rel}: " + ("back as" if done else "already as") + " the feature branch has it"
+        if rel in self._originals and rel not in self.undo_told:  # this run edited it: is the last edit meant?
+            self.undo_told.add(rel)
+            if (n := ticketwork.lost(self.root, self.ticket_start, rel)) >= UNDO_ASKS:
+                return UNDO_FIRST.format(rel=rel, n=n)
         return ticketwork.undo(self.root, self.ticket, self.ticket_start, rel)
 
     def t_list_files(self, path: str = ".", depth: int = 3):

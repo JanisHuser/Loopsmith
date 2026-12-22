@@ -236,3 +236,19 @@ def test_a_ticket_may_drop_what_it_only_added(later_run):
     ws, make = later_run
     commit(ws, {"vendor.py": STUB + CODE}, "TKT-2: more than asked")
     assert edit(make(), "vendor.py", CODE, "").startswith("edited")
+
+
+def test_undo_changes_says_first_what_it_takes_away_from_a_file_the_run_edited(later_run):
+    """The recipe manager's TKT-137 and TKT-21 each had REQ-2's check at 10 of 11 criteria, broke a file with one
+    edit and called undo_changes "to revert my changes": the file went back to before the ticket, and the check to 1
+    of 11."""
+    ws, make = later_run
+    tb = make()
+    first = CODE.splitlines()[0]
+    assert "edited" in tb.execute("edit_file", {"path": "vendor.py", "old": first, "new": first + "  # broken"})[0]
+    edited = (ws / "vendor.py").read_text()
+    out = tb.execute("undo_changes", {"paths": "vendor.py"})[0]
+    assert out.startswith("not undone yet") and "BEFORE YOUR TICKET" in out and "not only your last edit" in out
+    assert "edit_file" in out and "call undo_changes again" in out and (ws / "vendor.py").read_text() == edited
+    assert "back as it was before your ticket" in tb.execute("undo_changes", {"paths": "vendor.py"})[0]  # it is meant
+    assert (ws / "vendor.py").read_text() == STUB
