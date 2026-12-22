@@ -73,6 +73,21 @@ linked no entry point and finished, in 2 of 3 stories. The story then passed its
 test had seen. Change: the designer's finish is refused while a function it added has a body of more than five
 lines or a requirement has no entry point, and code empties what is left. Not measured yet with the real models.
 
+The first run from requirement files and a system file (six requirement files in five stories and `pantry.md`,
+agreed through the API; `10b4abe`, which has the designer's finish check; stopped by me at 10:25 for the instance):
+
+| Part | Time | What happened |
+|---|---|---|
+| Start to the end of the skeleton (F0) | 2.6 min (plan 0.7, one ticket 1.8) | no Thinker and Realist run: the requirements are the files |
+| Story 1, one requirement | 7.8 min | designer 4.6 min in two runs (4 refused finishes: a body of 17 and of 18 lines, twice no entry point); 1 of 1 stub filled at the first call by the 8B; the requirement passed and its file says `done` |
+| Story 2, two requirements | not finished after 12.8 min | designer 6.7 min in two runs (6 refused finishes: a body, then no entry point, which it tried to link by the file's path); 2 stubs, 1 filled at step 3, 1 at step 4 when stopped |
+
+Stubs filled: 2 of 3 in 20.6 minutes of the stories' time, 0.1 per minute; at the first call 1 of 3. Without the
+check the same model left 0 stubs in 2 of 3 stories (run 2). What the run showed, changed in `0c3f276` and not
+measured yet: `link_entry_point` refused a requirement named by its file's path (8 of the 10 refused finishes ended
+there), and the designer read "make it a stub" of a placeholder as "implement it" (the first finish of every design
+run).
+
 What the first run showed, and what `c89958c` changed for each:
 
 | Finding | Count in the first run | Change |
