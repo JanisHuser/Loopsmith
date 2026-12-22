@@ -402,6 +402,15 @@ _FILE_WRITE = re.compile(r"(\brm\b|\bmv\b|\btee\b|\bsed\s+(-\S+\s+)*-\w*i)")
 _HARMLESS_REDIRECT = re.compile(r"\d*>&\d|(\d|&)?>>?\s*/dev/null\b")
 
 
+# The recipe manager's TKT-115 had REQ-2's check at 10 of 11 criteria, was refused undo_changes on a file other tickets
+# had changed too, and ran `git checkout HEAD -- src/app/main.py` in the shell: six criteria failed again.
+GIT_IS_LOOPSMITHS = ("error: not run: `git {verb}` changes the repository's state. That is Loopsmith's: it commits "
+                     "your work itself, and a file taken back through git loses the edits the checks passed with. "
+                     "One wrong edit: read_file that part and correct it with edit_file or replace_lines. A whole "
+                     "file back as it was before your ticket: undo_changes (it says first what goes). Reading is "
+                     "fine: git diff, git log, git show, git status.")
+
+
 def _read_only_error(command: str, guarded: bool) -> str:
     """An error when a read-only agent's command changes something, judged by its text, else "". guarded: its file
     changes are put back, so only git's own state needs protection here."""
@@ -1046,6 +1055,8 @@ class ToolBox:
         before = self._snapshot()
         if self.mode == "reviewer" and (err := _read_only_error(command, guarded=bool(before))):
             return err
+        if self.mode == "builder" and self.ticket and (m := _GIT_WRITE.search(command)):
+            return GIT_IS_LOOPSMITHS.format(verb=m.group(2))
         # the recipe manager's worker on the vendor bug ran the acceptance test by hand 13 times in two runs: each
         # time a server left running in its sandbox answered 500 with the code it was started with
         by_hand = TEST_RUN.search(command) and f"{PROTECTED}/acceptance/" in command

@@ -252,3 +252,19 @@ def test_undo_changes_says_first_what_it_takes_away_from_a_file_the_run_edited(l
     assert "edit_file" in out and "call undo_changes again" in out and (ws / "vendor.py").read_text() == edited
     assert "back as it was before your ticket" in tb.execute("undo_changes", {"paths": "vendor.py"})[0]  # it is meant
     assert (ws / "vendor.py").read_text() == STUB
+
+
+@pytest.mark.parametrize("command", ["git checkout HEAD -- vendor.py", "cd . && git restore vendor.py", "git stash",
+                                     "git reset --hard", "git -C . commit -am x"])
+def test_a_worker_on_a_ticket_never_changes_gits_state_in_the_shell(later_run, command):
+    """The recipe manager's TKT-115 was refused undo_changes on a file other tickets had changed too, ran
+    `git checkout HEAD -- src/app/main.py`, and six criteria of REQ-2 that had passed failed again."""
+    ws, make = later_run
+    (ws / "vendor.py").write_text(CODE + "# this run's work\n")
+    out = run(make(), command)
+    assert out.startswith("error: not run: `git ") and "undo_changes" in out and "edit_file" in out
+    assert (ws / "vendor.py").read_text() == CODE + "# this run's work\n"
+    assert "error: not run" not in run(make(), "git log --oneline -1") + run(make(), "git diff --stat")
+    plain = ToolBox(ws, "builder", ["run_command"], guard=True)  # no ticket (the merge agent, a setup): as before
+    assert "error: not run" not in run(plain, "git status --short")
+
