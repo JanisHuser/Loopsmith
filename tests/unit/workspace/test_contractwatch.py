@@ -37,7 +37,7 @@ def test_a_command_is_wrapped_only_where_a_watcher_exists():
     cmd = "python3 -m pytest -q t.py"
     wrapped = contractwatch.wrap(cmd, "mod.py")
     assert cmd in wrapped and "-p loopsmith_contract_watch" in wrapped and contractwatch.MARK in wrapped
-    assert "exit $code" in wrapped and 'rm -rf "$W"' in wrapped
+    assert "exit $code" in wrapped and 'rm -rf "$LOOPSMITH_CONTRACT_DIR"' in wrapped
     assert contractwatch.wrap(cmd, "src/scale.ts") == cmd and contractwatch.wrap("bash t.sh", "mod.py") == "bash t.sh"
     assert watchers.for_file("a.py") is watchers.python and watchers.for_file("a.go") is None
 
@@ -149,3 +149,19 @@ def test_the_tests_exit_code_is_kept(tmp_path):
                                                            f"test_app.py", "app.py")],
                           cwd=tmp_path, capture_output=True, text=True, timeout=120)
     assert done.returncode == 1 and contractwatch.split(done.stdout)[1] == {"calls": [], "left": []}
+
+
+def test_a_command_that_sets_pythonpath_keeps_the_plugin_on_it():
+    from app.workspace.watchers import python
+    wrapped = python.wrap("PYTHONPATH=src python3 -m pytest -q tests/test_a.py", contractwatch.MARK)
+    assert '( PYTHONPATH=src:"$LOOPSMITH_CONTRACT_DIR" python3 -m pytest -q tests/test_a.py\n)' in wrapped
+    assert 'PYTHONPATH="$LOOPSMITH_CONTRACT_DIR"' in python.wrap("PYTHONPATH= pytest -q", contractwatch.MARK)
+    quoted = python.wrap("export PYTHONPATH='a b'; pytest -q", contractwatch.MARK)
+    assert """export PYTHONPATH='a b':"$LOOPSMITH_CONTRACT_DIR"; pytest -q""" in quoted
+
+
+def test_a_watcher_that_failed_itself_is_told_from_a_failing_test():
+    assert contractwatch.lost('ERROR: Error importing plugin "loopsmith_contract_watch": No module named', "a.py")
+    assert not contractwatch.lost("E   assert 4 == 8\n1 failed in 0.01s", "a.py")
+    assert not contractwatch.lost("loopsmith_contract_watch", "a.rs")  # no watcher for the language: nothing to lose
+

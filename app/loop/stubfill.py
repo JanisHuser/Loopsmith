@@ -99,7 +99,7 @@ def take_design(pid: str, system: str, story: str, links: dict[str, list[str]], 
 
 
 def tested(pid: str, name: str, check: str) -> None:
-    store.mutate(pid, lambda p: _plan(p)["stubs"][name].update(check=check, proved=True))
+    store.mutate(pid, lambda p: _plan(p)["stubs"][name].update(check=check, proved=stubgate.PROOF))
 
 
 def red_first(ws: Path, name: str) -> Callable[[str], str]:
@@ -118,8 +118,8 @@ def counts(pid: str, ws: Path, name: str, check: dict | None) -> dict | None:
     Verifier was told so once and registered the same files again)."""
     if check and check.get("command") and red_first(ws, name)(check["command"]):
         store.emit(pid, "warn", f"{name}: the test the Verifier registered (`{check['command']}`) says nothing "
-                                f"about a body (it passes on the empty stub, or expects its NotImplementedError), "
-                                f"so it is not taken", stub=name)
+                                f"about a body (it passes on the empty stub, expects its NotImplementedError, or "
+                                f"fails without reaching it), so it is not taken", stub=name)
         return None
     if check and check.get("command") and (why := stubgate.misstates(ws, name, check["command"])):
         store.emit(pid, "warn", f"{name}: the test the Verifier registered (`{check['command']}`) does not fit the "
@@ -139,7 +139,7 @@ def unproven(pid: str) -> list[str]:
     mine = {n: s for n, s in plan["stubs"].items() if n in empty}
     back = sorted(n for n, s in mine.items() if s["state"] == stub_plan.FILLED)
     tried = {n: bool(red_first(ws, n)(s["check"])) for n, s in sorted(mine.items())
-             if s["check"] and not s.get("proved")}
+             if s["check"] and s.get("proved") != stubgate.PROOF}  # also what an older rule took
     void = [n for n, green in tried.items() if green]
     if not back and not tried:
         return []
@@ -149,14 +149,15 @@ def unproven(pid: str) -> list[str]:
         for n in back:
             stub_plan.reject(_plan(p), n, stubgate.EMPTY.format(name=n))
         for n, green in tried.items():
-            stubs_[n].update({"check": "", "step": 0, "failure": ""} if green else {"proved": True})
+            stubs_[n].update({"check": "", "step": 0, "failure": ""} if green else {"proved": stubgate.PROOF})
     store.mutate(pid, change)
     if back:
         store.emit(pid, "warn", f"Recorded as filled, but the body is still a stub; unfilled again: "
                                 f"{', '.join(back)}")
     if void:
-        store.emit(pid, "warn", f"Locked test(s) that say nothing about a body (they pass on the empty stub, or "
-                                f"expect its NotImplementedError) are dropped and written again: {', '.join(void)}")
+        store.emit(pid, "warn", f"Locked test(s) that say nothing about a body (they pass on the empty stub, "
+                                f"expect its NotImplementedError, or fail without reaching it) are dropped and "
+                                f"written again: {', '.join(void)}")
     return sorted({*back, *void})
 
 
@@ -164,7 +165,7 @@ def _brief(ws: Path, name: str, check: str) -> Stub:
     """What whoever fills the stub gets: the stub as it stands, the system's signatures, its tests."""
     file, symbol = name.split(":")
     return Stub(name, file, stubs.source((ws / file).read_text(errors="replace"), symbol),
-                stubs.signatures(stubs.read(ws)), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
+                stubs.context(ws), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
 
 
 def _tests_of(ws: Path, check: str) -> str:
@@ -259,10 +260,13 @@ def _disputes(pid: str, ws: Path, stub: Stub, before: list[str]) -> dict[str, Ca
     def test(reason: str) -> str:
         s, check = open_("test"), None
         try:
+            clones.sync_checks(pid)
             check, said = ContractVerifier(pid, name, stub.source, stub.signatures, check={"command": s["check"]},
                                            unbuilt=asked(ws, name)).review_dispute(reason)
             check = counts(pid, ws, name, check)
         finally:
+            if not check:
+                clones.sync_checks(pid)  # a revision that is not taken does not stay on disk either: see _gate
             close(None, s, (check or {}).get("command", ""))
         if check:
             clones.publish_checks(pid, f"{name}: test revised after a dispute")
@@ -306,10 +310,14 @@ def step(pid: str, name: str, should_stop: Callable[[], bool] = lambda: False) -
 
 def _gate(pid: str, ws: Path, name: str) -> stubgate.Result | None:
     """The stub's gate, None when the stub is gone. A typecheck that fails only for an import it names is repaired by
-    code, once: the import goes to the top of the file, and the gate runs again."""
+    code, once: the import goes to the top of the file, and the gate runs again.
+    It runs the locked tests as they were registered (clones.sync_checks), whatever a run wrote in their place. (In
+    a dispute the Verifier of RecipeService.create_recipe emptied four cases of its test; register_check refused
+    that four times, the file stayed, and the stub was filled against it.)"""
     plan = store.load(pid)["stub_plan"]
     if name not in plan["stubs"]:
         return None
+    clones.sync_checks(pid)
     check, typecheck, limit = plan["stubs"][name]["check"], plan["typecheck"], int(config.COMMAND_TIMEOUT)
     res = stubgate.run(ws, name, check, typecheck, limit)
     if not res.passed and not res.blocked and (need := stubgate.missing_imports(res.output)):
@@ -395,7 +403,7 @@ def _asked(pid: str, ws: Path, name: str) -> str:
         store.mutate(pid, lambda p: stub_plan.not_counted(_plan(p), name, blocked))
         return "blocked"
     why = f"YOUR LAST BODY:\n{body}\n\n{res.output}\n\nSINCE THE DISPUTE:\n{answer}"
-    store.mutate(pid, lambda p: stub_plan.failed(_plan(p), name, why))
+    store.mutate(pid, lambda p: stub_plan.so_far(_plan(p), name, why))  # the step goes on with a worker with tools
     return ""
 
 
@@ -509,13 +517,15 @@ def worker_disputes(pid: str,
         except (OSError, ValueError):
             return f"error: {name} is not in {file} any more. Put it back first (undo_changes), then dispute its test."
         clones.sync_checks(pid)
-        check, said = ContractVerifier(pid, name, source, stubs.signatures(stubs.read(ws)),
+        check, said = ContractVerifier(pid, name, source, stubs.context(ws),
                                        check={"command": s["check"]}, unbuilt=asked(ws, name),
                                        should_stop=should_stop).review_dispute(reason)
         check = counts(pid, ws, name, check)
         if check and check.get("command"):
             tested(pid, name, check["command"])
             clones.publish_checks(pid, f"{name}: test revised after a dispute")
+        else:
+            clones.sync_checks(pid)  # what the Verifier wrote and did not get registered is not the test
         store.emit(pid, "dispute", f"{name}: test disputed by a ticket's worker: "
                    + ("revised" if check else "kept"), stub=name)
         return f"{said}\n\n" + ("The test changed: run it again." if check else "The test stays as it is.")

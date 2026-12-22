@@ -253,6 +253,7 @@ def settle_dispute(pid: str, stop_ev, req_id: str, reason: str) -> str:
                          meter=runner.meter(store.load(pid))).review_dispute(reason)
     runner.check(stop_ev)
     if chk is None:
+        clones.sync_checks(pid)  # what the Verifier wrote without getting it registered is not the check
         store.emit(pid, "dispute", f"{req_id}: check upheld: {said[:300]}")
         return f"UPHELD: the check of {req_id} stays, and your code has to pass it. The verifier says:\n{said[:2000]}"
     set_req(pid, req_id, check=chk, fail_streak=0, passed_review=False)

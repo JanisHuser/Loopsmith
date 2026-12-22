@@ -175,7 +175,7 @@ def test_refuses():
     with pytest.raises(ValueError):
         mod.quad(-1)
 '''
-PYTEST = "python3 -m pytest -q -p no:cacheprovider test_quad.py"
+WATCHED = "python3 -m pytest -q -p no:cacheprovider test_quad.py"
 
 
 @pytest.fixture
@@ -186,12 +186,12 @@ def held(tmp_path):
 
 
 def test_a_body_that_keeps_its_contract_lines_passes(held):
-    assert stubgate.run(held, "mod.py:quad", PYTEST) == stubgate.Result(True, (), "")
+    assert stubgate.run(held, "mod.py:quad", WATCHED) == stubgate.Result(True, (), "")
 
 
 def test_a_body_that_calls_what_no_line_names_fails_its_gate(held):
     (held / "mod.py").write_text(HELD.replace("return double(double(x))", "return double(double(half(x * 2)))"))
-    res = stubgate.run(held, "mod.py:quad", PYTEST)
+    res = stubgate.run(held, "mod.py:quad", WATCHED)
     assert not res.passed and res.blocked == () and "does not keep its contract lines" in res.output
     assert "the body calls mod.py:half" in res.output
 
@@ -199,13 +199,36 @@ def test_a_body_that_calls_what_no_line_names_fails_its_gate(held):
 def test_a_body_that_lets_an_unstated_exception_out_fails_its_gate(held):
     (held / "mod.py").write_text(HELD.replace('raise ValueError("below 0")', 'raise KeyError("below 0")'))
     (held / "test_quad.py").write_text(HELD_TEST.replace("pytest.raises(ValueError)", "pytest.raises(Exception)"))
-    res = stubgate.run(held, "mod.py:quad", PYTEST)
+    res = stubgate.run(held, "mod.py:quad", WATCHED)
     assert not res.passed and "KeyError leaves the body at line 16 of mod.py" in res.output
+
+
+def test_a_test_command_with_its_own_pythonpath_is_still_watched(held):
+    (held / "mod.py").write_text(HELD.replace("return double(double(x))", "return double(double(half(x * 2)))"))
+    res = stubgate.run(held, "mod.py:quad", "PYTHONPATH=. " + WATCHED)
+    assert not res.passed and "the body calls mod.py:half" in res.output  # the plugin was loaded beside `.`
+
+
+def test_a_watcher_that_cannot_be_loaded_leaves_the_tests_to_decide(held, monkeypatch):
+    lost = ("export PYTEST_ADDOPTS='-p loopsmith_contract_watch'; ( {} ); code=$?; echo; echo '"
+            + stubgate.contractwatch.MARK + "'; exit $code")
+    monkeypatch.setattr(stubgate.contractwatch, "wrap", lambda check, file: lost.format(check))
+    assert stubgate.run(held, "mod.py:quad", WATCHED) == stubgate.Result(True, (), "", stubgate.contractwatch.UNWATCHED)
+    (held / "mod.py").write_text(HELD.replace("return double(double(x))", "return double(x)"))
+    res = stubgate.run(held, "mod.py:quad", WATCHED)  # and a wrong body still fails, on its tests alone
+    assert not res.passed and "assert 4 == 8" in res.output and "loopsmith_contract_watch" not in res.output
+    assert res.note == stubgate.contractwatch.UNWATCHED
+
+
+def test_tests_that_no_watcher_can_run_under_are_a_note(held):
+    (held / "plain.py").write_text("import mod\nassert mod.quad(2) == 8\n")
+    res = stubgate.run(held, "mod.py:quad", "PYTHONPATH=. python3 plain.py")
+    assert res == stubgate.Result(True, (), "", stubgate.contractwatch.UNWATCHED)
 
 
 def test_a_watch_that_reports_nothing_is_a_note_not_a_failure(held, monkeypatch):
     monkeypatch.setattr(stubgate.contractwatch, "wrap", lambda check, file: check + " ")
-    res = stubgate.run(held, "mod.py:quad", PYTEST)
+    res = stubgate.run(held, "mod.py:quad", WATCHED)
     assert res.passed and res.note == stubgate.contractwatch.UNWATCHED
 
 
@@ -239,3 +262,49 @@ def test_a_refusal_a_called_function_states_may_be_expected(held):
     (acc / "test_eight.py").write_text("import pytest\nimport mod\n\n\ndef test_e():\n"
                                        "    with pytest.raises(ValueError):\n        mod.eight(-1)\n")
     assert stubgate.misstates(held, "mod.py:eight", "python3 -m pytest -q .loopsmith/acceptance/test_eight.py") == ""
+
+
+CASES = '''import pytest
+
+import mod
+
+
+def test_half_of_four():
+    assert mod.half(4) == 2
+
+
+def test_a_text_is_refused():
+    number = int("four")  # the case's own fault: it never calls the stub
+    with pytest.raises(TypeError):
+        mod.half(number)
+'''
+PYTEST = f"PYTHONPATH=. python3 -m pytest -q -p no:cacheprovider {TEST}"
+
+
+def test_a_case_that_fails_without_reaching_the_stub_is_refused(stub):
+    """RecipeManager2's first service stub: two cases built a recipe its own model class refuses, so they failed
+    before the stub was called, and three bodies were tried against them in ninety seconds."""
+    (stub / TEST).write_text(CASES)
+    why = stubgate.proves_nothing(stub, "mod.py:half", PYTEST)
+    assert why.startswith("error: not registered: 1 case(s) of the tests of mod.py:half fail without reaching a stub")
+    assert "- test_a_text_is_refused: ValueError: invalid literal" in why and "test_half_of_four" not in why
+    assert "pytest.raises around the construction" in why and "register_check again" in why
+    own = '    number = int("four")  # the case\'s own fault: it never calls the stub\n'
+    (stub / TEST).write_text(CASES.replace(own, "").replace("mod.half(number)", 'mod.half("four")'))
+    assert stubgate.proves_nothing(stub, "mod.py:half", PYTEST) == ""  # every case stops at the stub now
+
+
+def test_what_a_run_says_about_the_cases_that_reached_no_stub():
+    out = ("=== FAILURES ===\n"
+           "______ test_reaches ______\nmod.py:3: in half\n    raise NotImplementedError(\"stub: mod.py:half\")\n"
+           "E   NotImplementedError: stub: mod.py:half\n"
+           "______ test_builds_what_the_model_refuses ______\ntest_x.py:9: in test_builds\n    Recipe(servings=0)\n"
+           "E   pydantic_core._pydantic_core.ValidationError: 1 validation error for Recipe\n"
+           "E     Value error, servings must be at least 1\n"
+           "______ ERROR collecting test_y.py ______\nE   ModuleNotFoundError: No module named 'httpx'\n"
+           "===== warnings summary =====\nE   not a case\n")
+    assert stubgate.beside(out) == [
+        "test_builds_what_the_model_refuses: Value error, servings must be at least 1",
+        "ERROR collecting test_y.py: ModuleNotFoundError: No module named 'httpx'"]
+    assert stubgate.beside("Traceback (most recent call last):\nAssertionError\n") == []  # no pytest: nothing said
+

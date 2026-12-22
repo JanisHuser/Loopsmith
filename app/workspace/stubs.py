@@ -177,6 +177,52 @@ def signatures(found: list[Found]) -> str:
     return "\n".join(out)
 
 
+SHORT, SHAPE = 12, 60  # the lines of a decorated method that is shown whole, and of a class at most
+
+
+def _first(node: ast.stmt) -> int:
+    return min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", []))])
+
+
+def _shape(node: ast.ClassDef, rows: list[str]) -> str:
+    keep = rows[_first(node) - 1:_first(node.body[0]) - 1]
+    for part in node.body:
+        last = int(part.end_lineno or part.lineno)
+        whole = not isinstance(part, Def) or part.name in ("__init__", "__post_init__") \
+            or (bool(part.decorator_list) and last - _first(part) < SHORT and not _is_empty(part))
+        if whole:
+            keep += rows[_first(part) - 1:last]
+    keep = [row for row in keep if row.strip()]
+    return "\n".join(keep[:SHAPE] + ["    ..."] * (len(keep) > SHAPE or len(keep) == 1))
+
+
+def classes(ws: Path) -> str:
+    """The classes of the project as a body meets them, file by file: the header, the fields and the other
+    statements of the class, __init__ whole (the attributes an object has), and the short decorated methods whole
+    (what a model's validators refuse, a property). Its other methods are in signatures().
+    (A builder of RecipeService.create_recipe saw neither `self.next_id` nor the fields of Recipe: it called
+    `self._generate_id()` and `recipe.validate()`, which nobody had written, at each of its three single calls. The
+    author of its test did not see what Recipe refuses, and built two recipes that never reached the stub.)"""
+    out = []
+    for rel in files(ws):
+        text = (ws / rel).read_text(errors="replace")
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        shown = [_shape(node, text.split("\n")) for node in tree.body if isinstance(node, ast.ClassDef)]
+        if shown:
+            out.append(f"# {rel}\n" + "\n\n".join(shown))
+    return "\n\n".join(out)
+
+
+def context(ws: Path) -> str:
+    """What a body or a test of the system may use: the signatures of its functions, then its classes. The same
+    text whatever stub is being filled."""
+    found, shown = signatures(read(ws)), classes(ws)
+    return f"{found}\n\nCLASSES OF THE SYSTEM:\n{shown}" if shown else found
+
+
 # ---- a body: what an answer gives, and where it goes
 
 def body_of(text: str, symbol: str) -> str:

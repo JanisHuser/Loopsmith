@@ -131,21 +131,44 @@ def waiting(plan: dict) -> list[str]:
 # ---- one try
 
 def begin(plan: dict, name: str, now: float | None = None) -> int:
-    """The step the next try of this stub is: one above its last, never above USER. The try counts from here."""
+    """The step the next try of this stub is: one above its last, never above USER. The try counts from here, and
+    it is open (`trying`) until its result is recorded (failed, fill, not_counted). A try that never ended is made
+    again at the same step: a restart of the engine or a stop cut it, and nothing was tried. (A restart in the
+    dispute step sent a stub straight to the user, with neither the designer asked nor a body tried.)"""
     s = plan["stubs"][name]
-    s["step"] = min(s["step"] + 1, USER)
+    if not s.get("trying") or not s["step"]:
+        s["step"] = min(s["step"] + 1, USER)
+    s["trying"] = s["step"] < USER
     s["started"] = s["started"] or (now or time.time())
     return int(s["step"])
 
 
 def failed(plan: dict, name: str, failure: str, body: str = "") -> None:
-    """body: the body that failed, kept so that a revised test can be tried on it."""
-    plan["stubs"][name].update(failure=failure, body=body)
+    """The try ended without a body that passes. body: the body that failed, kept so that a revised test can be
+    tried on it."""
+    plan["stubs"][name].update(failure=failure, body=body, trying=False)
+
+
+def so_far(plan: dict, name: str, failure: str) -> None:
+    """What a step found out before its last part: the next builder is told, the try goes on."""
+    plan["stubs"][name]["failure"] = failure
+
+
+def cut(plan: dict) -> list[str]:
+    """What an engine that was killed left behind: a dispute it had opened is closed (its run would have closed it
+    itself, whatever it decided), so the stub can go on. Its try stays open, and begin makes it again. Only when no
+    run is in flight: at the engine's start. Returns the stubs."""
+    out = [n for n, s in sorted(plan["stubs"].items()) if s["state"] == DISPUTED]
+    for n in out:
+        move(plan, n, UNFILLED)
+    settle(plan)
+    return out
 
 
 def not_counted(plan: dict, name: str, on: Iterable[str]) -> None:
     """Its tests reached empty stubs: no failed try. It waits for them, whatever its docstring said it calls."""
     s = plan["stubs"][name]
+    s["trying"] = False
     s["step"] = max(s["step"] - 1, 0)
     s["calls"] = list(dict.fromkeys([*s["calls"], *(c for c in on if c in plan["stubs"])]))
     settle(plan)
@@ -154,7 +177,7 @@ def not_counted(plan: dict, name: str, on: Iterable[str]) -> None:
 def fill(plan: dict, name: str, now: float | None = None) -> None:
     s = plan["stubs"][name]
     move(plan, name, FILLED)
-    s.update(failure="", filled_at=now or time.time(), filled_step=s["step"])
+    s.update(failure="", trying=False, filled_at=now or time.time(), filled_step=s["step"])
     settle(plan)
 
 

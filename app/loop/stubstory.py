@@ -225,7 +225,7 @@ def _write_tests(pid: str, stop_ev, sid: str, label: str) -> None:
     ws = store.workspace(pid)
     runner.phase(pid, "testing", f"{label} · locked tests for {len(todo)} stub(s)")
     clones.sync_checks(pid)
-    signatures = stubs.signatures(stubs.read(ws))
+    signatures = stubs.context(ws)
     for name in todo:
         runner.step(pid, "write_tests", f"QA: writing the test of {name}")
         file, symbol = name.split(":")
