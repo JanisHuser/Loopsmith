@@ -712,8 +712,9 @@ class ToolBox:
             return err
         full.parent.mkdir(parents=True, exist_ok=True)  # after the refusals: a refused write leaves no directory
         if now == content:
-            return (f"unchanged: {self._rel(full)} has exactly this content already, nothing was written. Writing it "
-                    f"again changes no test result: read what the latest run reported and change what it names.")
+            return (f"unchanged: {self._rel(full)} has exactly this content already, nothing was written: this file "
+                    f"is done, and writing it again changes nothing. Go on with what your task still asks for (the "
+                    f"next file, a run of the tests). If a run failed, read what it reported and change what it names.")
         full.write_text(content)
         self._changed(self._rel(full), now, content)
         warn = self.path_check(self._rel(full)) if self.path_check and new else ""

@@ -351,6 +351,7 @@ def test_a_write_that_changes_nothing_is_no_change_of_the_run(tmp_path):
     assert out.startswith("error: nothing changed") and "`old` and `new` are the same text" in out and tb.changes == 0
     out, _ = tb.execute("write_file", {"path": "requirements.txt", "content": "httpx==0.28\nfastapi\n"})
     assert out.startswith("unchanged: requirements.txt has exactly this content already") and tb.changes == 0
+    assert "this file is done" in out and "Go on with what your task still asks for" in out
     assert "edited" in tb.execute("edit_file", {"path": "requirements.txt", "old": "0.28", "new": "0.29"})[0]
     assert tb.changes == 1
     # back and forth between two versions: the file changes, the run gets nowhere
