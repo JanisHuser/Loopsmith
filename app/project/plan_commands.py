@@ -117,6 +117,10 @@ def refuse(old: dict[str, str], given: dict[str, str]) -> str:
         if k == "start" and only_installs(v):
             return (f"`{v}` only installs packages and starts nothing. Packages belong in `setup`; `start` is the "
                     f"command that runs the app")
+    now = {**old, **given}
+    if given.get("start") and now["smoke"].startswith(f"{now['start']} "):  # of_a_program, where a worker writes it
+        return (f"`{now['start']}` is what the smoke command runs with arguments (`{now['smoke']}`): a command line "
+                f"program is run, not started, and has no start command. Leave `start` as it is")
     return ""
 
 

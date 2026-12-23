@@ -84,3 +84,10 @@ def test_pytest_runs_from_the_projects_folder(given, saved):
     plan = {"contract": "c", "test": {"command": given}}
     validate_plan(plan)
     assert plan["test"]["command"] == saved
+
+
+def test_a_worker_gives_a_command_line_program_no_start():
+    old = {"setup": "", "test": "python3 -m pytest", "start": "", "ready": "", "smoke": "python3 calc.py add 7 2"}
+    assert "is run, not started" in pc.refuse(old, {"start": "python3 calc.py"})
+    assert pc.refuse(old, {"start": "uvicorn app:app"}) == ""
+    assert pc.refuse({**old, "start": "uvicorn app:app"}, {"smoke": "curl -sf localhost:8000/"}) == ""
