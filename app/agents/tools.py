@@ -1,4 +1,5 @@
 """Sandboxed file/shell tools the agents use. Everything is confined to the project workspace."""
+import ast
 import hashlib
 import json
 import re
@@ -372,6 +373,16 @@ def _truncate(s: str, limit: int | None = None) -> str:
     return s[:half] + f"\n... [{len(s) - limit} chars truncated] ...\n" + s[-half:]
 
 
+def _is_python(content: str) -> bool:
+    """Whether the text is Python code that defines or imports something."""
+    try:
+        tree = ast.parse(content)
+    except (SyntaxError, ValueError):
+        return False
+    return any(isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Import | ast.ImportFrom)
+               for n in tree.body)
+
+
 class ToolBox:
     """mode: what the run may write, a key of access.RULES ('builder', 'verifier', 'reviewer' (read-only), ...).
     guard: the agent has the workspace to itself, so what its shell commands change is checked and put back where it
@@ -702,7 +713,16 @@ class ToolBox:
         if full.is_dir():
             return (f"error: {path} is a directory, and write_file writes a file: give the path of a file inside it. "
                     f"A directory needs no file of its own: it is there with the first file in it.")
+        if blocking := next((p for p in full.parents if p.is_file()), None):
+            inside = self._rel(blocking)
+            return (f"error: {inside} is a file, so nothing can be written into {inside}/: a file and a folder cannot "
+                    f"have the same name. If {inside} was meant as the folder, remove the file "
+                    f"(run_command: rm {inside}) and write {path} again; what it held goes into a file inside.")
         new = not full.exists()
+        if new and "." not in full.name and not content.startswith("#!") and _is_python(content):
+            return (f"error: {path} would be a file without an ending that holds Python code. A Python file ends in "
+                    f".py; if {path} is meant as a folder, write the file inside it "
+                    f"(write_file(path=\"{path}/<name>.py\", ...)), and the folder is there.")
         if new and not content.strip() and "." not in full.name:  # an 8B, told that `tests` is missing: an empty file
             return (f"error: {path} would be an empty file, not a folder, and nothing could be written into "
                     f"{path}/ after it. A folder needs no file of its own: write the first file inside it "

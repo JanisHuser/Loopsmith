@@ -85,6 +85,14 @@ def test_a_file_that_is_not_there_is_answered_with_what_to_do_next(ws):
     out = tb.execute("write_file", {"path": "tests", "content": ""})[0]  # the same 8B, where the folder is missing
     assert out.startswith("error: tests would be an empty file, not a folder") and not (ws / "tests").exists()
     assert tb.execute("write_file", {"path": "pkg/py.typed", "content": ""})[0].startswith("wrote")
+    code = "import pytest\n\n\ndef test_it():\n    assert True\n"
+    out = tb.execute("write_file", {"path": "tests", "content": code})[0]  # its tests, in a file named like the folder
+    assert out.startswith("error: tests would be a file without an ending that holds Python code")
+    assert tb.execute("write_file", {"path": "bin/run", "content": "#!/usr/bin/env python3\nimport sys\n"})[0] \
+        .startswith("wrote")
+    (ws / "tests").write_text("x")
+    out = tb.execute("write_file", {"path": "tests/test_a.py", "content": code})[0]
+    assert out.startswith("error: tests is a file, so nothing can be written into tests/") and "Errno" not in out
 
 
 def test_a_builder_may_rework_its_own_new_file_as_often_as_it_needs(ws):
