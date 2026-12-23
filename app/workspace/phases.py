@@ -424,6 +424,16 @@ def digest(output: str, limit: int) -> str:
     return "\n".join(["(the failing tests, shortened)", *kept, *note, summary])
 
 
+def smoke_not_blocking(run: dict) -> dict:
+    """During features the app must start and get ready; the smoke test exercises the main feature path, which only
+    exists once the features are done. A failing smoke is reported to QA but does not block the feature; the
+    hardening loop enforces it."""
+    if run.get("stage") != "smoke" or run.get("passed"):
+        return run
+    return {**run, "passed": True, "smoke_failed": True,
+            "detail": f"{run['detail']} (not blocking during features: the smoke test needs later features)"}
+
+
 def summary(kind: str, r: dict | None) -> str:
     """One readable block for prompts and the UI."""
     if not r:
@@ -436,7 +446,7 @@ def summary(kind: str, r: dict | None) -> str:
                 + ("" if r["passed"] else digest(r["output"], 2500)))
     if kind == "run":
         txt = f"run: {'PASS' if r['passed'] else 'FAIL'}: {r['detail']}"
-        if not r["passed"]:
+        if not r["passed"] or r.get("smoke_failed"):
             txt += f"\nsmoke output:\n{r['output'][-1500:]}\napp log (tail):\n{r['log'][-2000:]}"
         return txt
     return f"{kind}: {r}"

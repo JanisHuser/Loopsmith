@@ -113,7 +113,7 @@ def run_gate(ws: Path, p: dict) -> dict:
     with sandbox.fresh_prod(ws, "finish gate"):
         run = phases.run_app(ws, plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
                              setup=plan.get("setup_command") or "")
-    return verify.smoke_not_blocking(run)
+    return phases.smoke_not_blocking(run)
 
 
 def failing_output(c: dict) -> str:

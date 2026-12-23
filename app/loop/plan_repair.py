@@ -17,7 +17,7 @@ from ..agents.briefs import existing_code
 from ..core import guidance, store
 from ..project import decisions, plan_commands, tickets
 from ..workspace import phases, plancheck, sandbox
-from . import environment, runner, verify
+from . import environment, runner
 
 ATTEMPTS = 3
 STAGES = ("setup", "port", "start", "ready", "smoke", "ok")
@@ -58,7 +58,7 @@ def try_all(pid: str, plan: dict) -> Trial:
     with sandbox.fresh_prod(ws, "plan check"):
         run = phases.run_app(ws, plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
                              setup=plan_commands.of(plan)["setup"])
-    run = verify.smoke_not_blocking(run)
+    run = phases.smoke_not_blocking(run)
     problems = [x for x in (*plan_commands.problems(plan), plancheck.test_error(ws, plan)) if x]
     stage = "ok" if run["skipped"] or run["passed"] else run["stage"]
     return Trial(stage, problems, "\n".join([phases.summary("run", run), *problems]))

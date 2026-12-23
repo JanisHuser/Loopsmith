@@ -65,6 +65,14 @@ def test_the_run_app_tool_runs_the_app_where_and_how_the_run_gate_does(project, 
     monkeypatch.setattr(phases, "run_app", fake_run_app)
     assert builder.phase_tool_hooks(project)["run_app"]().startswith("run: PASS")
     assert seen == {"profile": "prod", "setup": "pip install uvicorn", "run": RUN}
+    smoke = {"skipped": False, "passed": False, "stage": "smoke", "detail": "smoke command failed (exit 1)",
+             "output": "NotImplementedError: not implemented yet (F1)", "log": ""}
+    monkeypatch.setattr(phases, "run_app", lambda *a, **kw: dict(smoke))
+    out = builder.phase_tool_hooks(project)["run_app"]()  # as the gates count it: no failure of the ticket
+    assert out.startswith("run: PASS: smoke command failed (exit 1) (not blocking during features")
+    assert "NotImplementedError: not implemented yet (F1)" in out and "does not fail your ticket" in out
+    monkeypatch.setattr(phases, "run_app", lambda *a, **kw: {**smoke, "stage": "start"})
+    assert builder.phase_tool_hooks(project)["run_app"]().startswith("run: FAIL")
 
 
 @pytest.fixture

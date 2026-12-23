@@ -15,7 +15,7 @@ from app.loop import ticket_qa
 from app.project import clarify, feature_plan, stub_plan, ticket_failures, ticket_thread, tickets
 from app.agents import base
 from app.loop import verify
-from app.workspace import clones, github
+from app.workspace import clones, github, phases
 from app.loop import runner, workqueue
 
 from .. import plans
@@ -482,10 +482,10 @@ def test_a_skipped_story_is_neither_delivered_nor_checked(project, monkeypatch):
 
 def test_smoke_failures_do_not_block_features():
     smoke = {"passed": False, "stage": "smoke", "detail": "smoke command failed (exit 22)"}
-    out = verify.smoke_not_blocking(smoke)
+    out = phases.smoke_not_blocking(smoke)
     assert out["passed"] is True and out["smoke_failed"] and "not blocking during features" in out["detail"]
     start = {"passed": False, "stage": "start", "detail": "the app exited during start-up"}
-    assert verify.smoke_not_blocking(start) is start  # the app must still start and get ready
+    assert phases.smoke_not_blocking(start) is start  # the app must still start and get ready
 
 
 def test_a_skipped_story_is_reopened_and_built_next(project):

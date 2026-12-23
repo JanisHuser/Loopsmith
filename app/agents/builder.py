@@ -103,10 +103,13 @@ def phase_tool_hooks(pid: str, tid: str = "") -> dict:
         with sandbox.fresh_prod(store.workspace(pid), "run_app"):
             r = phases.run_app(store.workspace(pid), plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
                                setup=plan.get("setup_command") or "")
-        if r["skipped"] or not r["passed"]:
+        r = phases.smoke_not_blocking(r)  # as the gates count it: a tool that says FAIL where the gate passes sent
+        if r["skipped"] or not r["passed"]:  # an 8B on a skeleton after a start command for a command line program
             shown = phases.summary("run", r)
             first = playbooks_hint(pid, tid).strip() if playbooks_failed(shown) else ""
             return (f"FIRST: {first}\n\n" if first else "") + shown + setup_hint(r)
+        if r.get("smoke_failed"):
+            return phases.summary("run", r) + SMOKE_LATER
         return f"run: PASS: {r['detail']}\nsmoke output:\n{r['output'][-2000:]}"
 
     def run_quality():
@@ -118,6 +121,8 @@ def phase_tool_hooks(pid: str, tid: str = "") -> dict:
     return {"run_tests": run_tests, "run_app": run_app, "run_quality": run_quality}
 
 
+SMOKE_LATER = ("\nThe run commands are right and this does not fail your ticket: the smoke command tries what the "
+               "stories build. Do not change the commands and do not write that code here: go on with your task.")
 SETUP_FAILED = ("\nThis is the plan's setup command, not your code. Files in .loopsmith/ only show the plan: load the "
                 "skill `run-commands` and correct it with set_run_commands(setup=...).")
 OWN_FILE = ("\nThe setup command is not what is wrong: it installs this project, and the installer cannot read the "

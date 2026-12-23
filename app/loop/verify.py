@@ -245,7 +245,7 @@ def _run_app(pid: str, stop_ev, p: dict, g: dict, smoke_blocks: bool, prod_note:
     if prod_note and not run.get("passed"):
         run["detail"] = f"{run['detail']}; {prod_note}"
     if not smoke_blocks:
-        run = smoke_not_blocking(run)
+        run = phases.smoke_not_blocking(run)
     store.emit(pid, "gate", phases.summary("run", run).split("\n")[0], gate="run", passed=run["passed"],
                **({"screenshot": shot} if shot else {}), **({"screenshot_note": note} if note else {}))
     return run
@@ -323,16 +323,6 @@ def _reviewed(req: dict, check: dict) -> bool:
     if not now or before.get("by") != "criteria":
         return True
     return now <= set(before.get("criteria") or {})
-
-
-def smoke_not_blocking(run: dict) -> dict:
-    """During features the app must start and get ready; the smoke test exercises the main feature path, which only
-    exists once the features are done. A failing smoke is reported to QA but does not block the feature; the
-    hardening loop enforces it."""
-    if run.get("stage") != "smoke" or run.get("passed"):
-        return run
-    return {**run, "passed": True, "smoke_failed": True,
-            "detail": f"{run['detail']} (not blocking during features: the smoke test needs later features)"}
 
 
 def outcome(passed: bool, check: dict | None, verdict: dict | None) -> str:
