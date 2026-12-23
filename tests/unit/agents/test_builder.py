@@ -403,3 +403,14 @@ def test_in_a_designed_project_a_worker_keeps_the_design_disputes_a_stub_and_doe
     assert again.startswith("error: m.py:a was reviewed")
     assert asked == [("m.py:a", "why")] * builder.DISPUTES
     assert builder.Builder(pid, f"builder:{tid}", "do it", ref=("ticket", tid)).designed() == ""
+
+
+def test_a_file_of_the_plan_nobody_wrote_is_written_not_installed(tmp_path):
+    plan = {"structure": {"layout": ["calc.py"]}}
+    hint = builder.missing_hint("ModuleNotFoundError: No module named 'calc'", tmp_path, plan)
+    assert "NOT WRITTEN: calc.py" in hint and "NOT INSTALLED" not in hint
+    both = builder.missing_hint(
+        "ModuleNotFoundError: No module named 'calc'\nModuleNotFoundError: No module named 'httpx'", tmp_path, plan)
+    assert "NOT WRITTEN: calc.py" in both and "NOT INSTALLED: httpx" in both
+    (tmp_path / "calc.py").write_text("")
+    assert builder.missing_hint("ModuleNotFoundError: No module named 'calc'", tmp_path, plan) == ""

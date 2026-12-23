@@ -43,15 +43,23 @@ ASK = ("Call ask_clarification now with both sides and the assumption you go on 
        "open_issues.")
 
 
-def missing_hint(output: str, ws: Path) -> str:
-    """What to do about packages the output says are not installed, '' when none are."""
-    missing = phases.missing_modules(output, ws)
+NOT_WRITTEN = ("\nNOT WRITTEN: {files}. The plan names {it} as a file of this project and nobody wrote it yet: write "
+               "it (write_file). It is no package: keep it out of the dependency file.")
+
+
+def missing_hint(output: str, ws: Path, plan: dict | None = None) -> str:
+    """What to do about modules the output could not import, '' when none: a package goes into the dependency file, a
+    file of the plan nobody wrote is written."""
+    files = phases.unwritten(output, ws, plan)
+    own = NOT_WRITTEN.format(files=", ".join(files), it="it" if len(files) == 1 else "each") if files else ""
+    missing = phases.missing_modules(output, ws, plan)
     if not missing:
-        return ""
-    return (f"\nNOT INSTALLED: {', '.join(missing)}. Add it to the project's dependency file (requirements.txt, "
-            "pyproject.toml, package.json): Loopsmith installs that file in every sandbox before the tests. "
-            + ("Installing it by hand is lost with the sandbox; an OS package or tool goes into the playbooks (skill "
-               "`environment`)." if devops.on() else "Then run the tests again."))
+        return own
+    return own + (
+        f"\nNOT INSTALLED: {', '.join(missing)}. Add it to the project's dependency file (requirements.txt, "
+        "pyproject.toml, package.json): Loopsmith installs that file in every sandbox before the tests. "
+        + ("Installing it by hand is lost with the sandbox; an OS package or tool goes into the playbooks (skill "
+           "`environment`)." if devops.on() else "Then run the tests again."))
 
 
 def playbooks_hint(pid: str, tid: str) -> str:
@@ -83,7 +91,7 @@ def phase_tool_hooks(pid: str, tid: str = "") -> dict:
         r = phases.run_tests(store.workspace(pid), p.get("plan"), target=target, timeout=config.COMMAND_TIMEOUT)
         return phases.summary("tests", r) if r["skipped"] or r["passed"] else \
             f"tests: FAIL (`{r['command']}` exit {r['exit']})\n{r['output'][-config.TOOL_OUTPUT_LIMIT:]}" \
-            + missing_hint(r["output"], store.workspace(pid))
+            + missing_hint(r["output"], store.workspace(pid), p.get("plan"))
 
     def run_app():
         """Where and how the run gate runs it (app/loop/verify.py): a fresh prod sandbox, the plan's setup first. In the

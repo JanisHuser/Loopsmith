@@ -296,12 +296,38 @@ MISSING = (re.compile(r"ModuleNotFoundError: No module named '([\w.]+)'"),  # Py
            re.compile(r"Cannot find (?:module|package) '([^'./][^']*)'"))  # Node (not a relative path)
 
 
-def missing_modules(output: str, ws: Path) -> list[str]:
-    """Packages the output says are not installed, in order, once each. Not the project's own modules: those are a
-    wrong path or import, which no installation fixes."""
-    found = [m for rx in MISSING for m in rx.findall(output or "")]
-    own = {f.stem for d in (ws, ws / "src") if d.is_dir() for f in d.iterdir()}
-    return [m for m in dict.fromkeys(found) if m.split(".")[0] not in own]
+def _planned(plan: dict | None) -> dict[str, str]:
+    """The module each file of the plan's layout is imported as (`calc.py` → calc, `src/app/x.py` → app and src)."""
+    out: dict[str, str] = {}
+    for path in ((plan or {}).get("structure") or {}).get("layout") or []:
+        parts = [x for x in str(path).strip().removeprefix("./").split("/") if x]
+        for name in parts[:1] + (parts[1:2] if parts[:1] == ["src"] else []):
+            out.setdefault(name.split(".")[0], str(path))
+    return out
+
+
+def _own(ws: Path) -> set[str]:
+    return {f.stem for d in (ws, ws / "src") if d.is_dir() for f in d.iterdir()}
+
+
+def _not_found(output: str) -> list[str]:
+    return list(dict.fromkeys(m for rx in MISSING for m in rx.findall(output or "")))
+
+
+def missing_modules(output: str, ws: Path, plan: dict | None = None) -> list[str]:
+    """Packages the output says are not installed, in order, once each. Not the project's own modules, written or
+    planned: those are a wrong path, a wrong import or a file to write, which no installation fixes."""
+    own = _own(ws) | set(_planned(plan))
+    return [m for m in _not_found(output) if m.split(".")[0] not in own]
+
+
+def unwritten(output: str, ws: Path, plan: dict | None) -> list[str]:
+    """Files of the plan's layout the output misses as modules and nobody wrote yet. The 8B's skeleton test imported
+    `calc`, the plan's `calc.py` did not exist, and told to install `calc` it rewrote requirements.txt for ten
+    minutes."""
+    planned, own = _planned(plan), _own(ws)
+    tops = dict.fromkeys(m.split(".")[0] for m in _not_found(output))
+    return [planned[m] for m in tops if m in planned and m not in own]
 
 
 _WARNINGS = re.compile(r"^=+ warnings summary =+\n.*?(?=^=+ |\Z)", re.M | re.S)

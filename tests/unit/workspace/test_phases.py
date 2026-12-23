@@ -228,6 +228,17 @@ def test_packages_that_are_missing_but_not_the_projects_own_modules(tmp_path):
     assert phases.missing_modules("", tmp_path) == []
 
 
+def test_a_planned_file_nobody_wrote_is_no_package(tmp_path):
+    plan = {"structure": {"layout": ["calc.py", "src/app/main.py", "tests/"]}}
+    out = "ModuleNotFoundError: No module named 'calc'\nModuleNotFoundError: No module named 'httpx'"
+    assert phases.missing_modules(out, tmp_path, plan) == ["httpx"]
+    assert phases.unwritten(out, tmp_path, plan) == ["calc.py"]
+    (tmp_path / "calc.py").write_text("")
+    assert phases.unwritten(out, tmp_path, plan) == []
+    assert phases.unwritten("ModuleNotFoundError: No module named 'app.x'", tmp_path, plan) == ["src/app/main.py"]
+    assert phases.unwritten(out, tmp_path, None) == []
+
+
 def test_the_test_command_as_its_own_target_is_the_whole_suite(tmp_path):
     for target in ("", "echo -v", " echo -v ", "pytest"):
         assert phases.run_tests(tmp_path, {"test": {"command": "echo -v"}}, target=target)["command"] == "echo -v"

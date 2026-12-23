@@ -96,7 +96,7 @@ def _unit_tests(pid: str, t: dict, ws: Path, plan: dict, lines: list[str]) -> bo
     """The test gate of a ticket that owes it: its lines are added, and whether it fails."""
     tests = phases.run_tests(ws, plan, timeout=900)
     lines.append(phases.summary("tests", tests))
-    if missing := builder.missing_hint(tests.get("output", ""), ws):  # first: below the output it went unread
+    if missing := builder.missing_hint(tests.get("output", ""), ws, plan):  # first: below the output it went unread
         lines.insert(0, f"FIRST: {missing.strip()}\n")  # (TKT-18: two refusals, never added httpx)
     if tests["passed"] is not False:
         return False
