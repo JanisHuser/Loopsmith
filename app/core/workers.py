@@ -109,7 +109,8 @@ def parse(text: str) -> list[Worker]:
 
 def _default() -> Worker:
     return Worker(url=config.LLM_BASE_URL.rstrip("/"), key=config.LLM_API_KEY,
-                  slots=max(0, int(config.LLM_PARALLEL or 0)), provider=config.LLM_PROVIDER or providers.DEFAULT)
+                  slots=max(0, int(config.LLM_PARALLEL or 0)), provider=config.LLM_PROVIDER or providers.DEFAULT,
+                  think=bool(config.LLM_THINK))
 
 
 def _extra() -> list[Worker]:

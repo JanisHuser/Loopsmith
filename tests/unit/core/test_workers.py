@@ -43,7 +43,9 @@ def test_the_pool_is_the_default_server_then_the_extra_ones_each_once(monkeypatc
     monkeypatch.setenv("LLM_WORKERS", f"{MAC}\n{config.LLM_BASE_URL} roles=ask\n{MAC} slots=3")
     pool = workers.pool()
     assert [w.url for w in pool] == [config.LLM_BASE_URL, MAC]
-    assert pool[0].slots == 2 and not pool[0].roles
+    assert pool[0].slots == 2 and not pool[0].roles and pool[0].think
+    monkeypatch.setenv("LLM_THINK", "false")
+    assert [w.think for w in workers.pool()] == [False, True]  # each server has its own
 
 
 def test_a_bad_list_from_the_environment_leaves_only_the_default(monkeypatch):

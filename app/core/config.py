@@ -28,6 +28,9 @@ FIELDS: dict[str, tuple[Any, ...]] = {
                      "llama-server, Ollama (…:11434/v1), LM Studio, vLLM or a paid API"),
     "LLM_MODEL": ("Model", "Model name", "str", "local-model", "the name the server expects"),
     "LLM_API_KEY": ("Model", "API key", "secret", "local", "llama-server --api-key, or the provider's key"),
+    "LLM_THINK": ("Model", "Let the model think first", "bool", True,
+                  "off: a model that can think (qwen3) answers at once instead of spending minutes on every step of a "
+                  "slow machine"),
     "LLM_WORKERS": ("Model", "More model servers (workers)", "text", "",
                     "one per line: base URL, then optional model=<name> roles=builder,review,… slots=<calls at once> "
                     "key=<api key> provider=openai|anthropic think=off (no thinking first: a thinking model like "

@@ -73,7 +73,8 @@ Every module says in its docstring what it is for. Layers, top to bottom: `docs/
 - Never weaken a test to make it pass. A test of behaviour that is gone is deleted with it.
 - `tests/unit/api/test_contract.py` pins what every GET route answers on a fixed project (keys and types), the UI's contract.
   After a deliberate change: `CONTRACT_RECORD=1 .venv/bin/python -m pytest -q tests/unit/api/test_contract.py`.
-- A prompt or a skill is tried with a real model before it counts: there is no scripted one.
+- A prompt or a skill is tried with a real model before it counts. `tests/real/whole_build.py` runs a whole build with one
+  and writes a report; the suite does not run it.
 
 ## Quality
 
