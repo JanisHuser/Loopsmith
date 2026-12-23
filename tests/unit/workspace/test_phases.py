@@ -32,6 +32,19 @@ def test_run_tests_reports_pass_and_fail(tmp_path):
     assert r["passed"] is False and r["exit"] == 3 and "boom" in r["output"]
 
 
+def test_a_failing_run_says_where_the_tests_belong_when_that_place_is_missing(tmp_path):
+    cmd = "python3 -m pytest -q tests"
+    told = phases.no_such_place(cmd, tmp_path)
+    assert told.startswith("[The project's tests are run with `python3 -m pytest -q tests`, and there is no tests in")
+    assert "write your tests as files in tests" in told
+    (tmp_path / "tests.py").write_text("def test_x():\n    assert True\n")
+    r = phases.run_tests(tmp_path, {"test": {"command": "echo pytest -q tests; exit 4"}}, target="tests.py")
+    assert not r["passed"] and r["output"].startswith("[The project's tests are run with")
+    (tmp_path / "tests").mkdir()
+    assert phases.no_such_place(cmd, tmp_path) == "" and phases.no_such_place("npm test", tmp_path) == ""
+    assert phases.no_such_place("pytest -q --maxfail=1 tests/test_a.py::test_b", tmp_path) != ""
+
+
 def test_run_app_smoke_only(tmp_path):
     r = phases.run_app(tmp_path, {"smoke": "echo hello"})
     assert r["passed"] and r["stage"] == "ok" and "hello" in r["output"]

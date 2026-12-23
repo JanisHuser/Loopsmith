@@ -267,8 +267,10 @@ class Builder(ToolAgent):
                  dispute: Callable[[str, str], str] | None = None,
                  run_checks: Callable[[], tuple[bool, str]] | None = None, checks: str = "",
                  by_hand: Callable[[str], str] | None = None,
-                 design: dict[str, Callable[[str, str], str]] | None = None, **kw):
+                 design: dict[str, Callable[[str, str], str]] | None = None,
+                 write_gate: Callable[[str, str], str] | None = None, **kw):
         super().__init__(pid, **kw)
+        self.write_gate = write_gate  # what this ticket may not write: (path, text) -> "" or the refusal
         self.by_hand = by_hand  # an acceptance check typed into the shell, run as the gate runs it
         self.role, self.instruction, self.focus, self.ref = role, instruction, focus, ref
         self.design = design or {}
@@ -318,7 +320,7 @@ class Builder(ToolAgent):
 
     def make_toolbox(self, **limits) -> ToolBox:
         tb = super().make_toolbox(path_check=path_checker(self.pid), **limits)
-        tb.on_rewrite = self.note_rewrite
+        tb.on_rewrite, tb.write_gate = self.note_rewrite, self.write_gate
         if self.tid:
             tb.ticket, tb.ticket_start = self.tid, ticketwork.start(self.workspace(), self.tid)
         tb.remind = self.clock.reminder(self.tid) if self.clock is not None else None

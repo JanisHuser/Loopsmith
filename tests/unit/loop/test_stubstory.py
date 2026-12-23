@@ -140,6 +140,50 @@ def test_the_architecture_of_a_project_built_from_stubs_is_a_skeleton_without_th
     assert "BUILT FROM STUBS" not in features._instruction({**p, "repo": {"mode": "clone"}}, "F0", arch)
 
 
+WHOLE = '''import sys
+
+
+def main() -> None:
+    """Add."""
+    args = sys.argv[1:]
+    if len(args) != 3 or args[0] != "add":
+        print("usage")
+        sys.exit(1)
+    a = int(args[1])
+    b = int(args[2])
+    print(a + b)
+'''
+
+
+def test_the_skeleton_is_refused_logic_where_it_is_written(pid, monkeypatch):
+    """An 8B wrote the calculator into the skeleton. The write is refused, by the ticket's own toolbox."""
+    from app.agents.tools import ToolBox
+    store.mutate(pid, lambda p: plans.fill(p["plan"], ["REQ-1", "REQ-2"]))
+    made = stubstory.planned(pid, feature(pid, feature_plan.ARCH_ID), "F0")
+    p = store.load(pid)
+    gate = stubstory.write_gate(p, made[0])
+    assert gate is stubstory.no_logic and stubstory.write_gate(p, "") is None
+    assert stubstory.write_gate({**p, "repo": {"mode": "clone"}}, made[0]) is None  # code that existed keeps its bodies
+    refused = gate("calc.py", WHOLE)
+    assert refused.startswith("calc.py: main has a body of 7 lines. This ticket is the skeleton")
+    block = "import sys\n\nif __name__ == \"__main__\":\n" + "    print(sys.argv)\n" * 6 + "\nX = 1\n"
+    assert "the block that runs the file has a body of 6 lines" in gate("calc.py", block)
+    assert gate("calc.py", CALC + "\nif __name__ == \"__main__\":\n    raise SystemExit(main([]))\n") == ""
+    assert gate("README.md", WHOLE) == ""
+    calls = "import calc\n\n\ndef test_add():\n    assert calc.add(7, 2) == 9\n"
+    assert gate("tests/test_calc.py", calls).startswith("tests/test_calc.py: test_add calls `calc.add(7, 2)`. This")
+    imports = "import calc\n\n\ndef test_it_is_there():\n    assert hasattr(calc, \"main\") and callable(calc.main)\n"
+    assert gate("tests/test_calc.py", imports) == "" and gate("tests/test_calc.py", "def broken(:\n") == ""
+    tb = ToolBox(store.workspace(pid), "builder", ["write_file", "edit_file"])
+    tb.write_gate = gate
+    out = tb.execute("write_file", {"path": "calc.py", "content": WHOLE})[0]
+    assert out.startswith("error: calc.py: main has a body") and "print(a + b)" not in (tb.root / "calc.py").read_text()
+    (tb.root / "calc.py").write_text(CALC)
+    edit = {"path": "calc.py", "old": '    raise NotImplementedError("not implemented yet (F1)")',
+            "new": "    a = 1\n    b = 2\n    c = 3\n    d = 4\n    e = 5\n    return a + b + c + d + e + len(argv)"}
+    assert tb.execute("edit_file", edit)[0].startswith("error: calc.py: main has a body of 6 lines")
+
+
 def test_a_story_is_designed_once_and_every_stub_it_reaches_gets_a_test(pid, monkeypatch):
     runs = team(monkeypatch)
     stubstory.design(pid, Go(), feature(pid), "Feature F1")

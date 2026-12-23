@@ -408,6 +408,8 @@ class ToolBox:
         self.finish_gate: Callable[[], tuple[bool, str]] | None = None
         # what the run is told besides after a shell command of its own: (command, exit code) -> text
         self.after_command: Callable[[str, int], str] | None = None
+        # what this run may not write, whoever may write the file: (path, the text to save) -> "" or the refusal
+        self.write_gate: Callable[[str, str], str] | None = None
         self.hand_installed: list[str] = []  # pip packages installed by name in this run (deps.pip_packages)
         self.verdict_gate: Callable[[dict], str] | None = None  # why a judge's verdict is not taken as it is
         self.refused = ""  # the gate's last refusal of finish (what still failed)
@@ -880,8 +882,11 @@ class ToolBox:
             self.changes += 1
 
     def _malformed(self, rel: str, result: str) -> str:
-        """An error when the file would not keep the format its kind of run writes (access.FORMATS), else ""."""
-        why = access.malformed(self.mode, self.root, rel.replace("\\", "/"), result)
+        """An error when the file would not keep the format its kind of run writes (access.FORMATS), or holds what
+        this run may not write (write_gate), else ""."""
+        rel = rel.replace("\\", "/")
+        why = access.malformed(self.mode, self.root, rel, result) or (self.write_gate(rel, result) if self.write_gate
+                                                                      else "")
         return f"error: {why}" if why else ""
 
     def _rewrite_error(self, rel: str, now: str | None, result: str) -> str:

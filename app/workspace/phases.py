@@ -43,6 +43,7 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
     cmd = (((plan or {}).get("test") or {}).get("command") or "").strip()
     if not cmd:
         return {"skipped": True, "passed": None, "command": "", "output": "no test command in the plan"}
+    nowhere = no_such_place(cmd, ws)
     if target.strip() not in ("", cmd, "pytest"):  # agents also pass the command itself: that is the whole suite
         cmd = targeted(cmd, target, ws)
     installed = deps.failure(deps.install(ws))  # the project's declared dependencies, in this sandbox
@@ -57,6 +58,7 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
               f"rm -rf {tmp}\nexit $code")
     code, out = run_shell(script, ws, timeout)
     body, _, cov_raw = out.partition(f"{MARK}COV")
+    installed += nowhere if code else ""
     res = {"skipped": False, "passed": code == 0, "exit": code, "command": cmd,
            "output": installed + digest(body, 6000),
            "coverage": None, "coverage_tool": None}
@@ -68,6 +70,23 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
             res["coverage_tool"] = "ok"
             res["coverage"] = _parse_coverage(cov_raw)
     return res
+
+
+_PYTEST_PATHS = re.compile(r"\bpytest\b(.*)$")
+
+
+def no_such_place(cmd: str, ws: Path) -> str:
+    """What a failing test run is told when the plan's pytest command names a place the project does not have, ''
+    when it has them all. (An 8B wrote `tests.py` beside a test command that runs `tests`, and read "file or
+    directory not found: tests" six times.)"""
+    m = _PYTEST_PATHS.search(cmd)
+    words = [w for w in (m.group(1).split() if m else []) if not w.startswith("-") and "=" not in w]
+    gone = [w for w in words if not (ws / w.split("::")[0]).exists()]
+    if not gone:
+        return ""
+    return (f"[The project's tests are run with `{cmd}`, and there is no {', '.join(gone)} in the project. Only tests "
+            f"there count: write your tests as files in {gone[0]} "
+            f"(write_file creates a folder with its first file), and move there what you wrote elsewhere.]\n")
 
 
 def targeted(cmd: str, target: str, ws: Path) -> str:

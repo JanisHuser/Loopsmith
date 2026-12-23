@@ -4,6 +4,7 @@ It writes only under .loopsmith/acceptance/ (ToolBox mode "verifier") and regist
 can read these tests but never change them. It also reviews checks the builder disputes.
 """
 import json
+import re
 from collections.abc import Callable
 
 from ..core import store
@@ -196,8 +197,23 @@ class ContractVerifier(Verifier):
         super().__init__(pid, {"id": target, "check": check}, **kw)
         self.subject, self.signatures = subject, signatures
 
+    def test_file(self) -> str:
+        """Where the tests of its target go: a name pytest collects. (An 8B named the file after the stub,
+        `calc.py:main.txt`, and registered a command that ran nothing, six times.)"""
+        return f"{ACCEPTANCE}test_{re.sub(r'[^a-z0-9]+', '_', self.req['id'].lower()).strip('_')}.py"
+
+    def register_check(self, req_id, command, description="") -> str:
+        out = super().register_check(req_id, command, description)
+        file = self.test_file()
+        if out.startswith("error: not registered") and not (self.toolbox.root / file).is_file():
+            out += (f"\nThe tests of {self.req['id']} go into {file}: write that file (write_file), then register "
+                    f"`python3 -m pytest -q -rA {file}`.")
+        return out
+
     def task(self) -> str:
+        file = (self.req.get("check") or {}).get("command", "").split(" ")[-1] or self.test_file()
         return (f"Project: {self.project['name']}\n\nSIGNATURES:\n{self.signatures}\n\nWrite the locked tests of "
                 f"{self.req['id']}:\n\n{self.subject}{self.extra}{notes.context(self.pid)}{user_notes(self.project)}\n\n"
-                f"REMINDER: write ONLY tests under {PROTECTED}/acceptance/, run them once, register_check for "
-                f"{self.req['id']}, then finish.")
+                f"REMINDER: write ONLY tests, in the file {file} (write_file, pytest), run them once with "
+                f"`python3 -m pytest -q -rA {file}`, call register_check for {self.req['id']} with that command, "
+                f"then finish.")

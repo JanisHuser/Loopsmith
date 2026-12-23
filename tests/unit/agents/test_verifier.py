@@ -196,6 +196,16 @@ def test_the_task_holds_the_subject_and_the_signatures(recipes):
     assert v.role == f"verifier:{SCALE}" and "SKILL: contract-tests" in v.system()
     assert "SIGNATURES:\ndef scale(...) -> float" in text and "- 4 → 6: 300 g" in text
     assert f"register_check for {SCALE}" in text
+    assert "in the file .loopsmith/acceptance/test_cook_scale_a_recipe.py" in text
+    stub = ContractVerifier(recipes, "calc.py:main", "def main() -> int: ...", "sigs")
+    assert stub.test_file() == ".loopsmith/acceptance/test_calc_py_main.py"
+    assert "`python3 -m pytest -q -rA .loopsmith/acceptance/test_calc_py_main.py`" in stub.task()
+    refused = stub.register_check("calc.py:main", "python .loopsmith/acceptance/calc.py:main.txt")
+    assert refused.startswith("error: not registered") and refused.endswith(
+        "register `python3 -m pytest -q -rA .loopsmith/acceptance/test_calc_py_main.py`.")
+    was = {"command": "pytest -q .loopsmith/acceptance/test_s.py"}
+    again = ContractVerifier(recipes, SCALE, "x", "sigs", check=was)
+    assert "in the file .loopsmith/acceptance/test_s.py" in again.task()  # a disputed test stays in its file
 
 
 def test_it_writes_locked_tests_only_and_registers_the_check(recipes, monkeypatch):

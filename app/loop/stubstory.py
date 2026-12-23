@@ -8,16 +8,18 @@ Where no stub can stand for the work, code makes the ticket, never a planner (pl
 Everything around it is the story loop's (app/loop/features.py): the acceptance tests of the requirements, the gates of
 the story, the attack, delivery. What those find goes to workers as bugs.
 """
+import ast
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from ..agents.briefs import existing_code, existing_note, req_brief
-from ..agents.designer import Designer
+from ..agents.designer import WIRING, Designer
 from ..agents.verifier import ContractVerifier
 from ..core import store
 from ..project import filed, stub_plan, system_files, tickets
 from ..project.feature_plan import ARCH_ID
-from ..workspace import clones, layers, stubs
+from ..workspace import clones, layers, stubs, testfiles
 from . import runner, stubfill
 
 # var-annotated is off: a local the typecheck cannot infer (`seen = defaultdict(float)`) breaks no contract, and
@@ -34,6 +36,19 @@ SKELETON = ("\n\nTHE STORIES OF THIS PROJECT ARE BUILT FROM STUBS, after the arc
             "nothing of a story: no function body with logic, and no test that calls a function of a later feature. "
             "A function the contract names is at most its signature and `raise NotImplementedError(\"not "
             "implemented yet (F<n>)\")`.")
+# What the write of a skeleton is refused with. An 8B wrote the whole calculator into the skeleton, with tests of it,
+# and spent 14 minutes on its indentation: nothing was left to design, and nothing it wrote had a locked test.
+NO_LOGIC = ("{rel}: {what} of {n} lines. This ticket is the skeleton, and a skeleton computes nothing: a function "
+            "is its typed signature, its docstring and the body `raise NotImplementedError(\"not implemented yet\")`, "
+            "and what runs when the file is started is one call of a function. Each story writes its bodies later, "
+            "against locked tests. Write {rel} again without the logic, and keep one test that imports the module "
+            "and calls nothing.")
+NO_CALLS = ("{rel}: {test} calls {call}. This ticket is the skeleton: nothing can be called yet, the functions are "
+            "empty. Its one test imports the project's modules and asserts that they are there (`import <module>`, "
+            "`assert hasattr(<module>, \"<name>\")`), and calls nothing. The tests of what the functions do are "
+            "written later, by the Verifier, for each story. Write {rel} again with that one test.")
+# what a test may call and still call nothing of the project
+_ASKS = frozenset({"hasattr", "callable", "isinstance", "getattr", "import_module", "__import__"})
 _PYTEST = re.compile(r"\bpytest\b|\bpython3? -m unittest\b")
 
 
@@ -112,6 +127,43 @@ GROUNDWORK_TITLE = "The project works as it is"
 GROUNDWORK_TICKET = ("Check that the setup, the test command and the run command of this existing project work in a "
                      "fresh checkout, and correct what keeps them from it (a missing package, a wrong command). Add "
                      "nothing else: no feature, no restructuring.")
+
+
+def no_logic(rel: str, text: str) -> str:
+    """Why a skeleton may not save `rel` with this text, '' when it may: a function, or the block that runs the file,
+    does more than pass on (the designer's limit for wiring), or a test calls something."""
+    if not rel.endswith(".py"):
+        return ""
+    if testfiles.is_test_file(rel):
+        return _calls(rel, text)
+    for symbol, n in stubs.bodies(text, rel).items():
+        if n > WIRING:
+            what = "the block that runs the file has a body" if symbol == "__main__" else f"{symbol} has a body"
+            return NO_LOGIC.format(rel=rel, what=what, n=n)
+    return ""
+
+
+def _calls(rel: str, text: str) -> str:
+    """Why a skeleton may not save the test file `rel`: a test of it calls something. '' when none does, and for a
+    file that does not parse (the write says so itself)."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return ""
+    for test in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)):
+        for call in (n for n in ast.walk(test) if isinstance(n, ast.Call)):
+            name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+            if name not in _ASKS:
+                return NO_CALLS.format(rel=rel, test=test.name, call=f"`{ast.unparse(call)[:60]}`")
+    return ""
+
+
+def write_gate(p: dict, tid: str) -> Callable[[str, str], str] | None:
+    """What the worker of ticket `tid` may not write besides: the skeleton of a new project built from stubs holds
+    no logic. None for every other ticket."""
+    t = tickets.get(p, tid) if tid else None
+    skeleton = t is not None and t.get("key") == "skeleton" and on(p) and not existing_code(p)
+    return no_logic if skeleton else None
 
 
 def planned(pid: str, feature: dict, label: str) -> list[str]:

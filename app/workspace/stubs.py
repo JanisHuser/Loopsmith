@@ -206,6 +206,22 @@ def body_of(text: str, symbol: str) -> str:
     return textwrap.dedent("\n".join(text.split("\n")[_after_docstring(node):node.end_lineno]))
 
 
+def bodies(text: str, rel: str) -> dict[str, int]:
+    """What one file holds as code that does something, each with its lines: the functions with a body, by symbol,
+    and under `__main__` the block that runs the file as a program. A file that does not parse holds none."""
+    def count(body: str) -> int:
+        return len([ln for ln in body.splitlines() if ln.strip()])
+
+    out = {f.symbol: count(body_of(text, f.symbol)) for f in read_file(text, rel) if not f.empty}
+    rows = text.split("\n")
+    for i, row in enumerate(rows):
+        if _MAIN.match(row):
+            rest = rows[i + 1:]
+            end = next((k for k, r in enumerate(rest) if r.strip() and not r.startswith((" ", "\t"))), len(rest))
+            out["__main__"] = count("\n".join(rest[:end]))
+    return out
+
+
 def body_from(answer: str, symbol: str) -> str:
     """The body an answer gives for a stub. ValueError says why an answer is refused."""
     blocks = FENCE.findall(answer)  # the last one: an answer may reason first, or show the old body
