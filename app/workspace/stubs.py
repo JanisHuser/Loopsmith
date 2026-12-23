@@ -206,6 +206,15 @@ def body_of(text: str, symbol: str) -> str:
     return textwrap.dedent("\n".join(text.split("\n")[_after_docstring(node):node.end_lineno]))
 
 
+def passes_on(text: str, symbol: str) -> bool:
+    """Whether the body of this function calls something the file defines or imports by name (`from x import y`):
+    what wiring does, seen in one file alone."""
+    tree = ast.parse(text)
+    known = {s.split(".")[-1] for s, _ in _defs(tree)} - {symbol.split(".")[-1]}
+    known |= {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+    return bool({c.split(".")[-1] for c in _called(_need(text, symbol))} & known)
+
+
 def untyped(text: str, symbol: str) -> list[str]:
     """What the signature of this function leaves without a type: its parameters (not self or cls) and what it
     returns."""

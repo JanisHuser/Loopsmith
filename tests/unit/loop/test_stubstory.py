@@ -179,6 +179,9 @@ def test_the_skeleton_is_refused_logic_where_it_is_written(pid, monkeypatch):
     assert "the block that runs the file has a body of 6 lines" in gate("calc.py", block)
     assert gate("calc.py", CALC + "\nif __name__ == \"__main__\":\n    raise SystemExit(main([]))\n") == ""
     assert gate("README.md", WHOLE) == ""
+    one = 'def add(a: int, b: int) -> None:\n    """Add."""\n    print(a + b)\n'
+    assert gate("calc.py", one).startswith("calc.py: add has a body of 1 lines")  # short, and the story itself
+    assert gate("calc.py", CALC + "\n\ndef run() -> int:\n    return main([])\n") == ""  # it passes on
     calls = "import calc\n\n\ndef test_add():\n    assert calc.add(7, 2) == 9\n"
     assert gate("tests/test_calc.py", calls).startswith("tests/test_calc.py: test_add calls `calc.add(7, 2)`. This")
     imports = "import calc\n\n\ndef test_it_is_there():\n    assert hasattr(calc, \"main\") and callable(calc.main)\n"

@@ -131,13 +131,14 @@ GROUNDWORK_TICKET = ("Check that the setup, the test command and the run command
 
 def no_logic(rel: str, text: str) -> str:
     """Why a skeleton may not save `rel` with this text, '' when it may: a function, or the block that runs the file,
-    does more than pass on (the designer's limit for wiring), or a test calls something."""
+    does more than pass on (the designer's limit for wiring: short, and a call of a function of the project), or a
+    test calls something. (An 8B's skeleton held `print(a + b)`: one line, and the whole story.)"""
     if not rel.endswith(".py"):
         return ""
     if testfiles.is_test_file(rel):
         return _calls(rel, text)
     for symbol, n in stubs.bodies(text, rel).items():
-        if n > WIRING:
+        if n > WIRING or (symbol != "__main__" and not stubs.passes_on(text, symbol)):  # the designer's wiring
             what = "the block that runs the file has a body" if symbol == "__main__" else f"{symbol} has a body"
             return NO_LOGIC.format(rel=rel, what=what, n=n) + _as_a_stub(text, symbol)
     return ""
