@@ -56,7 +56,7 @@ def test_finish_is_refused_while_the_design_is_no_contract(recipes):
     (ws / "recipes/api.py").write_text("from recipes.scale import scale\n\n\n" + ROUTE)  # wiring: its to write
     refused = tb.execute("finish", {"summary": "done"})[0]
     assert refused.startswith("error: finish refused, the design is not a contract yet")
-    assert "recipes/units.py:convert has a body of 7 lines" in refused and "raise NotImplementedError" in refused
+    assert "recipes/units.py:convert has a body of 7 line(s)" in refused and "raise NotImplementedError" in refused
     assert "has no entry point: write the contract line `# @serves cook/scale-a-recipe` directly above" in refused
     assert "The functions there are, each by its first line:" in refused
     assert "recipes/api.py: `def api_scale(grams: float, servings: int) -> float:`" in refused
@@ -88,6 +88,15 @@ def test_a_body_written_into_what_was_only_wiring_is_refused(recipes):
     assert d.toolbox and d.bodies() == {}
     (ws / "recipes/units.py").write_text(BODY)
     assert d.bodies() == {"recipes/units.py:convert": 7}
+
+
+def test_a_short_body_that_calls_nothing_of_the_project_is_code(recipes):
+    d = Designer(recipes, "recipe-api", "cook")
+    ws = d.workspace()
+    assert d.toolbox
+    (ws / "recipes/units.py").write_text('def add(a: int, b: int) -> int:\n    """The sum."""\n    return a + b\n')
+    (ws / "recipes/api.py").write_text("from recipes.scale import scale\n\n\n" + ROUTE)
+    assert d.bodies() == {"recipes/units.py:add": 1}  # the route passes on to scale: wiring
 
 
 SERVICE = ('def store_recipe(name: str) -> int:\n    """Store it."""\n'

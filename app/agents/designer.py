@@ -27,6 +27,10 @@ LISTED = 12  # the functions a refusal lists as where a contract line can go
 FINISH_REFUSALS = 3  # finishes refused over a design that is no contract before the run ends
 
 
+def _lines(body: str) -> int:
+    return len([ln for ln in body.splitlines() if ln.strip()])
+
+
 class Designer(ToolAgent):
     """One design run for `system` (the name of its file) and `story` (its folder). extra: what it is told besides."""
     name = "designer"
@@ -44,28 +48,30 @@ class Designer(ToolAgent):
         self.system_name, self.story, self.extra, self.feature = system, story, extra, feature
         self.plan, self.needs = plan, list(needs)
         self.links: dict[str, list[str]] = {}  # entry point -> the requirements it serves (<story>/<name>)
-        self.before: dict[str, bool] | None = None  # the functions there were when the run began: name -> no logic
+        self.before: dict[str, str] | None = None  # the functions there were when the run began: name -> body
 
     def make_toolbox(self, **limits):
         tb = super().make_toolbox(**limits)
         if self.before is None:
-            self.before = {f.name: f.empty or self._lines(f) <= WIRING for f in stubs.read(self.workspace())}
+            self.before = {f.name: self._body(f) for f in stubs.read(self.workspace())}
         tb.finish_gate, tb.max_refusals = self.check_finish, FINISH_REFUSALS
         return tb
 
-    def _lines(self, f: stubs.Found) -> int:
-        body = stubs.body_of((self.workspace() / f.file).read_text(errors="replace"), f.symbol)
-        return len([ln for ln in body.splitlines() if ln.strip()])
+    def _body(self, f: stubs.Found) -> str:
+        return "" if f.empty else stubs.body_of((self.workspace() / f.file).read_text(errors="replace"), f.symbol)
 
     def bodies(self) -> dict[str, int]:
-        """The functions this run gave a body that is more than wiring, each with its lines: when the run began they
-        were not there, empty, or wiring themselves (the skeleton's `main` that only passes: an 8B wrote the whole
-        calculator into it, and the story had no stub). A filled stub and code that was there keep their bodies."""
+        """The functions this run gave a body that is no wiring, each with its lines. Wiring passes on: it is short and
+        calls a function of the project. When the run began they were not there, empty, or short themselves (the
+        skeleton's `main` that only passes: an 8B wrote the whole calculator into it; in the next build it added
+        `add` with `return a + b`, and both stories had no stub). A filled stub and code that was there keep their
+        bodies, and so does what the run did not touch."""
         before, out = self.before or {}, {}
         for f in stubs.read(self.workspace()):
-            if f.empty or not before.get(f.name, True):
+            was, body = before.get(f.name), self._body(f)
+            if f.empty or body == was or (was is not None and _lines(was) > WIRING):
                 continue
-            if (n := self._lines(f)) > WIRING:
+            if (n := _lines(body)) > WIRING or not f.calls:
                 out[f.name] = n
         return out
 
@@ -156,7 +162,8 @@ class Designer(ToolAgent):
             *stubs.contract_problems(ws),
             *wrong,
             *self.unstated(),
-            *(f"{name} has a body of {n} lines. You write the contract, not the code: keep its signature and "
+            *(f"{name} has a body of {n} line(s) that is code of its own. You write the contract, not the code: a "
+              f"body of yours only passes on to another function of the project. Keep its signature and "
               f"docstring and make the body `raise NotImplementedError` (edit_file). A builder fills it, against "
               f"tests of what its docstring says" for name, n in self.bodies().items()),
             *(f"the requirement {r} has no entry point: write the contract line `# @serves {r}` directly above "
