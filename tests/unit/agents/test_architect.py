@@ -1,8 +1,8 @@
 import pytest
 
+from app.agents import architect
 from app.agents.architect import Architect
 from app.core import llm, store
-from app.project import skills
 
 
 @pytest.fixture
@@ -23,7 +23,7 @@ def test_an_imported_repository_is_planned_on_top_of_its_code(project):
     p["repo"]["mode"] = "clone"
     store.save(p)
     b = Architect(project).brief()
-    assert "EXISTING CODEBASE" in b and "Never recreate" in b and "no task recreates" in b
+    assert "EXISTING CODEBASE" in b
 
 
 def test_an_imported_repository_keeps_its_architecture(project):
@@ -32,15 +32,18 @@ def test_an_imported_repository_keeps_its_architecture(project):
     store.save(p)
     b = Architect(project).brief()
     assert "THE ARCHITECTURE IS FIXED" in b and "codebase-analysis.md" in b and '"custom"' in b
-    assert "No feature restructures the code" in b
 
 
-def test_write_plan_makes_f0_groundwork_on_existing_code(project, monkeypatch):
-    systems = []
-    monkeypatch.setattr(llm, "ask_json", lambda system, user, check, meter=None: systems.append(system) or {})
-    Architect(project).write_plan("u", True, existing=True)
-    Architect(project).write_plan("u", True)
-    Architect(project).write_plan("u", False, existing=True)
-    assert "GROUNDWORK, not a new architecture" in systems[0] and "walking skeleton" not in systems[0]
-    assert "walking skeleton of the whole system" in systems[1] and "GROUNDWORK" not in systems[1]
-    assert systems[2] == skills.text("architecture")
+def test_the_plan_holds_no_stories(project, monkeypatch):
+    said = {"stack": "Python", "contract": "calc.py: main(argv)", "features": [{"id": "F1"}], "tasks": [{"title": "x"}],
+            "structure": {"preset": "custom", "layout": ["calc.py"]}}
+    monkeypatch.setattr(llm, "ask_json", lambda system, user, check, meter=None: check(said) or said)
+    plan = Architect(project).write_plan("u")
+    assert plan["stack"] == "Python" and plan["structure"]["layout"] == ["calc.py"]
+    assert "features" not in plan and "tasks" not in plan  # they come from the requirement files
+
+
+def test_a_contract_given_as_a_list_is_kept_as_text():
+    plan = {"contract": ["calc.py: the entry point", "calc.py add A B: prints the sum"]}
+    architect.validate_plan(plan)
+    assert plan["contract"] == "calc.py: the entry point\ncalc.py add A B: prints the sum"

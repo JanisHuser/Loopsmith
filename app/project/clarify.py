@@ -9,7 +9,7 @@ The answer is attached to the ticket (description) or the story (clarifications,
 import time
 from typing import Any
 
-from . import lifecycle, tickets
+from . import decisions, tickets
 
 
 def _now() -> float:
@@ -41,9 +41,9 @@ def ask(p: dict, kind: str, ref: str, question: str, by: str, assumption: str = 
          "answer": "", "asked": _now(), "answered": None}
     all_(p).append(c)
     if assumption:
-        lifecycle.log(p, "assumption", f"{ref}: {question} → assumed: {assumption}", by, c["id"])
+        decisions.log(p, "assumption", f"{ref}: {question} → assumed: {assumption}", by, c["id"])
     else:
-        lifecycle.log(p, "clarification", f"{ref}: {question}", by, c["id"])
+        decisions.log(p, "clarification", f"{ref}: {question}", by, c["id"])
         if kind == "ticket" and tickets.get(p, ref):
             t = tickets.set_status(p, ref, "blocked", by, f"waiting for {c['id']}: {question[:200]}")
             t["waiting_on"] = c["id"]
@@ -59,6 +59,7 @@ def answer(p: dict, cid: str, text: str, by: str = "user") -> dict:
     text = text.strip()
     if not text:
         raise ValueError("the answer is empty")
+    corrected = c["status"] == "assumed"
     c.update(status="answered", answer=text[:4000], answered=_now())
     note = f"Q: {c['question']}\nA: {text}"
     if c["kind"] == "ticket" and (t := tickets.get(p, c["ref"])):
@@ -66,12 +67,18 @@ def answer(p: dict, cid: str, text: str, by: str = "user") -> dict:
         if t.get("waiting_on") == cid:
             t["waiting_on"] = ""
             tickets.set_status(p, t["id"], "ready", by, f"{cid} answered")
+        elif corrected and t["status"] == "done":  # what was built on the assumption is built again
+            tickets.set_status(p, t["id"], "ready", by, f"the assumption {cid} was corrected")
+            t["priority"] = "A"
+            for f in (p.get("plan") or {}).get("features") or []:
+                if f["id"] == t["feature"] and f["status"] == "done":
+                    f["status"] = "active"
     elif c["kind"] == "story":
         for r in p["requirements"]:
             if r["id"] == c["ref"]:
                 r.setdefault("clarifications", []).append({"q": c["question"], "a": text})
                 r["passed_review"] = False  # judge it again with the answer
-    lifecycle.log(p, "clarification", f"{c['ref']}: answered {cid}: {text[:300]}", by, cid)
+    decisions.log(p, "clarification", f"{c['ref']}: answered {cid}: {text[:300]}", by, cid)
     return c
 
 
@@ -84,8 +91,17 @@ def withdraw(p: dict, cid: str, why: str, by: str = "qa") -> dict:
     if c["status"] != "open":
         return c
     c.update(status="withdrawn", answer=why.strip()[:1000], answered=_now())
-    lifecycle.log(p, "clarification", f"{c['ref']}: {cid} withdrawn: {why[:300]}", by, cid)
+    decisions.log(p, "clarification", f"{c['ref']}: {cid} withdrawn: {why[:300]}", by, cid)
     return c
+
+
+DECIDED = 15  # of the user's answers, every run is told the latest
+
+
+def decided(p: dict) -> str:
+    """What the user answered so far, for every agent: an answer to one ticket holds for the others too."""
+    rows = [f"- {c['question']} → {c['answer']}" for c in all_(p) if c["status"] == "answered"][-DECIDED:]
+    return "\n\nDecided by the user (holds everywhere):\n" + "\n".join(rows) if rows else ""
 
 
 def story_lines(r: dict) -> str:

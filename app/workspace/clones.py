@@ -59,7 +59,7 @@ def merge_lock(pid: str) -> threading.Lock:
 
 
 def _checks_lock(pid: str) -> threading.Lock:
-    """Held while the authoritative copy of the checks is read or written: lanes sync and publish side by side."""
+    """Held while the authoritative copy of the checks is read or written, by a lane or by the project's own job."""
     with _guard:
         return _check_locks.setdefault(pid, threading.Lock())
 
@@ -113,7 +113,6 @@ def ensure(pid: str, sid: str, branch: str) -> Path:
         branches.ensure_dev(main)
         if not branches.exists(main, branch):
             _ok(main, "branch", branch, branches.DEV_BRANCH)
-            _ok(main, "config", f"branch.{branch}.{branches.BASE_KEY}", branches.DEV_BRANCH)
     clone.parent.mkdir(parents=True, exist_ok=True)
     if clone.exists():
         shutil.rmtree(clone)  # a clone that was never finished
@@ -122,7 +121,6 @@ def ensure(pid: str, sid: str, branch: str) -> Path:
     if r.returncode != 0:
         raise RuntimeError(f"cloning {branch} failed: {(r.stdout + r.stderr)[-400:]}")
     _identity(main, clone)
-    _ok(clone, "config", f"branch.{branch}.{branches.BASE_KEY}", branches.DEV_BRANCH)
     return clone
 
 
@@ -138,17 +136,6 @@ def refresh(pid: str, sid: str) -> bool:
     return True
 
 
-def lacks(pid: str, branch: str) -> bool:
-    """Whether the workspace in use (a feature's clone, or a leaf's) is without the work of `branch`, a branch main
-    has: its tip is not among the commits the workspace's HEAD has. False in main itself, and where main has no
-    such branch (nothing to compare with)."""
-    main, ws = store.main_workspace(pid), store.workspace(pid)
-    if ws == main:
-        return False
-    tip = _git(main, "rev-parse", "-q", "--verify", f"refs/heads/{branch}")
-    return tip.returncode == 0 and not branches.merged(ws, tip.stdout.strip(), "HEAD")
-
-
 def collect(pid: str, sid: str, branch: str) -> bool:
     """Fetch the feature's branch from its clone into main and merge it into DEV_BRANCH. True when it merged
     anything. Commit pending work in the clone before calling this."""
@@ -158,7 +145,7 @@ def collect(pid: str, sid: str, branch: str) -> bool:
             store.git_commit(pid, f"save before collecting {branch}")
         branches.ensure_dev(main)
         _ok(main, "fetch", "-q", str(path(pid, sid)), f"+{branch}:{branch}")
-        merged = branches.finish(main, branch, branches.DEV_BRANCH)
+        merged = branches.finish(main, branch)
         if _restore(pid, main):  # whatever the feature's branch did to the checks
             with store.on_main(pid):
                 store.git_commit(pid, f"locked acceptance checks restored after {branch}")
@@ -166,12 +153,7 @@ def collect(pid: str, sid: str, branch: str) -> bool:
 
 
 def close(pid: str, sid: str) -> None:
-    """Throw the feature's clone and its sandbox away (its work is in main once collected), and the clones and
-    sandboxes of its leaves left over (app/workspace/leafclones.py)."""
-    leaves = store.feature_dir(pid, sid) / "leaves"
-    for leaf in sorted(leaves.iterdir()) if leaves.exists() else []:
-        sandbox.remove_feature(pid, sandbox.leaf_box(sid, leaf.name))
-        leases.forget(pid, sandbox.leaf_box(sid, leaf.name))
+    """Throw the story's clone and its sandbox away (its work is in main once collected)."""
     sandbox.remove_feature(pid, sid)
     leases.forget(pid, sid)
     shutil.rmtree(store.feature_dir(pid, sid), ignore_errors=True)
@@ -227,7 +209,7 @@ def _restore(pid: str, ws: Path) -> bool:
 def publish_checks(pid: str, message: str) -> None:
     """The Verifier just wrote checks in the current workspace: what it changed there since the workspace was synced
     goes into the authoritative copy, and into main (when the Verifier worked in a feature's clone), where it is
-    committed. Only the files it wrote, changed or deleted: features write checks side by side, and a copy of the
+    committed. Only the files it wrote, changed or deleted: another one may write checks meanwhile, and a copy of the
     whole folder took out again what another lane had published meanwhile. A workspace that was never synced (a
     project's first checks) publishes all it has."""
     ws = store.workspace(pid)
@@ -250,6 +232,27 @@ def publish_checks(pid: str, message: str) -> None:
             _synced[str(ws)] = marks
         with store.on_main(pid):
             store.git_commit(pid, message)
+
+
+def forget_checks(pid: str, files: set[str]) -> None:
+    """Locked tests nobody asks for any more (workspace-relative) leave the authoritative copy and main."""
+    gone = {f.removeprefix(f"{CHECKS}/") for f in files if f.startswith(f"{CHECKS}/")}
+    with merge_lock(pid):
+        with _checks_lock(pid):
+            for d in (checks_dir(pid), store.main_workspace(pid) / CHECKS):
+                _put(d, {}, gone)
+        with store.on_main(pid):
+            store.git_commit(pid, "tests of a discarded design removed")
+
+
+def discard(pid: str, sid: str, branch: str) -> None:
+    """Throw away what a story built: its clone, its sandbox and its branch."""
+    close(pid, sid)
+    main = store.main_workspace(pid)
+    with merge_lock(pid):
+        branches.ensure_dev(main)
+        if branches.exists(main, branch):
+            _ok(main, "branch", "-D", branch)
 
 
 def checks_mark(pid: str) -> str:

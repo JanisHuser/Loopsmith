@@ -214,26 +214,6 @@ def test_two_lanes_do_not_write_the_same_check_again_at_once(pid, flawed, monkey
     assert asked == ["REQ-1"] and sum("check written again" in text for _, text in flawed) == 1
 
 
-def test_a_check_is_not_held_to_criteria_a_later_feature_delivers(pid, flawed, monkeypatch):
-    acc = store.workspace(pid) / ".loopsmith" / "acceptance"
-    (acc / "test_req_2.py").write_text("def test_REQ_2_1_lists():\n    assert False\n")
-
-    def change(p):
-        p["requirements"][1]["acceptance_criteria"] = ["lists", "exports"]  # REQ-2.2 has no test
-    store.mutate(pid, change)
-    p = store.load(pid)
-    p["plan"]["features"] = [{"id": "F1", "status": "active", "requirements": ["REQ-2"]},
-                             {"id": "F2", "status": "todo", "requirements": [], "criteria": ["REQ-2.2"]}]
-    req = p["requirements"][1]
-    main = store.workspace(pid)
-    monkeypatch.setattr(store, "workspace", lambda pid: main)  # a lane's clone has the same locked checks
-    assert "REQ-2.2" in acceptance.flaws(pid, p, req)[0]  # the whole project: every criterion needs its test
-    with store.in_feature(pid, "F1"):
-        assert acceptance.flaws(pid, p, req) == []  # F2 delivers REQ-2.2: missing only once F2 runs
-    with store.in_feature(pid, "F2"):
-        assert "REQ-2.2" in acceptance.flaws(pid, p, req)[0]
-
-
 def test_a_check_that_only_reads_its_test_files_is_written_anew(pid, flawed, monkeypatch):
     counted = 'grep -c "REQ-2" .loopsmith/acceptance/test_req_2.py | grep -q 1'
     acceptance.set_req(pid, "REQ-2", check={"command": counted})
@@ -310,7 +290,7 @@ def unbuilt_project(pid, monkeypatch, passed=True):
     store.save(p)
     ran = []
 
-    def run_check(ws, req, later=None, plan=None):
+    def run_check(ws, req, plan=None):
         ran.append(req["check"]["command"])
         return {"exit": 0 if passed else 1, "passed": passed, "summary": "2/2 criteria passed", "output": ""}
     monkeypatch.setattr(verify, "run_check", run_check)
@@ -342,7 +322,7 @@ def test_a_check_that_fails_now_or_whose_tickets_are_in_work_is_taken(pid, monke
         store.mutate(pid, lambda p, t=t: tickets.get(p, t["id"]).update(status="in_progress", attempts=1))
     assert acceptance.unstarted(store.load(pid), "REQ-1") == []
     assert acceptance.passes_unbuilt(pid, req, "pytest x") == "" and ran == []
-    store.mutate(pid, lambda p: tickets.get(p, tid).update(status="backlog", attempts=0, reopens=1))
+    store.mutate(pid, lambda p: tickets.get(p, tid).update(status="ready", attempts=0, reopens=1))
     assert acceptance.unstarted(store.load(pid), "REQ-1") == []
 
 
@@ -352,26 +332,11 @@ def test_a_try_that_dies_is_no_refusal(pid, monkeypatch):
     said = []
     monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: said.append(text))
 
-    def dies(ws, req, later=None, plan=None):
+    def dies(ws, req, plan=None):
         raise RuntimeError("no sandbox")
     monkeypatch.setattr(verify, "run_check", dies)
     assert acceptance.passes_unbuilt(pid, store.load(pid)["requirements"][0], "pytest x") == ""
     assert any("could not be tried" in text for text in said)
-
-
-def test_a_ticket_for_what_a_later_feature_delivers_does_not_make_the_check_too_early(pid):
-    """The mock build's REQ-1: its check passed REQ-1.1, which was built, and the ticket nobody had started was the
-    one for REQ-1.2 in a later feature."""
-    from app.project import tickets
-    p = store.load(pid)
-    named = tickets.add(p, "F2", "the later part", "task", requirements=["REQ-1"], criteria=["REQ-1.2"])
-    plain = tickets.add(p, "F2", "no criteria named", "task", requirements=["REQ-1"])
-    own = tickets.add(p, "F1", "this feature's part", "task", requirements=["REQ-1"])
-    store.save(p)
-    p = store.load(pid)
-    assert acceptance.unstarted(p, "REQ-1") == [named["id"], plain["id"], own["id"]]  # all of it is held
-    assert acceptance.unstarted(p, "REQ-1", {"REQ-1.2"}, "F1") == [own["id"]]
-    assert acceptance.unstarted(p, "REQ-1", {"REQ-1.3"}, "F1") == [named["id"], own["id"]]
 
 
 def test_the_checks_run_on_the_database_a_fresh_checkout_has(pid, monkeypatch):

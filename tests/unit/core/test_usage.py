@@ -78,3 +78,13 @@ def test_what_the_runs_on_one_stub_cost(tmp_path, monkeypatch):
                            {**row, "role": "leaf:mod.py:quad"}, {**row, "role": "planning"}])
     assert usage.of("a", "mod.py:double") == {"calls": 2, "tokens": 2000, "seconds": 4.0}
     assert usage.of("a", "mod.py:none") == {"calls": 0, "tokens": 0, "seconds": 0.0}
+
+
+def test_a_failed_call_is_counted_with_its_time_and_marked(monkeypatch, tmp_path):
+    monkeypatch.setattr(usage, "PROJECTS_DIR", tmp_path)
+    (tmp_path / "p").mkdir()
+    usage.record({"pid": "p", "role": "leaf:a.py:x"}, model="m", prompt=10, completion=5, ms=1000, estimated=False)
+    usage.record({"pid": "p", "role": "leaf:a.py:x"}, model="m", prompt=0, completion=0, ms=3000, estimated=False,
+                 failed=True)
+    got = usage.summary("p")
+    assert (got["total"]["calls"], got["total"]["ms"], got["failed_calls"]) == (2, 4000, 1)

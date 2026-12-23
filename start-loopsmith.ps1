@@ -17,6 +17,7 @@ foreach ($port in 8090, 8091) {
   catch { Write-Warning "Could not add the firewall rule (run this script once as Administrator to allow access from other PCs)." }
 }
 
+$env:LOOPSMITH_BIND = "0.0.0.0"   # reachable from other PCs; every page and request needs the access key
 docker compose pull loopsmith   # newest image from ghcr.io
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 docker compose up -d
@@ -27,4 +28,5 @@ Write-Host ""
 Write-Host "Loopsmith is running:" -ForegroundColor Green
 Write-Host "  on this PC:      http://localhost:8090"
 if ($ip) { Write-Host "  from other PCs:  http://${ip}:8090" }
+Write-Host "  access key:      docker compose exec loopsmith cat /data/access.key"
 Start-Process "http://localhost:8090"

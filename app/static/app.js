@@ -4,11 +4,12 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const state = { pid: null, project: null, tab: "features", openReqs: new Set(), offset: 0, events: [], sid: null, session: null,
-  reqsDirty: false, kName: null, poll: null };
+  kName: null, poll: null };
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts,
     body: opts.body ? JSON.stringify(opts.body) : undefined });
+  if (r.status === 401) { location.href = "/signin"; throw new Error("Signed out"); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
   return data;
@@ -88,7 +89,7 @@ async function loadProjects() {
     `<li data-id="${esc(p.id)}" class="${p.id === state.pid ? "active" : ""}" title="${esc(`${p.name} · ${p.status}`)}">
        <b class="pini">${esc(p.name.trim()[0] || "?")}</b><span class="sdot ${p.waiting ? "wait" : statusTone(p.status)}"></span><span class="pname">${esc(p.name)}</span>
        <small class="project-meta" title="${p.waiting ? `${p.waiting} thing(s) waiting for your input` : esc(p.total ? `${p.passed} of ${p.total} requirements verified` : p.status)}">${
-         p.waiting || ["needs_attention", "error", "awaiting_approval"].includes(p.status) ? "needs you"
+         p.status === "damaged" ? "cannot be read" : p.waiting || ["needs_attention", "error"].includes(p.status) ? "needs you"
            : statusTone(p.status) === "run" ? "running" : esc((STATUS_LABEL[p.status] || p.status).toLowerCase())}</small></li>`).join("")
     || `<li class="muted small">${archived.length ? "No active projects" : "No projects yet"}</li>`;
   $$("#project-list li[data-id]").forEach((li) => li.onclick = () => openProject(li.dataset.id));
@@ -133,7 +134,7 @@ async function applyRoute(hash) {
       let [, pid, tab = "features", sid] = parts;
       const studio = tab === "mockups" ? sid || null : null;  // a mockup opens in the studio over the chat
       if (tab === "mockups") sid = null;
-      tab = TAB_ALIAS[tab] || tab;  // old URLs
+      tab = TAB_ALIAS[tab] || tab;
       if (pid !== state.pid || state.page !== "project") {
         state.tab = tab;
         try { await openProject(pid); } catch (e) { toast(`Project not found: ${pid}`, true); showPage("empty"); return; }
@@ -193,16 +194,17 @@ async function loadHealth() {
     + `<div class="health-row" title="GitHub">GitHub${h.github.configured && !h.github.login ? dot(false) : ""}<span class="hv">${h.github.configured ? esc(h.github.login || "error") : "no token"}</span></div>`;
   state.health = h;
 }
+$("#btn-signout").onclick = guard(async () => { await fetch("/signout", { method: "POST" }); location.href = "/signin"; });
 
 // --------------------------------------------------------------- new project
 function openNew() { showPage("new"); }
 // What the team does with the idea, in the order it happens.
-const NEXT_STEPS = [["thinker", "Thinker", "Turns your idea into user stories and requirements with you in Chat."],
-  ["realist", "Realist", "Challenges them until they are buildable on your models."],
-  ["architect", "Architect and Scrum", "Plan the walking skeleton and split the work into features: your first lanes."],
-  ["qa", "QA", "Locks the acceptance checks before the first line of code."]];
+const NEXT_STEPS = [["requirements", "Requirements", "Asks what the product must do and writes it down with you, one short file per requirement. You agree each story."],
+  ["architect", "Architect", "Chooses the stack and the commands, once. Each agreed story becomes a lane."],
+  ["designer", "Designer", "Writes the story's functions with empty bodies; the Verifier locks a test for each."],
+  ["builder", "Builder", "Fills one body after the other until its test passes, then the whole story is checked and delivered."]];
 // Where "Build and attack" and "Attack only" differ from that.
-const ATTACK_STEP = ["exploiter", "Exploiter", "Attacks a copy of each finished feature in a sandbox without a network. What it breaks goes back to the workers."];
+const ATTACK_STEP = ["exploiter", "Exploiter", "Attacks a copy of each finished story in a sandbox without a network. What it breaks goes back to the workers."];
 const AUDIT_STEPS = [["architect", "Analyst", "Reads the repository: what the app does, how it starts, what it promises."],
   ["devops", "DevOps", "Installs it in an isolated sandbox and gets it running."],
   ["exploiter", "Exploiter", "Attacks it there, without a network, and proves every bug with a script."],
@@ -243,12 +245,14 @@ $("#form-new").onsubmit = guard(async (e) => {
   try {
     const p = await api("/api/projects", { method: "POST", body: {
       name: f.name.value, description: f.description.value, exploiter: f.work.value,
-      repo: { mode: f.mode.value, name: f.repo_name.value, url: f.url.value, branch: f.branch.value, private: f.private.checked,
-        fresh: f.fresh.checked } } });
+      repo: { mode: f.mode.value, name: f.repo_name.value, url: f.url.value, branch: f.branch.value, private: f.private.checked } } });
     await openProject(p.id);
     if (p.exploiter === "only" && ["none", "new"].includes(p.repo.mode)) await newSession("honeypot");  // nothing to attack yet
     else if (p.exploiter === "only") switchTab("exploitation");
-    else if (!p.requirements.length) switchTab("chat");
+    else if (!p.requirements.length) {
+      switchTab("chat");  // the chat about its requirements is open already
+      if (state.sessions[0]) await loadSession(state.sessions[0].id);
+    }
   } finally { $("#btn-create").disabled = false; $("#btn-create").textContent = createLabel(); }
 });
 
@@ -256,7 +260,6 @@ $("#form-new").onsubmit = guard(async (e) => {
 async function openProject(pid) {
   await api(`/api/projects/${encodeURIComponent(pid)}`);  // throws if it does not exist
   Object.assign(state, { pid, offset: 0, events: [], sid: null, session: null, kName: null });
-  Object.assign(rq, { cur: null, editing: false, dirty: false });
   Object.assign(state, { usage: null, usageAt: 0 });
   $("#log").innerHTML = "";
   window.resetActivity?.();
@@ -274,10 +277,7 @@ async function refreshProject(full = false) {
   const statusChanged = state.project && (state.project.status !== p.status || state.project.iteration !== p.iteration);
   state.project = p;
   renderControls(p);
-  if (full || !rq.editing) renderReqs(); else window.renderRequirements?.();
-  window.renderConcept?.();
-  window.renderLifecycle?.();
-  window.renderChanges?.(p);
+  window.renderRequirements?.();
   if (full) renderMeta();
   window.renderGuidanceRows?.(p);
   if (full || statusChanged || ["features", "quality", "code"].includes(state.tab)) renderLoop();
@@ -291,10 +291,10 @@ async function refreshProject(full = false) {
 
 // Status of a project: the sidebar dot and the project head's status.
 const STATUS_LABEL = { analysis: "Analysing code", building: "Building", planning: "Planning", testing: "Testing", verifying: "Verifying",
-  requirements: "Requirements", awaiting_approval: "Waiting for you", needs_attention: "Needs attention", done: "Done",
+  needs_attention: "Needs attention", done: "Done",
   error: "Error", stopped: "Stopped", draft: "Draft", idle: "Idle" };
 const statusTone = (s) => ["done"].includes(s) ? "ok" : ["needs_attention", "error"].includes(s) ? "bad"
-  : s === "awaiting_approval" ? "wait" : ["analysis", "building", "planning", "testing", "verifying", "requirements"].includes(s) ? "run" : "idle";
+  : ["analysis", "building", "planning", "testing", "verifying"].includes(s) ? "run" : "idle";
 function renderControls(p) {
   $("#proj-name").textContent = p.name;
   $("#btn-build").disabled = p.running || p.archived || (!p.requirements.length && p.exploiter !== "only");
@@ -322,8 +322,7 @@ $("#btn-restore").onclick = guard(() => setArchived(false));
 $("#btn-delete-project").onclick = guard(async () => {
   const name = state.project.name;
   const typed = prompt(`Delete "${name}" permanently?\n\nThe workspace, chats, events and usage are removed from this machine. `
-    + `A GitHub repository is not touched: requirements and chats already pushed there come back if you import it again `
-    + `(tick "Start fresh" when importing to leave them out). This cannot be undone.\n\nType the project name to confirm:`);
+    + `A GitHub repository is not touched. This cannot be undone.\n\nType the project name to confirm:`);
   if (typed === null) return;
   if (typed.trim() !== name) { toast("The name did not match; nothing was deleted", true); return; }
   await api(`/api/projects/${encodeURIComponent(state.pid)}`, { method: "DELETE" });
@@ -335,22 +334,21 @@ $("#btn-delete-project").onclick = guard(async () => {
 });
 
 // --------------------------------------------------------------- tabs
-// Older tab names (and URLs) land on the tab that took their content over. The Work tab became the Lanes tab (its id is "features").
-const TAB_ALIAS = { lanes: "features", work: "features", overview: "features", loop: "features", board: "features", tickets: "features", sprints: "features", reqs: "requirements", conversations: "chat", mockups: "chat",
-  knowledge: "code", files: "code", repo: "code", desktop: "demo", app: "demo", sandboxes: "demo" };
+// Other words for a tab: the Lanes tab's id is "features", the Sandboxes tab's "demo"; a mockup opens over the chat.
+const TAB_ALIAS = { lanes: "features", mockups: "chat", sandboxes: "demo" };
 function switchTab(tab) {
   tab = TAB_ALIAS[tab] || tab;
   if (!document.getElementById(`tab-${tab}`)?.matches(".tab")) tab = "features";  // a link to a tab that does not exist
   if (state.tab === "demo" && tab !== "demo") window.closeDemo?.();
   state.tab = tab;
   $$("#tabs button, #tab-more [data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  const more = $(`#tab-more [data-tab="${tab}"]`);  // Stories, Guidance, Quality and Usage sit in the menu of the project's name
+  const more = $(`#tab-more [data-tab="${tab}"]`);  // Guidance, Quality and Usage sit in the menu of the project's name
   $("#tab-more").classList.toggle("active", !!more);
   $("#tab-more-cur").textContent = more ? `· ${more.textContent}` : "";
   $("#tab-more").open = false;
   $$(".tab").forEach((t) => t.hidden = t.id !== `tab-${tab}`);
   ({ history: renderHistory, features: () => { window.renderBoard?.(); renderLoop(); },
-     requirements: () => window.renderRequirements?.(), stories: renderReqs, chat: () => { loadSessions(); window.loadMockupList?.(); },
+     requirements: () => window.renderRequirements?.(), chat: () => { loadSessions(); window.loadMockupList?.(); },
      code: () => { window.loadCodeWorkspaces().then(() => { loadFiles(); loadRepo(); }); loadSandbox(); renderLoop(); }, usage: loadUsage, demo: () => window.loadDemo?.(), exploitation: () => window.loadExploitation?.(),
      guidance: () => { window.loadGuidance?.(); window.renderGuidanceRows?.(state.project); },
      quality: () => { window.loadQuality?.(); renderLoop(); } }[tab] || (() => {}))();
@@ -363,7 +361,6 @@ document.addEventListener("click", (e) => { if (!$("#tab-more").contains(e.targe
 $("#loop-status").onclick = () => switchTab("features");  // its banner says what the loop waits for
 
 $("#btn-build").onclick = guard(async () => {
-  await flushReq();
   await api(`/api/projects/${state.pid}/build`, { method: "POST" });
   if (state.project?.exploiter === "only") { toast("Attack started"); switchTab("exploitation"); }
   else { toast("Loop started"); switchTab("features"); }
@@ -377,15 +374,7 @@ $("#btn-stop").onclick = guard(async () => {
 function renderMeta() {
   const p = state.project;
   $("#p-desc").value = p.description || "";
-  $("#p-answers").value = p.answers || "";
   $("#p-notes").value = (p.notes || []).join("\n");
-  const questions = p.concept?.open_questions || [];  // Thinker and Realist; answered ones leave the concept
-  $("#questions").innerHTML = (questions.length
-    ? `<div class="muted">Open questions (Thinker / Realist):</div><ul>${questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>
-      <button type="button" class="btn small" data-discuss>Answer in chat</button>` : "")
-    + (p.concerns?.length ? `<div class="muted">Realist concerns:</div><ul>${p.concerns.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : "");
-  const discuss = $("#questions [data-discuss]");
-  if (discuss) discuss.onclick = guard(() => discussOpenQuestions());
 }
 function reqStatus(r) { return r.result ? (r.result.passed ? "pass" : "fail") : ""; }
 function workingReq() {
@@ -400,16 +389,6 @@ function reqLine(r) {
   if (res.passed) return `verified in iteration ${res.iteration}`;
   if (res.check && !res.check.passed) return `test fails (exit ${res.check.exit})`;
   return "reviewer: not met";
-}
-const REQ_ST = { pass: ["Verified", "done"], fail: ["Failing", "fail"], working: ["Working", "working"], "": ["Not verified", "draft"] };
-
-// The Stories tab: user stories with the concept beside them; a row opens its detail there.
-// Edits save automatically.
-const rq = { cur: null, editing: false, timer: null, dirty: false };
-function setHtmlKeepScroll(el, html) {
-  const top = el.scrollTop;
-  el.innerHTML = html;
-  el.scrollTop = top;
 }
 // Live views re-render on every poll. Only touch the DOM when the HTML changed, and then keep what the reader is
 // doing: scroll positions, opened <details>, typed text, focus and caret. Returns whether it re-rendered.
@@ -448,187 +427,24 @@ function setHtml(el, html) {
   return true;
 }
 window.setHtml = setHtml;
-const ICON = { working: "◐", pass: "✓", fail: "✕", "": "○" };
-// A story's state follows its requirements: verified when all pass, failing when one fails.
-function storyStatus(st, reqs, working) {
-  const mine = reqs.filter((r) => st.requirements.includes(r.id));
-  if (mine.some((r) => r.id === working)) return "working";
-  if (mine.length && mine.every((r) => r.result?.passed)) return "pass";
-  return mine.some((r) => r.result && !r.result.passed) ? "fail" : "";
-}
 // A requirement's status in the list: verified, failing, being checked now, or not verified (with or without a test).
 function reqState(r, working) {
   if (r.id === working) return "working";
   const st = reqStatus(r);
   return st || (r.check?.command || r.verification === "review" ? "open" : "untested");
 }
-const RQ_PILL = { pass: "Verified", fail: "Failing", working: "Running", open: "Not verified", untested: "No test yet" };
-// A requirement on the Stories tab: only those no story covers get a row of their own.
-function looseReqHtml(r, working) {
-  const st = reqState(r, working);
-  return `<div class="rq-row by-story ${r.id === rq.cur ? "active" : ""} ${st}" data-id="${esc(r.id)}" role="button" tabindex="0">
-    <b class="rq-id">${esc(r.id)}</b><span class="rq-what"><span class="rq-name">${esc(r.title)}</span><em>${RQ_PILL[st]}</em></span>
-    <span class="rq-stories wide">cross-cutting</span><span></span></div>`;
-}
-function storyRowHtml(p, st, byId, working) {
-  const mine = st.requirements.map((id) => byId[id]).filter(Boolean), ok = mine.filter((r) => r.result?.passed).length;
-  const bad = mine.filter((r) => r.result && !r.result.passed).length, pct = (n) => mine.length ? n / mine.length * 100 : 0;
-  const state_ = storyStatus(st, p.requirements, working);
-  return `<div class="rq-row by-story ${st.id === rq.cur ? "active" : ""} ${state_}" data-id="${esc(st.id)}" role="button" tabindex="0">
-    <b class="rq-id">${esc(st.id)}</b>
-    <span class="rq-what"><span class="rq-name">${esc(st.title)}</span><em>${st.ready === false ? "Needs clarification" : REQ_ST[state_][0]}</em></span>
-    <span class="rq-stories wide">${mine.map((r) => `<a href="#" data-id="${esc(r.id)}">${esc(r.id)}</a>`).join(" ") || "no requirements yet"}</span>
-    <span class="rq-checks"><span class="rq-track ${mine.length ? "" : "none"}"><i class="ok" style="width:${pct(ok)}%"></i><i class="bad" style="width:${pct(bad)}%"></i></span>
-      <small>${ok} / ${mine.length} verified</small></span></div>`;
-}
-
-// The Stories tab: the stories, then the requirements no story covers. The Requirements tab (requirements.js) reads the
-// same project, so it is drawn along.
-function renderReqs() {
-  const p = state.project, reqs = p.requirements, sts = p.stories || [], working = workingReq();
-  $("#btn-draft").hidden = !!sts.length;  // drafting writes stories from the description: only useful before there are any
-  $("#btn-refine").hidden = !sts.length;
-  if (rq.cur && ![...sts, ...reqs].some((x) => x.id === rq.cur)) rq.cur = null;
-  const byId = Object.fromEntries(reqs.map((r) => [r.id, r])), loose = reqs.filter((r) => !(r.stories || []).length);
-  setHtml($("#req-list"), sts.length || reqs.length ? `<div class="rq-table"><div>
-      <div class="rq-head by-story"><span>ID</span><span>User story</span><span>Requirements</span><span>Verified</span></div>
-      ${sts.map((x) => storyRowHtml(p, x, byId, working)).join("")}${loose.map((r) => looseReqHtml(r, working)).join("")}</div></div>`
-    : `<div class="rq-start"><strong>No user stories yet</strong><p>Describe the product in a chat with the Thinker, add a story yourself, or draft stories from the project description.</p>
-      <div class="title-actions"><button class="hbtn primary" data-go-chat>Chat with the Thinker</button><button class="hbtn" data-go-draft>Draft from description</button></div></div>`);
-  $$("#req-list [data-id]").forEach((a) => {
-    a.onclick = guard(async (e) => {
-      e.preventDefault(); e.stopPropagation();
-      await flushReq(); await window.flushStories?.(); rq.cur = a.dataset.id; rq.editing = false; renderReqs();
-    });
-    if (a.tagName === "DIV") a.onkeydown = (e) => { if (e.target === a && (e.key === "Enter" || e.key === " ")) a.click(); };
-  });
-  const chat = $("#req-list [data-go-chat]"); if (chat) chat.onclick = () => newSession("requirements");
-  const draft = $("#req-list [data-go-draft]"); if (draft) draft.onclick = () => $("#btn-draft").click();
-  $("#req-detail").hidden = !rq.cur;
-  $("#concept-box").hidden = !!rq.cur;
-  $("#req-layout").classList.toggle("has-detail", !!rq.cur);
-  if (!rq.editing && rq.cur) renderReqPane();
-  window.renderRequirements?.();
-}
 const LOCK_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
-// The head of an open requirement or story: its id, its state, what it is locked by, then the title.
+// The head of an open requirement: its id, its state, what it is locked by, then the title.
 function paneHead(id, title, st, label, text, locked = "") {
-  return `<div class="rd-head"><div class="rd-top"><span class="rd-id">${esc(id)}</span><span class="rd-st ${st}">${esc(label)}</span><span id="req-saved" class="muted small"></span>
+  return `<div class="rd-head"><div class="rd-top"><span class="rd-id">${esc(id)}</span><span class="rd-st ${st}">${esc(label)}</span>
       <span class="spacer"></span>${locked}</div><h2>${esc(title)}</h2>${text}</div>`;
 }
-function renderReqPane() {
-  const p = state.project;
-  const story = (p.stories || []).find((x) => x.id === rq.cur);
-  if (story && window.renderStoryPane) return window.renderStoryPane(story);
-  const r = p.requirements.find((x) => x.id === rq.cur);
-  if (!r) return;
-  const st = reqState(r, workingReq()), label = RQ_PILL[st];
-  const locked = r.check?.command ? `<span class="rd-lock" title="The test is locked: the Builder cannot change it">${LOCK_ICON}Locked by QA</span>` : "";
-  const stories = (r.stories || []).map((id) => `<a href="#" data-open="${esc(id)}" class="mono">${esc(id)}</a>`).join(", ");
-  const head = paneHead(r.id, r.title, st, label, rq.editing ? "" : `${r.description ? `<p>${esc(r.description)}</p>` : ""}
-    <p class="rd-meta">${r.kind === "non_functional" ? "Non-functional" : "Functional"} · priority ${esc(r.priority)}${stories ? ` · part of ${stories}` : ""}</p>`, locked);
-  let body;
-  if (!rq.editing) {
-    body = `<div class="rd-sec"><span class="cap">Acceptance criteria</span><ul class="rd-crit">${(r.acceptance_criteria || []).map((c) => `<li>${esc(c)}</li>`).join("") || "<li>None yet: add them in Edit.</li>"}</ul></div>
-      <div class="rd-foot"><button class="hbtn primary" data-rm="edit">Edit</button><button class="hbtn" data-rm="checks">See its checks</button></div>`;
-  } else {
-    body = `<div class="note-view req-edit">
-      <label>Title<input data-f="title" value="${esc(r.title)}"></label>
-      <label>Description<textarea data-f="description" rows="3">${esc(r.description || "")}</textarea></label>
-      <label>Acceptance criteria <span class="muted">(one per line, concrete and checkable)</span>
-        <textarea data-f="acceptance_criteria" rows="${Math.min(14, Math.max(4, (r.acceptance_criteria || []).length + 2))}">${esc((r.acceptance_criteria || []).join("\n"))}</textarea></label>
-      <div class="row gap wrap">
-        <label class="inline">Kind <select data-f="kind">${[["functional", "functional"], ["non_functional", "non-functional"]].map(([x, l]) => `<option value="${x}" ${x === (r.kind || "functional") ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-        <label class="inline">Priority <select data-f="priority">${["must", "should", "could"].map((x) => `<option ${x === r.priority ? "selected" : ""}>${x}</option>`).join("")}</select></label>
-        <label class="inline">Verified by <select data-f="verification">${[["automated", "locked test"], ["review", "reviewer"]].map(([x, l]) => `<option value="${x}" ${x === r.verification ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      </div>
-      <p class="muted small">Saves automatically. A changed requirement gets a new test on the next run.</p>
-    </div><div class="rd-foot"><button class="hbtn primary" data-rm="view">Done</button><span class="spacer"></span><button class="hbtn danger" data-rm="del">Delete</button></div>`;
-  }
-  // The pane re-renders on every poll while the loop runs; keep the reader's scroll position.
-  const sameReq = $("#req-pane").dataset.req === `${r.id}:${rq.editing}`;
-  const scrolls = sameReq ? $$("#req-pane .note-view, #req-pane pre").map((el) => el.scrollTop) : [];
-  if (!sameReq) $("#req-pane")._html = null;
-  setHtml($("#req-pane"), head + body);
-  $("#req-pane").dataset.req = `${r.id}:${rq.editing}`;
-  $$("#req-pane .note-view, #req-pane pre").forEach((el, i) => { if (scrolls[i]) el.scrollTop = scrolls[i]; });
-  $$("#req-pane [data-rm]").forEach((b) => b.onclick = guard(async () => {
-    const m = b.dataset.rm;
-    if (m === "checks") return window.showRequirement(r.id);
-    if (m === "del") {
-      if (!confirm(`Delete ${r.id} "${r.title}"?`)) return;
-      state.project.requirements = state.project.requirements.filter((x) => x.id !== r.id);
-      rq.cur = null; rq.dirty = true; await flushReq(); return renderReqs();
-    }
-    await flushReq(); rq.editing = m === "edit"; renderReqPane();
-    if (rq.editing) $("#req-pane [data-f=title]")?.focus();
-  }));
-  $$("#req-pane [data-open]").forEach((a) => a.onclick = (e) => { e.preventDefault(); openStory(a.dataset.open); });
-  $$("#req-pane [data-f]").forEach((el) => el.oninput = el.onchange = () => {
-    r[el.dataset.f] = el.dataset.f === "acceptance_criteria" ? el.value.split("\n").map((s) => s.trim()).filter(Boolean) : el.value;
-    rq.dirty = true; $("#req-saved").textContent = "editing…";
-    clearTimeout(rq.timer); rq.timer = setTimeout(flushReq, 1200);
-    if (el.dataset.f === "title") $$(`#req-list [data-id="${CSS.escape(r.id)}"] .rq-name`).forEach((x) => { x.firstChild.textContent = el.value; });
-  });
-}
-async function flushReq() {
-  clearTimeout(rq.timer);
-  if (!rq.dirty) return;
-  rq.dirty = false;
-  state.project = await api(`/api/projects/${state.pid}/requirements`, { method: "PUT", body: { requirements: state.project.requirements } });
-  const el = $("#req-saved"); if (el) el.textContent = state.project.queued ? "queued for the next iteration" : "saved ✓";
-  if (!rq.editing) renderReqs();
-}
-async function saveReqs() { rq.dirty = true; await flushReq(); }
-// New requirement (optionally linked to a story); returns its id.
-async function addRequirement(title, storyId = "", kind = "functional") {
-  await flushReq();
-  const before = new Set(state.project.requirements.map((r) => r.id));
-  state.project.requirements.push({ id: "", title, description: "", acceptance_criteria: [], verification: "automated", priority: "must", kind });
-  state.project = await api(`/api/projects/${state.pid}/requirements`, { method: "PUT", body: { requirements: state.project.requirements } });
-  const id = state.project.requirements.find((r) => !before.has(r.id))?.id;
-  if (storyId && id) await window.linkRequirement?.(storyId, id);
-  rq.cur = id; rq.editing = true; renderReqs(); renderReqPane();
-  $("#req-pane [data-f=acceptance_criteria]")?.focus();
-  return id;
-}
-window.addRequirement = addRequirement;
-$("#req-new-form").onsubmit = guard(async (e) => {  // a new user story; requirements are added inside it
-  e.preventDefault();
-  const title = $("#req-new-title").value.trim(); if (!title) return $("#req-new-title").focus();
-  $("#req-new-title").value = "";
-  await window.createStory(title);
-});
-// Open a story or a requirement on the Stories tab, where it can be edited.
-function openStory(id) {
-  if (state.tab !== "stories") switchTab("stories");
-  rq.cur = id; rq.editing = false; renderReqs();
-  $("#req-detail").scrollIntoView({ behavior: "smooth", block: "nearest" });
-}
-// A link to a requirement or story from elsewhere: a requirement opens on the Requirements tab, a story on Stories.
-function openReq(id) {
-  if (state.project?.requirements.some((r) => r.id === id)) window.showRequirement(id); else openStory(id);
-}
-// Request a change: a card above the requirements.
-function toggleChangeBox(open = $("#change-box").hidden) {
-  $("#change-box").hidden = !open;
-  $("#btn-change").setAttribute("aria-expanded", open);
-  if (open) $("#change-text").focus();
-}
-$("#req-close").onclick = guard(async () => { await flushReq(); await window.flushStories?.(); rq.cur = null; rq.editing = false; renderReqs(); });
-$("#btn-change").onclick = () => toggleChangeBox();
-$("#btn-add-story").onclick = () => { $("#req-new-form").hidden = false; $("#req-new-title").focus(); };
-$("#req-new-cancel").onclick = () => { $("#req-new-form").hidden = true; $("#req-new-title").value = ""; };
-Object.assign(window, { openReq, openStory });
-window.addEventListener("beforeunload", () => { if (rq.dirty) flushReq(); });
-$("#btn-draft").onclick = guard(async () => {
-  await saveMeta(true);
-  await api(`/api/projects/${state.pid}/draft-requirements`, { method: "POST" });
-  toast("Drafting requirements…"); refreshProject();
-});
+// A link to a requirement from elsewhere opens it on the Requirements tab.
+const openReq = (id) => window.showRequirement(id);
+window.openReq = openReq;
 async function saveMeta(quiet) {
   state.project = await api(`/api/projects/${state.pid}/meta`, { method: "PUT", body: {
-    description: $("#p-desc").value, answers: $("#p-answers").value,
+    description: $("#p-desc").value,
     notes: $("#p-notes").value.split("\n").map((s) => s.trim()).filter(Boolean) } });
   if (!quiet) toast("Saved");
 }
@@ -715,44 +531,36 @@ function renderLoop() {
       <div class="mono muted">test: ${esc(plan.test?.command || "—")}</div>
       <div class="mono muted">run: start ${esc(plan.run?.start || "—")} · ready ${esc(plan.run?.ready || "—")} · smoke ${esc(plan.run?.smoke || "—")}</div>
       <div class="mono muted">structure: ${esc(plan.structure?.preset || "—")}${plan.structure?.layout?.length ? ` · ${plan.structure.layout.length} planned paths` : ""}</div>
-      ${plan.features ? featureList(plan, p.tickets || []) : `<ol>${plan.tasks.map(taskItem).join("")}</ol>`}
+      ${featureList(plan, p.tickets || [])}
       <details><summary>Contract</summary><pre class="code">${esc(plan.contract)}</pre></details></div>`
     : `<p class="muted">No plan yet. It is created when you run the loop.</p>`);
-  const added = plan && p.plan_reqs ? p.requirements.filter((r) => r.id && !p.plan_reqs.includes(r.id)) : [];
-  $("#plan-stale").innerHTML = added.length ? `<p class="small" style="color:var(--warn)">${added.length} requirement(s) were added after
-    planning (${added.map((r) => esc(r.id)).join(", ")}). The loop handles them; start over only if they change the architecture.</p>` : "";
 }
-const taskItem = (t) => `<li>${t.done ? "✅" : "⬜"} ${esc(t.title)} <span class="muted">(${esc(t.requirements.join(", ") || "—")})</span></li>`;
-// Once the Scrum Master planned a feature, its tickets are what the workers build: show them with live status.
-const TICKET_ICON = { done: "✅", in_progress: "▶", assigned: "▶", review: "🔍", qa: "🔍", reopened: "↻", blocked: "⚠", failed: "✕", cancelled: "–" };
+const TICKET_ICON = { done: "✅", in_progress: "▶", review: "🔍", qa: "🔍", blocked: "⚠", failed: "✕", cancelled: "–" };
 const ticketItem = (t) => `<li class="tk-li ${esc(t.status)}" data-ticket="${esc(t.id)}" data-feature="${esc(t.feature)}">${TICKET_ICON[t.status] || "⬜"}
-  <span class="mono small">${esc(t.id)}</span> ${esc(t.title)} <span class="muted small">${esc(t.status.replace("_", " "))}${t.type === "bug" ? " · bug" : ""}${t.parent ? ` · under ${esc(t.parent)}` : ""}</span></li>`;
-const FEATURE_BADGE = { done: ["pass", "done"], carried: ["fail", "carried over"], active: ["building", "in progress"], todo: ["", "planned"] };
+  <span class="mono small">${esc(t.id)}</span> ${esc(t.title)} <span class="muted small">${esc(t.status.replace("_", " "))}${t.type === "bug" ? " · bug" : ""}</span></li>`;
+const FEATURE_BADGE = { done: ["pass", "done"], skipped: ["", "skipped"], active: ["building", "in progress"], todo: ["", "planned"] };
 function featureList(plan, tickets = []) {
   return `<div class="features">` + plan.features.slice().reverse().map((sp) => {  // newest first
     const [cls, label] = FEATURE_BADGE[sp.status] || FEATURE_BADGE.todo;
     const mine = tickets.filter((t) => t.feature === sp.id);
-    const items = mine.length ? mine.map(ticketItem).join("") : plan.tasks.filter((t) => t.feature === sp.id).map(taskItem).join("");
-    return `<div class="feature ${esc(sp.status)}"><div class="feature-head"><b class="mono">${esc(sp.id)}</b> ${esc(sp.goal)}${(sp.after || []).length ? ` <span class="muted small">after ${esc(sp.after.join(", "))}</span>` : ""}
+    return `<div class="feature ${esc(sp.status)}"><div class="feature-head"><b class="mono">${esc(sp.id)}</b> ${esc(sp.goal)}
         <span class="badge ${cls}">${label}${sp.rounds ? ` · ${sp.rounds} round${sp.rounds > 1 ? "s" : ""}` : ""}</span></div>
       ${(sp.stories || []).length ? `<div class="small muted mono">${esc(sp.stories.join(", "))}</div>` : sp.requirements.length ? `<div class="small muted mono">${esc(sp.requirements.join(", "))}</div>` : ""}
-      ${sp.carried?.length ? `<div class="small" style="color:var(--bad)">carried over: ${esc(sp.carried.join(", "))}</div>` : ""}
-      <div class="small muted">${mine.length ? `tickets (${mine.filter((t) => t.status === "done").length}/${mine.length} done)` : "planned tasks (the Scrum Master turns them into tickets when the feature starts)"}</div>
-      <ol>${items}</ol></div>`;
+      ${mine.length ? `<div class="small muted">tickets (${mine.filter((t) => t.status === "done").length}/${mine.length} done)</div><ol>${mine.map(ticketItem).join("")}</ol>` : ""}</div>`;
   }).join("") + `</div>`;
 }
 document.addEventListener("click", (e) => {  // a ticket in the plan opens its panel
   const li = e.target.closest("[data-ticket]");
   if (li && li.closest("#plan")) window.openTicket?.(li.dataset.ticket);
 });
-// Traceability matrix: one column per verification round ("F1 r2" = feature F1, QA round 2; "TKT-3 QA" = QA of one ticket; "it 5" = hardening).
+// Traceability matrix: one column per verification round ("F1 r2" = feature F1, gate round 2; "TKT-3 QA" = QA of one ticket; "it 5" = the last check).
 const roundLabel = (h) => h.label || `it ${h.iteration}`;
 function matrixHtml(p, its) {
   return `<table class="data-table matrix"><tr><th>Story</th><th>Req</th><th>Title</th><th>Check</th>${its.map((h) => `<th class="c" title="iteration ${h.iteration}">${esc(roundLabel(h))}</th>`).join("")}<th>Now</th></tr>` +
     p.requirements.map((r) => {
       const cells = its.map((h) => `<td class="c">${h.passed.includes(r.id) ? "✅" : h.failed.includes(r.id) ? "❌" : "·"}</td>`).join("");
       const st = reqStatus(r);
-      return `<tr><td class="mono muted">${esc((r.stories || []).join(", ") || "—")}</td><td class="mono">${esc(r.id)}</td><td>${esc(r.title)}${r.kind === "non_functional" ? ` <span class="nfr">NFR</span>` : ""}</td><td class="mono muted">${r.check ? (r.check.command ? "auto" : "review") : "—"}</td>${cells}
+      return `<tr><td class="mono muted">${esc((r.stories || []).join(", ") || "—")}</td><td class="mono">${esc(r.id)}</td><td>${esc(r.title)}</td><td class="mono muted">${r.check ? (r.check.command ? "auto" : "review") : "—"}</td>${cells}
         <td>${st ? `<span class="badge ${st}">${st}</span>` : "—"}</td></tr>`;
     }).join("") + gateRows(p, its) + "</table>";
 }
@@ -804,14 +612,14 @@ async function pollEvents() {
   log.insertAdjacentHTML("beforeend", events.map(renderEvent).join(""));
   while (log.childElementCount > 1500) log.firstElementChild.remove();
   if (atBottom) log.scrollTop = log.scrollHeight;
-  if (events.some((e) => ["phase", "iteration", "verdict", "check", "requirements", "plan"].includes(e.kind))) refreshProject();
+  if (events.some((e) => ["phase", "iteration", "verdict", "check", "info", "plan"].includes(e.kind))) refreshProject();
   if (state.sid && events.some((e) => e.session === state.sid)) loadSession(state.sid);
   if (events.some((e) => e.kind === "mockup" || e.kind === "chat_done")) window.mockupEvents?.(events);
 }
 $("#log-hide-chat").onchange = () => { $("#log").innerHTML = ""; window.resetActivity?.(); state.offset = 0; pollEvents(); };
 $("#btn-replan").onclick = guard(async () => {
   if (!confirm("Start over with a new plan?\n\nThe plan, contract and ALL acceptance tests are thrown away and regenerated on the next run. Your code stays.")) return;
-  state.project = await api(`/api/projects/${state.pid}/replan`, { method: "POST" }); renderLoop(); renderReqs();
+  state.project = await api(`/api/projects/${state.pid}/replan`, { method: "POST" }); renderLoop(); window.renderRequirements?.();
   toast("Plan and checks will be regenerated on the next run");
 });
 
@@ -819,8 +627,8 @@ $("#btn-replan").onclick = guard(async () => {
 // One chat talks to the whole team: @name hands it to an agent (app/agents/chat.py AGENTS), who answers until
 // another one is named. A chat's mode is the agent that answers now.
 let CHAT_AGENTS = [
-  { name: "thinker", mode: "requirements", hint: "shapes the idea into a product concept and user stories" },
-  { name: "realist", mode: "realist", hint: "challenges the user stories and requirements and resolves concerns with you" },
+  { name: "requirements", mode: "requirements", hint: "writes and challenges the requirements with you, one short file each" },
+  { name: "architect", mode: "systems", hint: "describes the systems of the project with you: stack, layers, who talks to whom" },
   { name: "analyst", mode: "ask", hint: "answers questions about the code, plan and status; changes nothing" },
   { name: "builder", mode: "build", hint: "changes and runs the code in the sandbox" },
   { name: "designer", mode: "mockup", hint: "draws UI mockups and revises them from your markups" },
@@ -837,13 +645,12 @@ function mentionHtml(text, files) {
   for (const f of files || []) h = h.split(`#${esc(f.name)}`).join(`<span class="mention">#${esc(f.name)}</span>`);
   return h;
 }
-// Why a message waits in the chat's queue ("loop": saved by an older version, sent when the loop finishes).
-const QUEUE_WAIT = { busy: "after the current answer", question: "with your answers to the questions", loop: "when the build loop finishes" };
+// Why a message waits in the chat's queue.
+const QUEUE_WAIT = { busy: "after the current answer", question: "with your answers to the questions" };
 // A message the server held back (the chat is answering, or a question card is open) says so instead of vanishing.
 function queuedToast(r) {
   if (!r?.queued) return;
-  toast(r.reason === "change" ? `Queued as change request ${r.change}: the running loop applies it at its next step`
-    : `Queued: sent ${QUEUE_WAIT[r.reason] || "later"}`);
+  toast(`Queued: sent ${QUEUE_WAIT[r.reason] || "later"}`);
 }
 window.queuedToast = queuedToast;
 const ST_LABEL = { draft: "Draft", queued: "Queued", working: "Working", blocked: "Questions for you", waiting: "Waiting for you", idle: "Nothing open", done: "Done" };
@@ -931,8 +738,7 @@ async function loadSession(sid) {
     <p>Link an uploaded file with #, or attach one with 📎.</p></div>`);
   if (atBottom) box.scrollTop = box.scrollHeight;
   const blocked = !!s.question && !s.busy;  // a question card holds this chat until it is answered or skipped
-  const held = s.busy ? "after the current answer" : blocked ? "with your answers to the questions"
-    : state.project?.running && s.mode === "requirements" ? "as a change request for the running loop" : "";
+  const held = s.busy ? "after the current answer" : blocked ? "with your answers to the questions" : "";
   $("#btn-send").textContent = held ? "Queue" : "Send";
   $("#btn-send").title = held ? `Your message is sent ${held}` : "";
   $("#btn-chat-stop").hidden = !s.busy;
@@ -943,7 +749,7 @@ async function loadSession(sid) {
     : isPhone() ? "Ask, or use @ for an agent" : "Ask, or give an instruction. Use @ to address an agent.";
   window.showChatMockup?.(s);
   if (changed) { loadSessions(); syncHash(); }
-  if (!s.busy && s.mode === "requirements") refreshProject();
+  if (!s.busy && s.mode === "requirements") { refreshProject(); window.loadReqFiles?.(true); }
 }
 // The conversation: user messages stand alone; consecutive assistant messages from one agent form a turn (avatar,
 // name, then its text). Tool calls in a row fold into one activity line ("Used 5 tools") that opens to the calls;
@@ -984,10 +790,8 @@ function turnHtml(turn, results, busy) {
     <div class="turn-main"><div class="turn-name">${agentNameHtml(turn.agent)}</div>${body.join("")}</div></div>`;
 }
 const ACT_LABEL = {
-  update_concept: "Updated the concept", upsert_story: "Saved a story", upsert_requirement: "Saved a requirement",
   read_file: "Read a file", list_files: "Listed files", search: "Searched the code", write_file: "Wrote a file",
   edit_file: "Edited a file", run_command: "Ran a command", save_mockup: "Saved a mockup", read_mockup: "Read a mockup",
-  resolve_concern: "Resolved a concern", raise_concern: "Raised a concern", rescore_stories: "Started the rescoring",
 };
 // The one-line hint after a call's name: the path, pattern or title it worked on, else the fields it set.
 function callArg(raw) {
@@ -1088,19 +892,6 @@ async function newSession(mode = "requirements") {
   state.sid = null; await loadSessions(); await loadSession(s.id); $("#chat-input").focus();
 }
 window.newSession = newSession;
-// Open questions are answered in a Requirements chat: the latest open one, or a new one. The Thinker sees
-// the concept's open questions in its context; the composer gets a starter line the user can send or change.
-async function discussOpenQuestions(opening = "Let's go through the open questions.") {
-  if (state.tab !== "chat") switchTab("chat");
-  const sessions = await api(`/api/projects/${state.pid}/sessions`);
-  const open = sessions.filter((s) => s.mode === "requirements" && s.status !== "done").sort((a, b) => b.updated - a.updated)[0];
-  if (open) { state.sid = null; await loadSessions(); await loadSession(open.id); } else await newSession("requirements");
-  const input = $("#chat-input");
-  if (!input.value.trim()) input.value = opening;
-  input.focus();
-}
-window.discussOpenQuestions = discussOpenQuestions;
-
 $("#chat-form").onsubmit = guard(async (e) => {
   e.preventDefault();
   const text = $("#chat-input").value.trim();
@@ -1228,7 +1019,7 @@ $("#btn-new-chat").onclick = guard(() => newSession());
 $("#btn-chat-stop").onclick = guard(() => api(`/api/projects/${state.pid}/sessions/${state.sid}/stop`, { method: "POST" }));
 // Start implementation from a requirements chat: the loop is queued and its progress goes to a new chat.
 $("#btn-start-impl").onclick = guard(async () => {
-  if (!confirm("Start implementing the current user stories?\n\nThe build loop is queued and reports in a new chat (@reporter).")) return;
+  if (!confirm("Build every story you agreed?\n\nThe build loop is queued and reports in a new chat (@reporter).")) return;
   const s = await api(`/api/projects/${state.pid}/implementation`, { method: "POST" });
   toast("Implementation started");
   state.sid = null; await loadSessions(); await loadSession(s.id); refreshProject();
@@ -1267,13 +1058,13 @@ window.openFile = guard(async (path) => {
 // --------------------------------------------------------------- usage
 // Usage: totals as metric cards, one breakdown table at a time (by agent, requirement, …), steps below.
 const USAGE_VIEWS = [["by_phase", "By agent", "Agent"], ["by_tool", "By tool", "Tool"], ["by_requirement", "By requirement", "Requirement"], ["by_model", "By model", "Model"],
-  ["by_iteration", "By iteration", "Iteration"], ["by_session", "By chat", "Chat"]];
+  ["by_story", "By story", "Story"], ["by_session", "By chat", "Chat"]];
 const usageView = { cur: "by_phase", agent: "" };
 const cap = (k) => k.charAt(0).toUpperCase() + k.slice(1);
 async function loadUsage() {
-  const u = await api(`/api/projects/${state.pid}/usage`);
+  const [u, n] = await Promise.all([api(`/api/projects/${state.pid}/usage`), api(`/api/projects/${state.pid}/metrics`)]);
   state.usage = u; state.usageAt = Date.now();
-  renderUsage();
+  renderUsage(); renderNumbers(n);
   setTimeout(() => renderSteps("#usage-steps"), 0);
 }
 $("#btn-usage-reset")?.addEventListener("click", guard(async () => {
@@ -1320,11 +1111,30 @@ function renderUsage() {
         <p>Pricing: input ${pr.input_per_m}/M, output ${pr.output_per_m}/M, energy ${pr.gpu_watts} W × ${pr.kwh_price} ${esc(cur)}/kWh
           (API ${t.cost.api.toFixed(4)} + energy ${t.cost.energy.toFixed(4)} ${esc(cur)}). Configure PRICE_INPUT_PER_M, PRICE_OUTPUT_PER_M,
           GPU_WATTS and KWH_PRICE in <a href="#" data-goto="settings">Settings → Cost</a>.
-          ${u.estimated_calls ? `${u.estimated_calls} call(s) had no usage data from the server and were estimated.` : ""}</p></details>
+          ${u.estimated_calls ? `${u.estimated_calls} call(s) had no usage data from the server and were estimated.` : ""}
+          ${u.failed_calls ? `${u.failed_calls} call(s) failed: their time counts, their tokens are not known.` : ""}</p></details>
     </section>`);
   $$("#usage [data-usage-view]").forEach((b) => b.onclick = () => { usageView.cur = b.dataset.usageView; renderUsage(); });
   const pick = $("#usage-agent");
   if (pick) pick.onchange = () => { usageView.agent = pick.value; renderUsage(); };
+}
+// Did a change of Loopsmith help? The numbers of each story, the project's last, and what each stub took.
+const LADDER = ["one call", "two calls", "the big model", "a run with tools", "a dispute"];
+function renderNumbers(n) {
+  const rows = [...n.stories, n.project], kinds = Object.keys(n.project.kinds);
+  const cell = (v, text = v) => `<td class="n${v ? "" : " muted"}">${text}</td>`;
+  const steps = (r) => Object.entries(r.at_step).filter(([, c]) => c).map(([s, c]) => `${LADDER[s - 1]}: ${c}`).join(", ") || "no stub filled yet";
+  setHtml($("#usage-numbers"), `<div class="usage-table-wrap"><table class="usage-table"><thead><tr><th>Story</th><th class="n">Stubs filled</th>
+      <th class="n">Per minute</th><th class="n">At the first call</th><th class="n">Requirements per hour</th><th class="n">Disputes</th>
+      ${kinds.map((k) => `<th class="n">${esc(k)}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr class="${r.id ? "" : "sum"}"><td>${r.id ? `<b class="mono">${esc(r.id)}</b> ` : ""}${esc(r.goal)}</td>
+      ${cell(r.filled, `${r.filled} of ${r.stubs}`)}${cell(r.per_minute)}<td class="n" title="${esc(steps(r))}">${r.first_call}%</td>${cell(r.per_hour)}
+      ${cell(r.disputes, r.disputes ? `${r.disputes}, ${r.changed} changed a signature` : 0)}
+      ${kinds.map((k) => { const a = r.kinds[k]; return `<td class="n${a.calls ? "" : " muted"}" title="${num(a.calls)} calls, ${ktok(a.tokens)} tokens">${a.minutes} min</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
+    ${n.stubs.length ? `<details class="disclosure"><summary>What each stub took</summary><div class="usage-table-wrap"><table class="usage-table"><thead><tr><th>Stub</th><th>Story</th>
+      <th>Step</th><th class="n">Calls</th><th class="n">Tokens</th><th class="n">Time</th></tr></thead><tbody>${n.stubs.map((s) => `<tr><td class="mono">${esc(s.name)}</td><td>${esc(s.story)}</td>
+      <td>${s.state === "filled" ? `filled at ${s.step}, ${LADDER[s.step - 1] || ""}` : s.step ? `not filled, at ${s.step}` : "not started"}</td>
+      ${cell(s.calls)}${cell(s.tokens, ktok(s.tokens))}${cell(s.minutes, `${s.minutes} min`)}</tr>`).join("")}</tbody></table></div></details>` : ""}`);
 }
 // By tool: per agent and tool, what its outputs cost in the prompts that sent them again, and the tool calls themselves.
 function toolTable(u) {
@@ -1395,8 +1205,12 @@ $("#publish-form").onsubmit = guard(async (e) => {
   e.preventDefault();
   $("#publish-go").disabled = true;
   try {
-    const r = await api(`/api/projects/${state.pid}/git/publish`, { method: "POST",
-      body: { name: $("#publish-name").value.trim(), private: $("#publish-private").checked } });
+    const publish = (reuse) => api(`/api/projects/${state.pid}/git/publish`, { method: "POST",
+      body: { name: $("#publish-name").value.trim(), private: $("#publish-private").checked, reuse } });
+    const r = await publish(false).catch((e) => {
+      if (!/exists already/.test(e.message) || !confirm(`${e.message}.\n\nConnect the project to that repository?`)) throw e;
+      return publish(true);
+    });
     $("#git-out").hidden = false; $("#git-out").textContent = r.output || "";
     toast(r.ok ? `Pushed to ${r.repo_url.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "")}` : "Repository connected, but the push failed", !r.ok);
     state.project = await api(`/api/projects/${state.pid}`);

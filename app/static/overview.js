@@ -4,8 +4,7 @@
 
 // Tool calls and their results stay in the full log.
 const QUIET = new Set(["tool", "tool_result", "queue", "setup", "summary"]);
-const KIND_AGENT = { check: "verifier", verdict: "reviewer", gate: "verifier", dispute: "qa", warn: "qa", info: "qa", concept: "thinker",
-  requirements: "realist", plan: "architect", feature: "scrum", iteration: "loop", phase: "loop", error: "loop", clarification: "agent" };
+const KIND_AGENT = { check: "verifier", verdict: "reviewer", gate: "verifier", dispute: "qa", warn: "qa", info: "qa", plan: "architect", feature: "loop", iteration: "loop", phase: "loop", error: "loop", clarification: "agent" };
 const TARGET = /\b(?:REQ|TKT|US|CLR)-\d+\b|\bF\d+\b/;
 const activity = { items: [], raw: [] };  // raw: the events of agents on a ticket, for a lane's raw log (lanepanel.js)
 

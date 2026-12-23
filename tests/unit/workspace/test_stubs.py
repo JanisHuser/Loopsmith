@@ -153,7 +153,17 @@ def test_what_is_no_contract_line_is_named_with_its_place(tmp_path):
     (tmp_path / "mod.py").write_text("# @calls lost\n\n# @returns x\n# @refuses ValueError\ndef f() -> None:\n"
                                      "    raise NotImplementedError\n")
     lost, when, tag = sorted(stubs.contract_problems(tmp_path), key=lambda x: ("line 1" not in x, x))
-    assert lost.startswith("mod.py line 1: `# @calls lost` belongs to no function") and "above its decorators" in lost
+    assert lost.startswith("mod.py line 1: `# @calls lost` belongs to no function: what follows it is `def f() -> "
+                           "None:`") and "above its decorators" in lost and "never the first line of a file" in lost
     assert tag.startswith("mod.py:f: `@returns` is no contract line") and "does not say when" in when
     (tmp_path / "mod.py").write_text(CONTRACTED)
     assert stubs.contract_problems(tmp_path) == []
+
+
+def test_a_contract_line_above_the_block_that_runs_the_program_is_told_to_make_a_function(tmp_path):
+    (tmp_path / "calc.py").write_text("import sys\n\n# @serves add/print-a-sum\n# @calls add\n"
+                                      "if __name__ == \"__main__\":\n    print(sys.argv)\n")
+    serves, calls = stubs.contract_problems(tmp_path)
+    assert serves.startswith("calc.py line 3: `# @serves add/print-a-sum` belongs to no function: what follows it "
+                             "is `if __name__ == \"__main__\":`. It stands above the block that runs the program")
+    assert "into a function of its own" in serves and "one line that calls it" in calls

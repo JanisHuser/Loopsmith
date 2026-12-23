@@ -5,7 +5,7 @@ import threading
 
 from ..agents.verifier import Verifier, dispute_note, flaw_note, hollow
 from ..core import store
-from ..project import checkrules, feature_plan, filed, tickets
+from ..project import checkrules, filed, tickets
 from ..workspace import appstate, clones, deps
 from ..workspace.shell import run_shell
 from . import runner
@@ -47,19 +47,12 @@ GREEN = ("error: not registered yet: `{cmd}` PASSES in full ({summary}), althoug
          "is then taken as one that passed before its tickets were built.")
 
 
-def unstarted(p: dict, rid: str, later: set[str] | None = None, lane: str | None = None) -> list[str]:
-    """The tickets that build what the requirement's check is held to now and that nobody has started: while there
-    is one, that is not built. A ticket in work or sent back by QA is left out (its code may be all there), and so
-    is a bug. later: the criteria a later feature delivers (not held now); a ticket for those alone does not count,
-    and one that names no criteria counts only in the feature whose lane this is (`lane`)."""
-    later = later or set()
-
-    def held(t: dict) -> bool:
-        named = set(t.get("criteria") or [])
-        return bool(named - later) if named else not later or t.get("feature") == lane
+def unstarted(p: dict, rid: str) -> list[str]:
+    """The tickets that build the requirement and that nobody has started: while there is one, it is not built. A
+    ticket in work or sent back by QA is left out (its code may be all there), and so is a bug."""
     return [t["id"] for t in tickets.all_(p)
-            if rid in (t.get("requirements") or []) and t["status"] in ("backlog", "ready") and t.get("type") != "bug"
-            and not t.get("attempts") and not t.get("reopens") and tickets.is_leaf(p, t) and held(t)]
+            if rid in (t.get("requirements") or []) and t["status"] == "ready" and t.get("type") != "bug"
+            and not t.get("attempts") and not t.get("reopens")]
 
 
 def passes_unbuilt(pid: str, req: dict, command: str) -> str:
@@ -71,14 +64,12 @@ def passes_unbuilt(pid: str, req: dict, command: str) -> str:
     itself) is no reason to refuse."""
     p = store.load(pid)
     plan = p.get("plan") or {}
-    feature = next((f for f in plan.get("features") or [] if f["id"] == store.lane(pid)), None)
-    later = feature_plan.later_criteria(plan, feature)
-    waiting = unstarted(p, req["id"], later, store.lane(pid))
+    waiting = unstarted(p, req["id"])
     if not waiting:
         return ""
     from . import verify  # verify imports this module
     try:
-        result = verify.run_check(store.workspace(pid), {**req, "check": {"command": command}}, later, plan)
+        result = verify.run_check(store.workspace(pid), {**req, "check": {"command": command}}, plan)
     except Exception as e:  # whatever the run dies of: the check is judged in the QA round then
         store.emit(pid, "warn", f"{req['id']}: the new check could not be tried before it was registered: {e}")
         return ""
@@ -128,19 +119,14 @@ ASIDE = "no automated check: `{cmd}` said nothing about the code and the Verifie
 def flaws(pid: str, p: dict, req: dict, chk: dict | None = None) -> list[str]:
     """Why the requirement's check (or `chk` in its place) says nothing about the code: it cannot pass whatever the
     code does, tests of it cannot fail, or the test file it names is not there (project/checkrules.py); [] when it
-    counts or there is none.
-    In a feature's lane the check is not held to the criteria another unfinished feature delivers: a test they lack
-    is missing only once that feature runs."""
+    counts or there is none."""
     cmd = (chk or req.get("check") or {}).get("command") or ""
     if not cmd:
         return []
     ws = store.workspace(pid)
     if why := checkrules.hollow(cmd, ws):  # its test file is not there (any more): pytest would end on "not found"
         return [why]
-    plan = p.get("plan") or {}
-    feature = next((f for f in plan.get("features") or [] if f["id"] == store.lane(pid)), None)
-    return checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), plan, checkrules.stacks(ws),
-                            later=feature_plan.later_criteria(plan, feature))
+    return checkrules.flaws(req, cmd, checkrules.sources(ws, cmd), p.get("plan") or {}, checkrules.stacks(ws))
 
 
 _rewriting: dict[tuple[str, str], threading.Lock] = {}
@@ -148,8 +134,7 @@ _guard = threading.Lock()
 
 
 def _one_at_a_time(pid: str, rid: str) -> threading.Lock:
-    """Features run side by side and each looks at the checks of the features before it: the check of one
-    requirement is written again by one lane at a time; the next one finds it done."""
+    """The check of one requirement is written again by one job at a time; the next one finds it done."""
     with _guard:
         return _rewriting.setdefault((pid, rid), threading.Lock())
 

@@ -27,11 +27,11 @@ lives for one use only (`with fresh_prod(ws)`): made afresh, like a clean deploy
 main workspace's dev sandbox is removed once idle (app/workspace/idle.py). A sandbox is created with Terraform
 (app/workspace/provision/, the SANDBOX_PROVIDER), or with the Docker SDK when no terraform binary is installed. Its
 first start applies the profile's playbooks and saves the result as the project's provisioned image
-(playbooks.env_tag); every later sandbox of that profile starts from it. A project without playbooks still runs the
-old .loopsmith/sandbox/setup.sh.
+(playbooks.env_tag); every later sandbox of that profile starts from it.
 
 Storage: in Docker, Loopsmith's data lives on a named volume (LOOPSMITH_DATA_VOLUME) and the sandbox mounts the
-project's sub-path of it. Running Loopsmith natively, set LOOPSMITH_DATA_HOST_PATH to bind-mount instead.
+project's sub-path of it. Started without Docker, its data folder is mounted (LOOPSMITH_DATA_HOST_PATH: that folder's
+path as the Docker daemon knows it, when it is another one).
 """
 import os
 import re
@@ -49,7 +49,8 @@ from .provision import SandboxError
 from .provision import terraform as tf
 
 DATA_VOLUME = os.environ.get("LOOPSMITH_DATA_VOLUME", "")
-DATA_HOST_PATH = os.environ.get("LOOPSMITH_DATA_HOST_PATH", "")
+IN_DOCKER = Path("/.dockerenv").exists()
+DATA_HOST_PATH = os.environ.get("LOOPSMITH_DATA_HOST_PATH", "" if IN_DOCKER else str(config.DATA_DIR))
 BUILD_CONTEXT = Path(__file__).resolve().parents[2] / "sandbox"
 LABEL = "loopsmith.project"
 DISPLAY = ":99"
@@ -73,13 +74,15 @@ def _docker():
 
 
 def enabled() -> bool:
-    return config.SANDBOX == "container" and bool(DATA_VOLUME or DATA_HOST_PATH)
+    """Whether commands run in sandboxes. When they should and cannot (problem), they do not run at all."""
+    return bool(config.SANDBOX == "container")
 
 
 def problem() -> str:
-    """Why commands run unsandboxed although sandboxes are wanted; '' when they do not. Asks no Docker."""
-    if config.SANDBOX == "container" and not (DATA_VOLUME or DATA_HOST_PATH):
-        return "no LOOPSMITH_DATA_VOLUME / LOOPSMITH_DATA_HOST_PATH configured; commands run unsandboxed"
+    """Why no sandbox can be made; '' when one can. Asks no Docker."""
+    if enabled() and not (DATA_VOLUME or DATA_HOST_PATH):
+        return ("Loopsmith runs in Docker and does not know where its data is: set LOOPSMITH_DATA_VOLUME (the name of "
+                "the volume) or LOOPSMITH_DATA_HOST_PATH (the folder on the host)")
     return ""
 
 
@@ -92,7 +95,7 @@ def info() -> dict:
         try:
             _docker().ping()
             out["docker"] = "ok"
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             out["docker"] = f"unreachable: {e}"
     return out
 
@@ -191,27 +194,10 @@ def _disconnect(c) -> None:
         raise SandboxError(f"{c.name} could not be taken off the network: {', '.join(_networks(c))}")
 
 
-LEAF_SEP = "."  # a leaf's workspace is "F1.TKT-7": feature ids and ticket ids never hold a dot
-
-
-def leaf_box(sid: str, tid: str) -> str:
-    """The workspace of leaf `tid` of feature `sid` built in a clone of its own (app/workspace/leafclones.py)."""
-    return f"{sid}{LEAF_SEP}{tid}"
-
-
-def split_leaf(box: str) -> tuple[str, str] | None:
-    """(feature, leaf) of a leaf's workspace, None for any other."""
-    sid, sep, tid = box.partition(LEAF_SEP)
-    return (sid, tid) if sep and sid and tid else None
-
-
 def _rel(sid: str) -> str:
-    """The workspace's folder inside the project's data: main, the user's demo, an arena, a feature's clone or the
-    clone of one of its leaves."""
+    """The workspace's folder inside the project's data: main, the user's demo, an arena or a story's clone."""
     if is_arena(sid):
         return f"{ARENA}/{sid}/workspace"
-    if parts := split_leaf(sid):
-        return f"features/{parts[0]}/leaves/{parts[1]}/workspace"
     return "workspace" if not sid else "demo/workspace" if sid == DEMO else f"features/{sid}/workspace"
 
 
@@ -238,7 +224,7 @@ def uses_terraform() -> bool:
 
 def key_for(cwd: Path) -> tuple[str, str] | None:
     """(project id, feature id) of the workspace cwd is in: feature '' for the main workspace, DEMO for the user's
-    demo, arena_box(...) for the exploiter's, leaf_box(...) for a leaf's clone; None outside one."""
+    demo, arena_box(...) for the exploiter's; None outside one."""
     from ..core import store
     try:
         rel = Path(cwd).resolve().relative_to(Path(store.PROJECTS_DIR).resolve())
@@ -249,8 +235,6 @@ def key_for(cwd: Path) -> tuple[str, str] | None:
         return parts[0], ""
     if len(parts) >= 3 and parts[1] == DEMO and parts[2] == "workspace":
         return parts[0], DEMO
-    if len(parts) >= 6 and parts[1] == "features" and parts[3] == "leaves" and parts[5] == "workspace":
-        return parts[0], leaf_box(parts[2], parts[4])
     if len(parts) >= 4 and parts[1] in ("features", ARENA) and parts[3] == "workspace":
         return parts[0], parts[2]
     return None
@@ -296,6 +280,7 @@ def ensure_image():
             raise SandboxError(f"could not build sandbox image: {e}") from e
 
 
+MAX_PROCESSES = 4096  # a command that starts processes without end stops here
 MOUNTS = "v3"  # one read-write mount of the workspace (v2 had .loopsmith/ read-only on top)
 
 
@@ -337,10 +322,22 @@ def _current(c, env_tag: str) -> bool:
                for k in ("loopsmith.mounts", "loopsmith.desktop", "loopsmith.image", "loopsmith.env"))
 
 
+def _limit_processes(sandbox_name: str, pid: str) -> None:
+    """MAX_PROCESSES for a sandbox Terraform made: its Docker provider has no such field, the Docker API has."""
+    from ..core import store
+    try:
+        api = _docker().api
+        api._raise_for_status(api._post_json(api._url("/containers/{0}/update", sandbox_name),
+                                             data={"PidsLimit": MAX_PROCESSES}))
+    except Exception as e:  # the sandbox works without it
+        store.emit(pid, "warn", f"sandbox {sandbox_name}: the number of its processes could not be limited: {e}")
+
+
 def _create(s: provision.SandboxSpec, pid: str) -> None:
     """Create the sandbox: with Terraform when it is installed, else with the Docker SDK."""
     if uses_terraform():
         tf.apply(provision.get(), s, state_root(pid))
+        _limit_processes(s.name, pid)
         return
     m = s.mounts[0]
     mount: dict[str, object] = {"Type": m["type"], "Source": m["source"], "Target": m["target"]}
@@ -349,7 +346,7 @@ def _create(s: provision.SandboxSpec, pid: str) -> None:
     _docker().containers.create(
         s.image, name=s.name, working_dir=s.working_dir, labels=s.labels, init=s.init, mounts=[mount],
         hostname=s.hostname, shm_size=s.shm_size, mem_limit=s.memory,
-        nano_cpus=int(s.cpus * 1e9) if s.cpus else None, environment=s.env)
+        nano_cpus=int(s.cpus * 1e9) if s.cpus else None, environment=s.env, pids_limit=MAX_PROCESSES)
 
 
 def _destroy(sandbox_name: str, pid: str) -> None:
@@ -374,6 +371,8 @@ def ensure(pid: str, sid: str = "", prof: str | None = None):
     """Return the running sandbox container of the project's main workspace (or feature sid's clone) for the
     profile (default: the current one), creating and provisioning it if needed."""
     import docker
+    if why := problem():
+        raise SandboxError(why)
     prof = effective_profile(pid, sid, prof)
     sandbox_name = name(pid, sid, prof)
     env_tag = playbooks.env_tag(pid, prof, workspace_dir(pid, sid), config.SANDBOX_IMAGE)
@@ -395,8 +394,6 @@ def ensure(pid: str, sid: str = "", prof: str | None = None):
                 c.start()
             if env_tag and image == config.SANDBOX_IMAGE:
                 _provision(pid, sid, prof, sandbox_name, env_tag)
-            elif not env_tag:
-                _apply_env_script(pid, c)
         elif c.status != "running":
             c.start()
         if sandbox_name in _cut_off:  # whatever made or started it: an attack never reaches the network
@@ -439,14 +436,13 @@ def _provision(pid: str, sid: str, prof: str, sandbox_name: str, env_tag: str) -
     store.emit(pid, "info", f"sandbox {sandbox_name}: provisioned with {'+'.join(kinds)}, cached as {env_tag}")
 
 
-_WORKSPACES = ("workspace", "demo/workspace", "features/*/workspace", "features/*/leaves/*/workspace",
-               f"{ARENA}/*/workspace")
+_WORKSPACES = ("workspace", "demo/workspace", "features/*/workspace", f"{ARENA}/*/workspace")
 
 
 def _in_use(pid: str, prof: str) -> set[str]:
     """The images of this profile some workspace of the project still starts from: its playbooks' tag, and that tag's
-    failed one. Leaves built side by side can have playbooks of their own (one broke base.yml, the feature's is fine):
-    pruning their images by "not the newest" made each evict the other's, and every sandbox ran the playbooks again."""
+    failed one. A story's clone can have playbooks of its own (it broke base.yml, development's is fine): pruning
+    images by "not the newest" made each evict the other's, and every sandbox ran the playbooks again."""
     root = workspace_dir(pid).parent
     tags = {playbooks.env_tag(pid, prof, ws, config.SANDBOX_IMAGE)
             for pattern in _WORKSPACES for ws in root.glob(pattern) if ws.is_dir()}
@@ -461,23 +457,6 @@ def _keep(pid: str, prof: str, sandbox_name: str, tag: str) -> None:
     for old in p.list_images(playbooks.image_prefix(pid, prof)):
         if old not in keep:
             p.remove_image(old)
-
-
-ENV_SCRIPT = "/workspace/.loopsmith/sandbox/setup.sh"
-
-
-def env_script_command() -> list[str]:
-    """Runs the DevOps agent's old setup script if the project has one and no playbooks yet."""
-    return ["bash", "-lc", f"[ ! -f {ENV_SCRIPT} ] || timeout -k 5 1800 bash {ENV_SCRIPT}"]
-
-
-def _apply_env_script(pid: str, c) -> None:
-    from ..core import store
-    res = c.exec_run(env_script_command(), workdir="/workspace", environment={"CI": "1", "TERM": "dumb"})
-    if res.exit_code:
-        out = (res.output or b"").decode("utf-8", "replace")
-        store.emit(pid, "warn", f"sandbox recreated, but the environment script failed (exit {res.exit_code}):\n"
-                                f"{out[-1500:]}")
 
 
 def run(pid: str, cmd: str, timeout: int, sid: str = "") -> tuple[int, str]:
@@ -512,7 +491,7 @@ def status(pid: str) -> dict:
                 "desktop": c.status == "running" and c.labels.get("loopsmith.desktop") == "1"}
     except docker.errors.NotFound:
         return {**base, **extra, "state": "not created (starts with the first command)"}
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return {**base, "state": f"error: {e}"}
 
 
@@ -640,12 +619,12 @@ class PortStream:
         import socket
         try:
             self._raw.shutdown(socket.SHUT_RDWR)  # wakes a thread blocked in read()
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         for s in (self._raw, self._sock):
             try:
                 s.close()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
 
@@ -657,17 +636,17 @@ CONSOLE_CHARS = 40_000
 # Runs detached in the sandbox. Stops the previous app (its whole process group), opens a terminal window on the
 # desktop that runs $APP_CMD, then - for web apps - waits until it answers and opens $APP_URL in the browser.
 _APP_SCRIPT = r"""
-pidf=%(pidf)s
+pidf=PIDFILE
 if [ -f "$pidf" ]; then
   pg=$(cat "$pidf"); kill -TERM -- "-$pg" 2>/dev/null; sleep 1; kill -KILL -- "-$pg" 2>/dev/null; rm -f "$pidf"
 fi
 [ "$APP_STOP_ONLY" = 1 ] && exit 0
 cd /workspace
-rm -f %(out)s
+rm -f OUTPUT
 i=0  # a sandbox that was just created may still be starting its X server
 while [ ! -S /tmp/.X11-unix/X99 ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i + 1)); done
 setsid xterm -geometry 120x32+0+0 -T "Loopsmith app" -e bash -lc \
-  'echo "\$ $APP_CMD"; echo; SHELL=/bin/bash script -qefc "$APP_CMD" %(out)s; c=$?; echo; \
+  'echo "\$ $APP_CMD"; echo; SHELL=/bin/bash script -qefc "$APP_CMD" OUTPUT; c=$?; echo; \
    echo "[app exited with code $c - press Enter to close]"; read _' \
   >/tmp/loopsmith-app.log 2>&1 &
 echo $! >"$pidf"
@@ -680,7 +659,7 @@ while [ $i -lt "$APP_WAIT" ]; do
   sleep 1; i=$((i + 1))
 done
 browser "$APP_URL"
-""" % {"pidf": APP_PID_FILE, "out": APP_OUTPUT}
+""".replace("PIDFILE", APP_PID_FILE).replace("OUTPUT", APP_OUTPUT)
 
 
 def app_start(pid: str, command: str, url: str = "", ready: str = "", wait: int = 300, box: str = ""):

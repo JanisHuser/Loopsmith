@@ -47,7 +47,7 @@ def status() -> dict:
         r = httpx.get(f"{API}/user", headers=_headers(), timeout=10)
         return {"configured": True, "ok": r.status_code == 200, "login": r.json().get("login"),
                 "owner": config.GITHUB_OWNER or r.json().get("login")}
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return {"configured": True, "ok": False, "error": str(e)}
 
 
@@ -81,21 +81,16 @@ def _create(owner: str, name: str, private: bool, description: str, me: str) -> 
     return r.json()["clone_url"]
 
 
-def create_repo(name: str, private: bool = True, description: str = "") -> str:
-    if not config.GITHUB_TOKEN:
-        raise RuntimeError("GITHUB_TOKEN is not set")
-    me = _login()
-    return _create(config.GITHUB_OWNER or me, repo_name(name), private, description, me)
-
-
-def ensure_repo(name: str, private: bool = True, description: str = "") -> tuple[str, bool]:
-    """The repo loopsmith-<name> under GITHUB_OWNER (or the token's user): reused if it exists, else created.
-    Returns (clone URL, created)."""
+def ensure_repo(name: str, private: bool = True, description: str = "", reuse: bool = False) -> tuple[str, bool]:
+    """The repo loopsmith-<name> under GITHUB_OWNER (or the token's user), created now. One that exists is somebody's:
+    it is used only when the user said so (reuse). Returns (clone URL, created)."""
     if not config.GITHUB_TOKEN:
         raise RuntimeError("no GitHub token: set GITHUB_TOKEN in Settings")
     me = _login()
     owner, name = config.GITHUB_OWNER or me, repo_name(name)
     url = _find_repo(owner, name)
+    if url and not reuse:
+        raise RuntimeError(f"{owner}/{name} exists already: pick another name, or connect it on purpose")
     return (url, False) if url else (_create(owner, name, private, description, me), True)
 
 
@@ -171,8 +166,9 @@ def push_or_create(ws: Path, url: str, branch: str, private: bool = True,
     return code, f"Created {owner}/{name} on GitHub.\n{out}", True
 
 
-def pull(ws: Path, branch: str) -> tuple[int, str]:
-    return git(ws, "pull", "--rebase", "--autostash", "origin", branch, timeout=300)
+def fetch(ws: Path, branch: str) -> bool:
+    """Bring origin/<branch> up to date. False when the remote has no such branch or does not answer."""
+    return git(ws, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}", timeout=300)[0] == 0
 
 
 def _owner_repo(url: str) -> tuple[str, str]:
@@ -189,6 +185,7 @@ def default_branch(url: str) -> str:
 
 
 def open_pr(url: str, branch: str, base: str, title: str, body: str) -> str:
+    """The pull request of `branch`: a new one, or the open one with this title and body."""
     owner, repo = _owner_repo(url)
     r = httpx.post(f"{API}/repos/{owner}/{repo}/pulls", headers=_headers(), timeout=30,
                    json={"title": title, "head": branch, "base": base, "body": body})
@@ -196,7 +193,7 @@ def open_pr(url: str, branch: str, base: str, title: str, body: str) -> str:
         r2 = httpx.get(f"{API}/repos/{owner}/{repo}/pulls", headers=_headers(),
                        params={"head": f"{owner}:{branch}", "state": "open"}, timeout=10)
         if r2.status_code == 200 and r2.json():
-            return r2.json()[0]["html_url"]
+            r = httpx.patch(r2.json()[0]["url"], headers=_headers(), timeout=30, json={"title": title, "body": body})
     if r.status_code not in (200, 201):
         raise RuntimeError(f"GitHub PR failed: {r.status_code} {r.text[:300]}")
     return r.json()["html_url"]

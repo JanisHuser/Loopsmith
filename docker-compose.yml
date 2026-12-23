@@ -11,9 +11,10 @@ services:
   loopsmith:
     image: ${LOOPSMITH_REGISTRY:-ghcr.io/janishuser}/loopsmith:${LOOPSMITH_TAG:-latest}
     ports:
-      - "${LOOPSMITH_PORT:-8090}:8090"
+      # On this machine only. LOOPSMITH_BIND=0.0.0.0 opens it to the network; it asks for the access key either way.
+      - "${LOOPSMITH_BIND:-127.0.0.1}:${LOOPSMITH_PORT:-8090}:8090"
       # The web UI of the app in your demo (Sandboxes page): an origin of its own, apart from Loopsmith's pages.
-      - "${LOOPSMITH_APP_PORT:-8091}:${LOOPSMITH_APP_PORT:-8091}"
+      - "${LOOPSMITH_BIND:-127.0.0.1}:${LOOPSMITH_APP_PORT:-8091}:${LOOPSMITH_APP_PORT:-8091}"
     env_file:
       - path: .env        # optional: everything can be configured in the web UI instead
         required: false
@@ -30,7 +31,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/healthz"]
       interval: 30s
       timeout: 5s
       start_period: 20s
@@ -59,7 +60,7 @@ services:
     profiles: ["gpu"]
     image: ${LOOPSMITH_REGISTRY:-ghcr.io/janishuser}/loopsmith-modelhost:${LOOPSMITH_TAG:-latest}
     environment:
-      HOST_TOKEN: ${MODEL_HOST_TOKEN:-change-me}
+      HOST_TOKEN: ${MODEL_HOST_TOKEN:-}   # without one the model host does not start
       HF_TOKEN: ${HF_TOKEN:-}
     ports:
       - "8079:8079"

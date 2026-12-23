@@ -17,29 +17,6 @@ def test_repo_name_is_prefixed(name, expected):
     assert github.repo_name(name) == expected
 
 
-def test_create_repo_sends_the_prefixed_name(monkeypatch):
-    sent = {}
-
-    class Resp:
-        def __init__(self, code, data):
-            self.status_code, self._data, self.text = code, data, ""
-
-        def json(self):
-            return self._data
-
-    monkeypatch.setattr(config, "GITHUB_TOKEN", "t", raising=False)
-    monkeypatch.setattr(config, "GITHUB_OWNER", "", raising=False)
-    monkeypatch.setattr(github.httpx, "get", lambda *a, **k: Resp(200, {"login": "me"}))
-
-    def post(url, **kw):
-        sent.update(kw["json"])
-        return Resp(201, {"clone_url": f"https://github.com/me/{kw['json']['name']}.git"})
-
-    monkeypatch.setattr(github.httpx, "post", post)
-    assert github.create_repo("calc") == "https://github.com/me/loopsmith-calc.git"
-    assert sent["name"] == "loopsmith-calc"
-
-
 class _Resp:
     def __init__(self, code, data):
         self.status_code, self._data, self.text = code, data, ""
@@ -77,9 +54,11 @@ def test_ensure_repo_creates_a_missing_repo(gh):
     assert gh["created"] == [("me", "loopsmith-calc", False)]
 
 
-def test_ensure_repo_reuses_an_existing_repo(gh):
+def test_ensure_repo_takes_an_existing_repo_only_on_purpose(gh):
     gh["repos"].add("me/loopsmith-calc")
-    assert github.ensure_repo("calc") == ("https://github.com/me/loopsmith-calc.git", False)
+    with pytest.raises(RuntimeError, match="exists already"):
+        github.ensure_repo("calc")
+    assert github.ensure_repo("calc", reuse=True) == ("https://github.com/me/loopsmith-calc.git", False)
     assert gh["created"] == []
 
 
@@ -201,3 +180,22 @@ def test_set_upstream_adds_a_fetch_only_remote(tmp_path):
     github.set_upstream(tmp_path, "https://github.com/octo/calc.git")
     assert github.git(tmp_path, "remote", "get-url", "upstream")[1].strip() == "https://github.com/octo/calc.git"
     assert github.git(tmp_path, "remote", "get-url", "--push", "upstream")[1].strip() == "no-push"
+
+
+def test_a_second_request_for_review_updates_the_open_one(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(github.httpx, "post", lambda url, **kw: Reply(422, {}, "A pull request already exists"))
+    monkeypatch.setattr(github.httpx, "get", lambda url, **kw: Reply(200, [{"url": "https://api/pulls/7"}]))
+    monkeypatch.setattr(github.httpx, "patch", lambda url, **kw: sent.update({url: kw["json"]}) or Reply(
+        200, {"html_url": "https://github.com/o/r/pull/7"}))
+    got = github.open_pr("https://github.com/o/r", "work", "main", "Loopsmith: r", "## Add\n- Add two numbers\n")
+    assert got.endswith("/pull/7")
+    assert sent == {"https://api/pulls/7": {"title": "Loopsmith: r", "body": "## Add\n- Add two numbers\n"}}
+
+
+class Reply:
+    def __init__(self, status, data, text=""):
+        self.status_code, self._data, self.text = status, data, text
+
+    def json(self):
+        return self._data

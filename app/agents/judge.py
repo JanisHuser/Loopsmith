@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import ClassVar
 
 from ..core import guidance
-from ..project import notes, tickets
+from ..project import mockups, notes, tickets
 from . import task_tools
 from .base import ToolAgent
 from .briefs import user_notes
@@ -34,7 +34,8 @@ class Judge(ToolAgent):
 
     def rules(self) -> str:
         """What every judge reads after its case: the project's notes, the user's wishes and the guidance."""
-        return f"{notes.context(self.pid)}{user_notes(self.project)}{guidance.prompt(self.project, 'reviewer')}"
+        return (f"{notes.context(self.pid)}{mockups.context(self.pid)}{user_notes(self.project)}"
+                f"{guidance.prompt(self.project, 'reviewer')}")
 
     def verdict(self) -> dict:
         res: dict = {}

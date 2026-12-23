@@ -16,6 +16,5 @@ Typical causes that look like a code bug and are not:
   allow_rewrite for the other with that reason, and delete it.
 - A package is missing: load the skill `environment`.
 - The locked check contradicts its requirement: load the skill `disputed-check`.
-- The task is more than one run can do: load the skill `split-ticket`.
 - The requirement can be read in two ways: call ask_clarification with your assumption.
 5. Run the failing test again, then all of them.

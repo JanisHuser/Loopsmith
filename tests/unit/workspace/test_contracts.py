@@ -11,7 +11,7 @@ PY = '''import x
 @router.post("/")
 async def create_recipe(recipe):
     """Store it."""
-'''.split("\n")
+'''.split("\n")  # noqa: SIM905  (a file, as it reads)
 
 
 def test_the_lines_above_a_function_are_its_contract():
@@ -25,9 +25,8 @@ def test_the_lines_above_a_function_are_its_contract():
 def test_one_parser_reads_every_language():
     ts = ["// @calls toGrams, Recipe.total", "// @refuses RangeError when servings is below 1",
           "export function scale(recipe: Recipe, servings: number): Recipe {"]
-    got = contracts.above(ts, 3, contracts.mark_of("src/scale.ts"))
+    got = contracts.above(ts, 3, "//")
     assert got.calls == ("toGrams", "Recipe.total") and got.refuses == (Refusal("RangeError", "servings is below 1"),)
-    assert contracts.mark_of("a/b.py") == "#" and contracts.mark_of("a.tsx") == "//" and contracts.mark_of("a.md") == ""
 
 
 def test_a_function_without_tagged_lines_has_no_contract():

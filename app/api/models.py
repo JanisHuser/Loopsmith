@@ -75,13 +75,3 @@ def set_model_role(body: RoleIn):
     config.update({body.role: body.model})
     return {"model": body.model, "role": body.role}
 
-
-class UseIn(BaseModel):
-    base_url: str
-    model: str
-
-
-@router.post("/api/models/use")
-def use_model(body: UseIn):
-    config.update({"LLM_BASE_URL": body.base_url, "LLM_MODEL": body.model})
-    return {"ok": True}

@@ -1,9 +1,9 @@
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import sessions as api
 from app.core import store
+
+from .. import signed
 
 
 @pytest.fixture
@@ -12,7 +12,7 @@ def client(monkeypatch, tmp_path):
     pid = store.create_project("calc", "a calculator")["id"]
     app = FastAPI()
     app.include_router(api.router)
-    return TestClient(app), pid
+    return signed.client(app), pid
 
 
 def test_upload_list_and_download_a_file(client):
@@ -36,6 +36,5 @@ def test_a_message_with_an_unknown_file_is_refused(client):
 def test_the_chat_agents_are_listed_and_a_new_chat_has_a_neutral_title(client):
     c, pid = client
     names = [a["name"] for a in c.get("/api/chat-agents").json()]
-    assert names == ["thinker", "realist", "analyst", "builder", "designer", "honeypot", "reporter", "requirements",
-                     "architect"]
+    assert names == ["requirements", "architect", "analyst", "builder", "designer", "honeypot", "reporter"]
     assert c.post(f"/api/projects/{pid}/sessions", json={}).json()["title"] == "New chat"

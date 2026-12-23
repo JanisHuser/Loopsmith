@@ -1,4 +1,4 @@
-"""The Architect: the implementation plan and its contract (layout, interfaces, commands, tasks, features).
+"""The Architect: the implementation plan and its contract (stack, layout, interfaces, commands).
 
 Architect.write_plan() asks once and returns the validated plan; app/loop/planning.py checks it against the structure
 rules, asks again with the findings, and saves it. PlanRepair corrects its commands when they turn out wrong.
@@ -6,34 +6,36 @@ rules, asks again with the findings, and saves it. PlanRepair corrects its comma
 from ..core import guidance, store
 from ..project import mockups, notes, plan_commands, system_files
 from .base import OneShot
-from .briefs import all_reqs, all_stories, existing_code, existing_note, file_tree, user_notes
+from .briefs import all_reqs, existing_code, existing_note, file_tree, user_notes
+
+
+LOOPSMITHS = (".loopsmith", "docs/requirements", "docs/architecture")  # in every project; no part of a plan
 
 
 def validate_plan(d) -> None:
     assert isinstance(d, dict), "must be an object"
-    assert d.get("contract") and d.get("tasks"), "need 'contract' and 'tasks'"
-    for i, t in enumerate(d["tasks"], 1):
-        assert t.get("title"), f"task {i} needs a title"
-        t["id"] = f"T{i}"
-        t.setdefault("details", "")
-        t.setdefault("requirements", [])
-        t["done"] = False
+    assert d.get("contract"), "need 'contract'"
+    if isinstance(d["contract"], list):  # an 8B: one string per line. Every reader gets text
+        d["contract"] = "\n".join(str(x) for x in d["contract"])
+    for extra in ("tasks", "features"):  # the stories are the plan's features, from their files
+        d.pop(extra, None)
     d.setdefault("stack", "")
     d["setup_command"] = plan_commands.cleaned(str(d.get("setup_command") or ""))  # no stdlib module as a package
-    d["test"] = {"command": str((d.get("test") or {}).get("command") or "")}
+    d["test"] = {"command": plan_commands.from_the_root(str((d.get("test") or {}).get("command") or ""))}
     run = d.get("run") or {}
-    d["run"] = {k: str(run.get(k) or "") for k in ("start", "ready", "smoke")}
+    d["run"] = plan_commands.of_a_program({k: str(run.get(k) or "").strip() for k in ("start", "ready", "smoke")})
     st = d.get("structure") or {}
     d["structure"] = {"preset": str(st.get("preset") or ""),
-                      "layout": [str(x) for x in (st.get("layout") or []) if isinstance(x, (str, int))]}
+                      "layout": [str(x) for x in (st.get("layout") or []) if isinstance(x, (str, int))
+                                 and not str(x).startswith(LOOPSMITHS)]}
 
 
 EXTEND = (
     "The contract describes the existing system as it is plus what the requirements add. Read the code (setup, tests, "
     "entry points) and the codebase analysis before you plan; reuse its stack, test and run commands. "
     "structure.preset is \"custom\" (no preset layout: the existing one stays) and structure.layout is the existing "
-    "layout plus the new files, inside the existing directories. No feature restructures the code and no task "
-    "recreates something that exists.")
+    "layout plus the new files, inside the existing directories. Nothing "
+    "restructures the code or recreates something that exists.")
 
 
 class Architect(OneShot):
@@ -41,11 +43,9 @@ class Architect(OneShot):
     skills = ("architecture",)
 
     def brief(self) -> str:
-        """What the architect plans from: requirements, stories, notes, mockups, guidance, existing files, and the
-        user's feedback on a rejected architecture."""
+        """What the architect plans from: requirements, notes, mockups, guidance, agreed systems and existing files."""
         p, pid = self.project, self.pid
-        user = (f"Project: {p['name']}\n\n{p['description']}\n\nUser stories:\n{all_stories(p) or '(none)'}"
-                f"\n\nRequirements:\n{all_reqs(p)}{user_notes(p)}"
+        user = (f"Project: {p['name']}\n\n{p['description']}\n\nRequirements:\n{all_reqs(p)}{user_notes(p)}"
                 f"{notes.context(pid)}{mockups.context(pid)}{guidance.prompt(p, 'planner')}")
         if systems := system_files.agreed(store.main_workspace(pid)):
             user += ("\n\nTHE SYSTEMS, AGREED BY THE USER. Keep to them: their stack, their layers as the packages of "
@@ -54,16 +54,12 @@ class Architect(OneShot):
         user += f"\n\nExisting files in the repository (build on them if present):\n{file_tree(pid, 3)}"
         if existing_code(p):
             user += f"{existing_note(p)}\n{EXTEND}"
-        if p.get("plan_feedback"):
-            user += ("\n\nTHE USER REJECTED THE PREVIOUS ARCHITECTURE. Their feedback (follow it):\n"
-                     f"{p['plan_feedback']}")
         return user
 
-    def write_plan(self, user: str, in_features: bool, existing: bool = False) -> dict:
-        """One planning call: the validated plan (with features when in_features; on an existing codebase F0 is
-        groundwork within its architecture). Not saved."""
-        variant = "architecture-groundwork" if existing else "architecture-features"
-        return self.ask(user, validate_plan, *self.skills, *([variant] if in_features else []))
+    def write_plan(self, user: str) -> dict:
+        """One planning call: the validated plan. Not saved."""
+        plan: dict = self.ask(user, validate_plan, *self.skills)
+        return plan
 
 
 def validate_commands(d) -> None:

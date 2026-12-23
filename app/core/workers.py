@@ -18,10 +18,8 @@ say keeps its server-wide slots (LLM_PARALLEL, slots=).
 
 A run stays on one server (placed()): an agent run is placed when it starts, a free slot of its model on the default
 server first, then another worker that takes its role, and all its calls go there (the server's prompt cache stays
-warm, and core/swap.py knows whether the run takes part in the default server's model turns). The loop can keep a run
-on the default server (only_default(), or placed(default_only=True)): a slow worker never holds others back. When the
-run's server cannot be reached, the run moves (move()) and its next calls go to the new one. A run on an extra worker
-moves to the default as soon as its model has a slot free there (promote()): the extra worker only takes the overflow.
+warm, and core/swap.py knows whether the run takes part in the default server's model turns). When the
+run's server cannot be reached, the run moves (move()) and its next calls go to the new one.
 """
 import threading
 import time
@@ -111,7 +109,8 @@ def parse(text: str) -> list[Worker]:
 
 def _default() -> Worker:
     return Worker(url=config.LLM_BASE_URL.rstrip("/"), key=config.LLM_API_KEY,
-                  slots=max(0, int(config.LLM_PARALLEL or 0)), provider=config.LLM_PROVIDER or providers.DEFAULT)
+                  slots=max(0, int(config.LLM_PARALLEL or 0)), provider=config.LLM_PROVIDER or providers.DEFAULT,
+                  think=bool(config.LLM_THINK))
 
 
 def _extra() -> list[Worker]:
@@ -366,7 +365,6 @@ class Placement:
     role: str | None
     model: str
     worker: Worker
-    default_only: bool = False
     cancel: Callable[[], bool] | None = None  # the run was stopped (while it waits for its model's turn)
     turn: bool = False
     moves: int = 0
@@ -378,27 +376,15 @@ class Placement:
 
 
 _placement: ContextVar[Placement | None] = ContextVar("placement", default=None)
-_only_default: ContextVar[bool] = ContextVar("only_default", default=False)
 
 
-@contextmanager
-def only_default(on: bool = True) -> Iterator[None]:
-    """Runs started in the block are placed on the default server only (the loop: a leaf others depend on must not go
-    to a slow worker)."""
-    token = _only_default.set(on)
-    try:
-        yield
-    finally:
-        _only_default.reset(token)
-
-
-def _choose(role: str | None, model: str, default_only: bool, skip: set[str] | None = None) -> Worker | None:
+def _choose(role: str | None, model: str, skip: set[str] | None = None) -> Worker | None:
     """The server for a run: the default when its model has a slot free there (runs placed and calls running count),
     then the next worker in pool order that takes the role and has one; all full: the default (the calls wait for a
     slot there, llm.Gate). Workers marked down only when all are."""
     now = time.time()
     with _lock:
-        candidates = [w for w in able(role, skip) if not default_only or is_default(w)]
+        candidates = list(able(role, skip))
         up = [w for w in candidates if _down.get(w.url, 0) <= now] or candidates
         if not up:
             return None
@@ -420,20 +406,18 @@ def _count(p: Placement, n: int) -> None:
 
 
 @contextmanager
-def placed(role: str | None, model: str | None = None, *, default_only: bool | None = None,
+def placed(role: str | None, model: str | None = None, *,
            cancel: Callable[[], bool] | None = None) -> Iterator[Placement | None]:
     """Place a run of `role` on one server for the block: every call of that role inside goes there (llm.chat).
-    default_only: only the default server (None: as only_default() says). Yields None when no server takes the role
-    (its calls say so)."""
+    Yields None when no server takes the role (its calls say so)."""
     wanted = model or config.model_for(role)
-    keep = _only_default.get() if default_only is None else default_only
     for each in able(role):
         model_slots(each, _served_model(each, role, wanted))  # fresh before choosing, outside the lock
-    w = _choose(role, wanted, keep)
+    w = _choose(role, wanted)
     if w is None:
         yield None
         return
-    p = Placement(role=role, model=wanted, worker=w, default_only=keep, cancel=cancel)
+    p = Placement(role=role, model=wanted, worker=w, cancel=cancel)
     _count(p, 1)
     token = _placement.set(p)
     try:
@@ -454,30 +438,10 @@ def placement_for(role: str | None) -> Placement | None:
 def move(p: Placement, failed: Worker) -> bool:
     """`failed` (the run's server) cannot be reached: place the run elsewhere for its next calls. False when no other
     server takes it."""
-    w = _choose(p.role, p.model, p.default_only, {failed.url})
+    w = _choose(p.role, p.model, {failed.url})
     if w is None or w.url == failed.url:
         return False
     _count(p, -1)
     p.worker, p.moves = w, p.moves + 1
     _count(p, 1)
-    return True
-
-
-def promote(p: Placement) -> bool:
-    """A run on an extra worker moves to the default server once its model has a slot free there: it was placed on
-    the slower machine only because the default was full, and stays there no longer than that (llm.py asks before
-    each call, when the default's model turn would not make it wait). Never back: a run on the default stays."""
-    if is_default(p.worker):
-        return False
-    target = next((w for w in able(p.role) if is_default(w)), None)
-    if target is None or _down.get(target.url, 0) > time.time():
-        return False
-    with _lock:
-        if not _room(target, p.role, p.model):
-            return False
-        k = (p.worker.url, _served_model(p.worker, p.role, p.model))
-        _runs[k] = max(0, _runs.get(k, 0) - 1)
-        p.worker, p.moves = target, p.moves + 1
-        k = (target.url, _served_model(target, p.role, p.model))
-        _runs[k] = _runs.get(k, 0) + 1
     return True

@@ -8,7 +8,7 @@ from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
 
-from ..core import config, store
+from ..core import config
 from ..workspace import sandbox
 from ..workspace.playbooks import KINDS, PLAYBOOK_DIR, PROFILES, apply_command, playbook_paths
 from ..workspace.shell import run_shell
@@ -16,7 +16,7 @@ from .base import ToolAgent
 from .briefs import commands
 from .tools import DEFS, _fn
 
-SCRIPT = "sandbox/setup.sh"  # under .loopsmith/: the old single setup script, still honoured until playbooks exist
+
 __all__ = ["KINDS", "PLAYBOOK_DIR", "EnvironmentSetup", "ProdRepair", "apply_command", "playbook_paths",
            "write_playbook_hook"]
 CHECK_TIMEOUT = 120
@@ -59,7 +59,7 @@ _BUILTIN = re.compile(r"^\s*-?\s*(?:ansible\.builtin\.)?(?:command|shell):\s*['\
 _CLONE = re.compile(r"\bgit clone\b|^\s*-?\s*(?:ansible\.builtin\.)?git:\s*$", re.M)
 _PLACEHOLDER = re.compile(r"your[-_]?(?:user ?name|org|repo|project)|example\.com/", re.I)
 _NPM_MODULE = re.compile(r"^\s*-?\s*(?:community\.general\.)?npm:\s*$", re.M)
-# file: with content: (TKT-11's leaf wrote package.json so): the parameters of a file task, then content among them
+# file: with content: (TKT-11's worker wrote package.json so): the parameters of a file task, then content among them
 _FILE_CONTENT = re.compile(r"^(?P<i>[ \t]*)(?:-[ \t]+)?(?:ansible\.builtin\.)?file:[ \t]*\n"
                            r"(?:(?P=i)[ \t]+\S.*\n)*?(?P=i)[ \t]+content:", re.M)
 MISTAKES = (
@@ -199,24 +199,14 @@ class EnvironmentSetup(DevOps):
     tools = ("list_files", "read_file", "edit_file", "write_file", "run_command", "write_playbook", "finish")
     max_steps = 40
 
-    def __init__(self, pid: str, problem: str = "", **kw):
-        super().__init__(pid, **kw)
-        self.problem = problem  # what is broken (a lane halted on it, app/loop/lanehalt.py); "" for a plain setup
-
     def skill_values(self) -> dict[str, str]:
         return {"apply_dev": apply_command(("base", "dev")), "apply_prod": apply_command(("base", "prod"))}
 
     def task(self) -> str:
         p, plan = self.project, self.project["plan"]
-        broken = (f"\n\nWHAT IS BROKEN: workers' tickets fail on the environment, and their lane waits for you. "
-                  f"The supervisor's diagnosis:\n{self.problem}\nFix the playbooks so this works, apply them and "
-                  f"check it with run_command before you finish." if self.problem else "")
-        old = store.lsdir(self.pid) / SCRIPT
-        legacy = (f"\n\nOld setup script (.loopsmith/{SCRIPT}; move what it installs into the playbooks):\n"
-                  f"{old.read_text()}" if old.exists() else "")
         return (f"Project: {p['name']}\n{p['description']}\n\nStack: {plan.get('stack')}\n"
                 f"Setup command: {plan.get('setup_command') or '(none)'}\n{commands(plan)}\n\n"
-                f"Existing playbooks:\n{self.books()}{legacy}{broken}")
+                f"Existing playbooks:\n{self.books()}")
 
 
 class ProdRepair(DevOps):

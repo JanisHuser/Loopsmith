@@ -6,7 +6,7 @@ import pytest
 
 from app.core import store
 from app.loop import actions, attack, features, pipeline, ticket_qa, verify
-from app.project import exploits, tickets
+from app.project import exploits, ticket_failures, tickets
 from app.workspace import arena
 from app.workspace.arena import Shot
 
@@ -186,7 +186,7 @@ def test_an_unfinished_hunt_is_not_clean(pid, world):
 
 
 @pytest.mark.parametrize("mode, lane, hunts", [("off", "", 0), ("final", "F1", 0), ("final", "", 1),
-                                               ("features", "F1", 1)])
+                                               ("stories", "F1", 1)])
 def test_the_setting_says_what_is_attacked(pid, world, monkeypatch, mode, lane, hunts):
     monkeypatch.setenv("EXPLOITER", mode)
     monkeypatch.setattr(attack.store, "lane", lambda pid: lane)
@@ -199,7 +199,7 @@ def test_the_projects_own_choice_wins_over_the_setting(pid, world, monkeypatch):
     attack.check(pid, EV())
     assert world["hunts"] == 0
     monkeypatch.setenv("EXPLOITER", "off")
-    actions.set_exploiter(pid, "features")
+    actions.set_exploiter(pid, "stories")
     attack.check(pid, EV())
     assert world["hunts"] == 1
 
@@ -237,7 +237,7 @@ def test_ticket_qa_fires_the_exploit_again(pid, world, monkeypatch):
     world["works"] = {"idor"}
     passed, findings = ticket_qa.check(pid, EV(), tid, [])
     assert not passed and "X-1 still works" in findings[0]
-    assert tickets.failure_keys(findings[0]) == ["attack:X-1"]
+    assert ticket_failures.failure_keys(findings[0]) == ["attack:X-1"]
     world["works"] = set()
     assert ticket_qa.check(pid, EV(), tid, []) == (True, [])
 

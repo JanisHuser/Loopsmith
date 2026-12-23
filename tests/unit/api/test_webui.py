@@ -1,5 +1,6 @@
 """The demo's web UI relayed from a port inside the sandbox; a local server stands in for the app."""
 import asyncio
+import os
 import socket
 import threading
 import time
@@ -11,7 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from app.api import webui
+from app.api import access, webui
 from app.core import store
 from app.workspace import sandbox, tunnel
 
@@ -66,7 +67,8 @@ def browser(monkeypatch, tmp_path, app_port):
     monkeypatch.setattr(tunnel, "local_port", lambda pid, box, prof, port: app_port)
     pid = store.create_project("recipes", "")["id"]
     store.update(pid, demo={"source": "main", "url": "http://localhost:8000/"})
-    with TestClient(webui.app, base_url="http://office:8091") as c:
+    with TestClient(webui.app, base_url="http://127.0.0.1:8091", cookies={
+            access.COOKIE: access.session(os.environ["LOOPSMITH_KEY"])}) as c:
         yield c, pid
 
 
@@ -83,21 +85,29 @@ def test_opening_a_project_shows_its_app_inside_the_page(browser):
 def test_requests_reach_the_app_as_if_opened_locally(browser):
     c, pid = browser
     c.get(f"/__loopsmith/open/{pid}")
-    d = c.post("/echo/a%2Fb?q=1%202", content="body", headers={"Origin": "http://office:8091",
-                                                              "Referer": "http://office:8091/x"}).json()
+    d = c.post("/echo/a%2Fb?q=1%202", content="body", headers={"Origin": "http://127.0.0.1:8091",
+                                                              "Referer": "http://127.0.0.1:8091/x"}).json()
     h = d["headers"]
     assert (d["path"], d["query"], d["body"]) == ("/echo/a%2Fb", "q=1%202", "body")
     assert h["host"] == "localhost:8000" and h["origin"] == "http://localhost:8000"
     assert h["referer"] == "http://localhost:8000/x"
-    assert "session=s1" in h["cookie"] and webui.COOKIE not in h["cookie"]
+    assert "session=s1" in h["cookie"] and "loopsmith" not in h["cookie"]  # nor the one that signs in to Loopsmith
     assert c.get("/old", follow_redirects=False).headers["location"] == "/new?a=1"
+
+
+def test_without_the_access_key_no_app_is_shown(browser):
+    c, pid = browser
+    c.get(f"/__loopsmith/open/{pid}")
+    c.cookies.delete(access.COOKIE)
+    assert c.get("/").status_code == 401 and c.get("/signin").status_code == 401
+    assert c.get("/__loopsmith/ping").status_code == 200
 
 
 def test_websockets_reach_the_app(browser):
     c, pid = browser
     c.cookies.set(webui.COOKIE, f"{pid}/demo")
-    with c.websocket_connect("/ws", subprotocols=["chat"], headers={"origin": "http://office:8091",
-                                                                    "host": "office:8091"}) as ws:
+    with c.websocket_connect("/ws", subprotocols=["chat"], headers={"origin": "http://127.0.0.1:8091",
+                                                                    "host": "127.0.0.1:8091"}) as ws:
         ws.send_text("hi")
         assert ws.receive_text() == "hi http://localhost:8000 None" and ws.accepted_subprotocol == "chat"
 

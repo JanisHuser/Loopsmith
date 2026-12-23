@@ -21,7 +21,7 @@ const ticketOf = (s) => (s.match(/^(TKT-\d+):\s*/) || [])[1];
 const stripTicket = (s) => s.replace(/^TKT-\d+:\s*/, "");
 function shortRef(r) {
   r = r.replace(/^tag: /, "");
-  const m = r.match(/^(origin\/)?(?:loopsmith-ai\/)?(feature|sprint|ticket|iteration)-(\d+)(?:\/(.*))?$/);
+  const m = r.match(/^(origin\/)?(?:loopsmith-ai\/)?(feature)-(\d+)(?:\/(.*))?$/);
   if (m) return { label: `${m[1] || ""}${m[2]}-${m[3]}`, rest: m[4] || "", cls: m[1] ? "remote" : "feat" };
   if (r === "development") return { label: r, rest: "", cls: "dev" };
   if (r === "HEAD") return { label: r, rest: "", cls: "head" };

@@ -1,4 +1,4 @@
-"""Who fills a stub: the leaf builder (one call, no tools: the body) and, when that failed, a worker with tools on the
+"""Who fills a stub: the stub filler (one call, no tools: the body) and, when that failed, a worker with tools on the
 stub's file alone. Neither changes a signature or a test: a worker disputes them, and the designer or the Verifier
 answers in the same run. Putting the body into the file and the gate are code's (app/loop/stubfill.py), not theirs.
 """
@@ -37,7 +37,7 @@ class LeafBuilder(OneShot):
         """The body of `stub`, in one call: no retry here, a failed try is the next step of the ladder. ValueError
         when the answer holds no body (workspace.stubs.body_from says why). The system prompt (the skill, then the
         system's signatures) is the same for every stub of a system, so the model server can reuse it. failure: the
-        gate's output or the Reviewer's finding of the last try; big: the designer's model instead of the leaf's."""
+        gate's output of the last try; big: the designer's model instead of the stub filler's."""
         system = f"{self.skill_text(self.skills[0])}\n\nSIGNATURES OF THE SYSTEM:\n{stub.signatures}"
         reply = llm.chat([{"role": "system", "content": system}, {"role": "user", "content": stub.brief(failure)}],
                          model=config.model_for("designer") if big else None,

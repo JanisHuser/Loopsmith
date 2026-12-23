@@ -1,12 +1,12 @@
-// Loop controls: the status in the project head, the workers, questions from agents (clarifications) and change requests.
+// Loop controls: the status in the project head, the workers and questions from agents (clarifications).
 // Uses helpers from app.js ($, $$, esc, api, guard, toast, state, dur, setHtml).
 
 // Orchestrator step (set by the backend at every step) -> [label, the agent that does it (agents.js)]
 const ORCH_STEPS = {
-  analysis: ["Codebase analysis", "architect"], thinker: ["Thinker", "thinker"], realist: ["Realist", "realist"], architect: ["Architect", "architect"],
-  environment: ["Environment setup", "devops"], prod_check: ["Prod check", "devops"], feature_planning: ["Feature planning", "scrum"], write_tests: ["Writing acceptance tests", "qa"], setup: ["Setup", null],
+  analysis: ["Codebase analysis", "architect"], architect: ["Architect", "architect"], plan_repair: ["Correcting the commands", "architect"],
+  environment: ["Environment setup", "devops"], prod_check: ["Prod check", "devops"], feature_planning: ["Designing the story", "designer"], write_tests: ["Writing acceptance tests", "qa"], setup: ["Setup", null],
   acceptance_tests: ["Acceptance tests", "verifier"], unit_tests: ["Unit tests", "verifier"], static_analysis: ["Static analysis", "verifier"],
-  run_app: ["Run phase", "verifier"], attack: ["Attacking the app", "exploiter"], review: ["QA review", "qa"], worker: ["Worker", "builder"], tickets: ["Next ticket", "builder"], fixer: ["Fixer (no features)", "builder"],
+  run_app: ["Run phase", "verifier"], attack: ["Attacking the app", "exploiter"], review: ["QA review", "qa"], worker: ["Worker", "builder"], tickets: ["Building", "builder"], supervisor: ["Finding out why", "supervisor"],
   dispute: ["Dispute review", "qa"], merge: ["Merging", "merge"],
 };
 
@@ -19,17 +19,15 @@ function orchState(p) {
     return { label: s[0], agent: s[1], cls: "run", detail: p.orch.detail, since: secs < 60 ? `${Math.round(secs)}s` : dur(secs) };
   }
   const lanes = Object.entries(p.lanes || {});
-  if (p.running && lanes.length) {  // features built side by side, each in its own clone and sandbox
+  if (p.running && lanes.length) {
     const one = ([sid, l]) => `${sid}: ${(ORCH_STEPS[l.step] || [l.detail || "working"])[0]}`;
-    return { label: lanes.length === 1 ? `Building ${lanes[0][0]}` : `Building ${lanes.length} features`,
-      cls: "run", detail: lanes.map(one).join(" · ") };
+    return { label: `Building ${lanes.map(([sid]) => sid).join(", ")}`, cls: "run", detail: lanes.map(one).join(" · ") };
   }
   if (p.running) return { label: "Working", cls: "run", detail: p.phase_detail || "" };
-  if (p.status === "awaiting_approval") return { label: "Waiting for your approval", cls: "wait", detail: p.approval?.title || "" };
   if ((p.clarifications || []).some((c) => c.status === "open")) return { label: "Waiting for your answers", cls: "wait", detail: "an agent asked a question" };
   const [label, cls] = { done: ["Completed", "ok"], needs_attention: ["Needs attention", "bad"], error: ["Error", "bad"],
     stopped: ["Stopped", "idle"] }[p.status] || ["Idle", "idle"];
-  return { label, cls, detail: p.phase_detail || (cls === "idle" ? "Start the loop when the stories are ready." : "") };
+  return { label, cls, detail: p.phase_detail || (cls === "idle" ? "Start the loop once you agreed a story." : "") };
 }
 
 // The project head: a dot and a word for the loop's state; its tooltip and the banner on the Lanes tab say what it does or waits for.
@@ -45,6 +43,7 @@ const loopCtl = { at: 0 };
 async function loadWorkers() {
   loopCtl.at = Date.now();
   const q = await api("/api/queue").catch(() => null);
+  if (q) $("#unprotected").hidden = !q.unprotected;
   $("#workers-busy").hidden = !q;
   if (q) $("#workers-busy").innerHTML = `<b>${q.items.filter((i) => i.state === "running").length} / ${q.workers}</b> workers busy`;
   window.renderPhone?.();
@@ -95,31 +94,3 @@ function openAsk(id) {
 
 Object.assign(window, { renderLoopStatus, renderClarifications, openClarifications, clarificationsHtml, bindClarifications });
 
-// ---- change requests: queued while the loop runs, applied by the orchestrator at the next iteration boundary
-const CHANGE_ST = { pending: ["building", "queued"], applied: ["pass", "applied"], failed: ["fail", "failed"],
-  cancelled: ["", "cancelled"], replaced: ["", "replaced"] };
-function renderChanges(p) {
-  const list = (p.changes || []).slice().reverse().slice(0, 8);
-  $("#changes-hint").textContent = p.running ? "Applied at the next feature start or QA round."
-    : "Applied when the loop starts.";
-  setHtml($("#changes"), list.map((c) => {
-    const [cls, label] = CHANGE_ST[c.status] || ["", c.status];
-    return `<li><span class="badge ${cls}">${label}</span> <span class="mono small">${esc(c.id)}</span>
-      ${c.kind === "edit" ? `<span class="muted">${esc(c.text)}</span>` : esc(c.text)}
-      ${c.note ? `<span class="muted small">· ${esc(c.note)}</span>` : ""}
-      ${c.status === "pending" ? `<button class="ghost small" data-cancel="${esc(c.id)}">Cancel</button>` : ""}</li>`;
-  }).join(""));
-  $$("#changes [data-cancel]").forEach((b) => b.onclick = guard(async () => {
-    state.project = await api(`/api/projects/${state.pid}/changes/${b.dataset.cancel}/cancel`, { method: "POST" });
-    renderChanges(state.project);
-  }));
-}
-$("#change-form").onsubmit = guard(async (e) => {
-  e.preventDefault();
-  const text = $("#change-text").value.trim(); if (!text) return $("#change-text").focus();
-  state.project = await api(`/api/projects/${state.pid}/changes`, { method: "POST", body: { text } });
-  $("#change-text").value = "";
-  toast(state.project.running ? "Queued: the Realist folds it in at the next iteration" : "Queued: applied when the loop starts");
-  renderChanges(state.project);
-});
-window.renderChanges = renderChanges;

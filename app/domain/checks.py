@@ -1,14 +1,10 @@
-"""Check results per criterion (docs/build-loop-redesign.md §6, "Checks per criterion").
+"""Check results per criterion.
 
 A requirement has one check command; its acceptance tests are named with their criterion's id: `REQ-1.3 imports a
 recipe from a PDF` (node --test, TAP or its spec reporter) or `test_REQ_1_3_imports_pdf` (pytest, run with -rA so
-passes are named too). `criteria_results` reads which criteria passed from the output, and `verdict` decides on the
-criteria in scope: a feature is held to its own criteria and those of the features before it, so a criterion that a
-later feature delivers may fail until then without failing anyone.
-
-- Every criterion in scope must be found and pass; one missing from the output fails (a crash, an import error).
-- Failures out of scope are ignored.
-- An output that names no criterion (a check written before the ids): the exit code decides, as before.
+passes are named too). `criteria_results` reads which criteria passed from the output, and `verdict` decides: every
+criterion must be found and pass (one missing from the output fails: a crash, an import error), and the command must
+exit 0. An output that names no criterion is decided by the exit code.
 """
 import re
 
@@ -52,17 +48,14 @@ def criteria_results(output: str) -> dict[str, bool]:
     return out
 
 
-def verdict(output: str, code: int, criteria: list[str], scope: set[str] | None = None) -> dict:
-    """The check of one requirement whose criteria are `criteria` (ids), held to those in `scope` (None: all of them).
-    {"passed", "by": "criteria" | "exit", "criteria": {id: True | False | None (not found)}, "later": [ids out of
-    scope]}"""
+def verdict(output: str, code: int, criteria: list[str]) -> dict:
+    """The check of one requirement whose criteria are `criteria` (ids).
+    {"passed", "by": "criteria" | "exit", "criteria": {id: True | False | None (not found)}}"""
     named = {c: ok for c, ok in criteria_results(output).items() if c in criteria}
-    later = [c for c in criteria if scope is not None and c not in scope]
     if not named:
-        return {"passed": code == 0, "by": "exit", "criteria": {}, "later": later}
-    held = {c: named.get(c) for c in criteria if c not in later}
-    passed = all(v is True for v in held.values()) and (code == 0 or scope is not None)
-    return {"passed": passed, "by": "criteria", "criteria": held, "later": later}
+        return {"passed": code == 0, "by": "exit", "criteria": {}}
+    held = {c: named.get(c) for c in criteria}
+    return {"passed": all(v is True for v in held.values()) and code == 0, "by": "criteria", "criteria": held}
 
 
 def command(cmd: str) -> str:
@@ -74,30 +67,9 @@ def command(cmd: str) -> str:
 
 
 def summary(v: dict) -> str:
-    """One line for the people and agents reading a result: which criteria failed, which come later."""
+    """One line for the people and agents reading a result: which criteria failed."""
     if v["by"] == "exit":
         return ""
     bad = [c for c, ok in v["criteria"].items() if ok is not True]
-    parts = [f"criteria failing: {', '.join(f'{c} (not found)' if v['criteria'][c] is None else c for c in bad)}"
-             if bad else f"criteria passing: {len(v['criteria'])}"]
-    if v["later"]:
-        parts.append(f"delivered by a later feature, not held now: {', '.join(v['later'])}")
-    return "; ".join(parts)
-
-
-_TALLY = re.compile(r"\s*\d+ (?:passed|failed|errors?|skipped)\b")  # pytest -q ends without a ruler
-
-
-def about(output: str, cids: list[str]) -> str:
-    """The lines of a check's output that are about the criteria `cids`: each line that names one of them, with the
-    lines under it up to the next line that names another criterion or starts a section. '' when none is named."""
-    want, keep, out = set(cids), False, []
-    for line in (output or "").splitlines():
-        ids = named(line)
-        if ids:
-            keep = bool(ids & want)
-        elif line.startswith(("=", "_")) or _status(line) is not None or _TALLY.match(line):
-            keep = False
-        if keep:
-            out.append(line)
-    return "\n".join(out).strip()
+    return (f"criteria failing: {', '.join(f'{c} (not found)' if v['criteria'][c] is None else c for c in bad)}"
+            if bad else f"criteria passing: {len(v['criteria'])}")

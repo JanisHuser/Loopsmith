@@ -1,5 +1,5 @@
-{"t": 1797615085.6356149, "role": "scrum:F0", "tool": "create_ticket", "ms": 7, "output": 4, "error": false, "iteration": 0}
-{"t": 1797615086.069411, "role": "scrum:F0", "tool": "finish", "ms": 0, "output": 7, "error": false, "iteration": 0}
+{"t": 1797615085.6356149, "role": "designer:F0", "tool": "link_entry_point", "ms": 7, "output": 4, "error": false, "iteration": 0}
+{"t": 1797615086.069411, "role": "designer:F0", "tool": "finish", "ms": 0, "output": 7, "error": false, "iteration": 0}
 {"t": 1797615086.5759099, "role": "builder:TKT-1", "tool": "read_task", "ms": 1, "output": 52, "error": false, "iteration": 0}
 {"t": 1797615087.013664, "role": "builder:TKT-1", "tool": "read_comments", "ms": 0, "output": 8, "error": false, "iteration": 0}
 {"t": 1797615087.539933, "role": "builder:TKT-1", "tool": "write_file", "ms": 84, "output": 8, "error": false, "iteration": 0}
@@ -9,10 +9,10 @@
 {"t": 1797615090.104529, "role": "qa:TKT-1", "tool": "read_task", "ms": 1, "output": 60, "error": false, "iteration": 0}
 {"t": 1797615090.543658, "role": "qa:TKT-1", "tool": "read_comments", "ms": 1, "output": 120, "error": false, "iteration": 0}
 {"t": 1797615090.979838, "role": "qa:TKT-1", "tool": "submit_verdict", "ms": 0, "output": 66, "error": false, "iteration": 0}
-{"t": 1797615092.270595, "role": "scrum:F1", "tool": "create_ticket", "ms": 8, "output": 7, "error": false, "iteration": 0}
-{"t": 1797615092.706256, "role": "scrum:F3", "tool": "create_ticket", "ms": 9, "output": 7, "error": false, "iteration": 0}
-{"t": 1797615093.130977, "role": "scrum:F1", "tool": "finish", "ms": 0, "output": 7, "error": false, "iteration": 0}
-{"t": 1797615093.566423, "role": "scrum:F3", "tool": "finish", "ms": 0, "output": 7, "error": false, "iteration": 0}
+{"t": 1797615092.270595, "role": "designer:F1", "tool": "link_entry_point", "ms": 8, "output": 7, "error": false, "iteration": 0}
+{"t": 1797615092.706256, "role": "designer:F3", "tool": "link_entry_point", "ms": 9, "output": 7, "error": false, "iteration": 0}
+{"t": 1797615093.130977, "role": "designer:F1", "tool": "finish", "ms": 0, "output": 7, "error": false, "iteration": 0}
+{"t": 1797615093.566423, "role": "designer:F3", "tool": "finish", "ms": 0, "output": 7, "error": false, "iteration": 0}
 {"t": 1797615093.9999008, "role": "verifier:REQ-1", "tool": "write_file", "ms": 0, "output": 15, "error": false, "iteration": 0}
 {"t": 1797615094.426573, "role": "builder:TKT-3", "tool": "read_task", "ms": 1, "output": 59, "error": false, "iteration": 0}
 {"t": 1797615094.8629172, "role": "verifier:REQ-1", "tool": "register_check", "ms": 0, "output": 21, "error": false, "iteration": 0}
@@ -52,8 +52,8 @@
 {"t": 1797615110.866444, "role": "merger", "tool": "finish", "ms": 0, "output": 17, "error": false, "iteration": 0}
 {"t": 1797615111.845651, "role": "reviewer:REQ-4", "tool": "read_file", "ms": 0, "output": 30, "error": false, "iteration": 0}
 {"t": 1797615112.282149, "role": "reviewer:REQ-4", "tool": "submit_verdict", "ms": 0, "output": 63, "error": false, "iteration": 0}
-{"t": 1797615113.3609369, "role": "scrum:F2", "tool": "create_ticket", "ms": 10, "output": 7, "error": false, "iteration": 0}
-{"t": 1797615113.7918541, "role": "scrum:F2", "tool": "finish", "ms": 0, "output": 7, "error": false, "iteration": 0}
+{"t": 1797615113.3609369, "role": "designer:F2", "tool": "link_entry_point", "ms": 10, "output": 7, "error": false, "iteration": 0}
+{"t": 1797615113.7918541, "role": "designer:F2", "tool": "finish", "ms": 0, "output": 7, "error": false, "iteration": 0}
 {"t": 1797615114.246716, "role": "verifier:REQ-3", "tool": "write_file", "ms": 0, "output": 15, "error": false, "iteration": 0}
 {"t": 1797615114.677494, "role": "verifier:REQ-3", "tool": "register_check", "ms": 0, "output": 21, "error": false, "iteration": 0}
 {"t": 1797615115.113765, "role": "verifier:REQ-3", "tool": "finish", "ms": 0, "output": 4, "error": false, "iteration": 0}

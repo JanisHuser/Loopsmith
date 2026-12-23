@@ -166,8 +166,29 @@ def source(text: str, symbol: str) -> str:
     return "\n".join(rows[_top(node, rows) - 1:node.end_lineno])
 
 
-def signatures(found: list[Found]) -> str:
-    """The signatures of a system, file by file: what a body may call. The same text whatever stub is being filled."""
+SIGNATURES_MAX = 24_000  # characters of signatures a call gets; a small project's all fit
+
+
+def signatures(found: list[Found], near: str = "") -> str:
+    """The signatures of a system, file by file: what a body may call. The same text whatever stub is being filled, as
+    long as they all fit (SIGNATURES_MAX). In a larger project those around the stub `near`: its own file, what it
+    calls, and the files of what it calls."""
+    text = _said(found)
+    if len(text) <= SIGNATURES_MAX or not near:
+        return text
+    me = next((f for f in found if f.name == near), None)
+    called = {n for n in (me.calls if me else ())}
+    files_ = {near.split(":")[0], *(n.split(":")[0] for n in called)}
+    first = [f for f in found if f.name in called or f.file == near.split(":")[0]]
+    around = [f for f in found if f.file in files_]
+    for part in (around, first):
+        if len(text := _said(part)) <= SIGNATURES_MAX:
+            break
+    return (f"{text[:SIGNATURES_MAX]}\n# (of {len(found)} functions only those around this one are shown; name any "
+            f"other in your answer when the body needs it)")
+
+
+def _said(found: list[Found]) -> str:
     out, file = [], ""
     for f in found:
         if f.file != file:
@@ -183,6 +204,42 @@ def body_of(text: str, symbol: str) -> str:
     """The body of a function as it stands in a file, without its docstring, not indented."""
     node = _need(text, symbol)
     return textwrap.dedent("\n".join(text.split("\n")[_after_docstring(node):node.end_lineno]))
+
+
+def passes_on(text: str, symbol: str) -> bool:
+    """Whether the body of this function calls something the file defines or imports by name (`from x import y`):
+    what wiring does, seen in one file alone."""
+    tree = ast.parse(text)
+    known = {s.split(".")[-1] for s, _ in _defs(tree)} - {symbol.split(".")[-1]}
+    known |= {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
+    return bool({c.split(".")[-1] for c in _called(_need(text, symbol))} & known)
+
+
+def untyped(text: str, symbol: str) -> list[str]:
+    """What the signature of this function leaves without a type: its parameters (not self or cls) and what it
+    returns."""
+    node = _need(text, symbol)
+    a = node.args
+    params = [*a.posonlyargs, *a.args, *a.kwonlyargs, *([a.vararg] if a.vararg else []),
+              *([a.kwarg] if a.kwarg else [])]
+    out = [f"the parameter {x.arg}" for x in params if x.annotation is None and x.arg not in ("self", "cls")]
+    return out + (["what it returns"] if node.returns is None else [])
+
+
+def bodies(text: str, rel: str) -> dict[str, int]:
+    """What one file holds as code that does something, each with its lines: the functions with a body, by symbol,
+    and under `__main__` the block that runs the file as a program. A file that does not parse holds none."""
+    def count(body: str) -> int:
+        return len([ln for ln in body.splitlines() if ln.strip()])
+
+    out = {f.symbol: count(body_of(text, f.symbol)) for f in read_file(text, rel) if not f.empty}
+    rows = text.split("\n")
+    for i, row in enumerate(rows):
+        if _MAIN.match(row):
+            rest = rows[i + 1:]
+            end = next((k for k, r in enumerate(rest) if r.strip() and not r.startswith((" ", "\t"))), len(rest))
+            out["__main__"] = count("\n".join(rest[:end]))
+    return out
 
 
 def body_from(answer: str, symbol: str) -> str:
@@ -292,10 +349,31 @@ def contract_problems(ws: Path) -> list[str]:
         for symbol, node in nodes:
             out += [f"{rel}:{symbol}: {problem}" for problem in _contract(node, rows).problems]
         starts = {_first_line(node) for _, node in nodes}
-        out += [f"{rel} line {n}: `{row}` belongs to no function. A contract line stands directly above the "
-                f"function it is for (above its decorators), with no empty line in between: move it there, or "
-                f"delete it" for n, row in contracts.detached(rows, COMMENT, starts)]
+        out += [f"{rel} line {n}: `{row}` belongs to no function: what follows it is `{_next(rows, n)[:60]}`. "
+                + (IN_A_BLOCK if _MAIN.match(_next(rows, n)) else ABOVE)
+                for n, row in contracts.detached(rows, COMMENT, starts)]
     return out
+
+
+def head(found: Found) -> str:
+    """The first line of a function as it stands in its file, under its contract lines: a decorator, or its `def`.
+    A contract line is written directly before it."""
+    rows = (r.strip() for r in found.signature.split("\n"))
+    return next((r for r in rows if r and not r.startswith(COMMENT)), "")
+
+
+ABOVE = ("A contract line is the line directly before the first line of its function (above its decorators), with "
+         "no empty line in between, and never the first line of a file: delete it here, and write it there")
+# An 8B put `# @serves` above `if __name__ == "__main__":` three times: that block is where its program starts.
+IN_A_BLOCK = ("It stands above the block that runs the program, and a block is no function: nobody can fill or test "
+              "it. Put what the block does into a function of its own (typed, with a docstring and an empty body), "
+              "write the contract line directly above that function, and leave the block one line that calls it")
+_MAIN = re.compile(r"""^if\s+__name__\s*==\s*['"]__main__['"]\s*:""")
+
+
+def _next(rows: list[str], n: int) -> str:
+    """What the comment block of line `n` (from 1) ends at: the next line that is no comment and not empty."""
+    return next((r.strip() for r in rows[n:] if r.strip() and not r.strip().startswith(COMMENT)), "")
 
 
 def blocked_on(output: str, own: str = "") -> list[str]:

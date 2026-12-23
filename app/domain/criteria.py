@@ -48,9 +48,3 @@ def of(p: dict) -> dict[str, str]:
     """Every criterion of the project: id -> text."""
     return {cid: text for r in p.get("requirements") or []
             for cid, text in zip(ids(r), r.get("acceptance_criteria") or [], strict=True)}
-
-
-def requirement(cid: str) -> str:
-    """The requirement a criterion id belongs to: REQ-1.3 -> REQ-1."""
-    m = _ID.match(cid)
-    return m.group(1) if m else cid

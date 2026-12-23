@@ -16,12 +16,13 @@ async function loadReqFiles(force = false) {
   drawReqFiles();
 }
 
+const renameBtn = (name, title) => `<button class="hbtn small quiet" data-rename="${esc(name)}" data-title="${esc(title)}">Rename</button>`;
 const rfChip = (status) => `<span class="rf-st ${esc(status || "draft")}">${esc(status || "draft")}</span>`;
 function rfReq(r) {
   const [, name] = r.name.split("/");
   return `<li class="rf-req"><div><b>${esc(r.title || name)}</b>${rfChip(r.status)}${r.id ? `<span class="mono">${esc(r.id)}</span>` : ""}${
     r.sound ? "" : `<span class="rf-st bad">breaks the format</span>`}${
-    r.status === "draft" && r.sound ? `<button class="hbtn small" data-agree="${esc(r.name)}">Agree</button>` : ""}</div>
+    r.status === "draft" && r.sound ? `<button class="hbtn small" data-agree="${esc(r.name)}">Agree</button>` : ""}${renameBtn(r.name, r.title)}</div>
     <p>${esc(r.sentence)}</p><ul>${r.examples.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></li>`;
 }
 function rfStory(s) {
@@ -30,7 +31,7 @@ function rfStory(s) {
   return `<details class="rf-story" data-story="${esc(s.name)}"><summary><b>${esc(s.title || s.name)}</b>${rfChip(s.status)}
       <small>${s.requirements.length} requirement${s.requirements.length === 1 ? "" : "s"}${drafts ? ` · ${drafts} to agree` : ""}</small>${
       can ? `<button class="hbtn small primary" data-agree="${esc(s.name)}">Agree story</button>` : ""}</summary>
-    <p class="rf-who">${esc(s.sentence || (s.has_story ? "" : "This folder has no story.md yet."))}</p>
+    <div class="rf-who"><p>${esc(s.sentence || (s.has_story ? "" : "This folder has no story.md yet."))}</p>${s.has_story ? renameBtn(s.name, s.title) : ""}</div>
     <ul>${s.requirements.map(rfReq).join("")}</ul></details>`;
 }
 function rfSystem(s) {
@@ -55,6 +56,13 @@ function drawReqFiles() {
     ${d.problems.length ? `<details class="rf-story"><summary><b>${d.problems.length} file${d.problems.length === 1 ? "" : "s"} break the format</b></summary><ul>${d.problems.map((x) => `<li class="rf-req"><p>${esc(x)}</p></li>`).join("")}</ul></details>` : ""}`);
   if (!changed) return;
   $$("details[data-story]", box).forEach((x) => { x.open = open.has(x.dataset.story); });
+  $$("[data-rename]", box).forEach((b) => b.onclick = guard(async (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const title = prompt("New title. The file and every reference to it follow.", b.dataset.title);
+    if (!title?.trim() || title.trim() === b.dataset.title) return;
+    await api(`/api/projects/${state.project.id}/requirement-files/rename`, { method: "POST", body: { name: b.dataset.rename, title: title.trim() } });
+    toast(`Renamed to "${title.trim()}"`); await loadReqFiles(true); refreshProject(true);
+  }));
   const agree = (path, name) => guard(async (e) => {
     e.preventDefault(); e.stopPropagation();
     const out = await api(`/api/projects/${state.project.id}/${path}`, { method: "POST", body: { name } });

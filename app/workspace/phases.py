@@ -43,6 +43,7 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
     cmd = (((plan or {}).get("test") or {}).get("command") or "").strip()
     if not cmd:
         return {"skipped": True, "passed": None, "command": "", "output": "no test command in the plan"}
+    nowhere = no_such_place(cmd, ws)
     if target.strip() not in ("", cmd, "pytest"):  # agents also pass the command itself: that is the whole suite
         cmd = targeted(cmd, target, ws)
     installed = deps.failure(deps.install(ws))  # the project's declared dependencies, in this sandbox
@@ -57,6 +58,7 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
               f"rm -rf {tmp}\nexit $code")
     code, out = run_shell(script, ws, timeout)
     body, _, cov_raw = out.partition(f"{MARK}COV")
+    installed += nowhere if code else ""
     res = {"skipped": False, "passed": code == 0, "exit": code, "command": cmd,
            "output": installed + digest(body, 6000),
            "coverage": None, "coverage_tool": None}
@@ -68,6 +70,23 @@ def run_tests(ws: Path, plan: dict | None, target: str = "", timeout: int = 900,
             res["coverage_tool"] = "ok"
             res["coverage"] = _parse_coverage(cov_raw)
     return res
+
+
+_PYTEST_PATHS = re.compile(r"\bpytest\b(.*)$")
+
+
+def no_such_place(cmd: str, ws: Path) -> str:
+    """What a failing test run is told when the plan's pytest command names a place the project does not have, ''
+    when it has them all. (An 8B wrote `tests.py` beside a test command that runs `tests`, and read "file or
+    directory not found: tests" six times.)"""
+    m = _PYTEST_PATHS.search(cmd)
+    words = [w for w in (m.group(1).split() if m else []) if not w.startswith("-") and "=" not in w]
+    gone = [w for w in words if not (ws / w.split("::")[0]).exists()]
+    if not gone:
+        return ""
+    return (f"[The project's tests are run with `{cmd}`, and there is no {', '.join(gone)} in the project. Only tests "
+            f"there count: write your tests as files in {gone[0]} "
+            f"(write_file creates a folder with its first file), and move there what you wrote elsewhere.]\n")
 
 
 def targeted(cmd: str, target: str, ws: Path) -> str:
@@ -277,12 +296,38 @@ MISSING = (re.compile(r"ModuleNotFoundError: No module named '([\w.]+)'"),  # Py
            re.compile(r"Cannot find (?:module|package) '([^'./][^']*)'"))  # Node (not a relative path)
 
 
-def missing_modules(output: str, ws: Path) -> list[str]:
-    """Packages the output says are not installed, in order, once each. Not the project's own modules: those are a
-    wrong path or import, which no installation fixes."""
-    found = [m for rx in MISSING for m in rx.findall(output or "")]
-    own = {f.stem for d in (ws, ws / "src") if d.is_dir() for f in d.iterdir()}
-    return [m for m in dict.fromkeys(found) if m.split(".")[0] not in own]
+def _planned(plan: dict | None) -> dict[str, str]:
+    """The module each file of the plan's layout is imported as (`calc.py` → calc, `src/app/x.py` → app and src)."""
+    out: dict[str, str] = {}
+    for path in ((plan or {}).get("structure") or {}).get("layout") or []:
+        parts = [x for x in str(path).strip().removeprefix("./").split("/") if x]
+        for name in parts[:1] + (parts[1:2] if parts[:1] == ["src"] else []):
+            out.setdefault(name.split(".")[0], str(path))
+    return out
+
+
+def _own(ws: Path) -> set[str]:
+    return {f.stem for d in (ws, ws / "src") if d.is_dir() for f in d.iterdir()}
+
+
+def _not_found(output: str) -> list[str]:
+    return list(dict.fromkeys(m for rx in MISSING for m in rx.findall(output or "")))
+
+
+def missing_modules(output: str, ws: Path, plan: dict | None = None) -> list[str]:
+    """Packages the output says are not installed, in order, once each. Not the project's own modules, written or
+    planned: those are a wrong path, a wrong import or a file to write, which no installation fixes."""
+    own = _own(ws) | set(_planned(plan))
+    return [m for m in _not_found(output) if m.split(".")[0] not in own]
+
+
+def unwritten(output: str, ws: Path, plan: dict | None) -> list[str]:
+    """Files of the plan's layout the output misses as modules and nobody wrote yet. The 8B's skeleton test imported
+    `calc`, the plan's `calc.py` did not exist, and told to install `calc` it rewrote requirements.txt for ten
+    minutes."""
+    planned, own = _planned(plan), _own(ws)
+    tops = dict.fromkeys(m.split(".")[0] for m in _not_found(output))
+    return [planned[m] for m in tops if m in planned and m not in own]
 
 
 _WARNINGS = re.compile(r"^=+ warnings summary =+\n.*?(?=^=+ |\Z)", re.M | re.S)
@@ -379,6 +424,16 @@ def digest(output: str, limit: int) -> str:
     return "\n".join(["(the failing tests, shortened)", *kept, *note, summary])
 
 
+def smoke_not_blocking(run: dict) -> dict:
+    """During features the app must start and get ready; the smoke test exercises the main feature path, which only
+    exists once the features are done. A failing smoke is reported to QA but does not block the feature; the
+    hardening loop enforces it."""
+    if run.get("stage") != "smoke" or run.get("passed"):
+        return run
+    return {**run, "passed": True, "smoke_failed": True,
+            "detail": f"{run['detail']} (not blocking during features: the smoke test needs later features)"}
+
+
 def summary(kind: str, r: dict | None) -> str:
     """One readable block for prompts and the UI."""
     if not r:
@@ -391,7 +446,7 @@ def summary(kind: str, r: dict | None) -> str:
                 + ("" if r["passed"] else digest(r["output"], 2500)))
     if kind == "run":
         txt = f"run: {'PASS' if r['passed'] else 'FAIL'}: {r['detail']}"
-        if not r["passed"]:
+        if not r["passed"] or r.get("smoke_failed"):
             txt += f"\nsmoke output:\n{r['output'][-1500:]}\napp log (tail):\n{r['log'][-2000:]}"
         return txt
     return f"{kind}: {r}"

@@ -23,9 +23,11 @@
     <button class="nav-item" id="nav-debug"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>Debug</button>
   </div>
   <div id="health" class="health"></div>
+  <button class="nav-item" id="btn-signout">Sign out</button>
 </aside>
 
 <main id="main">
+  <p id="unprotected" class="unprotected" role="alert" hidden>Commands of every project run unprotected inside Loopsmith: it was started with SANDBOX=off.</p>
   <!-- PROJECTS: the start screen on a phone and behind the logo on a tablet (phone.js); elsewhere the sidebar lists them -->
   <section id="m-home" hidden></section>
   <div id="empty" class="empty">
@@ -42,8 +44,8 @@
       <button class="btn" id="btn-restore">Restore</button></div>
     <!-- The project's head on every tab: name, what the loop does right now, the workers, its controls and the tabs. -->
     <header class="proj-header">
-      <div class="ph-row"><details class="tab-more" id="tab-more"><summary title="More pages: Stories, Guidance, Quality, Usage"><h1 id="proj-name"></h1><span id="tab-more-cur"></span></summary>
-          <nav class="tab-menu" aria-label="More pages"><button data-tab="stories">Stories</button><button data-tab="guidance">Guidance</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button><button id="log-open">Full log</button></nav></details>
+      <div class="ph-row"><details class="tab-more" id="tab-more"><summary title="More pages: Guidance, Quality, Usage"><h1 id="proj-name"></h1><span id="tab-more-cur"></span></summary>
+          <nav class="tab-menu" aria-label="More pages"><button data-tab="guidance">Guidance</button><button data-tab="quality">Quality</button><button data-tab="usage">Usage</button><button id="log-open">Full log</button></nav></details>
         <button id="loop-status" class="ph-status"></button>
         <span class="spacer"></span><span id="workers-busy" class="ph-workers" title="Workers of the queue that run something now, over all projects" hidden></span>
         <button id="btn-stop" class="hbtn">Stop</button><button id="btn-build" class="hbtn primary">Run loop</button></div>
@@ -57,7 +59,7 @@
       </nav>
     </header>
 
-    <!-- LANES (the tab id stays "features"; #/p/<id>/work and /overview land here): what needs you, then the lane map (lanes.js). -->
+    <!-- LANES (tab id "features"): what needs you, then the lane map (lanes.js). -->
     <div class="tab" id="tab-features">
       <div id="next-step"></div>
       <div class="lm-scroll"><section id="lane-map" aria-label="Lanes"></section></div>
@@ -82,46 +84,12 @@
           <div class="rq-bar">
             <div id="rv-filter" class="rq-filters" role="group" aria-label="Filter"></div>
             <span class="spacer"></span>
-            <button id="btn-change" class="hbtn small" aria-expanded="false" aria-controls="change-box">Request a change</button>
+            <button id="btn-write-req" class="hbtn small">Write or change one</button>
           </div>
-          <section class="ov-card change" id="change-box" hidden>
-            <div class="ov-card-head"><h2>Request a change</h2></div>
-            <p class="subtle" id="changes-hint"></p>
-            <form id="change-form">
-              <textarea id="change-text" rows="3" aria-label="The change" placeholder="Describe what you'd like to change… e.g. Also support sin, cos and tan"></textarea>
-              <div class="change-actions"><button class="hbtn primary small">Queue change</button></div>
-            </form>
-            <ul id="changes" class="changes"></ul>
-          </section>
           <section class="ov-card rf-card" id="rv-files" aria-label="Requirement files" hidden></section>
           <div id="rv-list"></div><div id="m-reqs" class="m-col"></div>
         </section>
         <aside class="rq-side" id="rv-detail" aria-label="Details" hidden><section class="req-detail"><div id="rv-pane"></div></section></aside>
-      </div>
-    </div>
-
-    <!-- STORIES: the concept, the user stories and their requirements, to write and edit (app.js, stories.js) -->
-    <div class="tab" id="tab-stories" hidden>
-      <div class="rq-layout" id="req-layout">
-        <section class="rq-main" aria-label="User stories">
-          <div class="rq-bar">
-            <h2>Concept and stories</h2>
-            <span class="spacer"></span>
-            <button id="btn-draft" class="hbtn small" title="Thinker writes the product concept (if missing), then the Realist drafts user stories">Draft</button>
-            <button id="btn-refine" class="hbtn small" title="The Realist reviews, completes and scores the current user stories">Refine</button>
-            <button id="btn-add-story" class="hbtn small">Add story</button>
-          </div>
-          <form id="req-new-form" class="add-row" hidden>
-            <input id="req-new-title" placeholder="New user story, e.g. Plot several functions at once" aria-label="Title of the new user story" autocomplete="off">
-            <button class="hbtn primary">Add</button><button type="button" class="hbtn" id="req-new-cancel">Cancel</button></form>
-          <div id="req-list"></div>
-        </section>
-        <aside class="rq-side" aria-label="Details">
-          <section class="req-detail" id="req-detail" hidden>
-            <button class="req-close" id="req-close" title="Back to the product concept" aria-label="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-            <div id="req-pane"></div></section>
-          <div id="concept-box"><span id="concept-sum" hidden></span><div id="concept"></div></div>
-        </aside>
       </div>
     </div>
 
@@ -174,8 +142,6 @@
         <label>Project instructions (description)<textarea id="p-desc" rows="4"></textarea></label>
         <label>Agent behaviour: guidance for all agents, one per line<textarea id="p-notes" rows="4"
           placeholder="e.g. Use TypeScript strict mode&#10;No external database"></textarea></label>
-        <div id="questions"></div>
-        <label>Answers / extra details for the next draft<textarea id="p-answers" rows="3"></textarea></label>
         <div class="title-actions"><button type="button" class="btn" id="btn-cancel-meta">Cancel</button>
           <button type="button" class="btn primary" id="btn-save-meta">Save</button></div>
       </form>
@@ -273,7 +239,7 @@
       </svg>
       <div class="cx-head">
         <div class="cx-repo" id="repo-info"></div>
-        <label class="cx-ws" id="cx-ws-wrap" hidden title="A feature is built in a clone of its own: its commits reach the main workspace when it ends">
+        <label class="cx-ws" id="cx-ws-wrap" hidden title="A story is built in a clone of its own: its commits reach the main workspace when it ends">
           Showing <select id="cx-ws" aria-label="Checkout to show"></select></label>
         <span class="spacer"></span>
         <div class="cx-seg" id="cx-mode" role="tablist">
@@ -288,7 +254,7 @@
         <button class="cx-btn primary" id="btn-publish" hidden><svg class="ico"><use href="#i-push"/></svg>Push to GitHub</button>
         <details class="cx-menu" id="cx-more"><summary class="cx-btn ghost icon" title="More" aria-label="More"><svg class="ico"><use href="#i-more"/></svg></summary>
           <div class="cx-menu-pop right">
-            <label><input type="checkbox" id="auto-push"> Push each finished feature</label>
+            <label><input type="checkbox" id="auto-push"> Push each finished story</label>
             <hr><div class="cx-keys"><kbd>j</kbd> <kbd>k</kbd> next / previous commit · <kbd>/</kbd> search</div>
           </div></details>
       </div>
@@ -373,6 +339,10 @@
       <div class="usage-head"><div><h2>Usage</h2><p>Resource consumption for this project.</p></div><div class="title-actions"><span class="usage-model" id="usage-model" hidden></span>
         <button class="btn" id="btn-usage-reset" title="Start this project's statistics from zero">Reset</button></div></div>
       <div id="usage"></div>
+      <section class="usage-history" aria-labelledby="numbers-title">
+        <div class="usage-history-head"><div><h2 id="numbers-title">Per story</h2><div class="subtle">Compare two stories to see whether a change of a setting or a model helped.</div></div></div>
+        <div class="surface usage-steps-box" id="usage-numbers"></div>
+      </section>
       <section class="usage-history">
         <div class="usage-history-head">
           <div><h2>Execution history</h2><div class="subtle" id="steps-total"></div></div>
@@ -525,7 +495,7 @@
       </div>
     </div>
   </section>
-  <!-- NEW PROJECT: the idea and where its repository lives; the chat with the Thinker follows -->
+  <!-- NEW PROJECT: the idea and where its repository lives; the chat about its requirements follows -->
   <section id="new-page" class="page" hidden>
     <div class="np">
       <form id="form-new" class="np-form">
@@ -536,12 +506,12 @@
           <fieldset><legend>What the team does</legend>
             <div class="np-modes np-work">
               <label><span><input type="radio" name="work" value="off">Build</span><small>Plan, build and QA. Nobody attacks the app</small></label>
-              <label><span><input type="radio" name="work" value="features" checked>Build and attack</span><small>The exploiter must fail to break each feature before it is delivered</small></label>
+              <label><span><input type="radio" name="work" value="stories" checked>Build and attack</span><small>The exploiter must fail to break each story before it is delivered</small></label>
               <label><span><input type="radio" name="work" value="only">Attack only</span><small>Finds and proves bugs in an app, existing or added later. Changes none of its code</small></label></div>
           </fieldset>
           <fieldset><legend>Repository</legend>
             <div class="np-modes">
-              <label><span><input type="radio" name="mode" value="new" checked>New GitHub repo</span><small>Loopsmith creates it and pushes each finished feature</small></label>
+              <label><span><input type="radio" name="mode" value="new" checked>New GitHub repo</span><small>Loopsmith creates it and pushes each finished story</small></label>
               <label><span><input type="radio" name="mode" value="clone">Existing repo</span><small>The code is analysed first; work happens on a branch</small></label>
               <label><span><input type="radio" name="mode" value="fork">Fork repo</span><small>Forked into your account; the original becomes upstream</small></label>
               <label><span><input type="radio" name="mode" value="none">Local only</span><small>No GitHub; you can push it later</small></label></div>
@@ -549,8 +519,7 @@
               <label class="np-check"><input type="checkbox" name="private" checked>Private</label></div>
             <div data-mode="clone fork" class="np-col" hidden>
               <label>Repository URL<input name="url" class="mono" placeholder="https://github.com/owner/repo.git" spellcheck="false"></label>
-              <label>Working branch <small>optional</small><input name="branch" class="mono" placeholder="loopsmith/<project>" spellcheck="false"></label>
-              <label class="np-check" title="Requirements, plan, guidance and chats from an earlier Loopsmith project in this repo are resumed unless you start fresh"><input type="checkbox" name="fresh">Start fresh: ignore Loopsmith data already in the repo</label></div>
+              <label>Working branch <small>optional</small><input name="branch" class="mono" placeholder="loopsmith/<project>" spellcheck="false"></label></div>
           </fieldset>
         </div>
         <div class="np-foot"><span class="spacer"></span><button type="button" class="hbtn" id="np-cancel">Cancel</button><button class="hbtn primary" id="btn-create">Create and start chat</button></div>
@@ -621,8 +590,6 @@
 <script src="/static/phone.js"></script>
 <script src="/static/lanepanel.js"></script>
 <script src="/static/overview.js"></script>
-<script src="/static/stories.js"></script>
-<script src="/static/lifecycle.js"></script>
 <script src="/static/controls.js"></script>
 <script src="/static/mockups.js"></script>
 <script src="/static/demo.js"></script>

@@ -8,24 +8,22 @@ their states are kept by project/stub_plan.py.
                 stub, no try counted) or "user" (every step is used up). A worker with tools may dispute from its
                 first run; at the dispute step code asks the Verifier and the designer itself, before the worker
   fill          steps until the stub is filled or cannot go on by itself
-  reviewed      the Reviewer's verdict on the bodies of a requirement
   kept          what a ticket worker's changes did to the design (the finish gate asks)
   worker_disputes  the designer's and the Verifier's answers for a worker on a ticket
 
-stub_plan.ready(plan) names the stubs that may be filled side by side; who runs them, and in which lane, is the
-loop's. Two bodies for one file never collide: code puts each into the file as it is then, under the file's lock.
+stub_plan.ready(plan) names the stubs that may be filled now. Two bodies for one file never collide: code puts each
+into the file as it is then, under the file's lock.
 """
 import re
 import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from ..agents.briefs import req_brief
 from ..agents.designer import Designer
 from ..agents.stubs import LeafBuilder, Stub, StubWorker
 from ..agents.verifier import ContractVerifier
 from ..core import config, store
-from ..project import filed, stub_plan, system_files
+from ..project import filed, requirement_files, stub_plan
 from ..workspace import clones, stubgate, stubs
 from ..workspace.shell import PROTECTED
 
@@ -37,6 +35,10 @@ _guard = threading.Lock()
 def _lock(ws: Path, file: str) -> threading.Lock:
     with _guard:
         return _locks.setdefault(f"{ws}:{file}", threading.Lock())
+
+
+AT_STEP = {stub_plan.LEAF: "at the first call", stub_plan.AGAIN: "at the second try", stub_plan.BIG: "by the big model",
+           stub_plan.TOOLS: "by a worker with tools", stub_plan.DISPUTE: "after a dispute", stub_plan.USER: "at last"}
 
 
 def _plan(p: dict) -> dict:
@@ -55,31 +57,20 @@ EXISTS = ("\n\nThe skeleton of the system exists. A function this story needs th
           "`raise NotImplementedError` as its body. Leave the placeholders of other features as they are.")
 
 
-def design_brief(p: dict, feature: dict, systems: list[dict] | None = None) -> str:
-    """What the designer designs from when the story is not a folder of requirement files: the systems the user
-    agreed (without them, the plan as the system), and the story's requirements in full."""
+def plan_as_system(p: dict) -> str:
+    """What describes the system while the user agreed no system file: the Architect's plan."""
     plan = p["plan"]
-    reqs = [r for r in p["requirements"] if r["id"] in feature["requirements"]]
     layout = ", ".join((plan.get("structure") or {}).get("layout") or []) or "-"
-    agreed = "".join(f"--- {system_files.ROOT}/{s['name']}.md\n{s['text']}\n\n" for s in systems or [])
-    return (f"THE SYSTEM:\n{agreed}Stack: {plan.get('stack', '')}\nLayout: {layout}\n"
-            f"CONTRACT:\n{plan.get('contract', '')}\n\n"
-            f"THE STORY ({feature['id']}): {feature.get('goal', '')}\n\nITS REQUIREMENTS (link entry points to these "
-            f"ids):\n" + "\n\n".join(req_brief(r) for r in reqs))
+    return f"Stack: {plan.get('stack', '')}\nLayout: {layout}\nCONTRACT:\n{plan.get('contract', '')}"
 
 
 def _designer(pid: str, s: dict, **kw) -> Designer:
-    """The designer of a stub's story, as the story was designed (stubstory._runs): from its requirement files and
-    its system's file, or from the story's requirements as the project has them."""
+    """The designer of a stub's story, with what the story was designed from."""
     p = store.load(pid)
-    feature = next((f for f in (p.get("plan") or {}).get("features") or [] if f["id"] == s["story"]), None)
-    if feature is None:
-        return Designer(pid, s["system"], s["story"], **kw)
-    systems = system_files.agreed(store.workspace(pid))
-    if feature.get(filed.FOLDER) and any(x["name"] == s["system"] for x in systems):
-        return Designer(pid, s["system"], feature[filed.FOLDER], **kw)
-    return Designer(pid, s["system"], s["story"], brief=design_brief(p, feature, systems),
-                    known=set(feature["requirements"]), **kw)
+    features = (p.get("plan") or {}).get("features") or []
+    feature: dict = next((f for f in features if f["id"] == s["story"]), {})
+    return Designer(pid, s["system"], feature.get(filed.FOLDER) or s["story"],
+                    plan=plan_as_system(p) if feature else "", **kw)
 
 
 def take_design(pid: str, system: str, story: str, links: dict[str, list[str]], typecheck: str = "") -> list[str]:
@@ -92,14 +83,14 @@ def take_design(pid: str, system: str, story: str, links: dict[str, list[str]], 
         plan = _plan(p)
         stub_plan.link(plan, links)
         plan["typecheck"] = typecheck or plan["typecheck"]
-        return stub_plan.sync(plan, found, system, story, only_linked=True)
+        return stub_plan.sync(plan, found, system, story, only_linked=True, anew=True)
     reopened = store.mutate(pid, change)
     stubs.mark(ws, set(store.load(pid)["stub_plan"]["stubs"]))
     return reopened
 
 
 def tested(pid: str, name: str, check: str) -> None:
-    store.mutate(pid, lambda p: _plan(p)["stubs"][name].update(check=check, proved=True))
+    store.mutate(pid, lambda p: _plan(p)["stubs"][name].update(check=check))
 
 
 def red_first(ws: Path, name: str) -> Callable[[str], str]:
@@ -128,49 +119,47 @@ def counts(pid: str, ws: Path, name: str, check: dict | None) -> dict | None:
     return check
 
 
-def unproven(pid: str) -> list[str]:
-    """Repair, before a story's stubs are tested and filled. A stub recorded as filled whose body is still empty is
-    unfilled again, and a test that proves nothing on the empty stub (stubgate.proves_nothing) is dropped: the
-    Verifier writes it again, and the stub's ladder starts over (its tries were judged by a test that failed every
-    real body). Each test is tried once. Returns the stubs that changed."""
-    ws = store.workspace(pid)
-    plan = store.load(pid).get("stub_plan") or stub_plan.new()
-    empty = {f.name for f in stubs.read(ws) if f.empty}
-    mine = {n: s for n, s in plan["stubs"].items() if n in empty}
-    back = sorted(n for n, s in mine.items() if s["state"] == stub_plan.FILLED)
-    tried = {n: bool(red_first(ws, n)(s["check"])) for n, s in sorted(mine.items())
-             if s["check"] and not s.get("proved")}
-    void = [n for n, green in tried.items() if green]
-    if not back and not tried:
-        return []
+def set_apart(pid: str) -> None:
+    """Code that existed before the project has functions that are empty on purpose (an abstract method): they are no
+    stubs, whatever reaches them. Noted once, before the first design."""
+    found = stubs.read(store.workspace(pid))
 
     def change(p: dict) -> None:
-        stubs_ = _plan(p)["stubs"]
-        for n in back:
-            stub_plan.reject(_plan(p), n, stubgate.EMPTY.format(name=n))
-        for n, green in tried.items():
-            stubs_[n].update({"check": "", "step": 0, "failure": ""} if green else {"proved": True})
+        _plan(p).setdefault("apart", sorted(f.name for f in found if f.empty))
     store.mutate(pid, change)
-    if back:
-        store.emit(pid, "warn", f"Recorded as filled, but the body is still a stub; unfilled again: "
-                                f"{', '.join(back)}")
-    if void:
-        store.emit(pid, "warn", f"Locked test(s) that say nothing about a body (they pass on the empty stub, or "
-                                f"expect its NotImplementedError) are dropped and written again: {', '.join(void)}")
-    return sorted({*back, *void})
+
+
+SERVES = ("\n\nThis stub is an entry point: a caller reaches what these requirements ask for through it. Its tests "
+          "call it and assert what their examples state, and nothing they do not state.\n\n")
+
+
+def subject(pid: str, ws: Path, name: str, source: str) -> str:
+    """What the Verifier of the stub `name` writes its tests of: the stub, and for an entry point the requirements it
+    serves, as their files say them. (An 8B designed `def main():` for a calculator; its Verifier saw that line and a
+    docstring, and tested five usage errors no requirement asks for.)"""
+    links = (store.load(pid).get("stub_plan") or {}).get("links") or {}
+    files = [(r, ws / requirement_files.ROOT / f"{r}.md") for r in links.get(name, [])]
+    told = [f"{requirement_files.ROOT}/{r}.md:\n{path.read_text(errors='replace').strip()}"
+            for r, path in files if path.is_file()]
+    return source + (SERVES + "\n\n".join(told) if told else "")
 
 
 def _brief(ws: Path, name: str, check: str) -> Stub:
     """What whoever fills the stub gets: the stub as it stands, the system's signatures, its tests."""
     file, symbol = name.split(":")
     return Stub(name, file, stubs.source((ws / file).read_text(errors="replace"), symbol),
-                stubs.signatures(stubs.read(ws)), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
+                stubs.signatures(stubs.read(ws), name), f"{_tests_of(ws, check)}\n\nThey run with: {check}")
 
 
-def _tests_of(ws: Path, check: str) -> str:
+def tests(check: str | None) -> list[str]:
+    """The locked test files a check runs."""
+    return list(dict.fromkeys(_TESTS.findall(check or "")))
+
+
+def _tests_of(ws: Path, check: str | None) -> str:
     """The locked test files a check runs, each under its path."""
-    return "\n\n".join(f"{t}:\n{(ws / t).read_text(errors='replace')}" for t in dict.fromkeys(_TESTS.findall(check))
-                       if (ws / t).is_file())
+    files = tests(check)
+    return "\n\n".join(f"{t}:\n{(ws / t).read_text(errors='replace')}" for t in files if (ws / t).is_file())
 
 
 def _put(ws: Path, name: str, body: str) -> None:
@@ -259,7 +248,8 @@ def _disputes(pid: str, ws: Path, stub: Stub, before: list[str]) -> dict[str, Ca
     def test(reason: str) -> str:
         s, check = open_("test"), None
         try:
-            check, said = ContractVerifier(pid, name, stub.source, stub.signatures, check={"command": s["check"]},
+            check, said = ContractVerifier(pid, name, subject(pid, ws, name, stub.source), stub.signatures,
+                                           check={"command": s["check"]},
                                            unbuilt=asked(ws, name)).review_dispute(reason)
             check = counts(pid, ws, name, check)
         finally:
@@ -294,7 +284,7 @@ def step(pid: str, name: str, should_stop: Callable[[], bool] = lambda: False) -
         return "failed"
     if res.passed:
         store.mutate(pid, lambda p: stub_plan.fill(_plan(p), name))
-        store.emit(pid, "info", f"{name} filled at step {n}", stub=name)
+        store.emit(pid, "info", f"{name} filled {AT_STEP[n]}", stub=name)
         return "filled"
     _put(ws, name, stubs.empty_body(name))
     if res.blocked:
@@ -385,7 +375,7 @@ def _asked(pid: str, ws: Path, name: str) -> str:
     res = _gate(pid, ws, name)
     if res is not None and res.passed:
         store.mutate(pid, lambda p: stub_plan.fill(_plan(p), name))
-        store.emit(pid, "info", f"{name} filled at step {stub_plan.DISPUTE}, after the dispute", stub=name)
+        store.emit(pid, "info", f"{name} filled {AT_STEP[stub_plan.DISPUTE]}", stub=name)
         return "filled"
     if res is None:
         return "failed"
@@ -413,27 +403,6 @@ def fill(pid: str, name: str, should_stop: Callable[[], bool] = lambda: False) -
     return "stopped"
 
 
-def reviewed(pid: str, requirement: str, verdict: dict) -> list[str]:
-    """The Reviewer's verdict on the bodies of a requirement. Returns the stubs that are unfilled again: those it
-    named, or every stub of the requirement when it failed without naming one."""
-    if verdict.get("passed"):
-        return []
-    ws = store.workspace(pid)
-    plan = store.load(pid)["stub_plan"]
-    serving = stub_plan.serving(plan, requirement)
-    named = [n for n in serving if n in str(verdict.get("tickets") or "")] or serving
-    back = [n for n in named if plan["stubs"][n]["state"] == stub_plan.FILLED]
-    finding = f"THE REVIEWER REJECTED YOUR LAST BODY:\n{verdict.get('fix_instructions') or verdict.get('evidence')}"
-    for n in back:
-        _put(ws, n, stubs.empty_body(n))
-
-    def change(p: dict) -> None:
-        for n in back:
-            stub_plan.reject(_plan(p), n, finding)
-    store.mutate(pid, change)
-    return back
-
-
 OUTPUT_TAIL = 1500
 
 
@@ -454,7 +423,7 @@ def kept(pid: str, changed: list[str]) -> list[str]:
             out.append(f"the signature of {name} changed. The design says:\n{s['signature']}\nPut it back. If "
                        f"the designed signature is wrong, dispute it afterwards: dispute_signature (skill "
                        f"`designed-code`).")
-        elif s["state"] == stub_plan.FILLED and s["file"] in changed:
+        elif s["state"] == stub_plan.FILLED and s["check"] and s["file"] in changed:
             res = stubgate.run(ws, name, s["check"], plan["typecheck"])
             if not res.passed:
                 out.append(f"{name} fails its own tests (`{s['check']}`):\n{res.output[-OUTPUT_TAIL:]}\nFix its "
@@ -492,6 +461,8 @@ def worker_disputes(pid: str,
             stubs.mark(ws, set(store.load(pid)["stub_plan"]["stubs"]))
         after, _ = record(name)
         changed = after is None or after["signature"] != s["signature"]
+        if after and changed:
+            tested(pid, name, "")  # its test was written for the old one: the story writes it again
         store.emit(pid, "dispute", f"{name}: signature disputed by a ticket's worker: "
                    + ("changed" if changed else "kept"), stub=name)
         return (f"{said}\n\n" + ("The signature changed: read the file again." if changed
@@ -509,7 +480,8 @@ def worker_disputes(pid: str,
         except (OSError, ValueError):
             return f"error: {name} is not in {file} any more. Put it back first (undo_changes), then dispute its test."
         clones.sync_checks(pid)
-        check, said = ContractVerifier(pid, name, source, stubs.signatures(stubs.read(ws)),
+        check, said = ContractVerifier(pid, name, subject(pid, ws, name, source),
+                                       stubs.signatures(stubs.read(ws), name),
                                        check={"command": s["check"]}, unbuilt=asked(ws, name),
                                        should_stop=should_stop).review_dispute(reason)
         check = counts(pid, ws, name, check)

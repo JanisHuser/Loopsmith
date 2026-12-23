@@ -2,7 +2,7 @@
 requirements and gates pass. The exploiter (app/agents/exploiter.py) tries to break a throwaway copy of the app in the
 arena (app/workspace/arena.py).
 
-  1. replay: the open exploits (also those found in a feature built side by side: the same weak spot may be in this
+  1. replay: the open exploits (also those of another story: the same weak spot may be in this
      code) and every fixed one are fired again. While one works nothing new is looked for;
   2. hunt: the exploiter looks for new ones, once per attack method the user chose (app/project/attack_plan.py; each is
      a lane on the Exploitation tab), one after the other in the same arena, at most EXPLOITER_MAX_HUNTS times
@@ -29,7 +29,7 @@ REJUDGE_AFTER = 2
 def applies(p: dict, sid: str) -> bool:
     """Whether the code of feature `sid` ('' = the whole project) is attacked."""
     mode = exploits.mode(p, config.EXPLOITER)
-    return mode == "features" or (mode in ("final", exploits.ONLY) and not sid)
+    return mode == "stories" or (mode in ("final", exploits.ONLY) and not sid)
 
 
 def check(pid: str, stop_ev, audit: bool = False) -> list[dict]:

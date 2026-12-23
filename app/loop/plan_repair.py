@@ -13,10 +13,11 @@ After a repair, tickets that were given up on the run gate go back to the worker
 from dataclasses import dataclass
 
 from ..agents.architect import PlanRepair
+from ..agents.briefs import existing_code
 from ..core import guidance, store
-from ..project import lifecycle, plan_commands, tickets
+from ..project import decisions, plan_commands, tickets
 from ..workspace import phases, plancheck, sandbox
-from . import environment, runner, verify
+from . import environment, runner
 
 ATTEMPTS = 3
 STAGES = ("setup", "port", "start", "ready", "smoke", "ok")
@@ -45,7 +46,9 @@ class Trial:
 
 
 def try_setup(pid: str, plan: dict) -> Trial:
-    err = plancheck.setup_error(store.workspace(pid), plan_commands.of(plan)["setup"])
+    p = store.load(pid)
+    new = not existing_code(p) and not any(f["status"] == "done" for f in (p.get("plan") or {}).get("features") or [])
+    err = plancheck.setup_error(store.workspace(pid), plan_commands.of(plan)["setup"], new)
     problems = plan_commands.problems(plan)
     return Trial("setup" if err else "ok", problems, "\n".join(x for x in (err, *problems) if x))
 
@@ -55,7 +58,7 @@ def try_all(pid: str, plan: dict) -> Trial:
     with sandbox.fresh_prod(ws, "plan check"):
         run = phases.run_app(ws, plan.get("run"), g["RUN_READY_TIMEOUT"], g["RUN_SMOKE_TIMEOUT"],
                              setup=plan_commands.of(plan)["setup"])
-    run = verify.smoke_not_blocking(run)
+    run = phases.smoke_not_blocking(run)
     problems = [x for x in (*plan_commands.problems(plan), plancheck.test_error(ws, plan)) if x]
     stage = "ok" if run["skipped"] or run["passed"] else run["stage"]
     return Trial(stage, problems, "\n".join([phases.summary("run", run), *problems]))
@@ -116,7 +119,7 @@ def _save(pid: str, given: dict[str, str], done: str) -> None:
         p["plan"] = plan_commands.changed(p["plan"], given)
         if current:  # the sandbox was ready for the plan: a corrected command does not need DevOps again
             env["fingerprint"] = environment.fingerprint(p["plan"], store.workspace(pid))
-        lifecycle.log(p, "decision", f"plan commands corrected: {done}", "planner")
+        decisions.log(p, "decision", f"plan commands corrected: {done}", "planner")
         return tickets.revive(p, "gate:run", f"the plan's commands were corrected: {done}")
     if back := store.mutate(pid, change):
         store.emit(pid, "info", f"Back to the workers, as the plan was at fault: {', '.join(back)}")

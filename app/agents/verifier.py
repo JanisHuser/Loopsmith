@@ -4,12 +4,14 @@ It writes only under .loopsmith/acceptance/ (ToolBox mode "verifier") and regist
 can read these tests but never change them. It also reviews checks the builder disputes.
 """
 import json
+import re
 from collections.abc import Callable
 
 from ..core import store
 from ..project import checkrules, filed, notes
 from ..workspace.shell import PROTECTED
 from .base import ToolAgent
+from .tools import TEST_RUN
 from .briefs import req_brief, user_notes
 
 ACCEPTANCE = checkrules.ACCEPTANCE
@@ -26,6 +28,13 @@ NO_CHECK = ("error: finish refused: no check is registered for {id}, so nothing 
             "names it and asserts what each example states, so it FAILS now. A failure on the import, on a refused "
             "connection or on an assertion is right; `assert True` is not. Write the test like that (write_file), "
             "run it once and call register_check with its command; then finish.")
+
+
+# An 8B ran its test of a calculator that was not written yet 13 times in 28 minutes, changed it back and forth to
+# make it pass, and never registered it.
+RED_IS_RIGHT = ("\n[Your test fails. That is right as long as the code it tests is missing or empty: never change a "
+                "test to make it pass now. Only a mistake in the test file itself (its syntax, an import of a test "
+                "tool) is yours to correct. Otherwise call register_check with this command now.]")
 
 
 def _last_output(req: dict) -> str:
@@ -85,7 +94,13 @@ class Verifier(ToolAgent):
     def make_toolbox(self, **limits):
         tb = super().make_toolbox(**limits)
         tb.finish_gate, tb.max_refusals = self.check_finish, FINISH_REFUSALS
+        tb.after_command = self.after_command
         return tb
+
+    def after_command(self, command: str, code: int) -> str:
+        """What a failing run of its own test is told, until a check is registered."""
+        own = TEST_RUN.search(command) and ACCEPTANCE in command
+        return RED_IS_RIGHT if own and code and not self.registered else ""
 
     def _flaws(self, command: str, strict: bool) -> list[str]:
         root = self.toolbox.root
@@ -182,8 +197,23 @@ class ContractVerifier(Verifier):
         super().__init__(pid, {"id": target, "check": check}, **kw)
         self.subject, self.signatures = subject, signatures
 
+    def test_file(self) -> str:
+        """Where the tests of its target go: a name pytest collects. (An 8B named the file after the stub,
+        `calc.py:main.txt`, and registered a command that ran nothing, six times.)"""
+        return f"{ACCEPTANCE}test_{re.sub(r'[^a-z0-9]+', '_', self.req['id'].lower()).strip('_')}.py"
+
+    def register_check(self, req_id, command, description="") -> str:
+        out = super().register_check(req_id, command, description)
+        file = self.test_file()
+        if out.startswith("error: not registered") and not (self.toolbox.root / file).is_file():
+            out += (f"\nThe tests of {self.req['id']} go into {file}: write that file (write_file), then register "
+                    f"`python3 -m pytest -q -rA {file}`.")
+        return out
+
     def task(self) -> str:
+        file = (self.req.get("check") or {}).get("command", "").split(" ")[-1] or self.test_file()
         return (f"Project: {self.project['name']}\n\nSIGNATURES:\n{self.signatures}\n\nWrite the locked tests of "
-                f"{self.req['id']}:\n\n{self.subject}{self.extra}{notes.context(self.pid)}\n\n"
-                f"REMINDER: write ONLY tests under {PROTECTED}/acceptance/, run them once, register_check for "
-                f"{self.req['id']}, then finish.")
+                f"{self.req['id']}:\n\n{self.subject}{self.extra}{notes.context(self.pid)}{user_notes(self.project)}\n\n"
+                f"REMINDER: write ONLY tests, in the file {file} (write_file, pytest), run them once with "
+                f"`python3 -m pytest -q -rA {file}`, call register_check for {self.req['id']} with that command, "
+                f"then finish.")

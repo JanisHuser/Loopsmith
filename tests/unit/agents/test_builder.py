@@ -3,7 +3,7 @@ import pytest
 
 from app.agents import base, builder, devops
 from app.core import store
-from app.project import tickets
+from app.project import ticket_failures, tickets
 
 RUN = {"start": "uvicorn app.main:app --port 8000", "ready": "curl -sf http://localhost:8000/health",
        "smoke": "curl -sf http://localhost:8000/api/projects"}
@@ -65,6 +65,14 @@ def test_the_run_app_tool_runs_the_app_where_and_how_the_run_gate_does(project, 
     monkeypatch.setattr(phases, "run_app", fake_run_app)
     assert builder.phase_tool_hooks(project)["run_app"]().startswith("run: PASS")
     assert seen == {"profile": "prod", "setup": "pip install uvicorn", "run": RUN}
+    smoke = {"skipped": False, "passed": False, "stage": "smoke", "detail": "smoke command failed (exit 1)",
+             "output": "NotImplementedError: not implemented yet (F1)", "log": ""}
+    monkeypatch.setattr(phases, "run_app", lambda *a, **kw: dict(smoke))
+    out = builder.phase_tool_hooks(project)["run_app"]()  # as the gates count it: no failure of the ticket
+    assert out.startswith("run: PASS: smoke command failed (exit 1) (not blocking during features")
+    assert "NotImplementedError: not implemented yet (F1)" in out and "does not fail your ticket" in out
+    monkeypatch.setattr(phases, "run_app", lambda *a, **kw: {**smoke, "stage": "start"})
+    assert builder.phase_tool_hooks(project)["run_app"]().startswith("run: FAIL")
 
 
 @pytest.fixture
@@ -73,7 +81,7 @@ def ticket(project, monkeypatch):
     p = store.load(project)
     p["requirements"] = [{"id": "REQ-1", "title": "r"}]
     t = tickets.add(p, "F1", "vendors", "story", requirements=["REQ-1"])
-    tickets.add(p, "F1", "uses vendors", depends_on=[t["id"]])
+    tickets.add(p, "F1", "uses vendors")
     store.save(p)
     return project, t["id"]
 
@@ -85,10 +93,9 @@ def box(ticket, **kw):
 
 def test_a_worker_is_offered_only_skills_whose_tools_it_may_use(ticket, monkeypatch):
     monkeypatch.setattr(devops, "on", lambda: False)
-    assert set(box(ticket).offered) == {"debugging", "mocks", "split-ticket", "run-commands", "quality"}
+    assert set(box(ticket).offered) == {"debugging", "mocks", "run-commands", "quality"}
     monkeypatch.setattr(devops, "on", lambda: True)
     assert {"environment", "disputed-check"} <= set(box(ticket, dispute=lambda r, w: "").offered)
-    assert "split-ticket" not in builder.Builder(ticket[0]).toolbox.offered  # no ticket to split
 
 
 def test_rewriting_existing_code_is_posted_to_the_ticket_for_qa(ticket):
@@ -135,39 +142,9 @@ def test_a_package_installed_by_hand_and_declared_nowhere_refuses_the_finish(tic
     tb.hand_installed = ["httpx", "psycopg2_binary"]
     out = tb.execute("finish", {"summary": "done"})[0]
     assert "dependencies: FAIL" in out and "httpx" in out and "psycopg2" not in out.split("FAIL", 1)[1]
-    assert tickets.failure_keys(out) == ["gate:dependencies"]
+    assert ticket_failures.failure_keys(out) == ["gate:dependencies"]
     (ws / "requirements.txt").write_text("fastapi==0.115.0\npsycopg2-binary==2.9.9\nhttpx>=0.27\n")
     assert tb.execute("finish", {"summary": "done"})[0] == "done"
-
-
-def test_a_ticket_nobody_worked_on_yet_cannot_be_split(ticket):
-    """The recipe manager's TKT-21: an 8B leaf split it 20 s after reading it, before it had written a line."""
-    pid, tid = ticket
-    tb = box(ticket)
-    out = tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes"})[0]
-    assert out.startswith("error: too early to split") and "write_file" in out and "run_tests" in out
-    assert not tickets.get(store.load(pid), tid).get("split")
-    store.mutate(pid, lambda p: tickets.get(p, tid).update(attempts=1))  # an earlier run worked on it
-    assert "follow-up tickets" in tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes"})[0]
-
-
-def test_a_run_on_the_leaf_model_cannot_split_its_ticket(ticket):
-    pid, tid = ticket
-    store.mutate(pid, lambda p: tickets.get(p, tid).update(attempts=1))
-    tb = builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid)).toolbox
-    tb.changes = 1
-    out = tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes"})[0]
-    assert out.startswith("error: this run cannot split") and "edit_file" in out and "call finish" in out
-    assert not tickets.get(store.load(pid), tid).get("split")
-
-
-def test_a_worker_splits_its_ticket(ticket):
-    tb = box(ticket)
-    tb.changes = 1  # it wrote a file in this run
-    out = tb.execute("split_ticket", {"keep": "models exist", "rest": "API: add the routes\nUI: add the page"})[0]
-    assert "TKT-3, TKT-4" in out
-    again = tb.execute("split_ticket", {"keep": "a", "rest": "b"})[0]
-    assert again.startswith("error: TKT-1 was split already")
 
 
 @pytest.mark.parametrize("failure", [
@@ -204,17 +181,16 @@ def test_a_repeated_refusal_brings_the_debugging_skill(ticket):
     assert "same failure as last time (REQ-2)" in outs[2] and outs[4] == "s"
 
 
-@pytest.mark.parametrize("change, role, skills", [
-    ({}, "builder:TKT-1", []),
-    ({"reopens": 2}, "builder:TKT-1", ["debugging"]),
-    ({"key": "gate:run"}, "builder:TKT-1", ["run-commands"]),
-    ({"comments": [{"kind": "diagnosis", "text": "Diagnosis (too_big): x"}]}, "builder:TKT-1", ["split-ticket"]),
-    ({}, "fixer:quality", ["quality"])])
-def test_the_skills_a_worker_starts_with(ticket, change, role, skills):
+@pytest.mark.parametrize("change, skills", [
+    ({}, []),
+    ({"reopens": 2}, ["debugging"]),
+    ({"key": "gate:run"}, ["run-commands"]),
+    ({"comments": [{"kind": "diagnosis", "text": "Diagnosis (plan): x"}]}, ["run-commands"])])
+def test_the_skills_a_worker_starts_with(ticket, change, skills):
     pid, tid = ticket
     p = store.load(pid)
     tickets.get(p, tid).update(change)
-    assert builder.start_skills(p, role, ("ticket", tid)) == ["implement", *skills]
+    assert builder.start_skills(p, ("ticket", tid)) == ["implement", *skills]
 
 
 def test_a_worker_is_the_base_agent_with_skills(ticket, monkeypatch):
@@ -348,15 +324,6 @@ def worker(leaf):
     return builder.Builder(pid, f"builder:{tid}", "do it", ref=("ticket", tid))
 
 
-def test_a_leaf_starts_with_its_bundle_and_its_part_of_the_contract(leaf):
-    task = worker(leaf).task()
-    assert "=== YOUR LEAF: TKT-1 ===" in task and "- REQ-1.1 (REQ-1: adds): add 2 3 prints 5" in task
-    assert "    2|     return 0" in task and "--- util.py (new file)" in task
-    assert "- REQ-2: subtracts" in task and "sub 7 2 prints 5" not in task
-    assert "CONTRACT:\ndef add(a, b) -> int" in task and "FULL CONTRACT" not in task and "CONTRACT.md" in task
-    assert task.index("YOUR LEAF") < task.index("YOUR TASK ===")
-
-
 def test_a_ticket_without_files_keeps_the_full_context(ticket):
     pid, tid = ticket
     store.mutate(pid, lambda p: p["plan"].update(setup_command=""))
@@ -366,34 +333,12 @@ def test_a_ticket_without_files_keeps_the_full_context(ticket):
     assert w.max_steps is None and w.toolbox.known == {}
 
 
-def test_a_leaf_has_its_own_step_budget(leaf):
-    from app.agents import context
-    assert worker(leaf).max_steps == context.LEAF_STEPS == 40
-    assert builder.Builder.max_steps is None  # the others keep the configured limit
-
-
-def test_reading_a_file_of_the_bundle_says_it_is_in_the_context_once(leaf):
-    w = worker(leaf)
-    w.task()
-    tb = w.toolbox
-    first = tb.execute("read_file", {"path": "calc.py"})[0]
-    assert first == "already in your context (TKT-1 bundle): calc.py — read it again only after you changed it"
-    assert "    2|     return 0" in tb.execute("read_file", {"path": "calc.py"})[0]  # asked again: the content
-
-
 def test_a_file_changed_since_the_bundle_is_read_normally(leaf):
     w = worker(leaf)
     w.task()
     tb = w.toolbox
     tb.execute("edit_file", {"path": "calc.py", "old": "return 0", "new": "return a + b"})
     assert "    2|     return a + b" in tb.execute("read_file", {"path": "calc.py"})[0]
-
-
-def test_a_refusal_that_names_the_contradiction_is_told_apart():
-    from app.agents import builder as b
-    assert b.is_contradiction("error: finish refused\nREQ-1 check: FAIL"
-                              + b.CONTRADICTION.format(reqs="REQ-1", how=b.ASK))
-    assert not b.is_contradiction("error: finish refused\nREQ-1 check: FAIL") and not b.is_contradiction("")
 
 
 def test_a_404_where_the_ready_check_probes_is_named_with_both_ways_out():
@@ -406,6 +351,9 @@ def test_a_404_where_the_ready_check_probes_is_named_with_both_ways_out():
     assert builder.setup_hint({**run, "log": log.replace("404 Not Found", "500 Internal Server Error")}) == ""
     assert builder.setup_hint({**run, "passed": True}) == ""
     assert builder.setup_hint({**run, "stage": "setup"}) == builder.SETUP_FAILED
+    pip = "This package has an invalid `build-system.requires` key in pyproject.toml.\nIt is not a list of strings."
+    own = builder.setup_hint({**run, "stage": "setup", "log": pip})
+    assert "cannot read the project's pyproject.toml" in own and "not what is wrong" in own
 
 
 def test_run_app_tells_a_ticket_that_its_own_playbook_change_broke_the_sandbox(ticket, monkeypatch):
@@ -428,45 +376,6 @@ def test_run_app_tells_a_ticket_that_its_own_playbook_change_broke_the_sandbox(t
     assert "changed them" not in builder.phase_tool_hooks(pid)["run_app"]()  # no ticket: nothing to name
 
 
-def test_a_run_on_the_leaf_model_is_not_offered_the_split(ticket):
-    """81 split_ticket calls of the recipe manager's leaf runs, 70 of them refused: a tool that is always refused
-    is not in the list, and asking for it says what the run does instead."""
-    pid, tid = ticket
-    leaf_run = builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid))
-    assert "split_ticket" not in leaf_run.grants() and "split-ticket" not in leaf_run.toolbox.offered
-    out = leaf_run.toolbox.execute("use_skill", {"name": "split-ticket"})[0]
-    assert out.startswith("error: this run cannot split") and "call finish" in out
-    assert "split_ticket" in builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid)).grants()
-
-
-def test_a_run_on_the_leaf_model_does_not_change_the_environment(ticket, monkeypatch):
-    """13 of the recipe manager's 71 runs on the 8B answered a failing test by rewriting requirements.txt, up to 34
-    times in one run, with packages that do not exist (jose==1.0.0, fastapi==0.21.0): then the install failed too."""
-    monkeypatch.setattr(devops, "on", lambda: True)
-    pid, tid = ticket
-    ws = store.workspace(pid)
-    (ws / "requirements.txt").write_text("fastapi==0.115.0\n")
-    leaf_run = builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid))
-    tb = leaf_run.toolbox
-    assert "write_playbook" not in leaf_run.grants() and "environment" not in tb.offered
-    edit = {"path": "requirements.txt", "old": "fastapi==0.115.0", "new": "fastapi==0.115.0\njose==1.0.0"}
-    for out in (tb.execute("edit_file", edit)[0],
-                tb.execute("write_file", {"path": "requirements.txt", "content": "jose==1.0.0\n"})[0],
-                tb.execute("edit_file", {"path": "requirements.txt", "start_line": 1, "end_line": 1, "new": "x"})[0],
-                tb.execute("write_file", {"path": "pyproject.toml", "content": "[project]\n"})[0],
-                tb.execute("write_file", {"path": "ansible/dev.yml", "content": "- hosts: all\n"})[0]):
-        # the refusal says what the run does instead: nothing here is a dead end
-        assert out.startswith("error: not for this run:") and "write_comment, then call finish" in out
-        assert "your ticket's own files" in out and "The next run on this ticket installs it" in out
-    assert (ws / "requirements.txt").read_text() == "fastapi==0.115.0\n" and not (ws / "pyproject.toml").exists()
-    assert tb.changes == 0
-    for out in (tb.execute("use_skill", {"name": "environment"})[0],
-                tb.execute("write_playbook", {"kind": "dev", "content": "- hosts: all\n"})[0]):
-        assert out.startswith("error: not for this run: the environment is the project's packages and sandboxes")
-    # its own files are its to write, as before
-    assert tb.execute("write_file", {"path": "calc.py", "content": "x = 1\n"})[0].startswith("wrote calc.py")
-
-
 def test_a_run_on_the_builder_model_changes_the_environment_as_before(ticket, monkeypatch):
     monkeypatch.setattr(devops, "on", lambda: True)
     pid, tid = ticket
@@ -477,24 +386,6 @@ def test_a_run_on_the_builder_model_changes_the_environment_as_before(ticket, mo
     assert run.toolbox.execute("edit_file", edit)[0] == "edited requirements.txt"
 
 
-def test_a_leafs_task_says_where_its_tests_stand_and_goes_on_without_when_that_cannot_be_run(leaf, monkeypatch):
-    pid, tid = leaf
-    stands = "=== WHERE YOUR TESTS STAND ===\ndone_when tests/test_calc.py::test_add: FAIL (missing)"
-    task = builder.Builder(pid, f"leaf:{tid}", "do it", ref=("ticket", tid), standing=lambda: stands).task()
-    assert stands in task and task.index("ITS FILES") < task.index(stands) < task.index("=== YOUR TASK ===")
-    assert "WHERE YOUR TESTS STAND" not in builder.Builder(pid, f"leaf:{tid}", "do it", ref=("ticket", tid)).task()
-    said = []
-    monkeypatch.setattr(store, "emit", lambda pid, kind, text, **k: said.append((kind, text)))
-
-    def broken():
-        raise RuntimeError("no sandbox")
-    task = builder.Builder(pid, f"leaf:{tid}", "do it", ref=("ticket", tid), standing=broken).task()
-    assert "WHERE YOUR TESTS STAND" not in task and "=== YOUR TASK ===\ndo it" in task
-    assert said and said[0][0] == "warn" and "no sandbox" in said[0][1]
-    empty = builder.Builder(pid, f"leaf:{tid}", "do it", ref=("ticket", tid), standing=lambda: "").task()
-    assert "\n\n\n\n=== YOUR TASK" not in empty
-
-
 def test_an_acceptance_check_typed_into_the_shell_reaches_the_gates_run_of_it(ticket, monkeypatch):
     """run_command asks the hook the loop gave the builder (finish_gate.by_hand), not the ticket's own gate."""
     pid, tid = ticket
@@ -502,42 +393,6 @@ def test_an_acceptance_check_typed_into_the_shell_reaches_the_gates_run_of_it(ti
                          by_hand=lambda cmd: f"REQ-2 check: FAIL for {cmd.split()[-1]}").toolbox
     out = tb.execute("run_command", {"command": "pytest .loopsmith/acceptance/test_req_2.py"})[0]
     assert out.endswith("REQ-2 check: FAIL for .loopsmith/acceptance/test_req_2.py") and "tests: PASS" not in out
-
-
-def test_a_leaf_models_run_is_given_its_leafs_own_files_for_rewrites(leaf, ticket):
-    """Only a leaf model's run on a specified leaf: the builder model on the same ticket, and a ticket that names no
-    files, may still say why existing code has to go."""
-    pid, tid = leaf
-    assert builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid)).toolbox.own == {
-        "calc.py", "util.py", "tests/test_calc.py"}
-    assert builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid)).toolbox.own is None
-    store.mutate(pid, lambda p: tickets.get(p, tid).update(files=[]))
-    assert builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid)).toolbox.own is None
-
-
-def test_every_run_on_a_specified_leaf_knows_where_its_own_tests_are(leaf, ticket):
-    """Whatever model it runs on: the recipe manager's TKT-66 lost its test file to a run on the builder model."""
-    pid, tid = leaf
-    for role in (f"leaf:{tid}", f"builder:{tid}"):
-        assert builder.Builder(pid, role, ref=("ticket", tid)).toolbox.done_by == {
-            "tests/test_calc.py": ["tests/test_calc.py::test_add"]}, role
-    store.mutate(pid, lambda p: tickets.get(p, tid).update(files=[]))
-    assert builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid)).toolbox.done_by == {}
-    assert builder.Builder(pid, "builder").toolbox.done_by == {}  # no ticket
-
-
-def test_a_run_on_the_leaf_model_is_not_given_the_projects_quality_checks(ticket):
-    """162 of the recipe manager's 176 run_quality calls were a leaf model's: one run called it 13 times in three
-    minutes, each time answered with the whole project's findings, and changed nothing of its ticket."""
-    pid, tid = ticket
-    leaf_run = builder.Builder(pid, f"leaf:{tid}", ref=("ticket", tid))
-    tb = leaf_run.toolbox
-    assert "run_quality" not in leaf_run.grants() and "quality" not in tb.offered
-    for out in (tb.execute("run_quality", {})[0], tb.execute("use_skill", {"name": "quality"})[0]):
-        assert out.startswith("error: not for this run: the quality and structure checks")
-        assert "run_tests" in out and "call finish" in out  # the way on, in the same run
-    other = builder.Builder(pid, f"builder:{tid}", ref=("ticket", tid))
-    assert "run_quality" in other.grants() and "quality" in other.toolbox.offered
 
 
 def test_in_a_designed_project_a_worker_keeps_the_design_disputes_a_stub_and_does_not_split(ticket):
@@ -559,3 +414,14 @@ def test_in_a_designed_project_a_worker_keeps_the_design_disputes_a_stub_and_doe
     assert again.startswith("error: m.py:a was reviewed")
     assert asked == [("m.py:a", "why")] * builder.DISPUTES
     assert builder.Builder(pid, f"builder:{tid}", "do it", ref=("ticket", tid)).designed() == ""
+
+
+def test_a_file_of_the_plan_nobody_wrote_is_written_not_installed(tmp_path):
+    plan = {"structure": {"layout": ["calc.py"]}}
+    hint = builder.missing_hint("ModuleNotFoundError: No module named 'calc'", tmp_path, plan)
+    assert "NOT WRITTEN: calc.py" in hint and "NOT INSTALLED" not in hint
+    both = builder.missing_hint(
+        "ModuleNotFoundError: No module named 'calc'\nModuleNotFoundError: No module named 'httpx'", tmp_path, plan)
+    assert "NOT WRITTEN: calc.py" in both and "NOT INSTALLED: httpx" in both
+    (tmp_path / "calc.py").write_text("")
+    assert builder.missing_hint("ModuleNotFoundError: No module named 'calc'", tmp_path, plan) == ""

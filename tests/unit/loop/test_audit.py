@@ -72,7 +72,7 @@ def test_what_works_needs_attention_whatever_its_severity():
 def test_switching_to_building_drops_the_small_plan_and_keeps_the_exploits(pid, steps):
     audit.run(pid, threading.Event())
     store.mutate(pid, lambda p: exploits.add(p, {"title": "leak", "severity": "high", "script": "x"}, "", "medium"))
-    actions.set_exploiter(pid, "features")
+    actions.set_exploiter(pid, "stories")
     p = store.load(pid)
     assert p["plan"] is None and len(exploits.open_(p)) == 1
 

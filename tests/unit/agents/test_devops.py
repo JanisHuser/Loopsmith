@@ -137,18 +137,6 @@ def test_fix_prod_works_in_the_prod_sandbox_with_check_prod_as_a_tool(tmp_path, 
     assert "check_prod" in seen["tools"] and "write_file" in seen["tools"]  # the dependency files, never code
 
 
-def test_setup_is_told_what_is_broken_when_a_lane_waits_for_it(tmp_path, monkeypatch):
-    from app.core import store
-    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
-    p = store.create_project("api", "an api")
-    p["plan"] = {"stack": "py", "setup_command": "pip install -e .", "contract": "c"}
-    store.save(p)
-    why = "Root cause: dev.yml uses the npm module, sqlalchemy never installs"
-    broken = devops.EnvironmentSetup(p["id"], why).task()
-    assert "WHAT IS BROKEN" in broken and "npm module" in broken and "run_command" in broken
-    assert "WHAT IS BROKEN" not in devops.EnvironmentSetup(p["id"]).task()
-
-
 def test_a_playbook_sent_with_escaped_line_breaks_is_saved_as_meant(tmp_path):
     calls = []
     hook = devops.write_playbook_hook(tmp_path, {}, ok_shell(calls))
@@ -201,4 +189,3 @@ def test_devops_writes_the_dependency_files_and_no_project_code(tmp_path, monkey
     assert not ok.startswith("error:") and (store.workspace(p["id"]) / "requirements.txt").exists()
     refused = tb.execute("write_file", {"path": "app/main.py", "content": "x = 1\n"})[0]
     assert refused.startswith("error:") and "requirements.txt" in refused
-

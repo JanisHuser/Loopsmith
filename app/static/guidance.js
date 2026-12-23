@@ -3,30 +3,29 @@
 // Uses helpers from app.js ($, $$, esc, api, guard, toast, state, fieldInput, readField, sameValue, setHtml, renderMeta).
 
 // --------------------------------------------------------------- guidance rows
-// Instructions and decisions every agent gets: the description, the concept's constraints and approved decisions
-// (Thinker, edited in Requirements → Product concept), the guidance lines for all agents, and open questions.
+// The instructions every agent gets: the description and the guidance lines for all agents, then what was decided.
 function renderGuidanceRows(p) {
   if (!p) return;
-  const c = p.concept || {}, list = (xs) => `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
-  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-  const questions = c.open_questions || [];  // the Realist adds its questions here too
+  const list = (xs) => `<ul>${xs.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`, n = (p.notes || []).length;
   const rows = [
     ["Project instructions", p.description ? `<p>${esc(p.description)}</p>` : `<p class="muted">No description yet.</p>`,
       p.description ? ["pass", "Active"] : ["", "Not set"]],
-    ["Technical constraints", (c.constraints || []).length ? list(c.constraints) : `<p class="muted">None yet. They come from the product concept.</p>`,
-      ["", plural((c.constraints || []).length, "rule")]],
-    ["Approved decisions", (c.decisions || []).length ? list(c.decisions) : `<p class="muted">None yet. Answered questions and approvals land here.</p>`,
-      ["", plural((c.decisions || []).length, "decision")]],
-    ["Agent behaviour", (p.notes || []).length ? list(p.notes) : `<p class="muted">None.</p>`,
-      ["", plural((p.notes || []).length, "instruction")]],
+    ["Agent behaviour", n ? list(p.notes) : `<p class="muted">None.</p>`, ["", `${n} instruction${n === 1 ? "" : "s"}`]],
   ];
-  if (questions.length) rows.push(["Open questions", list(questions) + `<button class="btn small" data-discuss>Answer in chat</button>`,
-    ["wait", `${questions.length} open`]]);
   setHtml($("#guidance-rows"), rows.map(([title, body, [cls, label]]) => `<article class="guidance-row"><h3>${title}</h3>
     <div>${body}</div><span class="state ${cls}">${label}</span></article>`).join(""));
-  const discuss = $("#guidance-rows [data-discuss]");
-  if (discuss) discuss.onclick = guard(() => window.discussOpenQuestions());
+  renderDecisions(p);
 }
+function renderDecisions(p) {
+  const rows = [...(p.decisions || [])].reverse();
+  $("#decisions-sum").textContent = rows.length ? `${rows.length}` : "";
+  if (!$("#decisions-box").open) return;
+  setHtml($("#decisions"), rows.length ? `<table class="small"><tr><th>When</th><th>Kind</th><th>By</th><th>Decision</th></tr>` +
+    rows.map((d) => `<tr><td class="muted">${new Date(d.t * 1000).toLocaleString()}</td><td><span class="badge">${esc(d.kind)}</span></td>
+      <td class="mono">${esc(d.by)}</td><td>${esc(d.text)}</td></tr>`).join("") + "</table>"
+    : `<p class="muted small">No decisions yet.</p>`);
+}
+$("#decisions-box").addEventListener("toggle", () => state.project && renderDecisions(state.project));
 function openMetaForm(focus) {
   window.renderMeta?.();
   $("#desc-box").hidden = false;

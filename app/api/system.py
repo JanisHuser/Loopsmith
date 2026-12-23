@@ -113,9 +113,9 @@ def debug_live(pid: str = ""):
 @router.get("/api/queue")
 def queue_state(pid: str = ""):
     """The work queue: chat turns and loop tasks, running first, then in the order the workers pick them; and the
-    model servers (LLM workers) the model calls go to."""
+    model servers (LLM workers) the model calls go to. unprotected: commands run without a sandbox."""
     return {"items": workqueue.snapshot(pid or None), "workers": workqueue.workers(), "model": llm.gate.state(),
-            "servers": workers.status()}
+            "servers": workers.status(), "unprotected": config.SANDBOX == "off"}
 
 
 @router.get("/api/debug/calls/{cid}")

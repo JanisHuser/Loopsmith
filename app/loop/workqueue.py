@@ -1,19 +1,17 @@
 """The work queue: chat turns and loop tasks wait in one queue, and workers pick them up.
 
   item kinds  chat – one turn of a chat (app/chat/sessions.py)
-              task – a loop job: the build loop, a draft, the Realist, a worker on one ticket (runner.launch)
+              task – a loop job: the build, a story, a worker on one ticket (runner.launch)
 
 Picking order: chats before tasks, then first come, first served. An item starts only when it does not clash with
 work already running on the same project:
-  - a project runs one task at a time (the loop owns the repo while it works), except tasks in different lanes: a
-    lane is one feature, built in its own clone and sandbox (app/workspace/clones.py), so features run side by side;
-  - a chat that writes to the project (requirements, build, mockup) does not run beside the project's task, or the
-    two would overwrite each other's work; it waits, and goes first as soon as the task ends. Chats that only read
-    (ask, implementation) run beside it.
+  - a project runs one task at a time, except tasks in different lanes: a lane is one story, built in its own clone
+    and sandbox (app/workspace/clones.py);
+  - a chat that writes to the project does not run beside a task on the project's main copy, or the two would
+    overwrite each other's work; it waits, and goes first as soon as the task ends. Beside a story it runs: that is
+    built in its own clone. Chats that only read run beside anything.
 config.WORKERS workers run items. A task never takes the last free worker, so a chat always finds one; the model
-calls themselves are ordered the same way (chats first) in core/llm.py. A running task that only waits for the jobs it
-queued (a feature's job while its leaves are built, `park`) takes no worker: with three features side by side their
-jobs held three of five workers, and one leaf was built at a time.
+calls themselves are ordered the same way (chats first) in core/llm.py.
 
 Only the engine runs the queue. The web process (app/web/) keeps a mirror of it, from the engine's snapshot
 (`mirror`), so what it reads (a project's job running or queued, a chat busy, why an item waits) is the engine's
@@ -43,12 +41,11 @@ class Item:
     on_cancel: Callable[[], None] | None = None  # called when the item is stopped before it started
     on_done: Callable[[], None] | None = None  # called after the item ran or was cancelled, once it left the queue
     id: str = ""
-    lane: str = ""  # a task's feature: tasks of one project in different lanes run side by side
+    lane: str = ""  # a task's story
     state: str = "queued"  # queued | running | finishing (ended; its on_done runs, then it leaves the queue)
     queued: float = field(default_factory=time.time)
     started: float | None = None
     stop: threading.Event = field(default_factory=threading.Event)
-    parked: bool = False  # running, but only waiting for jobs it queued: it takes no worker (park)
 
 
 _cv = threading.Condition()
@@ -62,21 +59,9 @@ def workers() -> int:
     return max(1, int(config.WORKERS or 1))
 
 
-def park(on: bool) -> None:
-    """The item the calling thread runs only waits for jobs it queued (on), or works again (off): while parked it
-    counts as no worker, so the jobs it waits for can run. Outside a queue item: nothing."""
-    item = getattr(_current, "item", None)
-    if item is None or item.parked == on:
-        return
-    with _cv:
-        item.parked = on
-        _start_workers()
-        _cv.notify_all()
-
-
 def _threads() -> int:
-    """Called with _cv held: the worker threads there should be, one more for every parked item."""
-    return workers() + sum(1 for i in _items if i.state == "running" and i.parked)
+    """The worker threads there should be."""
+    return workers()
 
 
 def submit(pid: str, kind: str, label: str, run: Callable[[threading.Event], None], *, writes: bool = True,
@@ -171,7 +156,7 @@ def _waits_for(i: Item, running: list[Item], limit: int) -> str:
     blocker = next((r for r in running if _clash(i, r)), None)
     if blocker:
         return blocker.label
-    busy = [r for r in running if not r.parked]
+    busy = running
     if i.kind == TASK and limit > 1 and len(busy) == limit - 1:
         return f"a free worker ({len(busy)} of {limit} busy, the last one is kept free for chats)"
     return ""
@@ -179,7 +164,7 @@ def _waits_for(i: Item, running: list[Item], limit: int) -> str:
 
 def _row(i: Item, n: int, running: list[Item], limit: int) -> dict:
     return {"id": i.id, "pid": i.pid, "kind": i.kind, "label": i.label, "session": i.session, "state": i.state,
-            "lane": i.lane, "writes": i.writes, "parked": i.parked, "queued": round(i.queued, 1),
+            "lane": i.lane, "writes": i.writes, "queued": round(i.queued, 1),
             "started": i.started and round(i.started, 1), "position": n,
             "waits_for": _waits_for(i, running, limit) if i.state == "queued" else ""}
 
@@ -192,8 +177,7 @@ def mirror(rows: list[dict]) -> None:
     """Become a mirror of the engine's queue: its snapshot rows replace this process's items. Only for the web
     process, which runs no work: in the engine they would replace the real items."""
     items = [Item(r["pid"], r["kind"], r["label"], _idle, bool(r.get("writes", True)), r.get("session"), id=r["id"],
-                  lane=r.get("lane") or "", state=r["state"], queued=r["queued"], started=r.get("started"),
-                  parked=bool(r.get("parked")))
+                  lane=r.get("lane") or "", state=r["state"], queued=r["queued"], started=r.get("started"))
              for r in rows if r.get("kind") in _PRIORITY]
     with _cv:
         _items[:] = items
@@ -205,13 +189,14 @@ def _clash(a: Item, b: Item) -> bool:
         return False
     if a.kind == TASK and b.kind == TASK:
         return not (a.lane and b.lane and a.lane != b.lane)
-    return (a.kind == TASK and b.kind == CHAT and b.writes) or (a.kind == CHAT and a.writes and b.kind == TASK)
+    chat, task = (a, b) if a.kind == CHAT else (b, a)
+    return chat.kind == CHAT and task.kind == TASK and chat.writes and not task.lane
 
 
 def pick(items: list[Item], limit: int) -> Item | None:
     """The next queued item to run, or None (pure: the rules above, over the given items)."""
     running = [i for i in items if i.state == "running"]
-    busy = [i for i in running if not i.parked]  # a parked item only waits for the jobs it queued
+    busy = running
     if len(busy) >= limit:
         return None
     tasks_allowed = limit == 1 or len(busy) < limit - 1  # keep one worker free for chats
@@ -224,7 +209,7 @@ def pick(items: list[Item], limit: int) -> Item | None:
 
 
 def _start_workers() -> None:
-    """Called with _cv held: start workers up to config.WORKERS (and one more for every parked item)."""
+    """Called with _cv held: start workers up to config.WORKERS."""
     _workers[:] = [t for t in _workers if t.is_alive()]
     for _ in range(_threads() - len(_workers)):
         t = threading.Thread(target=_work, name=f"queue-worker-{len(_workers) + 1}", daemon=True)
@@ -252,7 +237,6 @@ def _work() -> None:
         finally:
             _current.item = None
             with _cv:
-                item.parked = False
                 item.state = "finishing"
                 _cv.notify_all()
             _finish(item)

@@ -1,27 +1,25 @@
-"""How a Python project Loopsmith starts itself is built: from stubs, not from a Scrum Master's plan. Inside a
-story's lane the designer writes the story's functions with empty bodies, the Verifier writes a locked test per stub,
-and every stub is filled along the ladder (app/loop/stubfill.py): a ticket is one unfilled stub. Everything around it
-stays the feature loop's (app/loop/features.py): the acceptance tests of the requirements, the gates of the story,
-the attack, delivery. What those find after the stubs are filled goes to workers as tickets.
+"""How a story becomes work. Where stubs can be read (Python, a cloned project too) the designer writes the story's
+functions with empty bodies, the Verifier a locked test per stub, and every stub is filled along the ladder
+(app/loop/stubfill.py): a ticket is one unfilled stub.
 
-Where no stub can stand for the work, code makes the ticket, never a planner (planned): the architecture (F0) is one
-ticket for the project's skeleton, and a requirement only a reviewer can judge (a README, a look) is one ticket.
+Where no stub can stand for the work, code makes the ticket, never a planner (planned): the skeleton of the project
+(F0), a requirement only a judge can check, and in a language whose stubs cannot be read one ticket per requirement.
 
-Not for a project with code that existed before (cloned, forked: it has no contracts) and not for another language
-(stubs are read from Python only): those keep the ticket loop with its Scrum Master. The requirements are still the
-project's (project.json): the designer gets them as text and links entry points to their ids. Stubs are designed in
-the story's clone, so such a story runs alone (turn, for features.schedule).
+Everything around it is the story loop's (app/loop/features.py): the acceptance tests of the requirements, the gates of
+the story, the attack, delivery. What those find goes to workers as bugs.
 """
+import ast
 import re
+from collections.abc import Callable
 from pathlib import Path
 
-from ..agents.briefs import existing_code, req_brief
-from ..agents.designer import Designer
+from ..agents.briefs import existing_code, existing_note, req_brief
+from ..agents.designer import WIRING, Designer
 from ..agents.verifier import ContractVerifier
 from ..core import store
 from ..project import filed, stub_plan, system_files, tickets
 from ..project.feature_plan import ARCH_ID
-from ..workspace import clones, stubs
+from ..workspace import clones, layers, stubs, testfiles
 from . import runner, stubfill
 
 # var-annotated is off: a local the typecheck cannot infer (`seen = defaultdict(float)`) breaks no contract, and
@@ -38,7 +36,19 @@ SKELETON = ("\n\nTHE STORIES OF THIS PROJECT ARE BUILT FROM STUBS, after the arc
             "nothing of a story: no function body with logic, and no test that calls a function of a later feature. "
             "A function the contract names is at most its signature and `raise NotImplementedError(\"not "
             "implemented yet (F<n>)\")`.")
-PLANNED = "planned by the Scrum Master before: the story is built from stubs instead"
+# What the write of a skeleton is refused with. An 8B wrote the whole calculator into the skeleton, with tests of it,
+# and spent 14 minutes on its indentation: nothing was left to design, and nothing it wrote had a locked test.
+NO_LOGIC = ("{rel}: {what} of {n} lines. This ticket builds the skeleton, and a skeleton computes nothing: a function "
+            "is its typed signature, its docstring and the body `raise NotImplementedError(\"not implemented yet\")`, "
+            "and what runs when the file is started is one call of a function. Each story writes its bodies later, "
+            "against locked tests. Write {rel} again without the logic, and keep one test that imports the module "
+            "and calls nothing.")
+NO_CALLS = ("{rel}: {test} calls {call}. This ticket builds the skeleton: nothing can be called yet, the functions are "
+            "empty. Its one test imports the project's modules and asserts that they are there (`import <module>`, "
+            "`assert hasattr(<module>, \"<name>\")`), and calls nothing. The tests of what the functions do are "
+            "written later, by the Verifier, for each story. Write {rel} again with that one test.")
+# what a test may call and still call nothing of the project
+_ASKS = frozenset({"hasattr", "callable", "isinstance", "getattr", "import_module", "__import__"})
 _PYTEST = re.compile(r"\bpytest\b|\bpython3? -m unittest\b")
 
 
@@ -51,8 +61,8 @@ def python(plan: dict) -> bool:
 
 
 def on(p: dict) -> bool:
-    """Whether this project is built from stubs: Python, and started by Loopsmith."""
-    return not existing_code(p) and python(p.get("plan") or {})
+    """Whether the project's stories are built from stubs: its code is Python."""
+    return python(p.get("plan") or {})
 
 
 def automated(p: dict, feature: dict) -> list[str]:
@@ -62,9 +72,48 @@ def automated(p: dict, feature: dict) -> list[str]:
 
 
 def applies(p: dict, feature: dict) -> bool:
-    """A story with a requirement checked by a test is designed as stubs. One that has only requirements a reviewer
-    can judge, and the architecture, get their tickets from code (planned)."""
+    """A story with a requirement checked by a test is designed as stubs."""
     return on(p) and bool(automated(p, feature))
+
+
+class Withdrawn(Exception):
+    """The user no longer agrees the story that is being built."""
+
+
+def go_on(pid: str, stop_ev, sid: str) -> None:
+    """Asked before each step of a story: it ends when the user stopped it, and when one of its requirements is a draft
+    again, since nothing is built from a draft."""
+    runner.check(stop_ev)
+    folder = next((f.get(filed.FOLDER) for f in store.load(pid)["plan"]["features"] if f["id"] == sid), None)
+    if folder and not filed.agreed(store.main_workspace(pid), folder):
+        raise Withdrawn(f"Story {sid} stopped: a requirement in {folder} is a draft again, and nothing is built from a "
+                        f"draft. Agree the story again to go on, or continue without it.")
+
+
+def names(p: dict, feature: dict) -> set[str]:
+    """Every name the entry points know the requirements of a story by."""
+    mine = [r for r in p["requirements"] if r["id"] in feature["requirements"]]
+    return {n for r in mine for n in (r["id"], r.get(filed.FILE)) if n}
+
+
+def take_up(pid: str, sid: str = "") -> None:
+    """The stub plan is that of the story about to be worked on, in its workspace: what the designs of other unfinished
+    stories did is set aside, and what was set aside of this one comes back. sid "": no story, the development branch
+    alone."""
+    here = stubs.read(store.workspace(pid))
+    dev = stubs.read(store.main_workspace(pid))
+
+    def change(p: dict) -> list[str]:
+        plan = p.get("stub_plan")
+        if not plan:
+            return []
+        for f in p["plan"]["features"]:
+            if f["id"] != sid and f.get("designed") and f["status"] != "done" and f["id"] not in plan.get("aside", {}):
+                stub_plan.set_aside(plan, f["id"], names(p, f), dev)
+        return stub_plan.take_up(plan, sid, here)
+    if reopened := store.mutate(pid, change):
+        store.emit(pid, "feature", f"Story {sid} is taken up again · unfilled again: {', '.join(reopened)}",
+                   feature=sid)
 
 
 SKELETON_TITLE = "Project skeleton"
@@ -74,20 +123,100 @@ SKELETON_TICKET = ("Set the project up so that its stories can be designed into 
                    "exits 0 in a fresh checkout.")
 
 
+GROUNDWORK_TITLE = "The project works as it is"
+GROUNDWORK_TICKET = ("Check that the setup, the test command and the run command of this existing project work in a "
+                     "fresh checkout, and correct what keeps them from it (a missing package, a wrong command). Add "
+                     "nothing else: no feature, no restructuring.")
+
+
+def no_logic(rel: str, text: str) -> str:
+    """Why a skeleton may not save `rel` with this text, '' when it may: a function, or the block that runs the file,
+    does more than pass on (the designer's limit for wiring: short, and a call of a function of the project), or a
+    test calls something. (An 8B's skeleton held `print(a + b)`: one line, and the whole story.)"""
+    if not rel.endswith(".py"):
+        return ""
+    if testfiles.is_test_file(rel):
+        return _calls(rel, text)
+    for symbol, n in stubs.bodies(text, rel).items():
+        if n > WIRING or (symbol != "__main__" and not stubs.passes_on(text, symbol)):  # the designer's wiring
+            what = "the block that runs the file has a body" if symbol == "__main__" else f"{symbol} has a body"
+            return NO_LOGIC.format(rel=rel, what=what, n=n) + _as_a_stub(text, symbol)
+    return ""
+
+
+AS_A_STUB = ("\nIn the skeleton {symbol} is exactly this, with the rest of the file as you sent it:\n{source}")
+
+
+def _as_a_stub(text: str, symbol: str) -> str:
+    """The function as the skeleton holds it, made from what the run sent: its signature and docstring, and no body.
+    '' for the block that runs the file. (An 8B was refused six times in a row: it took one line out of the body
+    each time.)"""
+    if symbol == "__main__":
+        return ""
+    empty = stubs.splice(text, symbol, 'raise NotImplementedError("not implemented yet")')
+    return AS_A_STUB.format(symbol=symbol, source=stubs.source(empty, symbol))
+
+
+def _calls(rel: str, text: str) -> str:
+    """Why a skeleton may not save the test file `rel`: a test of it calls something. '' when none does, and for a
+    file that does not parse (the write says so itself)."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return ""
+    for test in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)):
+        for call in (n for n in ast.walk(test) if isinstance(n, ast.Call)):
+            name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
+            if name not in _ASKS:
+                return NO_CALLS.format(rel=rel, test=test.name, call=f"`{ast.unparse(call)[:60]}`")
+    return ""
+
+
+def write_gate(p: dict, tid: str) -> Callable[[str, str], str] | None:
+    """What the worker of ticket `tid` may not write besides: the skeleton of a new project built from stubs holds
+    no logic. For every ticket of the skeleton's story (an 8B's skeleton failed the run gate on its setup, and the
+    ticket for that wrote the whole calculator, so the story after it had no stub). None for every other ticket."""
+    t = tickets.get(p, tid) if tid else None
+    skeleton = t is not None and t.get("feature") == ARCH_ID and on(p) and not existing_code(p)
+    if not skeleton:
+        return None
+    layout = ((p.get("plan") or {}).get("structure") or {}).get("layout") or []
+    return lambda rel, text: elsewhere(layout, rel) or no_logic(rel, text)
+
+
+ELSEWHERE = ("{rel}: the plan's layout has this file as {planned}, and the commands of the plan run it there. Write it "
+             "there: write_file(path=\"{planned}\", ...) with the same content.")
+
+
+def elsewhere(layout: list[str], rel: str) -> str:
+    """Why the skeleton may not save `rel`, '' when it may: the plan's layout names a file of this name once, in
+    another folder. (An 8B wrote src/calc.py where the plan had calc.py; its test imported calc, and it ran that
+    test 43 times.)"""
+    files = [str(x).strip().removeprefix("./") for x in layout if not str(x).strip().endswith("/")]
+    name = rel.rsplit("/", 1)[-1]
+    same = [x for x in files if x.rsplit("/", 1)[-1] == name]
+    if rel in files or len(same) != 1 or name in ("__init__.py", "conftest.py"):
+        return ""
+    return ELSEWHERE.format(rel=rel, planned=same[0])
+
+
 def planned(pid: str, feature: dict, label: str) -> list[str]:
-    """The tickets of a feature no stub stands for, made by code once: the skeleton for the architecture, one ticket
-    per requirement only a reviewer can judge. Returns the ids of the new ones."""
+    """The tickets of a story no stub stands for, made by code once: the skeleton (or, for code that existed, the
+    check that it works), a requirement only a judge can check, and every requirement where stubs cannot be read.
+    Returns the ids of the new ones."""
     sid = feature["id"]
 
     def add(p: dict) -> list[str]:
         have = {t["key"] for t in tickets.for_feature(p, sid)}
         new = []
-        if sid == ARCH_ID and not tickets.for_feature(p, sid):
-            new.append(tickets.add(p, sid, SKELETON_TITLE, "task", SKELETON_TICKET, by=tickets.CODE, key="skeleton"))
+        if sid == ARCH_ID and "skeleton" not in have:
+            title, text = (GROUNDWORK_TITLE, GROUNDWORK_TICKET) if existing_code(p) else (SKELETON_TITLE,
+                                                                                         SKELETON_TICKET)
+            new.append(tickets.add(p, sid, title, "task", text, by=tickets.CODE, key="skeleton"))
         for r in p["requirements"]:
-            key = f"review:{r['id']}"
-            if r["id"] in (feature.get("requirements") or []) and r["verification"] != "automated" \
-                    and key not in have:
+            key = f"build:{r['id']}"
+            if (r["id"] in (feature.get("requirements") or []) and key not in have
+                    and not (on(p) and r["verification"] == "automated")):
                 new.append(tickets.add(p, sid, f"{r['id']}: {r['title']}", "story", req_brief(r),
                                        requirements=[r["id"]], by=tickets.CODE, key=key))
         return [t["id"] for t in new]
@@ -98,42 +227,17 @@ def planned(pid: str, feature: dict, label: str) -> list[str]:
     return made
 
 
-def turn(p: dict, todo: list[dict], running: set[str]) -> list[dict]:
-    """Which of the features that may start do. A story built from stubs runs alone (its stubs are designed in its
-    clone, and every later design reads them) and goes first; stories built from tickets run side by side, as in a
-    project without stubs."""
-    by_id = {f["id"]: f for f in p["plan"]["features"]}
-    if any(applies(p, by_id[sid]) for sid in running if sid in by_id):
-        return []
-    if first := [f for f in todo if applies(p, f)]:
-        return [] if running else first[:1]
-    return todo
-
-
 def _system(p: dict) -> str:
     return str(p.get("id") or "system")
 
 
 def design(pid: str, stop_ev, feature: dict, label: str) -> None:
     """The designer's run for the story, once, and the locked tests of its stubs. A design with gaps is sent back to
-    the designer once; what is still missing then shows in the story's gates. Tickets a Scrum Master planned for the
-    story before (a project that began with the ticket loop) and nobody started are cancelled: the design is the
-    plan."""
+    the designer once; what is still missing then shows in the story's gates."""
     sid = feature["id"]
-    gone: list[str] = []
-    first = not feature.get("designed")  # later rounds: only what a story designed before this rule still carries
-    store.mutate(pid, lambda p: gone.extend((tickets.supersede if first else tickets.hollow)(p, sid, PLANNED)))
-    if gone:
-        store.emit(pid, "feature", f"{label}: built from stubs, so the {len(gone)} ticket(s) planned for it and "
-                   f"not started are cancelled ({', '.join(gone)})", feature=sid)
-    if first:
+    if not feature.get("designed"):
         _design(pid, stop_ev, feature, label)
-    elif feature.get("designs", 1) < DESIGNS and (left := _left_out(pid, sid)):
-        _again(pid, stop_ev, feature, label, left)
     _write_tests(pid, stop_ev, sid, label)
-
-
-DESIGNS = 2  # how often a story is designed: once, and once more when its design left a function of it out
 
 
 def _left_out(pid: str, sid: str) -> list[str]:
@@ -141,64 +245,53 @@ def _left_out(pid: str, sid: str) -> list[str]:
     return stub_plan.left_out(stubs.read(store.workspace(pid)), plan["links"], sid)
 
 
-def _again(pid: str, stop_ev, feature: dict, label: str, left: list[str]) -> None:
-    """A story whose design left functions of it out (designed before the designer's finish was held to that) is
-    designed once more, and its unfilled stubs start their ladder again: no body could pass while what it calls had
-    none."""
-    sid = feature["id"]
-    store.emit(pid, "warn", f"{label}: its design left {len(left)} function(s) of the story without a stub "
-               f"({', '.join(left)}), so nothing that calls them can pass; it is designed again", feature=sid)
-    _design(pid, stop_ev, feature, label, [stub_plan.say_left_out(n, sid) for n in left])
-    again = store.mutate(pid, lambda p: stub_plan.start_over(p["stub_plan"], sid))
-    if again:
-        store.emit(pid, "feature", f"{label}: {len(again)} stub(s) start their ladder again ({', '.join(again)})",
-                   feature=sid)
+def _layers(pid: str) -> list[str]:
+    """What the stubs of each agreed system do against the layers of its file."""
+    ws, plan = store.workspace(pid), store.load(pid)["stub_plan"]
+    return [found for system in system_files.agreed(ws)
+            for found in layers.problems([s["file"] for s in plan["stubs"].values() if s["system"] == system["name"]],
+                                         ws, system["layers"])]
 
 
-def _runs(p: dict, ws: Path, feature: dict) -> tuple[list[tuple[str, str, set[str] | None]], list[str]]:
-    """The designer's runs for a story, each (system, brief, the ids an entry point may be linked to), and the
-    requirements every one of which needs an entry point. A story that is a folder of requirement files is designed
-    from its files, once per system the user agreed (the designer reads both, and links entry points to
-    `<story>/<name>`). A project without them is designed from the plan and the story's requirements as text."""
-    reqs = automated(p, feature)
-    systems = system_files.agreed(ws)
-    if feature.get(filed.FOLDER) and systems:
-        files = [r[filed.FILE] for r in p["requirements"] if r["id"] in reqs and r.get(filed.FILE)]
-        return [(s["name"], "", None) for s in systems], files
-    brief = stubfill.design_brief(p, {**feature, "requirements": reqs}, systems)
-    return [(_system(p), brief, set(reqs))], reqs
+def _runs(p: dict, ws: Path, feature: dict) -> tuple[list[str], list[str]]:
+    """The systems the designer runs for, once each: those the user agreed, else the project as its plan describes it.
+    And the requirements of the story that need an entry point (`<story>/<name>`): those a test checks."""
+    mine = set(automated(p, feature))
+    return ([s["name"] for s in system_files.agreed(ws)] or [_system(p)],
+            [r[filed.FILE] for r in p["requirements"] if r["id"] in mine])
 
 
 GAPS = "\n\nYOUR DESIGN HAS GAPS. Close them, then finish:\n"
 
 
-def _design(pid: str, stop_ev, feature: dict, label: str, gaps: list[str] | None = None) -> None:
-    """gaps: what the design that is there lacks, for a story designed again."""
-    sid, gaps = feature["id"], gaps or []
-    extra = stubfill.EXISTS + (GAPS + "\n".join(f"- {g}" for g in gaps) if gaps else "")
+def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
+    sid, first = feature["id"], store.load(pid)
+    gaps: list[str] = []
+    extra = existing_note(first) + stubfill.EXISTS
+    if existing_code(first):
+        stubfill.set_apart(pid)
     reopened: list[str] = []
     for _ in range(2):
         p = store.load(pid)
-        runs, reqs = _runs(p, store.workspace(pid), feature)
-        story = feature.get(filed.FOLDER) or sid
-        for i, (system, brief, known) in enumerate(runs):
+        systems, reqs = _runs(p, store.workspace(pid), feature)
+        for i, system in enumerate(systems):
             runner.phase(pid, "planning", f"{label} · design")
             runner.step(pid, "feature_planning", f"Designer: the stubs of {sid}"
-                        + (f" in {system}" if len(runs) > 1 else ""))
+                        + (f" in {system}" if len(systems) > 1 else ""))
             linked = {r for rs in store.load(pid).get("stub_plan", {}).get("links", {}).values() for r in rs}
-            last = i == len(runs) - 1  # what no system served so far is the last one's to serve
-            designer = Designer(pid, system, story, extra, brief=brief, known=known,
+            last = i == len(systems) - 1  # what no system served so far is the last one's to serve
+            designer = Designer(pid, system, feature[filed.FOLDER], extra, plan=stubfill.plan_as_system(p),
                                 needs=[r for r in reqs if r not in linked] if last else (),
                                 feature=sid if last else "", should_stop=stop_ev.is_set, meter=runner.meter(p))
             made = designer.design()
             runner.check(stop_ev)
-            stubfill.emptied(pid, designer.bodies())  # refused at its finish, and still there
+            stubfill.emptied(pid, {*designer.made, *designer.bodies()})  # taken out at its finish, or never finished
             reopened += stubfill.take_design(pid, system, sid, made["links"], TYPECHECK)
         gaps = [*stub_plan.gaps(store.load(pid)["stub_plan"], reqs),
-                *(stub_plan.say_left_out(n, sid) for n in _left_out(pid, sid))]
+                *(stub_plan.say_left_out(n, sid) for n in _left_out(pid, sid)), *_layers(pid)]
         if not gaps:
             break
-        extra = stubfill.EXISTS + GAPS + "\n".join(f"- {g}" for g in gaps)
+        extra = existing_note(first) + stubfill.EXISTS + GAPS + "\n".join(f"- {g}" for g in gaps)
     plan = store.load(pid)["stub_plan"]
     mine = [n for n, s in plan["stubs"].items() if s["story"] == sid]
     store.git_commit(pid, f"{sid}: design, {len(mine)} stub(s)")
@@ -209,16 +302,13 @@ def _design(pid: str, stop_ev, feature: dict, label: str, gaps: list[str] | None
     def done(p: dict) -> None:
         for f in p["plan"]["features"]:
             if f["id"] == sid:
-                f["designs"] = f.get("designs", 1) + 1 if f.get("designed") else 1
                 f["designed"] = True
     store.mutate(pid, done)
 
 
 def _write_tests(pid: str, stop_ev, sid: str, label: str) -> None:
     """A locked test for every stub that has none: its ticket does not start without one. A test counts only when
-    it fails on the empty stub (stubfill.red_first, counts); what an earlier round took without that is repaired
-    first (stubfill.unproven)."""
-    stubfill.unproven(pid)
+    it fails on the empty stub (stubfill.red_first, counts)."""
     todo = stub_plan.untested(store.load(pid).get("stub_plan") or stub_plan.new())
     if not todo:
         return
@@ -230,7 +320,8 @@ def _write_tests(pid: str, stop_ev, sid: str, label: str) -> None:
         runner.step(pid, "write_tests", f"QA: writing the test of {name}")
         file, symbol = name.split(":")
         source = stubs.source((ws / file).read_text(errors="replace"), symbol)
-        check = ContractVerifier(pid, name, source, signatures, unbuilt=stubfill.asked(ws, name),
+        check = ContractVerifier(pid, name, stubfill.subject(pid, ws, name, source), signatures,
+                                 unbuilt=stubfill.asked(ws, name),
                                  should_stop=stop_ev.is_set, meter=runner.meter(store.load(pid))).write_check()
         runner.check(stop_ev)
         check = stubfill.counts(pid, ws, name, check)
@@ -247,7 +338,7 @@ def fill(pid: str, stop_ev, sid: str, label: str) -> None:
     while ready := stub_plan.ready(store.load(pid)["stub_plan"]):
         before = filled
         for name in ready:
-            runner.check(stop_ev)
+            go_on(pid, stop_ev, sid)
             runner.phase(pid, "building", f"{label} · {name}")
             runner.step(pid, "tickets", f"Filling {name}")
             if stubfill.fill(pid, name, stop_ev.is_set) == "filled":
@@ -267,5 +358,6 @@ def fill(pid: str, stop_ev, sid: str, label: str) -> None:
 
 def refill(pid: str, stop_ev, sid: str, label: str) -> None:
     """After the story's tickets: fill what they left unfilled again (a signature the designer changed for a worker)."""
+    _write_tests(pid, stop_ev, sid, label)
     if stub_plan.ready(store.load(pid).get("stub_plan") or stub_plan.new()):
         fill(pid, stop_ev, sid, label)

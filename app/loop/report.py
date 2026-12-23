@@ -92,3 +92,12 @@ def write_report(pid: str) -> None:
               f"{t['calls']} LLM calls · {_num(t['prompt'])} prompt + {_num(t['completion'])} completion tokens · "
               f"{t['ms'] / 60000:.1f} min · est. cost {t['cost']['total']} {u['currency']}", ""]
     (store.lsdir(pid) / "REPORT.md").write_text("\n".join(lines) + "\n")
+
+
+def proposal(p: dict) -> str:
+    """The text of a pull request: the stories that were delivered, each with its requirements."""
+    titles = {r["id"]: r["title"] for r in p["requirements"]}
+    done = [f for f in (p.get("plan") or {}).get("features") or [] if f["status"] == "done" and f["requirements"]]
+    lines = [line for f in done for line in (f"## {f['goal']}", *(f"- {titles[r]}" for r in f["requirements"]
+                                                                 if r in titles), "")]
+    return "\n".join(lines) or "No story is delivered yet.\n"

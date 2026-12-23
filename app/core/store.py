@@ -27,9 +27,8 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import TypeVar
 
-from . import config, gitenv, jsonl
+from . import gitenv, jsonl
 from ..workspace import branches, github
-from ..project import feature_plan, stories, tickets
 from .config import PROJECTS_DIR
 
 gitenv.pin()  # before the engine's first git call: no hooks and no fsmonitor from a workspace's own .git/
@@ -76,11 +75,9 @@ def project_dir(pid: str) -> Path:
     return d
 
 
-# The feature the current job works on, (pid, feature id, leaf id): its code lives in a clone of its own
-# (app/workspace/clones.py), a leaf of it built side by side with others in a clone of the feature's clone
-# (app/workspace/leafclones.py), so workspace() of that project points there. Leaf id '' = the feature's own clone.
-# Queue workers start without one.
-_lane: ContextVar[tuple[str, str, str] | None] = ContextVar("loopsmith_lane", default=None)
+# The story the current job works on, (pid, feature id): its code lives in a clone of its own
+# (app/workspace/clones.py), so workspace() of that project points there. Queue workers start without one.
+_lane: ContextVar[tuple[str, str] | None] = ContextVar("loopsmith_lane", default=None)
 T = TypeVar("T")
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -97,50 +94,25 @@ def feature_dir(pid: str, sid: str) -> Path:
     return project_dir(pid) / "features" / sid
 
 
-def leaf_dir(pid: str, sid: str, tid: str) -> Path:
-    """Where a leaf of the feature built beside others keeps its clone (projects/<pid>/features/<sid>/leaves/<tid>)."""
-    if not _ID.fullmatch(tid):
-        raise ValueError("bad leaf id")
-    return feature_dir(pid, sid) / "leaves" / tid
-
-
 def workspace(pid: str) -> Path:
-    """The checkout the current job works in: its leaf's clone inside store.in_leaf(), its feature's clone inside
-    store.in_feature(), else the main one."""
+    """The checkout the current job works in: its story's clone inside store.in_feature(), else the main one."""
     lane_ = _lane.get()
     if lane_ and lane_[0] == pid:
-        return (leaf_dir(pid, lane_[1], lane_[2]) if lane_[2] else feature_dir(pid, lane_[1])) / "workspace"
+        return feature_dir(pid, lane_[1]) / "workspace"
     return main_workspace(pid)
 
 
 def lane(pid: str) -> str:
-    """The feature the current job works on for this project (also inside one of its leaves), '' on the main
+    """The feature the current job works on for this project, '' on the main
     checkout."""
     lane_ = _lane.get()
     return lane_[1] if lane_ and lane_[0] == pid else ""
 
 
-def leaf(pid: str) -> str:
-    """The leaf the current job builds in a clone of its own (store.in_leaf), '' otherwise."""
-    lane_ = _lane.get()
-    return lane_[2] if lane_ and lane_[0] == pid else ""
-
-
 @contextmanager
 def in_feature(pid: str, sid: str) -> Iterator[None]:
     """Inside the block, workspace(pid) is the feature's clone."""
-    token = _lane.set((pid, sid, ""))
-    try:
-        yield
-    finally:
-        _lane.reset(token)
-
-
-@contextmanager
-def in_leaf(pid: str, sid: str, tid: str) -> Iterator[None]:
-    """Inside the block, workspace(pid) is the clone of leaf `tid` of feature `sid`; lane(pid) is still `sid`."""
-    leaf_dir(pid, sid, tid)  # a bad id fails here, not at the first workspace()
-    token = _lane.set((pid, sid, tid))
+    token = _lane.set((pid, sid))
     try:
         yield
     finally:
@@ -183,15 +155,13 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
             if upstream:
                 github.set_upstream(ws, upstream)
             repo_state.update(url=url, branch=branch, base=base, **({"upstream": upstream} if upstream else {}))
-            if repo.get("fresh"):  # ignore what an earlier Loopsmith project left in the repo
-                shutil.rmtree(ws / LS, ignore_errors=True)
-            else:
-                imported = _import_from_repo(ws)
+            imported = _import_from_repo(ws)
         else:
             ws.mkdir(parents=True)
             subprocess.run(["git", "init", "-q", "-b", "main"], cwd=ws)
             if repo_state["mode"] == "new":
-                url = github.create_repo(repo.get("name") or _slug(name), bool(repo.get("private", True)), description)
+                url, _ = github.ensure_repo(repo.get("name") or _slug(name), bool(repo.get("private", True)),
+                                            description)
                 subprocess.run(["git", "remote", "add", "origin", url], cwd=ws)
                 repo_state.update(url=url, branch="main", base="main")
     except Exception:
@@ -208,11 +178,10 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
         (ws / ".gitignore").write_text(GITIGNORE)
     p = {
         "id": pid, "name": name, "description": description,
-        "status": "draft", "phase_detail": "", "questions": [], "answers": "",
-        "requirements": [], "plan": imported.get("plan"),
+        "status": "draft", "phase_detail": "", "requirements": [], "plan": imported.get("plan"),
         "built": bool(imported.get("plan")), "iteration": 0, "max_iterations": None,
         "history": [], "notes": [], "repo": repo_state,
-        "guidance": imported.get("guidance", {}), "gates": {},
+        "guidance": imported.get("guidance", {}), "decisions": imported.get("decisions", []), "gates": {},
         "created": time.time(), "updated": time.time(),
     }
     save(p)
@@ -221,29 +190,20 @@ def create_project(name: str, description: str, repo: dict | None = None) -> dic
 
 
 def _import_from_repo(ws: Path) -> dict:
-    """Pick up the plan and the guidance when cloning a repo Loopsmith worked on before. Its requirements are its
-    requirement files (docs/requirements/): the project follows them at its first look (project/filed.py, which
-    the route that creates a project calls). A requirements.json an older Loopsmith left is no source."""
+    """Pick up the plan, the guidance and the decisions when cloning a repo Loopsmith worked on before. Its requirements
+    are its requirement files (docs/requirements/): the project follows them at its first look (project/filed.py, which
+    the route that creates a project calls)."""
     out = {}
-    f = ws / LS / "plan.json"
-    if f.exists():
-        out["plan"] = json.loads(f.read_text())
-    f = ws / LS / "guidance.json"
-    if f.exists():
-        out["guidance"] = json.loads(f.read_text())
+    for name in ("plan", "guidance", "decisions"):
+        if (f := ws / LS / f"{name}.json").exists():
+            out[name] = json.loads(f.read_text())
     return out
 
 
 def load(pid: str) -> dict:
-    """The project, with older projects migrated to stories + requirements and the story links up to date."""
+    """The project as it was saved last."""
     with _lock:
-        p = json.loads((project_dir(pid) / "project.json").read_text())
-    feature_plan.migrate(p)  # sprints -> features
-    stories.migrate(p)
-    tickets.migrate(p)
-    stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
-    if (p.get("plan") or {}).get("features"):
-        feature_plan.reconcile(p["plan"], p.get("stories") or [], p.get("tickets") or [])
+        p: dict = json.loads((project_dir(pid) / "project.json").read_text())
     return p
 
 
@@ -266,28 +226,19 @@ def save(p: dict) -> None:
         _mirror(p)
 
 
-# Copies of the requirements that Loopsmith wrote into .loopsmith/ at every save. A requirement lives in its file
-# under docs/requirements/ and nowhere else in the repo, so they are not written any more, and one that is still
-# there (an older project, a branch merged in) is removed at the next save.
-GONE = ("requirements.json", "REQUIREMENTS.md")
-
-
 def _mirror(p: dict) -> None:
-    """Write the durable parts into the repo so they are versioned with the code. Not the requirements (GONE)."""
+    """Write the durable parts into the repo so they are versioned with the code. The requirements are
+    files of their own (docs/requirements/)."""
     d = workspace(p["id"]) / LS
     if not d.parent.exists():
         return
     d.mkdir(exist_ok=True)
-    for name in GONE:
-        (d / name).unlink(missing_ok=True)
     if p.get("tickets"):
         (d / "tickets.json").write_text(json.dumps(p["tickets"], indent=2))
     if p.get("decisions"):
-        from ..project.lifecycle import markdown
+        from ..project.decisions import markdown
         (d / "DECISIONS.md").write_text(markdown(p))
-    if p.get("concept"):
-        from ..project.concept import concept_text
-        (d / "CONCEPT.md").write_text(f"# Product concept: {p['name']}\n\n{concept_text(p['concept'])}\n")
+        (d / "decisions.json").write_text(json.dumps(p["decisions"], indent=2))
     if p.get("plan"):
         (d / "plan.json").write_text(json.dumps(p["plan"], indent=2))
         plan = p["plan"]
@@ -313,7 +264,7 @@ def update(pid: str, **fields) -> dict:
 
 
 def mutate(pid: str, fn: Callable[[dict], T]) -> T:
-    """Load, change and save the project as one step, so features running side by side never overwrite each
+    """Load, change and save the project as one step, so a lane and a request never overwrite each
     other's changes. Returns what fn returned."""
     with _lock:
         p = load(pid)
@@ -334,7 +285,10 @@ def list_projects(busy: Mapping[str, str] | None = None, extra: Callable[[dict],
         if f.exists():
             try:
                 p = json.loads(f.read_text())
-            except (OSError, ValueError):  # one damaged project does not take the list (and the engine's start) away
+            except (OSError, ValueError) as e:  # one damaged project does not take the others away
+                out.append({"id": d.name, "name": d.name, "status": "damaged", "iteration": 0, "updated": 0,
+                            "archived": False, "total": 0, "passed": 0, "waiting": 0, "lanes": 0,
+                            "lines": [{"tone": "bad", "by": "", "text": f"Its project.json cannot be read: {e}"}]})
                 continue
             row = {k: p.get(k) for k in ("id", "name", "status", "iteration", "updated")}
             row["archived"] = bool(p.get("archived"))
@@ -449,13 +403,6 @@ def read_events_page(pid: str, offset: int, limit: int) -> tuple[list[dict], int
 
 
 # --------------------------------------------------------------------------- git
-@contextmanager
-def writes_held() -> Iterator[None]:
-    """Inside the block no project is saved (nor mirrored into its workspace) and nothing is committed by another
-    thread: a merge into a clone the loop keeps writing to (workspace/leafclones.merge) sees no file change under it.
-    Keep it short: every save waits."""
-    with _lock:
-        yield
 
 
 def git_commit(pid: str, message: str) -> None:
@@ -477,7 +424,7 @@ def git_commit(pid: str, message: str) -> None:
 def git_log(pid: str, n: int = 30) -> list[dict]:
     r = subprocess.run(["git", "log", f"-{n}", "--pretty=format:%h\x1f%s\x1f%ar"], cwd=workspace(pid),
                        capture_output=True, text=True)
-    return [dict(zip(("hash", "subject", "when"), l.split("\x1f"))) for l in r.stdout.splitlines() if l]
+    return [dict(zip(("hash", "subject", "when"), l.split("\x1f"), strict=False)) for l in r.stdout.splitlines() if l]
 
 
 # --------------------------------------------------------------------------- chat sessions

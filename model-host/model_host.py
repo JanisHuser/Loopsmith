@@ -16,6 +16,7 @@ import tarfile
 import zipfile
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -173,6 +174,7 @@ def hf_files(repo: str) -> list[dict]:
 
 # --------------------------------------------------------------------------- downloads
 DOWNLOADS: dict[str, dict] = {}
+SPARE = 2**30  # bytes a download leaves free on the disk
 _dl_lock = threading.Lock()
 
 
@@ -214,6 +216,11 @@ def _download(d):
             with urllib.request.urlopen(req, timeout=60) as r:
                 totals[f] = int(r.headers.get("X-Linked-Size") or r.headers.get("Content-Length") or 0)
         d["total"] = sum(totals.values())
+        there = sum(p.stat().st_size for f in d["files"] for p in (dest / Path(f).name, dest / f"{Path(f).name}.part")
+                    if p.exists())
+        short = d["total"] - there + SPARE - shutil.disk_usage(dest).free
+        if short > 0:
+            raise OSError(f"the disk is too small: {short / 2**30:.1f} GB more are needed in {dest.parent}")
         for f in d["files"]:
             target = dest / Path(f).name
             if target.exists() and target.stat().st_size == totals[f]:
@@ -606,8 +613,11 @@ def main():
         saved = json.loads(STATE_FILE.read_text()).get("llama_server") or ""
         if Path(saved).exists():
             ARGS.llama_server = saved
-    if not ARGS.token:
-        print("WARNING: no --token set; anyone on the network can control this host.", file=sys.stderr)
+    if len(ARGS.token) < 12 or ARGS.token.lower().replace("_", "-") in ("change-me-please", "change-me"):
+        made = secrets.token_urlsafe(24)
+        sys.exit(f"The model host does not start without a token of its own: whoever knows it controls this machine's "
+                 f"models. Here is one, made just now:\n\n    {made}\n\nPass it with --token (or HOST_TOKEN, or $Token "
+                 f"in start-model-host.ps1) and enter the same one in Loopsmith: Settings > Model host token.")
     Path(ARGS.models_dir).mkdir(parents=True, exist_ok=True)
     if ARGS.autostart:
         try:

@@ -128,6 +128,6 @@ def undeclared_note(packages: list[str]) -> str:
     """The finish gate's line for packages a worker installed by hand that no dependency file names."""
     return (f"dependencies: FAIL. You installed {', '.join(packages)} by hand in this sandbox, and no dependency file "
             f"names {'it' if len(packages) == 1 else 'them'}: every other sandbox (the feature branch after the merge, "
-            f"QA, the other leaves) lacks {'it' if len(packages) == 1 else 'them'} and the tests fail there. Add "
+            f"QA) lacks {'it' if len(packages) == 1 else 'them'} and the tests fail there. Add "
             f"{'it' if len(packages) == 1 else 'them'} to requirements.txt (or the project's pyproject.toml); "
             f"Loopsmith installs that file in every sandbox before the tests.")

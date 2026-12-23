@@ -303,19 +303,6 @@ def test_after_every_step_the_stub_waits_for_the_user(pid, monkeypatch):
     assert stubfill.fill(pid, DOUBLE, should_stop=lambda: True) == "stopped"
 
 
-def test_a_body_the_reviewer_rejects_is_a_stub_again_with_the_finding(pid, monkeypatch):
-    answers(monkeypatch, "return x * 2", "return 8", "return double(double(x))")
-    assert [stubfill.fill(pid, n) for n in (DOUBLE, QUAD)] == ["filled", "filled"]
-    assert stubfill.reviewed(pid, "cook/quadruple", {"passed": True}) == []
-    verdict = {"passed": False, "tickets": QUAD, "fix_instructions": "quad returns 8 without computing it"}
-    assert stubfill.reviewed(pid, "cook/quadruple", verdict) == [QUAD]
-    s = plan(pid)["stubs"]
-    assert (s[QUAD]["state"], s[DOUBLE]["state"]) == ("unfilled", "filled")
-    assert "without computing it" in s[QUAD]["failure"]
-    assert f'"stub: {QUAD}"' in (store.workspace(pid) / "mod.py").read_text()
-    assert stubfill.step(pid, QUAD) == "filled" and plan(pid)["stubs"][QUAD]["filled_step"] == 2
-
-
 def filled(pid, monkeypatch):
     plan(pid)
     answers(monkeypatch, "return x * 2", "return double(double(x))")
@@ -386,7 +373,7 @@ def test_a_ticket_worker_disputes_a_test_and_the_verifier_answers(pid, monkeypat
 HOLLOW = ("import mod\n\ntry:\n    mod.double(3)\n    raise SystemExit(1)\nexcept NotImplementedError:\n    pass\n")
 
 
-def test_a_filled_stub_that_is_still_empty_is_unfilled_and_its_hollow_test_is_written_again(pid, monkeypatch):
+def test_a_test_that_passes_on_the_empty_stub_is_not_taken(pid, monkeypatch):
     """The recipe manager's get_matching_recipes: "filled at step 3" with `raise NotImplementedError` as its body,
     under a locked test that expected exactly that. The app answered 500 where it was called."""
     said = []
@@ -397,21 +384,3 @@ def test_a_filled_stub_that_is_still_empty_is_unfilled_and_its_hollow_test_is_wr
     assert stubfill.counts(pid, ws, DOUBLE, {"command": hollow}) is None and "not taken" in said.pop()
     assert stubfill.counts(pid, ws, QUAD, {"command": CHECKS[QUAD]}) == {"command": CHECKS[QUAD]}
     assert stubfill.counts(pid, ws, DOUBLE, None) is None and not said
-
-    def before_the_rule(p):
-        stubs_ = p["stub_plan"]["stubs"]
-        stubs_[DOUBLE].update(check=hollow, step=3)
-        for s in stubs_.values():
-            s.pop("proved")
-        stub_plan.fill(p["stub_plan"], DOUBLE)
-    store.mutate(pid, before_the_rule)
-    assert plan(pid)["stubs"][QUAD]["state"] == "unfilled"  # what it waited for counted as filled
-
-    assert stubfill.unproven(pid) == [DOUBLE]
-    p = plan(pid)
-    s = p["stubs"][DOUBLE]
-    assert (s["state"], s["check"], s["step"], s["failure"]) == ("unfilled", "", 0, "")
-    assert stub_plan.untested(p) == [DOUBLE] and p["stubs"][QUAD]["state"] == "blocked"
-    assert p["stubs"][QUAD]["check"] == CHECKS[QUAD] and p["stubs"][QUAD]["proved"]  # red on the empty stub: it stays
-    assert any("still a stub" in t and DOUBLE in t for t in said) and any("written again" in t for t in said)
-    assert stubfill.unproven(pid) == []  # each test is tried once

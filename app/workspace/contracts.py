@@ -18,9 +18,8 @@ from dataclasses import dataclass
 
 SERVES, CALLS, REFUSES = "serves", "calls", "refuses"
 TAGS = (SERVES, CALLS, REFUSES)
-MARKS = {".py": "#", ".pyi": "#", ".rb": "#", ".sh": "#", ".ts": "//", ".tsx": "//", ".js": "//", ".jsx": "//",
-         ".mjs": "//", ".go": "//", ".rs": "//", ".java": "//", ".kt": "//", ".cs": "//", ".swift": "//",
-         ".c": "//", ".h": "//", ".cpp": "//"}
+
+
 _WHAT = re.compile(r"^(?:[A-Za-z_][\w.]*|[1-5]\d\d)$")  # the name of an exception, or an HTTP status
 _SAYS = "say it as `@refuses <an exception's name or a status> when <the case>`"
 
@@ -44,11 +43,6 @@ class Contract:
 
     def refused(self) -> set[str]:
         return {r.what for r in self.refuses}
-
-
-def mark_of(file: str) -> str:
-    """The mark a line comment begins with in this file, '' for a language that is not known."""
-    return next((mark for end, mark in MARKS.items() if file.endswith(end)), "")
 
 
 def _tag(row: str, mark: str) -> tuple[str, str] | None:

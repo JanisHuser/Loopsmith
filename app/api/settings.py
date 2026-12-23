@@ -31,12 +31,6 @@ def put_settings(body: dict):
 
 
 # --------------------------------------------------------------------------- development guidance
-@router.get("/api/guidance/presets")
-def guidance_presets():
-    from ..core.guidance_defaults import STRUCTURE_PRESETS
-    return STRUCTURE_PRESETS
-
-
 @router.get("/api/projects/{pid}/guidance")
 def get_guidance(pid: str):
     p = guard(store.load, pid)

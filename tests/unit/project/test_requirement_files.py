@@ -122,13 +122,13 @@ def test_what_cannot_be_agreed_is_refused_with_the_reason_and_nothing_changes(tm
     import pytest
     folder = tree(tmp_path)
     (folder / "no-examples.md").write_text(REQ.replace("Scale a recipe", "No examples").split("## Examples")[0])
-    with pytest.raises(ValueError, match="no-examples: .*at least one example"):
+    with pytest.raises(ValueError, match=r"no-examples: .*at least one example"):
         rf.agree(tmp_path, "cook-for-more-people")
     assert "status: draft" in (folder / "scale-a-recipe.md").read_text()
     with pytest.raises(ValueError, match="there is no requirement or story 'cook-for-more-people/nope'"):
         rf.agree(tmp_path, "cook-for-more-people/nope")
     (folder / "story.md").unlink()
-    with pytest.raises(ValueError, match="has no story.md"):
+    with pytest.raises(ValueError, match=r"has no story\.md"):
         rf.agree(tmp_path, "cook-for-more-people/scale-a-recipe")
 
 

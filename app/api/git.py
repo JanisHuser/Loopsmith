@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ..core import store
-from ..loop import runner
+from ..loop import delivery, report, runner
 from ..workspace import branches, clones, github, gitview
 from .deps import guard
 
@@ -49,15 +49,17 @@ def git_push(pid: str):
 class PublishIn(BaseModel):
     name: str = ""  # repo name without the loopsmith- prefix; empty = project name
     private: bool = True
+    reuse: bool = False  # a repository of that name exists, and the user wants this one
 
 
 @router.post("/api/projects/{pid}/git/publish")
 def git_publish(pid: str, body: PublishIn):
-    """Give a local project a GitHub remote: reuse loopsmith-<name> if it exists, else create it; then push."""
+    """Give a local project a GitHub remote, loopsmith-<name>, and push."""
     p = store.load(pid)
     if p["repo"].get("url"):
         raise HTTPException(400, "project already has a remote repository")
-    url, created = guard(github.ensure_repo, body.name.strip() or p["name"], body.private, p.get("description", ""))
+    url, created = guard(github.ensure_repo, body.name.strip() or p["name"], body.private, p.get("description", ""),
+                         body.reuse)
     ws = store.workspace(pid)
     github.set_remote(ws, url)
     p["repo"].update(mode="new", url=url)
@@ -75,9 +77,8 @@ def git_pull(pid: str):
         raise HTTPException(400, "project has no remote repository")
     if runner.is_running(pid):
         raise HTTPException(400, "stop the build loop first")
-    store.git_commit(pid, "save before pull")
-    code, out = github.pull(store.workspace(pid), p["repo"]["branch"])
-    return {"ok": code == 0, "output": out[-2000:]}
+    came = guard(delivery.take_in, pid)
+    return {"ok": True, "output": f"Merged {came} into {branches.DEV_BRANCH}" if came else "Nothing new"}
 
 
 @router.post("/api/projects/{pid}/git/pr")
@@ -91,6 +92,6 @@ def git_pr(pid: str):
     code, out = github.push(ws, repo["branch"], branches.published(ws))
     if code != 0:
         raise HTTPException(400, f"push failed: {out[-500:]}")
-    body = (store.lsdir(pid) / "REPORT.md").read_text() if (store.lsdir(pid) / "REPORT.md").exists() else ""
-    url = guard(github.open_pr, repo["url"], repo["branch"], repo["base"], f"Loopsmith: {p['name']}", body)
+    url = guard(github.open_pr, repo["url"], repo["branch"], repo["base"], f"Loopsmith: {p['name']}",
+                report.proposal(p))
     return {"url": url}

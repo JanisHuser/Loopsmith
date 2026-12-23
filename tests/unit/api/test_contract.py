@@ -2,7 +2,7 @@
 not values), on a fixed project (contract/calc-b87f0e: a finished mock run of the calculator, with a note, a mockup
 and an uploaded file added).
 
-The backend may be redesigned behind the API (docs/build-loop-redesign.md); the UI stays. So a route may add keys,
+The backend may be redesigned behind the API; the UI stays. So a route may add keys,
 never drop one or change its type. shapes.json holds the recorded shapes; after a deliberate change (the UI reads a
 new key, or no longer reads one) record them again:
 
@@ -18,7 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core import livecalls, store, usage
-from tests.unit import gitrepo
+from tests.unit import gitrepo, signed
 
 HERE = Path(__file__).parent / "contract"
 PID = "calc-b87f0e"
@@ -33,7 +33,6 @@ ROUTES: dict[str, str] = {
     "/api/debug/cost": "/api/debug/cost",
     "/api/debug/live": "/api/debug/live",
     "/api/debug/resources": "/api/debug/resources",
-    "/api/guidance/presets": "/api/guidance/presets",
     "/api/health": "/api/health",
     "/api/models/roles": "/api/models/roles",
     "/api/models/servers": "/api/models/servers",
@@ -155,7 +154,7 @@ def client(request, tmp_path, monkeypatch):
         from app.web import engine, main
         monkeypatch.setattr(main, "engine", engine.Engine("http://engine", httpx.ASGITransport(app=app)))
         app = main.app
-    return TestClient(app), refs
+    return signed.client(app), refs
 
 
 def answer(c: TestClient, url: str) -> dict:

@@ -3,9 +3,9 @@ import threading
 import pytest
 
 from app.agents import builder, supervisor
-from app.core import config, store, workers
+from app.core import config, store
 from app.loop import supervision
-from app.project import tickets
+from app.project import ticket_thread, tickets
 
 
 @pytest.fixture
@@ -30,7 +30,6 @@ def diagnosis(monkeypatch, d):
     calls = []
 
     def diagnose(self):
-        assert workers._only_default.get()  # on the default server, never the slow extra one
         calls.append(self.common)
         return {"cause": "c", "plan": "1. do it", "evidence": "", "question": "", **d}
     monkeypatch.setattr(supervisor.Supervisor, "verdict", diagnose)
@@ -52,7 +51,7 @@ def test_a_stuck_ticket_gets_a_diagnosis_its_next_worker_reads(project, monkeypa
     assert calls == [["tests/test_v.py::test_get"]]
     t = tickets.get(store.load(pid), tid)
     assert t["comments"][-1]["kind"] == "diagnosis" and t["comments"][-1]["by"] == f"supervisor:{tid}"
-    assert "Root cause: c" in tickets.latest_diagnosis(t)
+    assert "Root cause: c" in ticket_thread.latest_diagnosis(t)
     assert supervision.before_work(pid, threading.Event(), tid) is True and len(calls) == 1  # not again right away
 
 
@@ -61,7 +60,7 @@ def test_the_next_worker_starts_with_the_skill_the_diagnosis_asks_for(project, m
     diagnosis(monkeypatch, {"category": "environment", "cause": "sqlalchemy is not installed"})
     fail(pid, tid, 3, "ModuleNotFoundError: No module named 'sqlalchemy'")
     assert supervision.before_work(pid, threading.Event(), tid) is True
-    assert builder.start_skills(store.load(pid), f"builder:{tid}", ("ticket", tid)) == ["implement", "environment"]
+    assert builder.start_skills(store.load(pid), ("ticket", tid)) == ["implement", "environment"]
 
 
 def test_a_question_for_the_user_blocks_the_ticket(project, monkeypatch):
@@ -121,25 +120,3 @@ def test_when_the_plan_is_at_fault_it_is_repaired_before_the_next_worker(project
     fail(pid, tid, 3)
     assert supervision.before_work(pid, threading.Event(), tid) is True and "wrong port" in why[0]
     assert said in tickets.get(store.load(pid), tid)["comments"][-1]["text"]
-
-
-def test_a_leaf_stuck_on_its_own_playbooks_gets_the_features_back_without_a_supervisor(project, monkeypatch):
-    """TKT-11's leaf broke base.yml; the leaf model twice and the builder model once failed to put it back."""
-    from app.workspace import leafclones
-    pid, tid = project
-    calls = diagnosis(monkeypatch, {"category": "code"})
-    back = []
-    monkeypatch.setattr(leafclones, "feature_playbooks", lambda p, s, t: back.append((s, t)) or ["ansible/base.yml"])
-    store.mutate(pid, lambda p: tickets.add(p, "F1", "a ticket on the feature's clone"))
-    other = store.load(pid)["tickets"][-1]["id"]
-    broken = "[sandbox: the playbooks (base+prod) failed (exit 2)"
-    for t in (tid, other):
-        fail(pid, t, 3, broken)
-    with store.in_leaf(pid, "F1", tid):
-        assert supervision.before_work(pid, threading.Event(), tid) is True
-    assert back == [("F1", tid)] and calls == []  # put back, no supervisor run
-    note = tickets.latest_diagnosis(tickets.get(store.load(pid), tid))
-    assert "ansible/base.yml" in note and "put them back" in note
-    with store.in_feature(pid, "F1"):
-        assert supervision.before_work(pid, threading.Event(), other) is True
-    assert back == [("F1", tid)] and calls == [["env:playbooks"]]  # no leaf of its own: the supervisor looks

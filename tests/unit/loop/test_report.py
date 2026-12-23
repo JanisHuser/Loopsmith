@@ -10,3 +10,12 @@ def test_a_history_line_says_what_the_round_was():
         "- F2 QA round 1 (iteration 4): passing REQ-2, failing REQ-1")
     assert report.history_line({"iteration": 0, "passed": [], "failed": ["REQ-1"]}) == (
         "- iteration 0: passing none, failing REQ-1")
+
+
+def test_a_request_for_review_lists_what_was_delivered():
+    p = {"requirements": [{"id": "REQ-1", "title": "Add two numbers"}, {"id": "REQ-2", "title": "Subtract"}],
+         "plan": {"features": [{"id": "F0", "goal": "start", "status": "done", "requirements": []},
+                               {"id": "F1", "goal": "Calculate", "status": "done", "requirements": ["REQ-1"]},
+                               {"id": "F2", "goal": "More", "status": "active", "requirements": ["REQ-2"]}]}}
+    assert report.proposal(p) == "## Calculate\n- Add two numbers\n"
+    assert report.proposal({"requirements": []}) == "No story is delivered yet.\n"

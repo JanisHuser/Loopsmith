@@ -1,4 +1,4 @@
-"""System files: their format (docs/requirements/system-files.md), checked where one is saved, and the systems the
+"""System files: their format (docs/design.md), checked where one is saved, and the systems the
 user agreed. Pure functions, no LLM.
 
     docs/architecture/<system>.md    title, status; one sentence: what the system is responsible for;

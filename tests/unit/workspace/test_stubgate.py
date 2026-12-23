@@ -134,6 +134,16 @@ def test_tests_that_pass_on_the_empty_stub_prove_nothing(stub):
     assert stubgate.proves_nothing(stub, "mod.py:half", "") == stubgate.proves_nothing(stub, "mod.py:gone", "x") == ""
 
 
+def test_a_test_that_starts_the_program_and_never_calls_the_stub_is_refused(stub):
+    (stub / TEST).write_text("import subprocess\n\nr = subprocess.run(['python3', 'mod.py', 'half', '4'])\n"
+                             "assert r.returncode == 0\n")
+    said = stubgate.proves_nothing(stub, "mod.py:half", RUN)
+    assert said.startswith("error: not registered: the test of mod.py:half starts the program (subprocess)")
+    assert "`from mod import half`" in said
+    (stub / TEST).write_text("import subprocess\nimport mod\n\nassert mod.half(4) == 2\n")
+    assert stubgate.proves_nothing(stub, "mod.py:half", RUN) == ""  # it calls the stub too
+
+
 def test_a_test_that_expects_not_implemented_is_refused_unless_the_docstring_promises_it(stub):
     (stub / TEST).write_text(HOLLOW)
     why = stubgate.proves_nothing(stub, "mod.py:half", RUN)

@@ -2,7 +2,7 @@
 returns "" or the refusal, which names what the run can do instead. A new kind of run is a new line in RULES, not a
 branch in ToolBox. What a saved file must look like is in FORMATS (malformed): requirement, story and system files.
 
-  builder       everything but .loopsmith/
+  builder       everything but .loopsmith/ and the requirement and system files
   verifier      locked tests only (.loopsmith/acceptance/)
   reviewer      nothing
   merger        the files ToolBox(writable=...) names
@@ -37,6 +37,12 @@ def _builder(rel: str) -> str:
         return f"{rel} is a locked acceptance file. If a check is wrong, use dispute_check."
     if under(rel, PROTECTED):
         return f"{rel} is only Loopsmith's copy: changing it changes nothing.{PLAN_HINT}"
+    if under(rel, REQUIREMENTS) or under(rel, ARCHITECTURE):
+        return (f"not allowed: {rel}. Requirements and system files change only with the user: build what they say. "
+                f"What you write yourself (code, tests, a README) goes into a file of its own outside "
+                f"{REQUIREMENTS}/ and {ARCHITECTURE}/: send the same content with that path. Only if a requirement "
+                f"cannot be built as it is written, say which and why: with ask_clarification on a ticket, in your "
+                f"answer in a chat.")
     return ""
 
 

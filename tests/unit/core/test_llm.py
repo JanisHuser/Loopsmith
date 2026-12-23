@@ -197,13 +197,13 @@ def _waiters(monkeypatch, roles, age=None):
 
 
 def test_work_on_tickets_gets_the_slot_before_planning_ahead(monkeypatch):
-    order = _waiters(monkeypatch, ["scrum:F3", "verifier", "leaf:TKT-11", "scrum:F4", "qa:TKT-9"])
-    assert order == ["leaf:TKT-11", "qa:TKT-9", "scrum:F3", "verifier", "scrum:F4"]  # then first come, first served
+    order = _waiters(monkeypatch, ["designer:F3", "verifier", "leaf:TKT-11", "designer:F4", "qa:TKT-9"])
+    assert order == ["leaf:TKT-11", "qa:TKT-9", "designer:F3", "verifier", "designer:F4"]
 
 
 def test_a_call_waiting_too_long_goes_first_whatever_its_rank(monkeypatch):
-    order = _waiters(monkeypatch, ["scrum:F3", "leaf:TKT-11"], age=0.2)
-    assert order == ["scrum:F3", "leaf:TKT-11"]  # both aged: arrival decides, nothing starves
+    order = _waiters(monkeypatch, ["designer:F3", "leaf:TKT-11"], age=0.2)
+    assert order == ["designer:F3", "leaf:TKT-11"]  # both aged: arrival decides, nothing starves
 
 
 def test_the_order_holds_only_where_two_calls_want_the_same_server(monkeypatch):
@@ -414,24 +414,6 @@ def _gpu_run_elsewhere(role: str):
     th.start()
     assert placed.wait(5)
     return done, th
-
-
-def test_a_run_on_the_mac_moves_to_the_gpu_when_a_slot_frees_there(server, monkeypatch):
-    from app.core import workers
-    queue, sent = server
-    _on_the_mac(monkeypatch)
-    monkeypatch.setenv("MODEL_LEAF", "leaf-8b")
-    queue.extend([_ok() for _ in range(3)])
-    done, th = _gpu_run_elsewhere("leaf:T1")
-    with workers.placed("leaf:T2") as p:
-        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
-        done.set()  # T1 ends: the GPU's slot is free
-        th.join(5)
-        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
-        llm.chat([{"role": "user", "content": "hi"}], meter={"role": "leaf:T2"})
-        assert p.worker.url == config.LLM_BASE_URL and p.moves == 1
-    assert [s["url"].split("/chat")[0] for s in sent] == [MAC, config.LLM_BASE_URL, config.LLM_BASE_URL]
-    assert [s["body"]["model"] for s in sent] == ["small", "leaf-8b", "leaf-8b"]
 
 
 def test_a_run_on_the_mac_stays_while_another_model_has_the_gpus_turn(server, monkeypatch):

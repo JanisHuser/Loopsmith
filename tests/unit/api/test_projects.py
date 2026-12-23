@@ -1,11 +1,9 @@
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from app.api import projects as api
 from app.core import store
 from app.loop import analysis, runner
-from tests.unit import gitrepo
+from tests.unit import gitrepo, signed
 
 
 @pytest.fixture
@@ -15,7 +13,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(runner, "launch", lambda pid, target, *a: launched.append(target))
     app = FastAPI()
     app.include_router(api.router)
-    return TestClient(app), launched
+    return signed.client(app), launched
 
 
 def test_creating_a_project_from_existing_code_starts_the_analysis(client, tmp_path):
@@ -35,22 +33,17 @@ ADD = ("---\ntitle: Add two numbers\nstatus: agreed\n---\nThe calculator prints 
 
 
 def test_a_cloned_repo_brings_its_requirements_as_its_requirement_files(client, tmp_path):
-    """One place holds a requirement: docs/requirements/. The copy an older Loopsmith left in .loopsmith/ is not
-    read."""
+    """One place holds a requirement: docs/requirements/."""
     src = tmp_path / "src"
     src.mkdir()
     gitrepo.init(src)
-    old = '{"requirements": [{"id": "R1", "title": "from the copy", "description": "old"}]}'
-    gitrepo.commit(src, {"calc.py": "print(1)\n", ".loopsmith/requirements.json": old,
+    gitrepo.commit(src, {"calc.py": "print(1)\n",
                          "docs/requirements/add-in-the-shell/story.md": STORY,
                          "docs/requirements/add-in-the-shell/add-two-numbers.md": ADD}, "init")
     c, _ = client
     p = c.post("/api/projects", json={"name": "calc", "repo": {"mode": "clone", "url": str(src)}}).json()
     assert [(r["title"], r["file"]) for r in p["requirements"]] == [
         ("Add two numbers", "add-in-the-shell/add-two-numbers")]
-    assert not (store.lsdir(p["id"]) / "requirements.json").exists()
-    fresh = {"name": "calc2", "repo": {"mode": "clone", "url": str(src), "fresh": True}}
-    assert c.post("/api/projects", json=fresh).json()["requirements"] == []  # asked to start without what was there
 
 
 def test_a_new_project_starts_nothing(client):
@@ -79,7 +72,7 @@ def test_a_project_that_is_only_attacked_can_start_empty_and_says_what_to_add(cl
     c, launched = client
     if repo == "new":
         url = "https://github.com/me/target.git"  # no GitHub in tests
-        monkeypatch.setattr(api.store.github, "create_repo", lambda *a, **k: url)
+        monkeypatch.setattr(api.store.github, "ensure_repo", lambda *a, **k: (url, True))
     body = {"name": "target", "exploiter": "only", "repo": {"mode": repo}}
     assert "sandboxes" in c.post("/api/projects", json=body).json()["detail"]
     monkeypatch.setattr(api.sandbox, "enabled", lambda: True)
@@ -87,17 +80,6 @@ def test_a_project_that_is_only_attacked_can_start_empty_and_says_what_to_add(cl
     assert p["exploiter"] == "only" and p["repo"]["mode"] == repo and launched == []
     assert "no app to attack yet" in p["phase_detail"] and "Exploitation" in p["phase_detail"]
     assert "no app to attack yet" in c.post(f"/api/projects/{p['id']}/build").json()["detail"]
-
-
-def test_feature_routes_keep_their_old_sprint_urls(client, monkeypatch):
-    c, _ = client
-    calls = []
-    monkeypatch.setattr(api.actions, "reopen_feature", lambda pid, sid: calls.append(("reopen", sid)) or {})
-    monkeypatch.setattr(api.actions, "skip_feature", lambda pid, sid: calls.append(("skip", sid)) or {})
-    for url in ("/api/projects/x/features/F1/reopen", "/api/projects/x/sprints/F2/reopen",
-                "/api/projects/x/features/F3/skip", "/api/projects/x/sprints/F4/skip"):
-        assert c.post(url).status_code == 200
-    assert calls == [("reopen", "F1"), ("reopen", "F2"), ("skip", "F3"), ("skip", "F4")]
 
 
 def test_archive_and_restore_a_project(client):
@@ -144,17 +126,3 @@ def test_resetting_the_usage_statistics(client, monkeypatch, tmp_path):
     r = c.post(f"/api/projects/{pid}/usage/reset")
     assert r.status_code == 200 and r.json()["total"]["calls"] == 0
     assert c.post("/api/projects/missing/usage/reset").status_code == 404
-
-
-def test_the_metrics_of_a_stretch_of_time(client, monkeypatch):
-    """Whether a harness change helped: the stretch before it against the one after (docs/harness-measurements.md)."""
-    c, _ = client
-    pid = store.create_project("measured", "test")["id"]
-    monkeypatch.setattr(api.runs, "read", lambda p: [
-        {"group": "builder", "ended": 150.0, "outcome": "finished", "seconds": 60.0, "llm_ms": 30000.0},
-        {"group": "builder", "ended": 950.0, "outcome": "no_progress", "seconds": 60.0}])
-    whole = c.get(f"/api/projects/{pid}/metrics").json()
-    assert set(whole) == {"total", "by_group", "by_ticket"} and whole["total"]["runs"] == 2  # as before
-    part = c.get(f"/api/projects/{pid}/metrics", params={"since": 100, "until": 200}).json()
-    assert (part["runs"], part["finished_share"], part["model_minutes"], part["done"]) == (1, 1.0, 0.5, 0)
-    assert c.get(f"/api/projects/{pid}/metrics", params={"since": 900}).json()["runs"] == 1  # until now

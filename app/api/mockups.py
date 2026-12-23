@@ -5,9 +5,8 @@ from pydantic import BaseModel
 
 from ..chat import sessions
 from ..core import store
-from ..loop import changes
 from ..project import mockups
-from .deps import guard, project
+from .deps import guard
 
 router = APIRouter()
 
@@ -71,9 +70,10 @@ def revise_mockup(pid: str, name: str, body: MockupMessageIn):
 
 @router.post("/api/projects/{pid}/mockups/{name}/build")
 def build_mockup(pid: str, name: str):
-    """Queue a change request that asks the build loop to implement the screen as designed."""
-    guard(changes.request, pid, guard(mockups.build_request, pid, name))
-    return project(pid)
+    """Hand the screen to @requirements: a screen reaches the build only through a requirement that names it."""
+    text = guard(mockups.build_request, pid, name)
+    s = store.create_session(pid, "requirements", f"Build the screen {mockups.name_of(name)}")
+    return {"session": s["id"], **guard(sessions.send, pid, s["id"], text)}
 
 
 @router.delete("/api/projects/{pid}/mockups/{name}")

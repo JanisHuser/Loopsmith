@@ -10,25 +10,22 @@ import threading
 import time
 from collections import defaultdict
 
-from . import config, jsonl
+from . import config, jsonl, store
 from .config import PROJECTS_DIR
 
 _lock = threading.Lock()
 
 
-def record(meter: dict, *, model: str, prompt: int, completion: int, ms: int, estimated: bool) -> None:
+def record(meter: dict, *, model: str, prompt: int, completion: int, ms: int, estimated: bool,
+           failed: bool = False) -> None:
     pid = meter.get("pid")
     if not pid:
         return
-    if (t := meter.get("tally")) is not None:  # the agent run it belongs to (app/domain/runs.py)
-        t["calls"] += 1
-        t["prompt"] += prompt
-        t["completion"] += completion
-        t["llm_ms"] += ms
-        t["models"][model] = t["models"].get(model, 0) + 1
     row = {"t": time.time(), "model": model, "prompt": prompt, "completion": completion, "ms": ms,
            "estimated": estimated, "role": meter.get("role", ""), "session": meter.get("session", ""),
-           "iteration": meter.get("iteration")}
+           "story": store.lane(pid), "iteration": meter.get("iteration")}
+    if failed:
+        row["failed"] = True
     if meter.get("context"):
         row["context"] = meter["context"]
     _append(pid, "usage.jsonl", row)
@@ -44,9 +41,6 @@ def record_tool(meter: dict, *, tool: str, ms: int, output: int, error: bool) ->
     pid = meter.get("pid")
     if not pid:
         return
-    if (t := meter.get("tally")) is not None:
-        t["tools"][tool] = t["tools"].get(tool, 0) + 1
-        t["tool_errors"] += int(error)
     _append(pid, "tools.jsonl", {"t": time.time(), "role": meter.get("role", ""), "tool": tool, "ms": ms,
                                  "output": output, "error": error, "iteration": meter.get("iteration")})
 
@@ -113,7 +107,7 @@ def _phase(role: str) -> str:
 
 
 def summary(pid: str) -> dict:
-    rows = _read(pid, "usage.jsonl")
+    rows = calls(pid)
 
     def agg(key):
         g = defaultdict(lambda: {"calls": 0, "prompt": 0, "completion": 0, "ms": 0})
@@ -133,7 +127,7 @@ def summary(pid: str) -> dict:
         return dict(g)
 
     steps = _steps(rows)
-    phase_wall = defaultdict(float)
+    phase_wall: dict[str, float] = defaultdict(float)
     for st_ in steps:
         phase_wall[st_["phase"]] += st_["wall_s"]
 
@@ -144,9 +138,10 @@ def summary(pid: str) -> dict:
         "pricing": {"input_per_m": config.PRICE_INPUT_PER_M, "output_per_m": config.PRICE_OUTPUT_PER_M,
                     "gpu_watts": config.GPU_WATTS, "kwh_price": config.KWH_PRICE},
         "estimated_calls": sum(1 for r in rows if r.get("estimated")),
+        "failed_calls": sum(1 for r in rows if r.get("failed")),
         "total": total,
         "by_phase": agg(lambda r: _phase(r["role"])),
-        "by_iteration": agg(lambda r: None if r.get("iteration") is None else f"iteration {r['iteration']}"),
+        "by_story": agg(lambda r: r.get("story") or None),
         "by_session": agg(lambda r: r.get("session") or None),
         "steps": steps,
         "by_model": agg(lambda r: r.get("model") or None),
@@ -157,9 +152,8 @@ def summary(pid: str) -> dict:
     }
 
 
-STEP_LABEL = {"builder": "Build", "leaf": "Build", "fixer": "Fix", "verifier": "Write test", "reviewer": "Review",
-              "supervisor": "Diagnose", "exploiter": "Attack",
-              "planning": "Plan", "requirements": "Draft requirements"}
+STEP_LABEL = {"builder": "Build", "leaf": "Fill", "verifier": "Write test", "reviewer": "Review", "qa": "Review",
+              "designer": "Design", "supervisor": "Diagnose", "exploiter": "Attack", "planning": "Plan"}
 
 
 def _steps(rows: list[dict], gap_s: float = 600) -> list[dict]:
@@ -183,7 +177,8 @@ def _steps(rows: list[dict], gap_s: float = 600) -> list[dict]:
             phase, _, target = role.partition(":")
             steps.append({"role": role, "phase": phase, "target": target,
                           "label": f"{STEP_LABEL.get(phase, phase)} {target}".strip(),
-                          "iteration": r.get("iteration"), "model": r.get("model"), "start": start, "end": end, "calls": 1,
+                          "iteration": r.get("iteration"), "model": r.get("model"),
+                          "start": start, "end": end, "calls": 1,
                           "prompt": r["prompt"], "completion": r["completion"], "ms": r["ms"]})
     for s in steps:
         s["wall_s"] = round(s["end"] - s["start"], 1)
@@ -191,7 +186,8 @@ def _steps(rows: list[dict], gap_s: float = 600) -> list[dict]:
     return steps
 
 
-def _rows(pid: str) -> list[dict]:
+def calls(pid: str) -> list[dict]:
+    """Every model call of the project."""
     return _read(pid, "usage.jsonl")
 
 
@@ -204,7 +200,7 @@ def overall(now: float | None = None) -> dict:
     by_project: dict[str, dict] = defaultdict(lambda: {"calls": 0, "prompt": 0, "completion": 0, "ms": 0})
     dirs = sorted(d.name for d in PROJECTS_DIR.iterdir() if d.is_dir()) if PROJECTS_DIR.exists() else []
     for pid in dirs:
-        for r in _rows(pid):
+        for r in calls(pid):
             buckets = [tot[w] for w, since in windows.items() if r["t"] >= since]
             buckets += [by_model[r.get("model") or "?"], by_project[pid]]
             for a in buckets:

@@ -1,4 +1,4 @@
-"""A ticket's budget as a ledger that only counts up (harness-architecture §5.2).
+"""A ticket's budget as a ledger that only counts up.
 
 `runs` (worker runs that did not finish) and `failures` (of any kind: a run, QA) are counted for the ticket's
 whole life; nothing resets them. More attempts are a grant, recorded with who gave it, why, and where the counters
@@ -28,12 +28,10 @@ def spend(t: dict, kind: str) -> int:
     return b[kind]
 
 
-def grant(t: dict, by: str, why: str, stood: dict | None = None) -> dict:
-    """The ticket may go on: its limits count again from here. Recorded, never a silent reset. stood: where the
-    counters stood when the grant applied, for one that is recorded later (never above what they are now)."""
+def grant(t: dict, by: str, why: str) -> dict:
+    """The ticket may go on: its limits count again from here. Recorded, never a silent reset."""
     b = ledger(t)
-    at = {k: min(b[k], int((stood or b).get(k) or 0)) for k in KINDS}
-    g = {"t": time.time(), "by": by, "why": why[:300], **at}
+    g = {"t": time.time(), "by": by, "why": why[:300], **{k: b[k] for k in KINDS}}
     b["grants"].append(g)
     return g
 
@@ -43,20 +41,8 @@ def grants(t: dict) -> list[dict]:
     return list(_read(t)["grants"])
 
 
-def latest_grant(t: dict) -> dict:
-    """The ticket's latest grant (who gave it, why, where the counters stood), {} without one."""
-    g = _read(t)["grants"]
-    return dict(g[-1]) if g else {}
-
-
 def since_grant(t: dict, kind: str) -> int:
     """`kind` used since the latest grant (all of it without one)."""
     b = _read(t)
     last = b["grants"][-1] if b["grants"] else {}
     return b[kind] - int(last.get(kind) or 0)
-
-
-def used(t: dict) -> dict:
-    """Lifetime counts and grants, for metrics."""
-    b = _read(t)
-    return {**{k: b[k] for k in KINDS}, "grants": len(b["grants"])}

@@ -3,7 +3,7 @@ Starlette ask the routes in the order they were declared and the first match ans
 `/recipes/{recipe_id}` runs the function of the latter with recipe_id = "import". Reads the decorators of a Python
 file in their order; runs nothing.
 
-The recipe manager's main.py declared GET /api/v1/recipes/{recipe_id} first. Four leaves were to serve a page at
+The recipe manager's main.py declared GET /api/v1/recipes/{recipe_id} first. Four tickets were to serve a page at
 GET /api/v1/recipes/import: each added the route below it, each test got a 500 ("database connection not
 available", from the function that looks a recipe up), three of them were FAILED for the user, and the supervisor's
 diagnosis called the database error unrelated.

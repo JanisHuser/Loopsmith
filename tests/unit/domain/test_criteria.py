@@ -42,13 +42,9 @@ def test_older_requirements_are_numbered_by_position_and_ids_follow_a_renumbered
 def test_every_criterion_of_a_project_by_id():
     p = {"requirements": [criteria.stamp(req("REQ-1", "adds")), req("REQ-2", "shows", "saves")]}
     assert criteria.of(p) == {"REQ-1.1": "adds", "REQ-2.1": "shows", "REQ-2.2": "saves"}
-    assert criteria.requirement("REQ-12.3") == "REQ-12"
 
 
-def test_a_brief_shows_criteria_by_id_and_marks_a_later_features_and_edits_drop_the_ids():
-    from app.agents.briefs import LATER, req_brief
-    from app.project.requirements import normalize_criteria
-    r = {**criteria.stamp(req("REQ-1", "adds", "imports from the web")), "title": "t", "later_criteria": ["REQ-1.2"]}
-    text = req_brief(r)
-    assert "- REQ-1.1: adds\n" in text and f"- REQ-1.2: imports from the web {LATER}" in text
-    assert normalize_criteria(["REQ-1.1: adds", "- REQ-1.2: imports"]) == ["adds", "imports"]
+def test_a_brief_shows_criteria_by_id():
+    from app.agents.briefs import req_brief
+    r = {**criteria.stamp(req("REQ-1", "adds", "imports from the web")), "title": "t"}
+    assert "- REQ-1.1: adds\n" in req_brief(r) and "- REQ-1.2: imports from the web" in req_brief(r)

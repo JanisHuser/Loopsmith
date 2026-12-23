@@ -1,29 +1,26 @@
-"""The requirements loop.
+"""The build of a project: its stories are read from the requirement files, planned once (stack, contract, commands),
+built one after the other (features.py), and the whole project is verified at the end.
 
-  requirements ──► plan + contract ──► acceptance checks (independent verifier, locked)
-        ▲                                         │
-        │                                         ▼
-   user edits ◄── needs_attention ◄── verify every requirement ◄── build / fix
-                                          │   (checks + reviewer)        ▲
-                                          └──── failures fed back ───────┘
+  requirement files ─► plan ─► sandbox ready, commands tried ─► story after story ─► the whole project ─► done
+                                                                      │                    │
+                                                                      └─ waits for you ◄───┘
 
-The agents live in app/agents/; this package only orders their work: planning.py, acceptance.py, build.py,
-verify.py, features.py (features, tickets), ticket_qa.py (QA per ticket), fixing.py (only without features).
-User decisions on a running or stopped loop are in actions.py.
+The agents live in app/agents/; this package only orders their work. User decisions on a running or stopped build are
+in actions.py.
 """
-from ..agents.briefs import all_reqs, req_brief
 from ..core import config, guidance, store
-from ..project import exploits, feature_plan, filed, lifecycle, system_files
-from ..project.concept import concept_text
+from ..project import exploits, feature_plan, filed, system_files
 from ..workspace import branches
-from . import (acceptance, analysis, attack, audit, build, changes, delivery, discovery, environment, fixing,
-               plan_repair, planning, report, runner, features, verify)
+from . import (acceptance, analysis, attack, audit, build, delivery, environment, features, plan_repair, planning,
+               report, runner, stubstory, verify)
 
 
 def start_build(pid: str) -> None:
-    """Queue the loop. A chat still answering does not block it: the work queue starts the loop once no chat that
+    """Queue the build. A chat still answering does not block it: the work queue starts the build once no chat that
     writes to the project runs (app/loop/workqueue.py)."""
     p = store.load(pid)
+    if p.get("archived"):
+        raise RuntimeError("the project is archived: restore it first")
     if exploits.only(p):
         audit.start(pid)
         return
@@ -32,18 +29,12 @@ def start_build(pid: str) -> None:
     root = store.main_workspace(pid)
     if not p["requirements"]:
         drafts = filed.waiting(root)
-        raise RuntimeError("no requirements yet" if not drafts else
+        raise RuntimeError("no requirements yet: write them with @requirements in a chat" if not drafts else
                            "no story is agreed yet, so there is nothing to build. Agree a story on the Requirements "
                            "page (its requirements are drafts until you do): " + "; ".join(drafts))
-    if filed.only(p) and (systems := system_files.read(root)) and not system_files.agreed(root):
+    if (systems := system_files.read(root)) and not system_files.agreed(root):
         raise RuntimeError("no system is agreed yet: nothing is designed from a draft. Agree a system on the "
                            "Requirements page: " + ", ".join(s["name"] for s in systems))
-    open_ = discovery.incomplete(p)
-    if open_:
-        what = "; ".join(f"{r['id']}: {', '.join(r['missing'])}" for r in open_)
-        if config.STORY_GATE == "block":
-            raise RuntimeError(f"{len(open_)} user stor{'y is' if len(open_) == 1 else 'ies are'} not ready: {what}")
-        store.emit(pid, "warn", f"Building with {len(open_)} incomplete user stories: {what}")
     store.update(pid, max_iterations=p["iteration"] + config.MAX_ITERATIONS)
     try:  # an app started from the UI would hold the port the run gate needs
         from ..workspace import sandbox
@@ -73,96 +64,41 @@ def to_development(pid: str) -> None:
     build.remirror(pid, "bookkeeping on development")
 
 
-def checkpoint(pid: str, gate: str, summary: str) -> bool:
-    """Stop the loop for a human approval when this approval point is on and not yet given. True = stopped."""
-    p = store.load(pid)
-    if not lifecycle.needs(p, gate):
-        return False
-    req = lifecycle.request(p, gate, summary)
-    p.update(status="awaiting_approval", phase_detail=f"{req['title']}: waiting for you")
-    store.save(p)
-    store.git_commit(pid, f"approval requested: {gate}")
-    store.emit(pid, "approval", f"{req['title']}: waiting for your decision", gate=gate)
-    return True
-
-
-def scope_summary(p: dict) -> str:
-    """Requirements added after the plan was made (the scope approval point)."""
-    known = set(p.get("plan_reqs") or []) | {r for s in (p.get("plan") or {}).get("features") or []
-                                            for r in s["requirements"]}
-    return "\n\n".join(req_brief(r) for r in p["requirements"] if r["id"] not in known)
-
-
 def between_iterations(pid: str, stop_ev, where: str, only: set[str] | None = None) -> bool:
-    """Iteration boundary: apply what the user queued while the loop ran (changes.py). New stories go into a feature
-    of their own; new or changed requirements get acceptance tests (only those in `only`, when given)."""
+    """What the user agreed or changed while the build ran counts from here on; new or changed requirements get their
+    acceptance tests (only those in `only`, when given, and nothing was read)."""
     read = any(read_files(pid).values())
-    if not changes.apply(pid, where) and not read:
-        return False
-    p = store.load(pid)
-    if (p.get("plan") or {}).get("features"):
-        feature_plan.assign_new(p["plan"], [r["id"] for r in p["requirements"]], p.get("stories") or [])
-        store.save(p)
-    acceptance.ensure_checks(pid, stop_ev, only=None if read else only)  # `only` was the scope before the files
-    return True
-
-
-def _approved_until_build(pid: str, stop_ev) -> bool:
-    """Concept, requirements, plan, architecture and scope approval points. False = the loop waits for the user."""
-    p = store.load(pid)
-    if checkpoint(pid, "concept", concept_text(p.get("concept")) or "(no concept written)"):
-        return False
-    if checkpoint(pid, "requirements", all_reqs(p)):
-        return False
-    if not p.get("plan"):
-        planning.make_plan(pid, stop_ev)
-    p = store.load(pid)
-    if checkpoint(pid, "architecture", f"Stack: {p['plan']['stack']}\n\n"
-                  + (f"Features:\n{feature_plan.summary(p['plan'])}\n\n" if p["plan"].get("features") else "")
-                  + f"CONTRACT:\n{p['plan']['contract']}"):
-        return False
-    return not (p.get("plan_reqs") and scope_summary(p) and checkpoint(pid, "scope", scope_summary(p)))
+    if read:
+        acceptance.ensure_checks(pid, stop_ev, only=only)
+    return read
 
 
 def run(pid: str, stop_ev) -> None:
     analysis.ensure(pid, stop_ev)  # existing code is read once, before anything is planned or built
-    between_iterations(pid, stop_ev, "at the start of the run")
-    if not _approved_until_build(pid, stop_ev):
-        return
+    read_files(pid)
+    if not store.load(pid).get("plan"):
+        planning.make_plan(pid, stop_ev)
     environment.configure(pid, stop_ev, runner.meter(store.load(pid)))  # DevOps: sandbox ready for the plan
     plan_repair.heal(pid, stop_ev)  # commands that cannot work are corrected before anyone builds on them
-    p = store.load(pid)
-    lifecycle.set_stage(p, "implementation", "building", "orchestrator")
-    store.save(p)
-    if store.load(pid)["plan"].get("features"):
-        to_development(pid)
-        features.plan_ahead(pid, stop_ev)  # one model at a time: all planning first, on the planning model
-        features.start(pid)  # the features run as jobs of their own, side by side; the last one starts after_features
-        return
-    after_features(pid, stop_ev)
+    to_development(pid)
+    features.start(pid)  # the stories run as jobs of their own; the last one starts after_features
 
 
 def after_features(pid: str, stop_ev) -> None:
-    """Everything after the features (or the whole build without features): the remaining checks, the build of the
-    plan's tasks, then the hardening loop over the whole project."""
-    acceptance.ensure_checks(pid, stop_ev)
-    if not store.load(pid).get("built"):
-        build.initial_build(pid, stop_ev)
+    """Everything after the last story: the checks that are still missing, then the whole project is verified."""
+    acceptance.ensure_checks(pid, stop_ev, only=feature_plan.delivered(store.load(pid)["plan"]))
     to_development(pid)
-    p = store.load(pid)
-    lifecycle.set_stage(p, "qa", "verifying the whole project", "orchestrator")
-    store.save(p)
+    stubstory.take_up(pid)  # a skipped story's design is no part of what is checked
     harden(pid, stop_ev)
 
 
 def harden(pid: str, stop_ev) -> None:
     """Verify the whole project, then attack it (app/loop/attack.py), and send what fails back to the workers (as
     tickets) until every requirement and gate passes and no exploit works, or the iteration budget is spent."""
-    best = -1
-    no_progress = 0
     while True:
-        between_iterations(pid, stop_ev, f"before hardening iteration {store.load(pid)['iteration']}")
-        results, gates = verify.verify(pid, stop_ev)
+        between_iterations(pid, stop_ev, f"before hardening iteration {store.load(pid)['iteration']}",
+                           only=feature_plan.delivered(store.load(pid)["plan"]))
+        results, gates = verify.verify(pid, stop_ev, scope=feature_plan.delivered(store.load(pid)["plan"]))
         p = store.load(pid)
         n_pass = sum(r["passed"] for r in results)
         failing = [r for r in results if not r["passed"]]
@@ -174,11 +110,6 @@ def harden(pid: str, stop_ev) -> None:
         if not failing and not blocked and not broken:
             _done(pid, len(results), p["iteration"])
             return
-        score = n_pass + sum(1 for k in verify.GATES if k not in blocked)
-        if score > best:
-            best, no_progress = score, 0
-        else:
-            no_progress += 1
         if p["iteration"] >= (p.get("max_iterations") or config.MAX_ITERATIONS):
             what = [f"{len(failing)} requirement(s)"] if failing else []
             what += [f"gate(s) {', '.join(blocked)}"] if blocked else []
@@ -195,11 +126,7 @@ def harden(pid: str, stop_ev) -> None:
                 delivery.deliver(pid, "Hardening")
             return
         p = store.update(pid, iteration=p["iteration"] + 1)
-        if (p.get("plan") or {}).get("features"):  # failures become priority-A tickets for the workers, QA'd each
-            features.harden_round(pid, stop_ev, results, blocked, gates, broken)
-        else:  # the build mode without features has no tickets: fix iterations on a fresh iteration branch
-            fixing.fix_iteration(pid, stop_ev, p["iteration"], failing, blocked, gates, no_progress >= 1,
-                                 broken=broken)
+        features.harden_round(pid, stop_ev, results, blocked, gates, broken)
 
 
 def _done(pid: str, n: int, iteration: int) -> None:
@@ -208,7 +135,3 @@ def _done(pid: str, n: int, iteration: int) -> None:
     report.write_report(pid)
     store.git_commit(pid, "verification report")
     delivery.deliver(pid, "Hardening")
-    if not checkpoint(pid, "acceptance", (store.lsdir(pid) / "REPORT.md").read_text()):
-        p = store.load(pid)
-        lifecycle.set_stage(p, "completed", "all user stories verified", "orchestrator")
-        store.save(p)

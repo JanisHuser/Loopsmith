@@ -12,8 +12,8 @@ const RECOMMENDED = [
 const ms = { tab: "host", host: null, runModel: null, timer: null, repo: null };
 
 // A role: what it needs from its model, and the agents that use it.
-const ROLE_INFO = { MODEL_REQUIREMENTS: ["chat and drafts", ["thinker", "realist"]], MODEL_PLANNING: ["few calls, use the strongest", ["architect", "scrum"]],
-  MODEL_BUILDER: ["most tokens, fast and good at code", ["builder", "devops"]], MODEL_LEAF: ["small specified tickets, fits the GPU", ["builder"]], MODEL_TESTS: ["strong and thorough", ["verifier"]],
+const ROLE_INFO = { MODEL_REQUIREMENTS: ["the requirements chat", ["requirements"]], MODEL_PLANNING: ["few calls, use the strongest", ["architect", "designer"]],
+  MODEL_BUILDER: ["most tokens, fast and good at code", ["builder", "devops"]], MODEL_LEAF: ["one function body per call: small and fast", ["builder"]], MODEL_TESTS: ["strong and thorough", ["verifier"]],
   MODEL_REVIEW: ["ideally different from the builder", ["reviewer", "qa"]], MODEL_ASK: ["anything fast", ["analyst"]] };
 const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
 // The servers that take a role (key MODEL_BUILDER -> group "builder"); a server without roles takes every one.
@@ -29,6 +29,9 @@ async function loadRoleModels() {
   r.roles.forEach((x) => x.model && names.add(x.model));
   const opts = [...names].sort();
   $("#m-current").innerHTML = `Default: <span class="mono">${esc(r.default)}</span>. A change applies to the next model call.`;
+  const effective = (key) => r.roles.find((x) => x.key === key)?.effective;
+  if (effective("MODEL_REVIEW") === effective("MODEL_BUILDER")) ROLE_INFO.MODEL_REVIEW[0] = "same model as the builder: another one finds more";
+  else ROLE_INFO.MODEL_REVIEW[0] = "different from the builder, as it should be";
   $("#role-models").innerHTML = `<div><div class="role-row head"><span>Role</span><span>Agents</span><span>Model</span><span>Runs on</span></div>${r.roles.map((x) => {
     const [hint, agents] = ROLE_INFO[x.key] || ["", []], on = serversFor(servers, x.key);
     return `<div class="role-row"><span class="role-name"><b>${esc(x.label)}</b><small>${esc(hint)}</small></span>
@@ -47,7 +50,7 @@ async function loadRoleModels() {
 }
 
 // Every model server (LLM_BASE_URL + LLM_WORKERS), checked live: reachable, the models its roles use, its load.
-const GROUP_LABEL = { requirements: "Requirements", planning: "Planning", builder: "Builder", leaf: "Leaf", tests: "Tests",
+const GROUP_LABEL = { requirements: "Requirements", planning: "Planning", builder: "Builder", leaf: "Stub filler", tests: "Tests",
   review: "Review", ask: "Ask chats" };
 // One model at a time (LLM_SWAP): the model whose turn it is, and what waits for the GPU.
 function swapLine(s) {
@@ -83,7 +86,8 @@ function serverLoad(w) {
 }
 async function loadModelServers() {
   const r = await api("/api/models/servers").catch((e) => ({ servers: [], error: e.message }));
-  setHtml($("#model-servers"), (r.error ? `<p class="small bad-text">More model servers: ${esc(r.error)}</p>` : "") + r.servers.map((w) => serverCard(w, r.swap)).join(""));
+  setHtml($("#model-servers"), (r.error ? `<p class="small bad-text">More model servers: ${esc(r.error)}</p>` : "") + (r.unserved?.length ? `<p class="small bad-text">No server runs the model of: ${esc(r.unserved.map((g) => GROUP_LABEL[g] || g).join(", "))}. Their calls get another model, or fail.</p>` : "")
+    + r.servers.map((w) => serverCard(w, r.swap)).join(""));
 }
 // More servers are lines of the LLM_WORKERS setting.
 $("#btn-add-server").onclick = () => window.openSetting("LLM_WORKERS");

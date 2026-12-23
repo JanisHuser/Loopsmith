@@ -165,6 +165,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(provision, "get", lambda name=None: fake)
     monkeypatch.setattr(sandbox, "uses_terraform", lambda: False)
     monkeypatch.setattr(sandbox, "DATA_HOST_PATH", "/data")
+    monkeypatch.setattr(sandbox.config, "SANDBOX", "container")
     monkeypatch.setattr(store, "emit", lambda *a, **k: None)
     return ws, containers, fake
 
@@ -207,33 +208,6 @@ def test_failed_playbooks_are_not_run_again_until_they_change(box):
     fixed = sandbox.ensure("p1")  # changed playbooks: they run, are cached, and the failed image goes
     assert fixed.image == sandbox.config.SANDBOX_IMAGE and len(fake.execs) == runs + 1
     assert fake.images == {fixed.labels["loopsmith.env"]} and sandbox.playbooks.failed_tag(tag) in fake.removed
-
-
-def test_a_leaf_with_broken_playbooks_does_not_evict_the_features_image(box):
-    """The recipe manager: TKT-11's clone had a broken base.yml. Its failed image and the feature's good one replaced
-    each other, and every new sandbox of either ran the playbooks again."""
-    ws, _containers, fake = box
-    leaf = ws.parent / "features" / "F0" / "leaves" / "TKT-11" / "workspace"
-    (leaf / "ansible").mkdir(parents=True)
-    for k in ("base", "dev"):
-        (leaf / "ansible" / f"{k}.yml").write_text((ws / "ansible" / f"{k}.yml").read_text())
-    (leaf / "ansible" / "base.yml").write_text("- hosts: localhost\n  connection: local\n# broken by a leaf\n")
-    good = sandbox.ensure("p1").labels["loopsmith.env"]
-    fake.exec_code = 2
-    bad = sandbox.ensure("p1", "F0.TKT-11").labels["loopsmith.env"]
-    assert fake.images == {good, sandbox.playbooks.failed_tag(bad)}  # both kept
-    runs = len(fake.execs)
-    sandbox.reset("p1")
-    sandbox.reset("p1", "F0.TKT-11")
-    assert sandbox.ensure("p1").image == good and sandbox.ensure("p1", "F0.TKT-11").image.endswith("-failed")
-    assert len(fake.execs) == runs  # no playbook ran again
-    import shutil
-    shutil.rmtree(leaf.parent)  # the leaf is closed: its image is no longer in use
-    fake.exec_code = 0
-    (ws / "ansible" / "dev.yml").write_text("- hosts: localhost\n  connection: local\n# changed\n")
-    sandbox.reset("p1")
-    now = sandbox.ensure("p1").labels["loopsmith.env"]
-    assert fake.images == {now}
 
 
 def test_the_prod_profile_has_its_own_sandbox_once_prod_yml_exists(box):
@@ -417,3 +391,16 @@ def test_the_arena_is_a_workspace_of_its_own():
         assert sandbox.arena_box(sid) == box and sandbox.is_arena(box)
         assert sandbox.key_for(sandbox.workspace_dir("p", box)) == ("p", box)
     assert not sandbox.is_arena("F2") and not sandbox.is_arena("")
+
+
+def test_a_sandbox_that_cannot_be_made_runs_nothing_instead_of_running_it_unprotected(box, monkeypatch):
+    monkeypatch.setattr(sandbox, "DATA_HOST_PATH", "")
+    monkeypatch.setattr(sandbox, "DATA_VOLUME", "")
+    assert sandbox.enabled() and "LOOPSMITH_DATA_VOLUME" in sandbox.problem()
+    with pytest.raises(sandbox.SandboxError, match="does not know where its data is"):
+        sandbox.ensure("p1")
+
+
+def test_no_request_switches_the_sandbox_off():
+    with pytest.raises(ValueError, match="where Loopsmith is started"):
+        sandbox.config.update({"SANDBOX": "off"})

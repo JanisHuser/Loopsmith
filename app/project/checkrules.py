@@ -118,13 +118,12 @@ def needs_app(texts: dict[str, str], plan: dict) -> bool:
 
 
 def flaws(req: dict, command: str, texts: dict[str, str], plan: dict, has: set[str] | None = None,
-          strict: bool = False, later: set[str] | None = None) -> list[str]:
+          strict: bool = False) -> list[str]:
     """Why the check `command` (its test files: `texts`) cannot count, each with what to write instead; [] when it
     can: it cannot pass whatever the code does, or tests of it cannot fail (`cannot_fail`). has: the frameworks the
     workspace is set up for (`stacks`). strict (a check being registered): also what
     only blurs its result (skips, a pytest or node check that names no criterion at all); without it only what keeps
-    the check from ever passing. later: criteria another unfinished feature delivers (feature_plan.later_criteria):
-    the check is not held to them yet, so a test they still lack does not keep it from passing now."""
+    the check from ever passing."""
     out: list[str] = []
     own = framework(((plan.get("test") or {}).get("command")) or "")
     used = framework(command)
@@ -135,7 +134,7 @@ def flaws(req: dict, command: str, texts: dict[str, str], plan: dict, has: set[s
     if not text:
         return out
     named = checks.named(text)
-    missing = [c for c in criteria.ids(req) if c not in named and (strict or c not in (later or set()))]
+    missing = [c for c in criteria.ids(req) if c not in named]
     if missing and (named or (strict and used)):  # a script names no test: its exit code decides (domain/checks.py)
         out.append(f"no test is named with {', '.join(missing)}: write one test (or more) per criterion with the "
                    f"criterion's id in its name ({_EXAMPLE.get(used or own, _EXAMPLE['pytest'])}); a criterion "

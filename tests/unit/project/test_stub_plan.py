@@ -81,10 +81,25 @@ def test_a_failing_stub_climbs_each_step_once_and_never_starts_again():
     assert [sp.begin(p, A, now=5.0) for _ in range(2)] == [sp.LEAF, sp.AGAIN]
     sp.fill(p, A, now=65.0)
     assert p["stubs"][A]["filled_step"] == 2
-    sp.reject(p, A, "returns the expected values without computing them")
-    assert states(p)[A] == "unfilled" and "without computing" in p["stubs"][A]["failure"]
+    sp.move(p, A, sp.UNFILLED, "its gate fails later")
     assert [sp.begin(p, A) for _ in range(5)] == [sp.BIG, sp.TOOLS, sp.DISPUTE, sp.USER, sp.USER]
     assert sp.ready(p) == [] and sp.waiting(p) == [A] and p["stubs"][A]["started"] == 5.0
+
+
+def test_what_a_later_story_asks_of_a_stub_is_new_work():
+    p = plan(F(A, signature="# @serves cook/a\ndef a()"))
+    assert [sp.begin(p, A, now=5.0) for _ in range(2)] == [1, 2]
+    sp.fill(p, A, now=65.0)
+    serves_more = F(A, False, signature="# @serves cook/a\n# @serves cook/b\ndef a()")
+    assert sp.sync(p, [serves_more], story="shop", anew=True) == []  # its body has nothing new to do
+    assert p["stubs"][A]["signature"] == serves_more.signature and p["stubs"][A]["check"]
+    assert sp.sync(p, [F(A, signature="# @serves cook/a\ndef a(x)")], story="shop", anew=True) == [A]
+    s = p["stubs"][A]
+    assert (s["step"], s["started"], s["check"], s["story"]) == (0, 0.0, "", "cook") and sp.ready(p) == []
+    s["check"] = "pytest x"
+    for _ in range(6):
+        sp.begin(p, A)
+    assert sp.again(p, "shop") == [A] and s["step"] == 0  # the story that is built goes on with it
 
 
 def test_a_test_that_reached_an_empty_stub_is_no_failed_try():
@@ -98,8 +113,7 @@ def test_a_test_that_reached_an_empty_stub_is_no_failed_try():
 def test_entry_points_requirements_and_the_gaps_of_a_design():
     p = plan()
     sp.link(p, {A: ["cook/scale-a-recipe"]})
-    assert sp.reached(p, A) == [A, B] and sp.serving(p, "cook/scale-a-recipe") == [A, B]
-    assert sp.serving(p, "cook/other") == []
+    assert sp.reached(p, A) == [A, B]
     assert sp.gaps(p, ["cook/scale-a-recipe", "cook/round"]) == [
         "the requirement cook/round has no entry point: write `# @serves cook/round` above the function that serves "
         "it",
@@ -118,7 +132,7 @@ def test_what_is_measured():
         sp.fill(p, name, now=end)
     sp.dispute(p, C, "test")
     m = sp.measures(p, "cook")
-    assert (m["stubs"], m["filled"], m["per_minute"], m["first_call"]) == (2, 2, 1.0, 50)
+    assert (m["stubs"], m["filled"], m["per_minute"], m["first_call"]) == (2, 2, 0.8, 50)
     assert m["at_step"] == {1: 1, 2: 0, 3: 1, 4: 0, 5: 0} and sp.measures(p)["disputes"] == 1
 
 
@@ -176,17 +190,6 @@ def test_a_function_of_the_story_that_no_entry_point_reaches_is_left_out():
     assert '"not implemented yet (F1)"' in said and "`# @calls Service.create`" in said and "Delete it" in said
 
 
-def test_the_unfilled_stubs_of_a_story_designed_again_start_their_ladder_over():
-    p = plan()
-    sp.sync(p, [F(A, calls=(B,)), F(B), F(C), F("m.py:d")], "api", "eat")
-    for name, step in ((A, 0), (B, sp.USER), (C, sp.BIG), ("m.py:d", sp.USER)):
-        p["stubs"][name].update(step=step, failure="x")
-    sp.fill(p, C)
-    assert sp.start_over(p, "cook") == [B]  # not the filled one, not another story's, not one that never tried
-    assert (p["stubs"][B]["step"], p["stubs"][B]["failure"]) == (0, "") and p["stubs"][C]["step"] == sp.BIG
-    assert p["stubs"]["m.py:d"]["step"] == sp.USER and sp.ready(p) == [B]
-
-
 def test_a_failed_try_keeps_its_body():
     p = plan()
     sp.failed(p, B, "assert 1 == 2", "return 1")
@@ -194,3 +197,36 @@ def test_a_failed_try_keeps_its_body():
     sp.failed(p, B, "refused: no body")
     assert p["stubs"][B]["body"] == ""
 
+
+def test_an_unfinished_story_is_set_aside_while_another_one_is_built():
+    p = plan(F(A, False))
+    p["stubs"][A] = plan(F(A))["stubs"][A] | {"story": "F1", "state": sp.FILLED, "check": "pytest a.py"}
+    sp.link(p, {A: ["x/a"]})
+    dev = [F(A, False)]
+    mine = [F(A, True, (B,), "def a(x)"), F(B)]
+    sp.link(p, {A: ["x/b"]})
+    sp.sync(p, mine, story="F2", only_linked=True, anew=True)
+    p["stubs"][A]["check"] = "pytest a.py"  # written again for F2
+    p["stubs"][B].update(check="pytest b.py", step=2)
+    sp.set_aside(p, "F2", {"x/b"}, dev)
+    assert states(p) == {A: "filled"} and p["links"] == {A: ["x/a"]} and p["stubs"][A]["signature"] == "def f()"
+    assert p["stubs"][A]["check"] == ""  # the file holds the test of F2's signature
+    assert sp.gaps(p, ["x/a"]) == [] and set(sp.everywhere(p)) == {A, B}
+    assert sp.take_up(p, "F2", mine) == [] and not p["aside"]
+    assert states(p) == {A: "blocked", B: "unfilled"} and p["links"] == {A: ["x/a", "x/b"]}
+    assert (p["stubs"][B]["step"], p["stubs"][A]["check"], p["stubs"][A]["story"]) == (2, "pytest a.py", "F1")
+    sp.set_aside(p, "F2", {"x/b"}, dev)
+    p["stubs"][A]["check"] = "pytest other.py"  # another story wrote it again meanwhile
+    sp.take_up(p, "F2", mine)
+    assert p["stubs"][A]["check"] == ""
+
+
+def test_a_thrown_away_design_leaves_the_stubs_of_other_stories_as_development_has_them():
+    p = plan(F(A), F(B, calls=(A,)))
+    p["stubs"][A].update(story="F1", check="pytest a.py", state=sp.UNFILLED, signature="changed by F2")
+    p["stubs"][B].update(story="F2", check="pytest b.py")
+    p["links"] = {B: ["REQ-2"], A: ["REQ-1", "REQ-2"]}
+    assert sp.drop_story(p, "F2", {"REQ-2"}, [F(A, False)]) == ["pytest a.py", "pytest b.py"]
+    assert list(p["stubs"]) == [A] and p["links"] == {A: ["REQ-1"]}
+    a = p["stubs"][A]
+    assert (a["state"], a["signature"], a["check"]) == (sp.FILLED, F(A, False).signature, "")

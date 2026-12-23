@@ -3,27 +3,22 @@ from pathlib import Path
 
 from ..core import store
 from ..domain import criteria
-from ..project import clarify, stories
+from ..project import clarify
 from .tools import ToolBox
 
 
-LATER = "(delivered by a later feature: not judged now, and not built for now)"
-
-
 def req_brief(r: dict) -> str:
-    """The requirement with its criteria by id (domain/criteria.py); those of a later feature marked as such
-    (`later_criteria`, set for a verification round)."""
-    later = set(r.get("later_criteria") or [])
-    crit = "\n".join(f"    - {cid}: {c}" + (f" {LATER}" if cid in later else "")
+    """The requirement with its examples by id (domain/criteria.py)."""
+    crit = "\n".join(f"    - {cid}: {c}"
                      for cid, c in zip(criteria.ids(r), r.get("acceptance_criteria", []), strict=True))
-    extra = "\n".join(x for x in (stories.requirement_lines(r), clarify.story_lines(r)) if x)
-    tag = r.get("priority", "must") + (", non-functional" if r.get("kind") == "non_functional" else "")
-    return (f"{r['id']} [{tag}] {r['title']}\n  {r.get('description', '')}\n"
-            f"{extra + chr(10) if extra else ''}  Acceptance criteria:\n{crit}")
+    asked = clarify.story_lines(r)
+    return (f"{r['id']} {r['title']}\n  {r.get('description', '')}\n{asked + chr(10) if asked else ''}"
+            f"  Acceptance criteria:\n{crit}")
 
 
 def all_stories(p: dict) -> str:
-    return "\n\n".join(stories.brief(s) for s in p.get("stories") or [])
+    return "\n".join(f"{s['id']} {s['title']}: {s.get('description', '')} ({', '.join(s['requirements'])})"
+                     for s in p.get("stories") or [])
 
 
 def all_reqs(p: dict) -> str:
@@ -31,10 +26,10 @@ def all_reqs(p: dict) -> str:
 
 
 def user_notes(p: dict) -> str:
-    """The user's standing guidance for every agent."""
-    if not p.get("notes"):
-        return ""
-    return "\n\nGuidance from the user (always follow):\n" + "\n".join(f"- {n}" for n in p["notes"])
+    """The user's standing guidance and answers, for every agent."""
+    told = "\n\nGuidance from the user (always follow):\n" + "\n".join(f"- {n}" for n in p["notes"]) \
+        if p.get("notes") else ""
+    return told + clarify.decided(p)
 
 
 def commands(plan: dict) -> str:

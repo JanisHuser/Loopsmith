@@ -22,3 +22,9 @@ def commit(ws: Path, files: dict[str, str], message: str) -> str:
     git(ws, "add", "-A")
     git(ws, "commit", "-q", "-m", message)
     return git(ws, "rev-parse", "HEAD")
+
+
+def story(ws: Path, name: str) -> str:
+    """Check out branch `name` off development, as a story's clone has it."""
+    git(ws, "checkout", "-q", "-B", name, "development")
+    return name

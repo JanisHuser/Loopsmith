@@ -3,12 +3,11 @@
 loop task runs.
 
 Modes, one per agent the user can address with @name (agents/chat.py AGENTS):
-  requirements – @thinker: interview the user and maintain the requirements spec through tools
+  requirements – @requirements: writes the requirements as files, a folder per story (docs/requirements/)
   ask          – @analyst: read-only Q&A about the code, plan and status
   build        – @builder: interactive coding with the builder's tools (acceptance files stay locked)
   mockup       – @designer: design UI mockups (HTML screens in docs/mockups/) and revise them from the user's markups
   implementation – @reporter: progress reports of a running build loop (app/chat/implementation.py)
-  requirement-files – @requirements: writes the requirements as files, a folder per story (docs/requirements/)
   systems      – @architect: writes the system files (docs/architecture/)
 
 A chat's `mode` is the agent that answers. A message that @mentions an agent hands the chat to that agent before
@@ -17,8 +16,7 @@ them.
 
 Messages are never refused for being early. A message sent while the chat still has a turn in the queue (queued or
 answering) waits in the session's `queue`, saved with the session, and is sent on its own when that turn ends; on a
-server start, or when a loop job ends, waiting messages are sent too. A requirements message sent while the loop runs
-becomes a change request (loop/changes.py) instead, so the running loop folds it in at its next feature or QA round.
+server start, or when a loop job ends, waiting messages are sent too.
 
 When the assistant needs input it calls ask_user: the turn ends, the questions are shown as a card (app/chat/
 questions.py) and this chat is blocked until the user answers or skips the card. Messages typed meanwhile wait in the
@@ -32,16 +30,14 @@ import time
 import traceback
 import uuid
 
-from ..agents import authors, chat as agent
+from ..agents import chat as agent
 from ..agents.runtime import loop
 from ..core import livecalls, store
-from ..loop import changes, runner, workqueue
+from ..loop import runner, workqueue
 from ..workspace import history
-from . import files as attachments, implementation, questions, realist_review
+from . import files as attachments, implementation, questions
 
-MODES = ("requirements", "realist", "ask", "build", implementation.MODE, "mockup", "honeypot",
-         authors.RequirementsChat.mode, authors.ArchitectChat.mode)
-REQ_MODES = ("requirements", "realist")  # they edit stories and requirements: change requests while the loop runs
+MODES = tuple(agent.CHATS)
 READ_ONLY = ("ask", implementation.MODE)  # these run beside the project's loop task
 WAIT = {"busy": "after the current answer", "question": "with your answers to the questions"}
 
@@ -89,8 +85,6 @@ def send(pid: str, sid: str, text: str, files: list[str] | None = None) -> dict:
         reason = "busy" if state else "question" if s.get("question") else None
         if target and not reason:
             s["mode"] = target
-        if s["mode"] in REQ_MODES and runner.is_running(pid) and not state:
-            return _to_change_queue(pid, s, text, attached)
         if reason:
             entry = {"id": uuid.uuid4().hex[:8], "text": text, "created": round(time.time(), 1), "reason": reason}
             if attached:
@@ -106,23 +100,6 @@ def send(pid: str, sid: str, text: str, files: list[str] | None = None) -> dict:
     return {"queued": False}
 
 
-def _to_change_queue(pid: str, s: dict, text: str, files: list[dict] | None = None) -> dict:
-    """A requirements message while the loop runs: queued as a change request, answered right here."""
-    paths = "".join(f"\n- attached: {attachments.FILES}/{f['name']}" for f in files or [])
-    cr = changes.request(pid, (text + paths).strip())
-    s["messages"].append(_user(text, files))
-    s["messages"].append({"role": "assistant", "content": (
-        f"The build loop is running, so I queued this as change request **{cr['id']}**. The loop applies it at its "
-        "next feature start or QA round: the Realist folds it into the user stories and requirements, and new work "
-        "gets its own tests and feature. You can cancel it under 'Request a change' on the Requirements tab while it "
-        "is pending.")})
-    s["closed"] = False
-    s["needs_input"] = False
-    store.save_session(pid, s)
-    store.emit(pid, "chat_queued", f"Queued as {cr['id']}", session=s["id"])
-    return {"queued": True, "reason": "change", "change": cr["id"]}
-
-
 def answer(pid: str, sid: str, given: dict | None) -> None:
     """Answer the chat's open question card (`given`: question id -> answer; None = skip it) and go on. Messages
     the user typed while the card was open go along in the same turn."""
@@ -134,7 +111,6 @@ def answer(pid: str, sid: str, given: dict | None) -> None:
         if busy(sid):
             raise RuntimeError("this chat is still answering")
         replies = None if given is None else questions.answers(card["items"], given)
-        realist_review.answered(pid, card, replies)
         msgs = [{"role": "user", "content": questions.message(card["items"], replies),
                  "answers": {"items": card["items"], "given": replies, "skipped": replies is None}}]
         msgs += [_queued(q) for q in s.get("queue") or []]
@@ -194,10 +170,6 @@ def drain(pid: str, sid: str) -> bool:
             return False  # an open card takes the waiting messages along with its answers
         queue, s["queue"] = s["queue"], []
         _hand_over(s, queue)
-        if s["mode"] in REQ_MODES and runner.is_running(pid):
-            for q in queue:  # written while it answered, and the loop is still running: change requests
-                _to_change_queue(pid, s, q["text"], q.get("files"))
-            return False
         _enqueue(pid, s, [_queued(q) for q in queue])
     store.emit(pid, "chat_dequeued", f"Sent {len(queue)} queued message(s)", session=sid)
     return True

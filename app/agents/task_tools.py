@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 
 from ..core import store
-from ..project import tickets
+from ..project import ticket_thread, tickets
 
 NAMES = ["read_task", "read_comments", "write_comment"]
 STATUS_DUE = ("STATUS UPDATE DUE: {n} minute(s) have passed since your last comment on {tid}. Call write_comment now "
@@ -52,15 +52,15 @@ def hooks(pid: str, role: str, tid: str, clock: StatusClock | None = None) -> di
 
     def read_task(ticket: str = "") -> str:
         p, t = _find(ticket)
-        return tickets.brief(t, p) if t else f"error: no ticket {ticket!r}"
+        return ticket_thread.brief(t, p) if t else f"error: no ticket {ticket!r}"
 
     def read_comments(ticket: str = "") -> str:
         _, t = _find(ticket)
-        return tickets.thread_text(t) if t else f"error: no ticket {ticket!r}"
+        return ticket_thread.thread_text(t) if t else f"error: no ticket {ticket!r}"
 
     def write_comment(text: str) -> str:
         try:  # in one step: a lane that saved its own copy took another lane's ticket transition back
-            c = store.mutate(pid, lambda p: tickets.comment(p, tid, role, str(text)))
+            c = store.mutate(pid, lambda p: ticket_thread.comment(p, tid, role, str(text)))
         except (KeyError, ValueError) as e:
             return f"error: {e}"
         if clock is not None:

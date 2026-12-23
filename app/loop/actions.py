@@ -1,15 +1,11 @@
-"""What the user decides about the loop: draft/refine stories, answer clarifications, approve or reject at an
-approval point, re-run the DevOps agent, skip or reopen a feature, hand a ticket to a worker, discard the plan."""
+"""What the user decides about the loop: answer an agent's question, re-run the DevOps agent, skip or reopen a story,
+hand a ticket to a worker, dismiss an exploit, discard the plan."""
 from ..agents.briefs import existing_code
 from ..core import store
-from ..project import attack_plan, board, clarify, exploits, lifecycle, feature_plan, tickets
-from ..workspace import branches, clones
-from . import analysis, audit, delivery, discovery, environment, pipeline, runner, features
-
-
-def draft_requirements(pid: str) -> None:
-    """Thinker (product concept, when missing) + Realist (user stories)."""
-    runner.launch(pid, discovery.draft)
+from ..project import (attack_plan, board, clarify, decisions, exploits, feature_plan, stub_plan, ticket_thread,
+                       tickets)
+from ..workspace import clones, stubs
+from . import analysis, audit, environment, features, runner, stubfill, stubstory
 
 
 def analyse_codebase(pid: str) -> None:
@@ -17,11 +13,6 @@ def analyse_codebase(pid: str) -> None:
     if not existing_code(store.load(pid)):
         raise RuntimeError("only projects created from an existing or forked repository are analysed")
     runner.launch(pid, analysis.job)
-
-
-def refine_requirements(pid: str) -> None:
-    """Realist again over the current concept and stories."""
-    runner.launch(pid, discovery.refine)
 
 
 def answer_clarification(pid: str, cid: str, text: str) -> dict:
@@ -61,51 +52,12 @@ def dismiss_exploit(pid: str, xid: str, reason: str) -> dict:
         x = exploits.dismiss(p, xid, reason)
         gone = {exploits.key(e) for e in exploits.all_(p) if e["status"] == "dismissed"}
         for t in tickets.all_(p):
-            if t.get("key") in gone and t["status"] in ("backlog", "ready", "blocked", "failed"):
+            if t.get("key") in gone and t["status"] in ("ready", "blocked", "failed"):
                 tickets.set_status(p, t["id"], "cancelled", "user", f"{xid} dismissed: {reason}")
-                tickets.refresh(p, t["feature"])
         return x
     x = store.mutate(pid, change)
     store.emit(pid, "info", f"Exploit {exploits.title(x)} dismissed by you: {x['reason'][:300]}")
     return x
-
-
-def _reject(p: dict, gate: str, note: str) -> None:
-    if gate == "acceptance":
-        p["notes"] = [*(p.get("notes") or []), f"Acceptance feedback: {note}"] if note else p.get("notes", [])
-        p.update(status="needs_attention", phase_detail="Not accepted: your feedback is now guidance for the agents")
-    elif gate == "architecture":
-        p.update(plan=None, built=False, plan_feedback=note, status="draft", phase_detail="Architecture rejected")
-        for r in p["requirements"]:
-            r.update(check=None, result=None, passed_review=False)
-    else:  # concept / requirements / scope: back to discovery or requirements with the feedback
-        if note:
-            p["answers"] = (p.get("answers", "") + f"\n\nFeedback on the {gate}: {note}").strip()
-        p.update(status="draft", phase_detail=f"{gate.capitalize()} rejected: revise it, then run the loop")
-
-
-def resolve_approval(pid: str, approve: bool, feedback: str = "") -> dict:
-    """The user's decision on the pending approval. Approve resumes the loop; reject sends the project back."""
-    if runner.is_running(pid):
-        raise RuntimeError("the loop is running")
-    p = store.load(pid)
-    req = lifecycle.decide(p, approve, feedback.strip())
-    gate = req["gate"]
-    note = req["feedback"]
-    if not approve:
-        _reject(p, gate, note)
-    elif gate == "acceptance":
-        lifecycle.set_stage(p, "completed", "accepted by the user", "user")
-        p.update(status="done", phase_detail="Accepted by you")
-    else:
-        p["status"] = "draft"
-    store.save(p)
-    store.git_commit(pid, f"{gate} {'approved' if approve else 'rejected'}")
-    store.emit(pid, "approval", f"{req['title']}: {'approved' if approve else 'rejected'}"
-               + (f" ({note[:200]})" if note else ""), gate=gate)
-    if approve and gate != "acceptance":
-        pipeline.start_build(pid)
-    return store.load(pid)
 
 
 def reconfigure_environment(pid: str) -> None:
@@ -117,47 +69,88 @@ def reconfigure_environment(pid: str) -> None:
     runner.launch(pid, lambda pid, ev: environment.configure(pid, ev, runner.meter(store.load(pid)), force=True))
 
 
+def _story(p: dict, sid: str) -> dict:
+    return next((s for s in (p.get("plan") or {}).get("features") or [] if s["id"] == sid), {})
+
+
 def skip_feature(pid: str, sid: str) -> dict:
-    """The user gives up on a stuck feature: carry it over and let the loop go on with the next one."""
+    """The user gives up on a story for now: the build goes on with the next one. Its clone and its branch stay as they
+    are, so nothing half built reaches the stories after it, and a reopened story continues there."""
     if runner.is_running(pid):
         raise RuntimeError("stop the running job first")
-    p = store.load(pid)
-    feature = next((s for s in (p.get("plan") or {}).get("features") or [] if s["id"] == sid), None)
-    if feature is None or feature["status"] in ("done", "carried"):
-        raise RuntimeError(f"{sid} is not an open feature")
-    feature_plan.carry_over(p, sid, "skipped by the user")
-    store.save(p)
-    store.git_commit(pid, f"feature {sid} skipped")
-    branch = features.feature_branch(feature)
-    if clones.exists(pid, sid):  # what it built goes on, like a carry-over
-        with store.in_feature(pid, sid):
-            delivery.end_feature(pid, branch, f"Feature {sid} skipped")
-    elif branches.exists(store.workspace(pid), branch):
-        delivery.end_feature(pid, branch, f"Feature {sid} skipped")
-    store.emit(pid, "feature", f"Feature {sid} skipped by you: the loop continues with the next feature", feature=sid)
+
+    def skip(p: dict) -> None:
+        if _story(p, sid).get("status") not in ("todo", "active"):
+            raise RuntimeError(f"{sid} is not an open story")
+        if sid == feature_plan.ARCH_ID:
+            raise RuntimeError(f"{sid} is what every story is built on: it cannot be skipped")
+        feature_plan.skip(p, sid)
+        if p.get("halted") == sid:
+            p.pop("halted")
+    store.mutate(pid, skip)
+    store.git_commit(pid, f"story {sid} skipped")
+    store.emit(pid, "feature", f"Story {sid} skipped by you: the loop goes on with the next story", feature=sid)
     return store.load(pid)
 
 
-def reopen_feature(pid: str, sid: str) -> dict:
-    """Undo a carry-over: the feature becomes the active one again and its failed tickets go back to the backlog
-    with priority A and a new failure budget, so the next run builds and QA-checks them before any later feature."""
+def reopen_feature(pid: str, sid: str, remark: str = "") -> dict:
+    """A skipped or done story is the next one to be built again: its failed tickets and its unfilled stubs get a new
+    budget. `remark`: what the user wants changed, a ticket of the story; a done story has nothing else to build, so
+    it needs one."""
+    if runner.is_running(pid):
+        raise RuntimeError("stop the running job first")
+    remark = remark.strip()
+
+    def reopen(p: dict) -> None:
+        story = _story(p, sid)
+        if story.get("status") not in feature_plan.FINISHED:
+            raise RuntimeError(f"{sid} is not a finished story")
+        if story["status"] == "done" and not remark:
+            raise ValueError(f"{sid} is done: say what is to change in it")
+        for s in p["plan"]["features"]:
+            if s["status"] == "active":
+                s["status"] = "todo"  # a later story that had started waits again
+        story["status"] = "active"
+        features.go_on(p, sid, "story reopened")
+        if remark:
+            tickets.add(p, sid, remark.splitlines()[0], "bug", remark, by="user", priority="A")
+        decisions.log(p, "decision", f"Story {sid} reopened: it is built and checked again before the next one"
+                      + (f". You said: {remark}" if remark else ""), "user")
+    store.mutate(pid, reopen)
+    store.git_commit(pid, f"story {sid} reopened")
+    store.emit(pid, "feature", f"Story {sid} reopened by you" + (f": {remark[:300]}" if remark else ""), feature=sid)
+    return store.load(pid)
+
+
+def restart_feature(pid: str, sid: str) -> dict:
+    """The user throws the design of a story away: its clone, its branch, its stubs with their tests and its tickets go.
+    Its agreed requirements stay, and the next build designs it anew. What other stories built is in development."""
     if runner.is_running(pid):
         raise RuntimeError("stop the running job first")
     p = store.load(pid)
-    plan_features = (p.get("plan") or {}).get("features") or []
-    feature = next((s for s in plan_features if s["id"] == sid), None)
-    if feature is None or feature["status"] not in ("done", "carried"):
-        raise RuntimeError(f"{sid} is not a finished feature")
-    for s in plan_features:
-        if s["status"] == "active" and s["id"] != sid:
-            s["status"] = "todo"  # a later feature that had started waits again
-    feature.update(status="active", carried=[])
-    tickets.reopen_failed(p, sid, "feature reopened")
-    lifecycle.log(p, "decision", f"Feature {sid} reopened: its open tickets are built and QA-checked again before "
-                  f"the next feature", "user")
-    store.save(p)
-    store.git_commit(pid, f"feature {sid} reopened")
-    store.emit(pid, "feature", f"Feature {sid} reopened by you", feature=sid)
+    story = _story(p, sid)
+    if not story or sid == feature_plan.ARCH_ID:
+        raise RuntimeError(f"{sid} is not a story")
+    if story["status"] == "done":
+        raise RuntimeError(f"{sid} is done and in the development branch: reopen it and say what is to change")
+    clones.discard(pid, sid, features.feature_branch(story))
+    found = stubs.read(store.main_workspace(pid))
+    names = stubstory.names(p, story)
+
+    def restart(p: dict) -> list[str]:
+        tickets.discard(p, sid)
+        for r in p["requirements"]:
+            if r["id"] in story["requirements"]:
+                r.update(check=None, result=None, passed_review=False, fail_streak=0)
+        _story(p, sid).update(status="todo", designed=False, rounds=0)
+        if p.get("halted") == sid:
+            p.pop("halted")
+        decisions.log(p, "decision", f"Story {sid} is designed anew: its first design was thrown away", "user")
+        return stub_plan.drop_story(p["stub_plan"], sid, names, found) if p.get("stub_plan") else []
+    checks = store.mutate(pid, restart)
+    clones.forget_checks(pid, {f for c in checks for f in stubfill.tests(c)})
+    store.git_commit(pid, f"story {sid} is designed anew")
+    store.emit(pid, "feature", f"Story {sid} is designed anew: you threw its design away", feature=sid)
     return store.load(pid)
 
 
@@ -174,7 +167,7 @@ def replan(pid: str) -> None:
     store.save(p)
 
 
-JOINS = ("failed", "backlog", "ready", "blocked")  # a ticket in one of these joins its feature's running lane
+JOINS = ("failed", "ready", "blocked")  # a ticket in one of these joins its feature's running lane
 
 
 def _into_lane(pid: str, tid: str, feature: str, note: str) -> dict:
@@ -185,15 +178,12 @@ def _into_lane(pid: str, tid: str, feature: str, note: str) -> dict:
         t = tickets.get(p, tid)
         if t is None:
             raise KeyError(tid)
-        if not tickets.is_leaf(p, t):
-            raise ValueError(f"{tid} has sub-tasks: give those to the worker")
         if t["status"] not in JOINS:
             raise RuntimeError(f"{feature} is being built right now and {tid} is {t['status']}: stop it first")
         if note.strip():
-            tickets.comment(p, tid, "user", note)
+            ticket_thread.comment(p, tid, "user", note)
         t["priority"] = "A"
         tickets.revive_one(p, tid, "user", "given to the worker again by you")
-        tickets.refresh(p, feature)
     out = board.commit_edit(pid, f"{tid} back into {feature}'s lane", go)
     store.emit(pid, "info", f"{tid} given to the worker by you: it joins {feature}'s running lane with priority A"
                             + (f": {note.strip()[:300]}" if note.strip() else ""))
@@ -215,7 +205,7 @@ def give_to_worker(pid: str, tid: str, note: str = "") -> dict:
         if not any(s["id"] == t["feature"] for s in (p.get("plan") or {}).get("features") or []):
             raise ValueError(f"{tid} has no feature in the plan: run the loop once to plan the project")
         if note.strip():
-            tickets.comment(p, tid, "user", note)
+            ticket_thread.comment(p, tid, "user", note)
         tickets.hand_over(p, tid, features.worker(t["feature"]))
     out = board.commit_edit(pid, f"{tid} given to the worker", go)
     store.emit(pid, "info", f"{tid} given to the worker by you" + (f": {note.strip()[:300]}" if note.strip() else ""))

@@ -84,9 +84,9 @@ def test_a_stopped_job_does_not_wait_for_the_restart():
 
 def test_a_chat_does_not_wait_but_is_counted():
     drain.begin()
-    with drain.run("p1", "thinker", hold=False):
+    with drain.run("p1", "analyst", hold=False):
         s = drain.state()
-        assert [r["role"] for r in s["active"]] == ["thinker"] and s["waiting"] == []
+        assert [r["role"] for r in s["active"]] == ["analyst"] and s["waiting"] == []
 
 
 def test_a_drain_nobody_ends_does_not_hold_a_build_for_good(monkeypatch):

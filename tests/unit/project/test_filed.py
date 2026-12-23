@@ -2,7 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from app.project import feature_plan, filed, requirement_files
+from app.project import filed, requirement_files
+
+from .. import plans
 
 STORY = "---\ntitle: Cook for more people\n---\nA cook with guests wants the quantities for any number of servings.\n"
 SCALE = ("---\ntitle: Scale a recipe\nstatus: {status}\n---\nQuantities follow the number of servings.\n\n## Examples\n"
@@ -31,7 +33,7 @@ def project(**kw) -> dict:
 def test_nothing_is_built_from_a_draft_and_an_agreed_story_becomes_requirements(root):
     write(root, "cook-for-more-people", "round-a-quantity", ROUND.format(status="draft"))
     p = project()
-    assert filed.sync(p, root) == {"added": [], "changed": [], "removed": [], "replaced": [], "stories": []}
+    assert filed.sync(p, root) == {"added": [], "changed": [], "removed": [], "stories": []}
     assert p["requirements"] == [] and filed.waiting(root) == ["cook-for-more-people: 1 draft(s) to agree"]
     assert requirement_files.agree(root, "cook-for-more-people") == ["cook-for-more-people/round-a-quantity"]
     report = filed.sync(p, root, now=100.0)
@@ -44,26 +46,25 @@ def test_nothing_is_built_from_a_draft_and_an_agreed_story_becomes_requirements(
                                             "4 servings → 0 servings: refused"]
     assert scale["criteria_ids"] == ["REQ-2.1", "REQ-2.2"]
     story = p["stories"][0]
-    assert (story["id"], story["folder"], story["requirements"], story["ready"]) == \
-        ("US-1", "cook-for-more-people", ["REQ-1", "REQ-2"], True)
-    assert filed.only(p) and filed.waiting(root) == []
+    assert (story["id"], story["folder"], story["requirements"]) == \
+        ("US-1", "cook-for-more-people", ["REQ-1", "REQ-2"])
+    assert filed.waiting(root) == []
     assert not any(filed.sync(p, root).values())  # nothing changed: nothing is touched
 
 
 def test_a_changed_requirement_loses_its_check_and_one_that_is_a_draft_again_is_no_requirement(root):
-    p = project(requirements=[{"id": "REQ-1", "title": "Old one", "description": "", "acceptance_criteria": ["x"],
-                               "verification": "automated", "priority": "must"}])
-    filed.sync(p, root)
-    old, scale = p["requirements"]
-    assert (old["id"], scale["id"]) == ("REQ-1", "REQ-2") and not filed.only(p)  # what had no file stays as it is
+    p = project(requirements=[{"id": "REQ-1", "title": "Old one", "acceptance_criteria": ["x"]}])
+    assert filed.sync(p, root)["removed"] == ["REQ-1"]  # of an older Loopsmith: no file, no requirement
+    (scale,) = p["requirements"]
+    assert scale["id"] == "REQ-2"  # a handle is never given twice
     scale.update(check={"command": "pytest"}, result={"passed": True})
     write(root, "cook-for-more-people", "scale-a-recipe", SCALE.format(status="agreed").replace("300 g", "301 g"))
     assert filed.sync(p, root)["changed"] == ["cook-for-more-people/scale-a-recipe"]
-    assert (p["requirements"][1]["id"], p["requirements"][1]["check"], p["requirements"][1]["result"]) == \
+    assert (p["requirements"][0]["id"], p["requirements"][0]["check"], p["requirements"][0]["result"]) == \
         ("REQ-2", None, None)
     write(root, "cook-for-more-people", "scale-a-recipe", SCALE.format(status="draft"))
     assert filed.sync(p, root)["removed"] == ["cook-for-more-people/scale-a-recipe"]
-    assert [r["id"] for r in p["requirements"]] == ["REQ-1"] and p["stories"] == [] and p["agreed"] == {}
+    assert p["requirements"] == [] and p["stories"] == [] and p["agreed"] == {}
 
 
 def test_a_story_whose_file_breaks_the_format_or_has_no_story_file_is_not_built(root):
@@ -78,9 +79,7 @@ def test_a_story_whose_file_breaks_the_format_or_has_no_story_file_is_not_built(
 
 
 def plan() -> dict:
-    d = {"stack": "python", "contract": "c", "tasks": [], "features": []}
-    feature_plan.normalize(d, [], [])
-    return d
+    return plans.fill({"stack": "python", "contract": "c"})
 
 
 def test_stories_become_features_in_the_order_they_were_agreed(root):
@@ -95,7 +94,6 @@ def test_stories_become_features_in_the_order_they_were_agreed(root):
         ("F0", None, [], "todo"), ("F1", "cook-for-more-people", ["REQ-1"], "todo"),
         ("F2", "a-later-story", ["REQ-2"], "todo")]
     assert feats[1]["goal"] == "Cook for more people" and feats[1]["stories"] == ["US-1"]
-    assert [t["feature"] for t in p["plan"]["tasks"]][-2:] == ["F1", "F2"]
 
 
 def test_a_built_story_whose_requirements_changed_is_designed_and_built_again(root):
@@ -114,7 +112,6 @@ def test_a_story_that_is_no_longer_agreed_is_no_feature_unless_somebody_worked_o
     write(root, "cook-for-more-people", "scale-a-recipe", SCALE.format(status="draft"))
     filed.sync(p, root)
     assert [f["id"] for f in p["plan"]["features"]] == ["F0"]
-    assert [t["feature"] for t in p["plan"]["tasks"]] == ["F0"]
     requirement_files.agree(root, "cook-for-more-people")
     filed.sync(p, root)
     p["tickets"] = [{"id": "TKT-1", "feature": "F1"}]
@@ -132,7 +129,7 @@ def test_code_writes_done_into_the_file_of_a_requirement_that_passed(root):
     text = (root / requirement_files.ROOT / "cook-for-more-people/scale-a-recipe.md").read_text()
     assert "status: done" in text and requirement_files.problems("x/scale-a-recipe.md", text) == []
     assert not any(filed.sync(p, root).values())  # done is still agreed: nothing is built anew
-    assert filed.said({"added": ["a/b"], "changed": [], "removed": ["a/c"], "replaced": [], "stories": ["a"]}) == \
+    assert filed.said({"added": ["a/b"], "changed": [], "removed": ["a/c"], "stories": ["a"]}) == \
         "1 new: a/b; 1 no longer agreed: a/c; 1 stories to build: a"
 
 
@@ -148,30 +145,5 @@ def legacy() -> dict:
                       "features": [{"id": "F1", "goal": "Cooking", "stories": ["US-1", "US-2"],
                                     "requirements": ["REQ-1", "REQ-2"]},
                                    {"id": "F2", "goal": "Units", "requirements": ["REQ-3"]}]})
-    feature_plan.normalize(p["plan"], ["REQ-1", "REQ-2", "REQ-3"], p["stories"])
+    plans.fill(p["plan"], ["REQ-1", "REQ-2", "REQ-3"], p["stories"])
     return p
-
-
-def test_an_agreed_story_takes_the_place_of_what_it_was_written_from(root):
-    p = legacy()
-    report = filed.sync(p, root)
-    # the story of that name, and the requirement of that name; REQ-1 stays: its other story is not a folder yet
-    assert report["replaced"] == ["REQ-2", "US-1"] and "replaced by them: REQ-2, US-1" in filed.said(report)
-    assert [(r["id"], r.get("file")) for r in p["requirements"]] == [
-        ("REQ-1", None), ("REQ-3", None), ("REQ-4", "cook-for-more-people/scale-a-recipe")]  # REQ-2 is not given again
-    assert [(s["id"], s.get("folder")) for s in p["stories"]] == [("US-2", None), ("US-3", "cook-for-more-people")]
-    feats = {f["id"]: f for f in p["plan"]["features"]}
-    assert (feats["F1"]["stories"], feats["F1"]["requirements"]) == (["US-2"], ["REQ-1"])  # it keeps what it did
-    assert (feats["F3"]["folder"], feats["F3"]["requirements"]) == ("cook-for-more-people", ["REQ-4"])
-    write(root, "round-a-quantity", "story", STORY.replace("Cook for more people", "Round a quantity"))
-    write(root, "round-a-quantity", "round-a-quantity", ROUND.format(status="agreed"))
-    report = filed.sync(p, root)
-    assert report["replaced"] == ["REQ-1", "US-2"]  # every story of REQ-1 is a folder now
-    assert [r["id"] for r in p["requirements"]] == ["REQ-3", "REQ-4", "REQ-5"] and p["req_next"] == 5
-    assert not any(filed.sync(p, root).values())
-
-
-def test_a_draft_replaces_nothing(root):
-    write(root, "cook-for-more-people", "scale-a-recipe", SCALE.format(status="draft"))
-    p = legacy()
-    assert not any(filed.sync(p, root).values()) and [r["id"] for r in p["requirements"]] == ["REQ-1", "REQ-2", "REQ-3"]

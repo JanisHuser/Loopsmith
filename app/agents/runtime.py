@@ -13,13 +13,16 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 
 from ..core import config, llm, store, swap, usage, workers
-from ..domain import runs
-from ..project import tickets
+from ..project import ticket_failures
 from ..workspace import leases
 from .tools import ToolBox
 
 NUDGE = ("You did not call a tool. Continue working by calling a tool. "
          "When the task is fully done and verified, call `{term}`.")
+# An 8B called its skill (`design-stubs`) as a tool. Ollama drops a call of a tool that was not offered, so the reply
+# arrived empty, four times, and the run ended without a word of why.
+EMPTY = ("Your last reply was empty: it called a tool you do not have, or nothing at all. A skill is the text you work "
+         "by, not a tool. Your tools are: {tools}. Call one of them now.")
 CUT_OFF = ("Your last reply was cut off at the output limit before it called a tool: it was too long. Do not send it "
            "again. Call one tool now, with a short reply. A long file does not fit in one reply: create it with "
            "write_file holding its first part, then add the rest with edit_file, one part per step.")
@@ -96,7 +99,7 @@ MIN_FREED = 0.25  # ... only when that frees at least this share of it (else it 
 REPEATABLE = {"read_file", "list_files", "search", "run_tests", "run_quality", "run_checks", "read_task",
               "read_comments", "use_skill"}
 SAME = "[same output as your earlier {name} call above: nothing changed]"
-# A small model without thinking repeats a call word for word (TKT-38's leaf sent one refused split_ticket nine times,
+# A small model without thinking repeats a call word for word (TKT-38's worker sent one refused split_ticket nine times,
 # TKT-21's listed one directory twenty times): the answer that did not help is not sent a third time unchanged.
 STUCK_AT = 3
 LAST_CALL_KEY = "\x00last"  # in a run's `seen`: the latest call and how often it came in a row
@@ -110,9 +113,9 @@ SAME_FAILURE = ("\n\nTHE SAME FAILURE AS BEFORE ({n}. time in this run, nothing 
                 "with `E`: they give the error and the file and line it is in. A SyntaxError, ImportError or "
                 "NameError is in the file it names (often the test file itself): read that line with read_file and "
                 "correct it with replace_lines(path, start_line, end_line, new).")
-# No progress ends a worker's run as a failure (docs/build-loop-redesign.md §7): two refused finishes in a row with the
+# No progress ends a worker's run as a failure: two refused finishes in a row with the
 # same failure keys, or IDLE_STEPS tool steps without a file change, a new test result or a new read.
-NO_PROGRESS_ROLES = ("builder", "leaf", "fixer")
+NO_PROGRESS_ROLES = ("builder", "leaf")
 IDLE_STEPS = 15
 RESULT_TOOLS = ("run_tests", "run_checks", "run_command")
 # Reading what the run has not seen yet is progress too, up to this many outputs: TKT-15's last rung oriented itself
@@ -120,8 +123,8 @@ RESULT_TOOLS = ("run_tests", "run_checks", "run_command")
 READ_TOOLS = ("read_file", "list_files", "search")
 NEW_READS = 20
 # What differs between two runs of the same tests without saying anything new: durations and clock times (TKT-11's
-# leaf ran the same failing test 35 times; "in 0.11s" / "in 0.12s" made each look like a new result), and where
-# an object lies in memory (TKT-59's leaf: 20 runs of one failing test, 19 "new" results, each with another
+# worker ran the same failing test 35 times; "in 0.11s" / "in 0.12s" made each look like a new result), and where
+# an object lies in memory (TKT-59's worker: 20 runs of one failing test, 19 "new" results, each with another
 # "<UnitConverter object at 0x73674f4e4860>")
 _TIMING = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds)\b|\(\d+:\d\d:\d\d\)|\b\d\d:\d\d:\d\d(?:\.\d+)?\b"
                      r"|(?<=\b0x)[0-9a-fA-F]{6,}\b|(?<=\bid=')\d+(?=')")  # a Mock's repr: <Mock name='m' id='139…'>
@@ -145,7 +148,7 @@ class Progress:
         refusals = int(getattr(tools, "refusals", 0) or 0)
         if name == "finish" and refusals > self.refusals:
             refused = str(getattr(tools, "refused", "") or out)
-            keys = tickets.failure_keys(refused)
+            keys = ticket_failures.failure_keys(refused)
             if keys and keys == self.refused_keys:
                 return (f"finish was refused twice in a row for the same reason ({', '.join(keys)}). Last "
                         f"refusal:\n{refused[-3000:]}")
@@ -176,7 +179,7 @@ class Progress:
 
     def same_result(self, name: str, out: str) -> str:
         """What a failing test result is given besides when the run has seen exactly this result before: of 335
-        test runs of the recipe manager's 8B leaf runs 206 returned a result the run already had, mostly right
+        test runs of the recipe manager's 8B worker's runs 206 returned a result the run already had, mostly right
         after an edit that could not have changed it. "" for a new result or one that passed."""
         if name == "run_command":  # a test run by hand (the acceptance check is run that way)
             if out.startswith("exit code: 0") or not _TESTS_FAILED.search(out):
@@ -199,7 +202,7 @@ class Progress:
 
 
 def watches_progress(role: str, mode: str, terminal: str) -> bool:
-    """The no-progress rule holds for workers' task runs (builder, leaf, fixer), not for judges or chats."""
+    """The no-progress rule holds for workers' task runs (builder, leaf), not for judges or chats."""
     return mode == "task" and terminal == "finish" and (role or "").split(":")[0] in NO_PROGRESS_ROLES
 
 
@@ -456,12 +459,8 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
     verdict: the run is a judge's: it ends with its terminal tool whatever happens. Out of steps, out of context for the
     second time or no longer calling tools, it is offered only that tool (VERDICT_CALLS times).
     The run is a sandbox holder: its first command requests the sandbox of its workspace, which it keeps until the
-    run ends (app/workspace/leases.py). It is recorded (app/domain/runs.py): role, ticket, calls, tokens, outcome.
-    It is placed on one model server for all its calls (core/workers.placed; the loop keeps it on the default server
-    with workers.only_default())."""
-    run = runs.begin(pid, role, {**(meter or {}), **(tag or {})})
-    meter = {**(meter or {}), "tally": run["tally"]}  # its calls are counted into the run's record
-    res = None
+    run ends (app/workspace/leases.py). It is placed on one model server for all its calls (core/workers.placed; the
+    loop keeps it on the default server with workers.only_default())."""
     try:
         with ExitStack() as held:
             # The run stays on one model server (core/workers.py), placed before anything waits. On the one-model
@@ -471,15 +470,11 @@ def loop(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: str
             turn = swap.take_turn(spot, meter) if spot else held.enter_context(
                 swap.claim(role, model, meter, cancel=should_stop))
             held.enter_context(leases.acting_as(pid, role, should_stop))
-            res = _loop(pid, role, messages, tools, mode=mode, model=model if turn == (model or config.model_for(role))
+            return _loop(pid, role, messages, tools, mode=mode, model=model if turn == (model or config.model_for(role))
                         else turn, max_steps=max_steps, should_stop=should_stop, terminal=terminal, meter=meter,
                         on_step=on_step, tag=tag, lean=lean, remind=remind, last_call=last_call, verdict=verdict)
-        return res
     except swap.Cancelled:
-        res = {"ok": False, "tool": None, "result": "stopped while it waited for its model's turn"}
-        return res
-    finally:
-        runs.end(run, res, terminal if mode == "task" else "")
+        return {"ok": False, "tool": None, "result": "stopped while it waited for its model's turn"}
 
 
 def wrap_up_at(limit: int) -> int:
@@ -503,7 +498,7 @@ def _repeat(seen: dict, name: str, args: dict, out: str, message: dict) -> str:
 
 def _stuck(seen: dict, name: str, args: dict, out: str) -> str:
     """What to add to a call's answer when the model sent the same call with the same answer STUCK_AT times in a
-    row, or got the same error for the same call STUCK_AT times in this run (TKT-60's leaf took turns between one
+    row, or got the same error for the same call STUCK_AT times in this run (TKT-60's worker took turns between one
     refused edit and a re-read of the file, ten times); "" before that."""
     key = f"{name}:{json.dumps(args, sort_keys=True, default=str)}"
     last = seen.get(LAST_CALL_KEY) or {}
@@ -631,7 +626,8 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
             state.nudges += 1
             if state.nudges > 3:
                 return state.silent(reply["content"])
-            messages.append({"role": "user", "content": CUT_OFF if cut else NUDGE.format(term=terminal)})
+            said = NUDGE.format(term=terminal) if reply["content"] else EMPTY.format(tools=", ".join(tools.names))
+            messages.append({"role": "user", "content": CUT_OFF if cut else said})
             continue
         state.nudges = 0
         done = _run_calls(pid, role, tag, reply, calls, tools, messages, state.seen, on_step, meter, state.progress)

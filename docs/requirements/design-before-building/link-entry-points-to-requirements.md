@@ -9,4 +9,4 @@ The designer names, for each entry point, the requirements it serves in a `@serv
 - a `@serves` line names a requirement that is still a draft → the design is refused
 - a `@serves` line names a file that does not exist → refused, the requirements of the story named
 - an agreed requirement of the story that no `@serves` line names → refused, the requirement named
-- a project whose requirements are not files → `link_entry_point` still links an entry point by the requirement's id
+- a `@serves` line above the block that runs a file as a program → refused: the block's work becomes a function, the line above it

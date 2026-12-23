@@ -15,29 +15,28 @@ longer a requirement: its check counts in no gate.
 
 The loop keeps its handles (REQ-7, US-3, F4): they are how tickets, checks and criteria name a requirement. The path
 stays the identity: a handle belongs to its file for as long as the file is there.
-
-A project that has requirements without a file (drafted before requirement files existed) keeps them, and the
-files add to them, with one exception: an agreed story takes the place of what it was written from. A story from
-before whose title gives the folder's name ("Plan weekly meals", plan-weekly-meals) is gone, and so is a requirement
-from before whose title does, or whose stories are all gone this way. The feature that built them keeps what it
-did; the story is a feature of its own, designed into the code that exists.
 """
 import re
 import time
 from pathlib import Path
 
-from ..core import config
-from . import requirement_files, requirements, stories
+from ..domain import criteria
+from . import requirement_files, stories
 from .feature_plan import FINISHED
 
 FILE, FOLDER = "file", "folder"
-SAID = ("title", "description", "acceptance_criteria")
+SAID = ("description", "acceptance_criteria")
 
 
 def _agreed(story: dict) -> bool:
     reqs = story["requirements"]
     return bool(story["has_story"] and reqs and requirement_files.status(story) in ("agreed", "done")
                 and all(r["sound"] for r in reqs))
+
+
+def agreed(root: Path, folder: str) -> bool:
+    """Whether the user still agrees the whole story."""
+    return any(s["name"] == folder and _agreed(s) for s in requirement_files.read(root))
 
 
 def agreed_stories(p: dict, root: Path, now: float | None = None) -> list[dict]:
@@ -70,55 +69,36 @@ def waiting(root: Path) -> list[str]:
     return out
 
 
-def only(p: dict) -> bool:
-    """Whether everything the project builds comes from files."""
-    return bool(p.get("requirements")) and all(r.get(FILE) for r in p["requirements"])
-
-
 def _last(p: dict) -> int:
     """The highest number a requirement's handle ever had: a handle is never given twice, whatever was removed."""
     return max([int(p.get("req_next") or 0),
                 *(int(r["id"].split("-")[1]) for r in p["requirements"] if re.fullmatch(r"REQ-\d+", str(r.get("id"))))])
 
 
-def _replaced(p: dict, live: list[dict], report: dict) -> None:
-    """What an agreed story was written from gives way to it: the story and the requirements from before the files
-    that carry its name, and the requirements all of whose stories went this way."""
-    folders = {s["name"] for s in live}
-    if not folders:
-        return
-    old = [s for s in p.get("stories") or [] if not s.get(FOLDER)]
-    gone = {s["id"] for s in old if requirement_files.slug(str(s.get("title") or "")) in folders}
-    of: dict[str, set[str]] = {}
-    for s in old:
-        for r in s.get("requirements") or []:
-            of.setdefault(r, set()).add(s["id"])
-    out = [r for r in p["requirements"] if not r.get(FILE) and (
-        requirement_files.slug(str(r.get("title") or "")) in folders or (of.get(r["id"]) and of[r["id"]] <= gone))]
-    report["replaced"] += [r["id"] for r in out] + sorted(gone)
-    p["requirements"] = [r for r in p["requirements"] if r not in out]
-    p["stories"] = [s for s in p.get("stories") or [] if s["id"] not in gone]
+def _fresh(name: str, handle: str, said: dict, prev: dict | None) -> dict:
+    """A requirement without check or verdict: it is verified from scratch. prev: what it was before, so its unchanged
+    examples keep their ids. verification: "automated" (a test checks it) until the Verifier found that none can."""
+    return criteria.stamp({"id": handle, FILE: name, **said, "verification": "automated", "check": None,
+                           "result": None, "passed_review": False, "fail_streak": 0}, prev)
 
 
 def _requirements(p: dict, live: list[dict], report: dict) -> dict[str, str]:
     """p["requirements"] follows the files. Returns the handle of every requirement file that is built."""
-    by_file = {r[FILE]: r for r in p["requirements"] if r.get(FILE)}
+    by_file = {r.get(FILE) or r["id"]: r for r in p["requirements"]}  # one of an older Loopsmith has no file
     n = _last(p)
-    out = [r for r in p["requirements"] if not r.get(FILE)]
+    out: list[dict] = []
     handles = {}
     for story in live:
         for q in story["requirements"]:
             said = {"title": q["title"], "description": q["sentence"], "acceptance_criteria": q["examples"]}
             prev = by_file.get(q["name"])
             if prev and all(prev.get(k) == said[k] for k in SAID):
-                rec = prev
+                rec = {**prev, "title": said["title"]}
             else:
                 if not prev:
                     n += 1
                 report["changed" if prev else "added"].append(q["name"])
-                rec = requirements.fresh_req({"id": prev["id"] if prev else f"REQ-{n}", **said,
-                                              "verification": "automated", "priority": "must"}, prev)
-                rec[FILE] = q["name"]
+                rec = _fresh(q["name"], prev["id"] if prev else f"REQ-{n}", said, prev)
             handles[q["name"]] = rec["id"]
             out.append(rec)
     report["removed"] += sorted(f for f in by_file if f not in handles)
@@ -130,8 +110,8 @@ def _requirements(p: dict, live: list[dict], report: dict) -> dict[str, str]:
 def _stories(p: dict, live: list[dict], handles: dict[str, str]) -> dict[str, dict]:
     """p["stories"] follows the folders. Returns the story of every folder that is built."""
     have = p.get("stories") or []
-    by_folder = {s[FOLDER]: s for s in have if s.get(FOLDER)}
-    out = [s for s in have if not s.get(FOLDER)]
+    by_folder = {s.get(FOLDER): s for s in have}
+    out: list[dict] = []
     built = {}
     for story in live:
         rec = by_folder.get(story["name"]) or {"id": stories.next_id([*have, *out], "US"), FOLDER: story["name"]}
@@ -158,15 +138,9 @@ def _features(p: dict, live: list[dict], built: dict[str, dict], report: dict) -
     for story in live:
         rec, f = built[story["name"]], by_folder.get(story["name"])
         if f is None:
-            for other in feats:  # a plan made before knew the story by its handle: it is a feature of its own now
-                other["stories"] = [x for x in other.get("stories") or [] if x != rec["id"]]
             sid = f"F{max(int(x['id'][1:]) for x in feats) + 1}"
             feats.append({"id": sid, "goal": story["title"], "stories": [rec["id"]], FOLDER: story["name"],
-                          "requirements": list(rec["requirements"]), "status": "todo", "rounds": 0, "carried": [],
-                          "after": []})
-            plan.setdefault("tasks", []).append(
-                {"id": f"T{len(plan['tasks']) + 1}", "title": f"Build the story {story['name']}", "details": "",
-                 "requirements": list(rec["requirements"]), "feature": sid, "done": False})
+                          "requirements": list(rec["requirements"]), "status": "todo", "rounds": 0})
             report["stories"].append(story["name"])
             continue
         f["goal"] = story["title"]
@@ -179,39 +153,51 @@ def _features(p: dict, live: list[dict], built: dict[str, dict], report: dict) -
     for f in [f for f in feats if f.get(FOLDER) and f[FOLDER] not in built]:
         if f["status"] == "todo" and f["id"] not in worked:
             feats.remove(f)
-            plan["tasks"] = [t for t in plan.get("tasks") or [] if t.get("feature") != f["id"]]
         else:
             f["stories"] = []
-    here, told = {f["id"] for f in feats}, {s["id"] for s in p.get("stories") or []}
+    told = {s["id"] for s in p.get("stories") or []}
     for f in feats:
         f["requirements"] = [r for r in f["requirements"] if r in known]
         f["stories"] = [s for s in f.get("stories") or [] if s in told]
-        f["after"] = [a for a in f.get("after") or [] if a in here]
 
 
 def sync(p: dict, root: Path, now: float | None = None) -> dict:
     """Bring the project in line with its requirement files, in place. Returns what changed: the requirement files
-    `added`, `changed` and `removed` (by path), the stories and requirements from before the files that were
-    `replaced` (by id), and the `stories` that became features."""
-    report: dict[str, list[str]] = {"added": [], "changed": [], "removed": [], "replaced": [], "stories": []}
-    if not (root / requirement_files.ROOT).is_dir() and not any(r.get(FILE) for r in p.get("requirements") or []):
-        return report
+    `added`, `changed` and `removed` (by path), and the `stories` that became features."""
+    report: dict[str, list[str]] = {"added": [], "changed": [], "removed": [], "stories": []}
     p.setdefault("requirements", [])
     live = agreed_stories(p, root, now)
     p["req_next"] = _last(p)
-    _replaced(p, live, report)
     handles = _requirements(p, live, report)
     built = _stories(p, live, handles)
-    stories.evaluate(p, config.STORY_SCORING, config.STORY_MIN_CLARITY)
+    for r in p["requirements"]:
+        r["stories"] = [s["id"] for s in p["stories"] if r["id"] in s["requirements"]]
     _features(p, live, built, report)
     return report
+
+
+def renamed(p: dict, old: str, new: str) -> None:
+    """A requirement file or a story's folder has another name: the project goes on with the same requirements, stories
+    and entry points under it."""
+    def to(name: str) -> str:
+        return new + name[len(old):] if name == old or name.startswith(f"{old}/") else name
+    for r in p.get("requirements") or []:
+        if r.get(FILE):
+            r[FILE] = to(r[FILE])
+    for x in [*(p.get("stories") or []), *((p.get("plan") or {}).get("features") or [])]:
+        if x.get(FOLDER):
+            x[FOLDER] = to(x[FOLDER])
+    p["agreed"] = {to(name): at for name, at in (p.get("agreed") or {}).items()}
+    plan = p.get("stub_plan") or {}
+    for part in (plan, *plan.get("aside", {}).values()):
+        part["links"] = {entry: [to(r) for r in reqs] for entry, reqs in (part.get("links") or {}).items()}
 
 
 def said(report: dict) -> str:
     """A report in one line, "" when nothing changed."""
     parts = [f"{len(report[k])} {what}: {', '.join(report[k])}" for k, what in (
         ("added", "new"), ("changed", "changed"), ("removed", "no longer agreed"),
-        ("replaced", "from before the files, replaced by them"), ("stories", "stories to build"))
+        ("stories", "stories to build"))
         if report[k]]
     return "; ".join(parts)
 

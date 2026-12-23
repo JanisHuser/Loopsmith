@@ -196,6 +196,16 @@ def test_the_task_holds_the_subject_and_the_signatures(recipes):
     assert v.role == f"verifier:{SCALE}" and "SKILL: contract-tests" in v.system()
     assert "SIGNATURES:\ndef scale(...) -> float" in text and "- 4 → 6: 300 g" in text
     assert f"register_check for {SCALE}" in text
+    assert "in the file .loopsmith/acceptance/test_cook_scale_a_recipe.py" in text
+    stub = ContractVerifier(recipes, "calc.py:main", "def main() -> int: ...", "sigs")
+    assert stub.test_file() == ".loopsmith/acceptance/test_calc_py_main.py"
+    assert "`python3 -m pytest -q -rA .loopsmith/acceptance/test_calc_py_main.py`" in stub.task()
+    refused = stub.register_check("calc.py:main", "python .loopsmith/acceptance/calc.py:main.txt")
+    assert refused.startswith("error: not registered") and refused.endswith(
+        "register `python3 -m pytest -q -rA .loopsmith/acceptance/test_calc_py_main.py`.")
+    was = {"command": "pytest -q .loopsmith/acceptance/test_s.py"}
+    again = ContractVerifier(recipes, SCALE, "x", "sigs", check=was)
+    assert "in the file .loopsmith/acceptance/test_s.py" in again.task()  # a disputed test stays in its file
 
 
 def test_it_writes_locked_tests_only_and_registers_the_check(recipes, monkeypatch):
@@ -211,6 +221,19 @@ def test_it_writes_locked_tests_only_and_registers_the_check(recipes, monkeypatc
     monkeypatch.setattr(base, "run_agent", agent)
     check = ContractVerifier(recipes, SCALE, "the file", "sigs").write_check()
     assert check == {"command": "pytest -q .loopsmith/acceptance/test_scale.py", "description": ""}
+
+
+def test_a_failing_run_of_its_own_test_is_told_to_register_it(recipes):
+    v = ContractVerifier(recipes, SCALE, "the file", "sigs")
+    tb = v.make_toolbox()
+    (tb.root / ".loopsmith/acceptance").mkdir(parents=True, exist_ok=True)
+    (tb.root / ".loopsmith/acceptance/test_scale.py").write_text("def test_four_to_six():\n    assert 1 == 2\n")
+    command = "python3 -m pytest -q .loopsmith/acceptance/test_scale.py"
+    assert "That is right as long as the code it tests is missing" in tb.execute("run_command", {"command": command})[0]
+    assert "register_check with this command now" in v.after_command(command, 1)
+    assert v.after_command(command, 0) == "" and v.after_command("ls .loopsmith/acceptance/", 2) == ""
+    v.registered = {"command": command}
+    assert v.after_command(command, 1) == ""  # registered: a later run is its own business
 
 
 def test_a_disputed_test_names_the_check_and_the_reason(recipes, monkeypatch):

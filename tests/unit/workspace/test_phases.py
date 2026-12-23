@@ -32,6 +32,19 @@ def test_run_tests_reports_pass_and_fail(tmp_path):
     assert r["passed"] is False and r["exit"] == 3 and "boom" in r["output"]
 
 
+def test_a_failing_run_says_where_the_tests_belong_when_that_place_is_missing(tmp_path):
+    cmd = "python3 -m pytest -q tests"
+    told = phases.no_such_place(cmd, tmp_path)
+    assert told.startswith("[The project's tests are run with `python3 -m pytest -q tests`, and there is no tests in")
+    assert "write your tests as files in tests" in told
+    (tmp_path / "tests.py").write_text("def test_x():\n    assert True\n")
+    r = phases.run_tests(tmp_path, {"test": {"command": "echo pytest -q tests; exit 4"}}, target="tests.py")
+    assert not r["passed"] and r["output"].startswith("[The project's tests are run with")
+    (tmp_path / "tests").mkdir()
+    assert phases.no_such_place(cmd, tmp_path) == "" and phases.no_such_place("npm test", tmp_path) == ""
+    assert phases.no_such_place("pytest -q --maxfail=1 tests/test_a.py::test_b", tmp_path) != ""
+
+
 def test_run_app_smoke_only(tmp_path):
     r = phases.run_app(tmp_path, {"smoke": "echo hello"})
     assert r["passed"] and r["stage"] == "ok" and "hello" in r["output"]
@@ -213,6 +226,17 @@ def test_packages_that_are_missing_but_not_the_projects_own_modules(tmp_path):
            "ModuleNotFoundError: No module named 'app.services.x'")
     assert phases.missing_modules(out, tmp_path) == ["sqlalchemy", "express"]
     assert phases.missing_modules("", tmp_path) == []
+
+
+def test_a_planned_file_nobody_wrote_is_no_package(tmp_path):
+    plan = {"structure": {"layout": ["calc.py", "src/app/main.py", "tests/"]}}
+    out = "ModuleNotFoundError: No module named 'calc'\nModuleNotFoundError: No module named 'httpx'"
+    assert phases.missing_modules(out, tmp_path, plan) == ["httpx"]
+    assert phases.unwritten(out, tmp_path, plan) == ["calc.py"]
+    (tmp_path / "calc.py").write_text("")
+    assert phases.unwritten(out, tmp_path, plan) == []
+    assert phases.unwritten("ModuleNotFoundError: No module named 'app.x'", tmp_path, plan) == ["src/app/main.py"]
+    assert phases.unwritten(out, tmp_path, None) == []
 
 
 def test_the_test_command_as_its_own_target_is_the_whole_suite(tmp_path):

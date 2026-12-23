@@ -4,7 +4,7 @@ import pytest
 
 from app.agents import base, supervisor
 from app.core import store
-from app.project import tickets
+from app.project import ticket_failures, tickets
 
 
 @pytest.fixture
@@ -13,8 +13,8 @@ def project(monkeypatch, tmp_path):
     p = store.create_project("api", "an api")
     p["plan"] = {"stack": "py", "contract": "VendorService: static methods, db first", "test": {"command": "pytest"}}
     t = tickets.add(p, "F1", "the tests gate fails QA")
-    tickets.record_failure(t, "qa", "FAILED tests/test_v.py::test_get - TypeError")
-    tickets.record_failure(t, "run", "step limit (180) reached\nFAILED tests/test_v.py::test_get")
+    ticket_failures.record_failure(t, "qa", "FAILED tests/test_v.py::test_get - TypeError")
+    ticket_failures.record_failure(t, "run", "step limit (180) reached\nFAILED tests/test_v.py::test_get")
     store.save(p)
     return p["id"], t["id"]
 
@@ -77,19 +77,3 @@ def test_it_sees_what_the_ticket_changed_over_all_its_runs(project):
     assert "M vendor.py (+1 -1)" in text and "PASSED before" not in text
     store.mutate(pid, lambda p: tickets.get(p, tid).update(gate_baseline={"tests": True}))
     assert "All unit tests PASSED before this ticket started" in supervisor.Supervisor(pid, tid, []).task()
-
-
-def test_with_other_tickets_failing_the_same_it_reads_them_all(project):
-    pid, tid = project
-
-    def change(p):
-        o = tickets.add(p, "F1", "meal plan repository")
-        tickets.record_failure(o, "run", "No module named 'sqlalchemy'")
-        return o["id"]
-    other = store.mutate(pid, change)
-    task = supervisor.Supervisor(pid, tid, ["missing:sqlalchemy"], others=[tid, other]).task()
-    assert "OTHER TICKETS OF THIS FEATURE FAILING FOR THE SAME REASON" in task
-    assert f"{other}: meal plan repository" in task and "1. run: missing:sqlalchemy" in task
-    assert f"{tid}: " not in task.split("OTHER TICKETS")[1]  # itself is not one of the others
-    assert "OTHER TICKETS" not in supervisor.Supervisor(pid, tid, ["x"]).task()
-

@@ -10,14 +10,14 @@ from app.core import store
 from app.agents import chat as chat_agent
 from app.loop import runner, workqueue
 
+from .. import plans
+
 
 @pytest.fixture
 def project(monkeypatch, tmp_path):
     monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
     pid = store.create_project("calc", "a calculator")["id"]
-    store.update(pid, requirements=[{"id": "REQ-1", "title": "adds", "description": "",
-                                     "acceptance_criteria": ["1+1=2"], "verification": "automated",
-                                     "priority": "must"}])
+    store.mutate(pid, lambda p: plans.agree(p, store.main_workspace(pid), "a", "adds"))
     return pid
 
 
@@ -40,10 +40,7 @@ def test_start_opens_the_implementation_chat_and_starts_the_loop(project, builds
     assert messages(project)[0]["content"].startswith("**Implementation started.**")
 
 
-def test_start_refuses_while_a_job_runs_or_without_requirements(project, builds, monkeypatch):
-    store.update(project, requirements=[])
-    with pytest.raises(RuntimeError, match="no user stories or requirements"):
-        implementation.start(project)
+def test_start_refuses_while_a_job_runs(project, builds, monkeypatch):
     monkeypatch.setattr(runner, "is_running", lambda pid: True)
     with pytest.raises(RuntimeError, match="already running"):
         implementation.start(project)
@@ -86,8 +83,6 @@ def test_describe_skips_noise_and_reports_attention():
     assert implementation.describe({"kind": "phase", "text": "Stopped by user"}).startswith("**Stopped:**")
     assert "no screenshot: no headless browser" in implementation.describe(
         {"kind": "gate", "gate": "run", "text": "run: PASS", "screenshot_note": "no headless browser"})
-    assert implementation.describe({"kind": "approval", "text": "Plan: waiting", "gate": "architecture"}) \
-        .startswith("**Waiting for you:**")
 
 
 def test_no_posts_without_an_open_implementation_chat(project, builds):
@@ -109,20 +104,6 @@ def test_posts_during_a_chat_turn_wait_for_its_save(project, builds, monkeypatch
     assert [m["content"] for m in turn["messages"][1:]] == ["how is it going?", "built T1"]
 
 
-def test_thinker_starts_the_implementation(project, builds):
-    thinker = chat_agent.CHATS["requirements"](project)
-    names = [x["function"]["name"] for x in thinker.toolbox.schemas]
-    assert "start_implementation" in names and "start_implementation" in thinker.system()
-    out = chat_agent.req_hooks(project)["start_implementation"](note="user said go")
-    assert out.startswith("Implementation started") and builds == [project]
-    assert "user said go" in store.load(project)["decisions"][-1]["text"]
-
-
-def test_thinker_gets_the_refusal_as_an_error(project, builds, monkeypatch):
-    monkeypatch.setattr(runner, "is_running", lambda pid: True)
-    assert chat_agent.req_hooks(project)["start_implementation"]().startswith("error: a job is already running")
-
-
 def test_chats_queue_beside_the_loop_and_writers_wait_for_it(project, builds, monkeypatch):
     """The loop is a task in the work queue: the Implementation and ask chats run beside it, a requirements chat
     waits for it (a build chat), and every chat goes before a queued task."""
@@ -133,14 +114,14 @@ def test_chats_queue_beside_the_loop_and_writers_wait_for_it(project, builds, mo
     chat.send(project, s["id"], "how far is it?")
     ask = store.create_session(project, "ask")
     chat.send(project, ask["id"], "what is in calc.py?")
-    req = store.create_session(project, "build")  # a requirements chat would make it a change request
+    req = store.create_session(project, "requirements")
     chat.send(project, req["id"], "add sin and cos")
     deadline = time.time() + 5
     while len(ran) < 2 and time.time() < deadline:
         time.sleep(0.01)
     assert set(ran) == {s["id"], ask["id"]}
     assert chat.busy(req["id"]) == "queued" and chat.queue_note(req["id"]) == "waits for the build loop"
-    assert runner.is_running(project) and not runner.is_queued(project)
+    assert runner.is_running(project)
     loop_go.set()
     assert workqueue.wait_idle(pid=project) and ran[-1] == req["id"]
     names = [x["function"]["name"] for x in chat_agent.CHATS["implementation"](project).toolbox.schemas]

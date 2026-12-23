@@ -47,12 +47,6 @@ def _installs(part: str) -> tuple[str, list[str], list[str]]:
     return m.group(1), keep, gone
 
 
-def not_packages(command: str) -> list[str]:
-    """What a command installs with pip that is part of Python itself (sqlite3, json): no such package exists, so the
-    command fails. (RecipeManager2's plan: `pip install fastapi uvicorn sqlite3 pytest coverage`, exit 1.)"""
-    return [name for part in _PARTS.split(command) for name in _installs(part)[2]]
-
-
 def cleaned(command: str) -> str:
     """The command without the standard-library modules its pip installs name; an install that names nothing else
     goes with them. For a plan as it is saved (the Architect's): one that has such a command already is corrected by
@@ -65,6 +59,43 @@ def cleaned(command: str) -> str:
         if text.strip() or not gone:
             out += ([parts[n - 1]] if out and n else []) + [text]
     return "".join(out).strip()
+
+
+PACKAGING = ("pyproject.toml", "setup.py", "setup.cfg")  # what says how a Python project is installed
+
+
+def without_itself(command: str) -> str:
+    """The setup command without the pip installs of the project itself (`pip install -e .`, `pip install .`): for a
+    plan whose layout has no file that says how it is installed. (An 8B planned a calculator of one file and
+    `pip install -e .`; three builds ended on the packaging file a worker wrote for it afterwards.)"""
+    parts = _PARTS.split(command)
+    out: list[str] = []
+    for n in range(0, len(parts), 2):
+        m = _PIP.match(parts[n].strip())
+        if m and [w for w in m.group(2).split() if not w.startswith("-")] == ["."]:
+            continue
+        out += ([parts[n - 1]] if out and n else []) + [parts[n]]
+    return "".join(out).strip()
+
+
+def of_a_program(run: dict[str, str]) -> dict[str, str]:
+    """The run commands without a start and a ready probe when `smoke` runs what `start` starts, with arguments: a
+    command line program is run, not started. Without a start there is nothing to wait for either. (An 8B planned to
+    start `python3 calc.py` and to probe localhost:8000 for a calculator, and then to probe it and start nothing.)"""
+    if not run["start"] or run["smoke"].startswith(f"{run['start']} "):
+        return {**run, "start": "", "ready": ""}
+    return run
+
+
+_BARE_PYTEST = re.compile(r"^(\s*)pytest\b")
+
+
+def from_the_root(test: str) -> str:
+    """The test command with pytest run as a module of Python: the project's folder is then where imports are looked
+    for. Run bare, pytest looks in the tests' own folder, and a test in tests/ cannot import a file beside it. (An
+    8B's skeleton test imported the calc.py it had written and kept getting "No module named 'calc'".)"""
+    parts = _PARTS.split(test)
+    return "".join(p if n % 2 else _BARE_PYTEST.sub(r"\1python3 -m pytest", p) for n, p in enumerate(parts)).strip()
 
 
 def of(plan: dict | None) -> dict[str, str]:
@@ -103,6 +134,10 @@ def refuse(old: dict[str, str], given: dict[str, str]) -> str:
         if k == "start" and only_installs(v):
             return (f"`{v}` only installs packages and starts nothing. Packages belong in `setup`; `start` is the "
                     f"command that runs the app")
+    now = {**old, **given}
+    if given.get("start") and now["smoke"].startswith(f"{now['start']} "):  # of_a_program, where a worker writes it
+        return (f"`{now['start']}` is what the smoke command runs with arguments (`{now['smoke']}`): a command line "
+                f"program is run, not started, and has no start command. Leave `start` as it is")
     return ""
 
 

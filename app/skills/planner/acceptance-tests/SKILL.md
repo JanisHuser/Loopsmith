@@ -14,7 +14,7 @@ Rules:
   functions, files). Do not test implementation details that the contract does not fix.
 - Cover every acceptance criterion, including edge and error cases. No trivial or always-passing tests.
 - ONE TEST (or more) PER CRITERION, NAMED WITH ITS ID as the requirement lists it (REQ-1.3), so the result of each
-  criterion can be read from the output. A criterion of a later feature may fail until that feature is built, without
+  criterion can be read from the output. A criterion may fail until its code is built, without
   failing the others; a test whose name has no id counts for no criterion. Examples:
   `test('REQ-1.3 imports a recipe from a PDF', ...)` (node --test) or `def test_REQ_1_3_imports_pdf():` (pytest).
   Several tests of one criterion all carry its id. Never put two ids in one test name.
@@ -36,7 +36,7 @@ Rules:
   the content of the answer; a client that does not follow redirects by itself gets `follow_redirects=True`; never assert only
   inside `if response.status_code == 200:` or a loop: assert the status (or that the list is not empty) first; never
   `assert True`; never the same test under the names of several criteria. When your run shows the tests PASSING
-  although the feature is not built, they test nothing: tighten them, do not register them. register_check tries
+  although nothing is built yet, they test nothing: tighten them, do not register them. register_check tries
   the check itself: one that passes in full while tickets of the requirement are not started comes back to you once.
 - NEVER SKIP: no `pytest.skip`, `skipif`, `xfail`, `test.skip`, `{ skip: true }`. A skipped test counts as not found,
   never as passed. While the code does not exist the test must FAIL with its assertion or its import error.

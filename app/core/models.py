@@ -86,7 +86,7 @@ def ollama_pull(name: str) -> dict:
                     if ev.get("total"):
                         p["total"], p["done"] = ev["total"], ev.get("completed", 0)
             p["status"] = "done"
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             p["status"], p["error"] = "error", str(e)
 
     threading.Thread(target=run, daemon=True).start()
