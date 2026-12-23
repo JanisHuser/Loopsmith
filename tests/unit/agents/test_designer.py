@@ -56,16 +56,15 @@ def test_finish_is_refused_while_the_design_is_no_contract(recipes):
     (ws / "recipes/api.py").write_text("from recipes.scale import scale\n\n\n" + ROUTE)  # wiring: its to write
     refused = tb.execute("finish", {"summary": "done"})[0]
     assert refused.startswith("error: finish refused, the design is not a contract yet")
-    assert "recipes/units.py:convert has a body of 7 line(s)" in refused and "raise NotImplementedError" in refused
-    assert ('As a stub it is exactly this:\ndef convert(grams: float, unit: str) -> float:\n'
-            '    """Convert grams to a unit."""\n    raise NotImplementedError\n') in refused
+    assert "Done for you, nothing to correct there:\n- recipes/units.py:convert had a body of 7 line(s)" in refused
+    emptied = (ws / "recipes/units.py").read_text()  # the gate took the body out itself: no model is asked for that
+    assert 'raise NotImplementedError("stub: recipes/units.py:convert")' in emptied and "table" not in emptied
     assert "has no entry point: write the contract line `# @serves cook/scale-a-recipe` directly above" in refused
     assert "The functions there are, each by its first line:" in refused
     assert "recipes/api.py: `def api_scale(grams: float, servings: int) -> float:`" in refused
-    assert d.bodies() == {"recipes/units.py:convert": 7}
+    assert d.bodies() == {} and d.made == {"recipes/units.py:convert"}
     served = "# @serves cook/scale-a-recipe\n" + ROUTE
     (ws / "recipes/api.py").write_text("from recipes.scale import scale\n\n\n" + served)
-    (ws / "recipes/units.py").write_text(BODY.split("    table")[0] + "    raise NotImplementedError\n")
     assert tb.execute("finish", {"summary": "a contract"})[0] == "a contract" and d.bodies() == {}
 
 
@@ -108,8 +107,10 @@ def test_a_stub_without_types_is_refused(recipes):
     (ws / "recipes/cli.py").write_text(typed)
     assert [x.split(" has no type")[0] for x in d.untyped()] == ["recipes/units.py:to"]
     (ws / "recipes/units.py").write_text('def to(grams, unit: str) -> float:\n    """To."""\n    return grams * 2\n')
-    assert d.bodies() == {"recipes/units.py:to": 1}  # refused for its body, and for its types in the same refusal
-    assert [x.split(" has no type")[0] for x in d.untyped()] == ["recipes/units.py:to"]
+    assert d.bodies() == {"recipes/units.py:to": 1}
+    refused = d.toolbox.execute("finish", {"summary": "done"})[0]  # emptied, and asked for its types in one refusal
+    assert "recipes/units.py:to had a body of 1 line(s)" in refused
+    assert "recipes/units.py:to has no type for the parameter grams." in refused
 
 
 def test_a_short_body_that_calls_nothing_of_the_project_is_code(recipes):

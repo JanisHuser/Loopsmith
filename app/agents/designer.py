@@ -48,6 +48,7 @@ class Designer(ToolAgent):
         self.system_name, self.story, self.extra, self.feature = system, story, extra, feature
         self.plan, self.needs = plan, list(needs)
         self.links: dict[str, list[str]] = {}  # entry point -> the requirements it serves (<story>/<name>)
+        self.made: set[str] = set()  # the functions whose body its finish gate took out again
         self.before: dict[str, str] | None = None  # the functions there were when the run began: name -> body
 
     def make_toolbox(self, **limits):
@@ -114,21 +115,29 @@ class Designer(ToolAgent):
         before = self.before or {}
         return [f for f in stubs.read(self.workspace()) if f.empty and f.name not in before]
 
-    def _as_a_stub(self, name: str) -> str:
-        """The function with its body taken out, made from what the run wrote. (An 8B needed two refusals to empty
-        a body, and the third refusal ended its run.)"""
-        file, symbol = name.split(":")
-        text = (self.workspace() / file).read_text(errors="replace")
-        return stubs.source(stubs.splice(text, symbol, "raise NotImplementedError"), symbol)
+    def emptied(self) -> list[str]:
+        """Takes the bodies this run wrote out again, and says so: the contract has no bodies, and code can see that
+        without asking. (An 8B was refused for a body, for a type and for a link at once, emptied the body in two
+        refusals, and its run ended at the third.)"""
+        ws, out = self.workspace(), []
+        for name, n in self.bodies().items():
+            file, symbol = name.split(":")
+            path = ws / file
+            path.write_text(stubs.emptied(path.read_text(errors="replace"), file, symbol))
+            self.made.add(name)
+            out.append(f"{name} had a body of {n} line(s). You write the contract, not the code, so it is a stub "
+                       f"again: its signature and docstring stay, a builder writes the body against tests. Leave it "
+                       f"empty")
+        return out
 
     def untyped(self) -> list[str]:
         """The stubs of this run whose signature leaves a type out, each with what to write: those it added, and
         the empty functions it made entry points of its requirements. (An 8B designed `def main():`
         for a calculator of the command line; the test of it called `main()` twice and expected two sums.)"""
         ws, out, before = self.workspace(), [], self.before or {}
-        coded = self.bodies()  # refused for their bodies: stubs after the next edit, so their types are asked for now
-        mine = [f for f in stubs.read(ws) if (f.empty or f.name in coded) and (  # the skeleton's too, as entry points
-            f.name not in before or f.name in coded or any(r in self.needs for r in self.links.get(f.name, [])))]
+        mine = [f for f in stubs.read(ws) if f.empty and (  # the skeleton's too, as entry points or emptied here
+            f.name not in before or f.name in self.made
+            or any(r in self.needs for r in self.links.get(f.name, [])))]
         for f in mine:
             if missing := stubs.untyped((ws / f.file).read_text(errors="replace"), f.symbol):
                 out.append(f"{f.name} has no type for {', '.join(missing)}. A stub says what it takes and what it "
@@ -179,6 +188,7 @@ class Designer(ToolAgent):
     def check_finish(self) -> tuple[bool, str]:
         """The finish gate: (True, "") for a contract, else (False, what is no contract yet and what to do)."""
         ws = self.workspace()
+        told = self.emptied()
         wrong = self.served()
         linked = {r for reqs in self.links.values() for r in reqs}
         found = [
@@ -186,11 +196,6 @@ class Designer(ToolAgent):
             *wrong,
             *self.unstated(),
             *self.untyped(),
-            *(f"{name} has a body of {n} line(s) that is code of its own. You write the contract, not the code: a "
-              f"body of yours only passes on to another function of the project. Keep its signature and "
-              f"docstring and make the body `raise NotImplementedError` (edit_file). A builder fills it, against "
-              f"tests of what its docstring says. As a stub it is exactly this:\n{self._as_a_stub(name)}"
-              for name, n in self.bodies().items()),
             *(f"the requirement {r} has no entry point: write the contract line `# @serves {r}` directly above "
               f"the function that serves it (above its decorators). {self._how_to_link(r)}"
               for r in self.needs if r not in linked),
@@ -198,7 +203,9 @@ class Designer(ToolAgent):
         if not found:
             return True, ""
         return False, ("error: finish refused, the design is not a contract yet:\n"
-                       + "\n".join(f"- {x}" for x in found) + "\nCorrect that, then call finish again.")
+                       + "\n".join(f"- {x}" for x in found) + "\nCorrect that, then call finish again."
+                       + ("\nDone for you, nothing to correct there:\n" + "\n".join(f"- {x}" for x in told)
+                          if told else ""))
 
     def task(self) -> str:
         p, ws = self.project, self.workspace()

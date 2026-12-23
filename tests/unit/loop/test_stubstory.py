@@ -363,7 +363,7 @@ def test_what_the_designer_implemented_itself_is_a_stub_again(pid, monkeypatch):
             path = tb.root / "calc.py"
             path.write_text(ADD.replace("    raise NotImplementedError\n", body)
                             + path.read_text().replace(CALC.split("\n\n\n")[0] + "\n", SERVES + MAIN))
-            assert "calc.py:add has a body of 6 line(s)" in tb.finish_gate()[1]
+            assert tb.finish_gate() == (True, "") and "total = x + y" not in path.read_text()  # taken out there
             return {"ok": False, "result": "finish refused 3 times"}
         tb.execute("register_check", {"req_id": role.partition(":")[2], "command": CHECK})
         return {"ok": True, "result": "tested"}

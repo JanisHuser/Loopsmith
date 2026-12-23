@@ -266,7 +266,7 @@ def _design(pid: str, stop_ev, feature: dict, label: str) -> None:
                                 feature=sid if last else "", should_stop=stop_ev.is_set, meter=runner.meter(p))
             made = designer.design()
             runner.check(stop_ev)
-            stubfill.emptied(pid, designer.bodies())  # refused at its finish, and still there
+            stubfill.emptied(pid, {*designer.made, *designer.bodies()})  # taken out at its finish, or never finished
             reopened += stubfill.take_design(pid, system, sid, made["links"], TYPECHECK)
         gaps = [*stub_plan.gaps(store.load(pid)["stub_plan"], reqs),
                 *(stub_plan.say_left_out(n, sid) for n in _left_out(pid, sid)), *_layers(pid)]
