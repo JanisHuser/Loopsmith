@@ -120,6 +120,10 @@ def phase_tool_hooks(pid: str, tid: str = "") -> dict:
 
 SETUP_FAILED = ("\nThis is the plan's setup command, not your code. Files in .loopsmith/ only show the plan: load the "
                 "skill `run-commands` and correct it with set_run_commands(setup=...).")
+OWN_FILE = ("\nThe setup command is not what is wrong: it installs this project, and the installer cannot read the "
+            "project's {file}. That file is code of the project: read it (read_file) and correct what the output "
+            "above names (write_file, edit_file), then run_app again. A project that needs no installation needs no "
+            "such file: then take the install of the project out of the setup with set_run_commands(setup=...).")
 
 
 def setup_hint(run: dict) -> str:
@@ -127,7 +131,10 @@ def setup_hint(run: dict) -> str:
     probes; '' otherwise."""
     if run.get("passed") is not False:
         return ""
-    return SETUP_FAILED if run.get("stage") == "setup" else ready_hint(run)
+    if run.get("stage") != "setup":
+        return ready_hint(run)
+    file = plancheck.unreadable(f"{run.get('log', '')}\n{run.get('output', '')}")
+    return OWN_FILE.format(file=file) if file else SETUP_FAILED
 
 
 _PROBED = re.compile(r"https?://[^\s/`'\"]+(/[^\s`'\"]*)")

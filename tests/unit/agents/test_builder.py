@@ -343,6 +343,9 @@ def test_a_404_where_the_ready_check_probes_is_named_with_both_ways_out():
     assert builder.setup_hint({**run, "log": log.replace("404 Not Found", "500 Internal Server Error")}) == ""
     assert builder.setup_hint({**run, "passed": True}) == ""
     assert builder.setup_hint({**run, "stage": "setup"}) == builder.SETUP_FAILED
+    pip = "This package has an invalid `build-system.requires` key in pyproject.toml.\nIt is not a list of strings."
+    own = builder.setup_hint({**run, "stage": "setup", "log": pip})
+    assert "cannot read the project's pyproject.toml" in own and "not what is wrong" in own
 
 
 def test_run_app_tells_a_ticket_that_its_own_playbook_change_broke_the_sandbox(ticket, monkeypatch):

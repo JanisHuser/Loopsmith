@@ -20,3 +20,13 @@ def test_failing_tests_are_not_a_broken_test_command(tmp_path):
     assert error("") == error("true") == error("exit 1") == error("exit 4") == ""
     assert "command not found" in error("no-such-test-runner")
     assert "pytest does not accept it" in error("pytest() { return 4; }; pytest --nope")
+
+
+def test_a_file_of_the_project_the_installer_cannot_read_is_named():
+    assert plancheck.unreadable("This package has an invalid `build-system.requires` key in pyproject.toml.") \
+        == "pyproject.toml"
+    assert plancheck.unreadable("tomllib.TOMLDecodeError: Invalid statement (at line 3, column 1)") == "pyproject.toml"
+    assert plancheck.unreadable("npm ERR! code EJSONPARSE") == "package.json"
+    assert plancheck.unreadable("error in setup.py: bad version") == "setup.py"
+    assert plancheck.unreadable("ERROR: No matching distribution found for nosuchpackage") == ""
+    assert plancheck.unreadable("") == ""
