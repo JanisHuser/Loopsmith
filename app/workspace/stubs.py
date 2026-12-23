@@ -206,6 +206,17 @@ def body_of(text: str, symbol: str) -> str:
     return textwrap.dedent("\n".join(text.split("\n")[_after_docstring(node):node.end_lineno]))
 
 
+def untyped(text: str, symbol: str) -> list[str]:
+    """What the signature of this function leaves without a type: its parameters (not self or cls) and what it
+    returns."""
+    node = _need(text, symbol)
+    a = node.args
+    params = [*a.posonlyargs, *a.args, *a.kwonlyargs, *([a.vararg] if a.vararg else []),
+              *([a.kwarg] if a.kwarg else [])]
+    out = [f"the parameter {x.arg}" for x in params if x.annotation is None and x.arg not in ("self", "cls")]
+    return out + (["what it returns"] if node.returns is None else [])
+
+
 def bodies(text: str, rel: str) -> dict[str, int]:
     """What one file holds as code that does something, each with its lines: the functions with a body, by symbol,
     and under `__main__` the block that runs the file as a program. A file that does not parse holds none."""

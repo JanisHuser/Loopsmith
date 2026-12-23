@@ -114,6 +114,21 @@ class Designer(ToolAgent):
         before = self.before or {}
         return [f for f in stubs.read(self.workspace()) if f.empty and f.name not in before]
 
+    def untyped(self) -> list[str]:
+        """The stubs of this run whose signature leaves a type out, each with what to write: those it added, and
+        the empty functions it made entry points of its requirements. (An 8B designed `def main():`
+        for a calculator of the command line; the test of it called `main()` twice and expected two sums.)"""
+        ws, out, before = self.workspace(), [], self.before or {}
+        mine = [f for f in stubs.read(ws) if f.empty and (  # also the skeleton's, when this run makes it an entry point
+            f.name not in before or any(r in self.needs for r in self.links.get(f.name, [])))]
+        for f in mine:
+            if missing := stubs.untyped((ws / f.file).read_text(errors="replace"), f.symbol):
+                out.append(f"{f.name} has no type for {', '.join(missing)}. A stub says what it takes and what it "
+                           f"gives: every parameter with its type, and `-> <type>` (edit_file its first line). What "
+                           f"it works on is a parameter (the arguments of a command line, a request), never "
+                           f"something it fetches itself: a test calls it with values and checks what it returns")
+        return out
+
     def unstated(self) -> list[str]:
         """What the new stubs leave out of their contract lines: what one calls, said in the docstring instead; a
         refusal a requirement asks for through its entry point, stated nowhere."""
@@ -162,6 +177,7 @@ class Designer(ToolAgent):
             *stubs.contract_problems(ws),
             *wrong,
             *self.unstated(),
+            *self.untyped(),
             *(f"{name} has a body of {n} line(s) that is code of its own. You write the contract, not the code: a "
               f"body of yours only passes on to another function of the project. Keep its signature and "
               f"docstring and make the body `raise NotImplementedError` (edit_file). A builder fills it, against "

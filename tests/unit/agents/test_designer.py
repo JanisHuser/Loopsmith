@@ -90,6 +90,23 @@ def test_a_body_written_into_what_was_only_wiring_is_refused(recipes):
     assert d.bodies() == {"recipes/units.py:convert": 7}
 
 
+def test_a_stub_without_types_is_refused(recipes):
+    ws = Designer(recipes, "recipe-api", "cook").workspace()
+    (ws / "recipes/cli.py").write_text('def main():\n    """Run it."""\n    raise NotImplementedError\n')  # skeleton
+    d = Designer(recipes, "recipe-api", "cook", needs=["cook/scale-a-recipe"])
+    assert d.toolbox and d.untyped() == []  # not this run's
+    (ws / "recipes/cli.py").write_text('# @serves cook/scale-a-recipe\ndef main():\n    """Run it."""\n'
+                                       "    raise NotImplementedError\n")
+    (ws / "recipes/units.py").write_text('def to(grams, unit: str) -> float:\n    """Convert."""\n'
+                                         "    raise NotImplementedError\n")
+    refused = d.toolbox.execute("finish", {"summary": "done"})[0]
+    assert "recipes/cli.py:main has no type for what it returns" in refused
+    assert "recipes/units.py:to has no type for the parameter grams." in refused
+    typed = (ws / "recipes/cli.py").read_text().replace("def main():", "def main(argv: list[str]) -> int:")
+    (ws / "recipes/cli.py").write_text(typed)
+    assert [x.split(" has no type")[0] for x in d.untyped()] == ["recipes/units.py:to"]
+
+
 def test_a_short_body_that_calls_nothing_of_the_project_is_code(recipes):
     d = Designer(recipes, "recipe-api", "cook")
     ws = d.workspace()
