@@ -91,3 +91,15 @@ def test_a_worker_gives_a_command_line_program_no_start():
     assert "is run, not started" in pc.refuse(old, {"start": "python3 calc.py"})
     assert pc.refuse(old, {"start": "uvicorn app:app"}) == ""
     assert pc.refuse({**old, "start": "uvicorn app:app"}, {"smoke": "curl -sf localhost:8000/"}) == ""
+
+
+@pytest.mark.parametrize("given, left", [
+    ("python3 -m venv venv && source venv/bin/activate && pip install -e .",
+     "python3 -m venv venv && source venv/bin/activate"),
+    ("pip install -e . && pip install pytest", "pip install pytest"),
+    ("pip install .", ""),
+    ("pip install -r requirements.txt", "pip install -r requirements.txt"),
+    ("python3 -m pip install -e . ; npm ci", "npm ci"),
+])
+def test_the_install_of_the_project_itself_can_be_taken_out(given, left):
+    assert pc.without_itself(given) == left

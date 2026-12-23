@@ -61,6 +61,23 @@ def cleaned(command: str) -> str:
     return "".join(out).strip()
 
 
+PACKAGING = ("pyproject.toml", "setup.py", "setup.cfg")  # what says how a Python project is installed
+
+
+def without_itself(command: str) -> str:
+    """The setup command without the pip installs of the project itself (`pip install -e .`, `pip install .`): for a
+    plan whose layout has no file that says how it is installed. (An 8B planned a calculator of one file and
+    `pip install -e .`; three builds ended on the packaging file a worker wrote for it afterwards.)"""
+    parts = _PARTS.split(command)
+    out: list[str] = []
+    for n in range(0, len(parts), 2):
+        m = _PIP.match(parts[n].strip())
+        if m and [w for w in m.group(2).split() if not w.startswith("-")] == ["."]:
+            continue
+        out += ([parts[n - 1]] if out and n else []) + [parts[n]]
+    return "".join(out).strip()
+
+
 def of_a_program(run: dict[str, str]) -> dict[str, str]:
     """The run commands without a start and a ready probe when `smoke` runs what `start` starts, with arguments: a
     command line program is run, not started. Without a start there is nothing to wait for either. (An 8B planned to

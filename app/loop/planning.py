@@ -43,6 +43,12 @@ def decided(p: dict, plan: dict) -> str:
     added = [f for f in named if f not in have]
     st["layout"] += added
     said = [f"the requirements run {', '.join(added)}: now in the layout"] if added else []
+    setup = str(plan.get("setup_command") or "")
+    packaged = any(x.strip().removeprefix("./") in plan_commands.PACKAGING for x in st["layout"])
+    if not packaged and (bare := plan_commands.without_itself(setup)) != setup:
+        plan["setup_command"] = bare
+        said.append("the setup installed the project itself, and the layout names no file that says how: "
+                    f"the setup is now `{bare or '-'}`")
     if guidance.effective(p)["STRUCTURE_PRESET"] != "auto":
         return "; ".join(said)
     files = [x for x in st["layout"] if not x.endswith("/")]

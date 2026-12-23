@@ -91,6 +91,15 @@ def test_a_file_the_requirements_run_is_put_into_the_layout_of_a_new_project():
     assert planning.decided(p, plan) == "" and plan["structure"]["layout"].count("calc.py") == 1
 
 
+def test_a_plan_that_installs_itself_without_a_packaging_file_is_saved_without_that():
+    p = {"id": "x", "requirements": [REQ]}
+    plan = {**_plan(["calc.py", "tests/"]), "setup_command": "python3 -m venv venv && pip install -e ."}
+    assert "the setup is now `python3 -m venv venv`" in planning.decided(p, plan)
+    assert plan["setup_command"] == "python3 -m venv venv"
+    packaged = {**_plan(["calc.py", "pyproject.toml"]), "setup_command": "pip install -e ."}
+    assert planning.decided(p, packaged) == "" and packaged["setup_command"] == "pip install -e ."
+
+
 def test_a_preset_the_planner_picked_gives_way_to_a_file_the_requirements_name():
     """What an 8B planned for a calculator in one file: the preset of a package, and nothing in its `src/`."""
     p = {"id": "x", "requirements": [REQ]}
