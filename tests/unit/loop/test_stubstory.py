@@ -3,7 +3,7 @@ import pytest
 from app.agents import base
 from app.core import llm, store
 from app.loop import runner, stubfill, stubstory
-from app.project import feature_plan, stub_plan
+from app.project import feature_plan, stub_plan, tickets
 from app.workspace import stubs
 
 from .. import plans
@@ -165,8 +165,13 @@ def test_the_skeleton_is_refused_logic_where_it_is_written(pid, monkeypatch):
     gate = stubstory.write_gate(p, made[0])
     assert gate is stubstory.no_logic and stubstory.write_gate(p, "") is None
     assert stubstory.write_gate({**p, "repo": {"mode": "clone"}}, made[0]) is None  # code that existed keeps its bodies
+    bug = store.mutate(pid, lambda q: tickets.add(q, feature_plan.ARCH_ID, "the run gate fails QA", "bug", "setup"))
+    later = store.mutate(pid, lambda q: tickets.add(q, "F1", "REQ-1 fails QA", "bug", "it fails"))
+    p = store.load(pid)
+    assert stubstory.write_gate(p, bug["id"]) is stubstory.no_logic  # every ticket of the skeleton's story
+    assert stubstory.write_gate(p, later["id"]) is None
     refused = gate("calc.py", WHOLE)
-    assert refused.startswith("calc.py: main has a body of 7 lines. This ticket is the skeleton")
+    assert refused.startswith("calc.py: main has a body of 7 lines. This ticket builds the skeleton")
     shown = refused.split("In the skeleton main is exactly this, with the rest of the file as you sent it:\n")[1]
     assert shown.startswith("def main(") and shown.endswith('    raise NotImplementedError("not implemented yet")')
     assert stubstory.no_logic("calc.py", WHOLE.replace(stubs.source(WHOLE, "main"), shown)) == ""  # it passes

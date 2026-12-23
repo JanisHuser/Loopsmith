@@ -38,12 +38,12 @@ SKELETON = ("\n\nTHE STORIES OF THIS PROJECT ARE BUILT FROM STUBS, after the arc
             "implemented yet (F<n>)\")`.")
 # What the write of a skeleton is refused with. An 8B wrote the whole calculator into the skeleton, with tests of it,
 # and spent 14 minutes on its indentation: nothing was left to design, and nothing it wrote had a locked test.
-NO_LOGIC = ("{rel}: {what} of {n} lines. This ticket is the skeleton, and a skeleton computes nothing: a function "
+NO_LOGIC = ("{rel}: {what} of {n} lines. This ticket builds the skeleton, and a skeleton computes nothing: a function "
             "is its typed signature, its docstring and the body `raise NotImplementedError(\"not implemented yet\")`, "
             "and what runs when the file is started is one call of a function. Each story writes its bodies later, "
             "against locked tests. Write {rel} again without the logic, and keep one test that imports the module "
             "and calls nothing.")
-NO_CALLS = ("{rel}: {test} calls {call}. This ticket is the skeleton: nothing can be called yet, the functions are "
+NO_CALLS = ("{rel}: {test} calls {call}. This ticket builds the skeleton: nothing can be called yet, the functions are "
             "empty. Its one test imports the project's modules and asserts that they are there (`import <module>`, "
             "`assert hasattr(<module>, \"<name>\")`), and calls nothing. The tests of what the functions do are "
             "written later, by the Verifier, for each story. Write {rel} again with that one test.")
@@ -173,9 +173,10 @@ def _calls(rel: str, text: str) -> str:
 
 def write_gate(p: dict, tid: str) -> Callable[[str, str], str] | None:
     """What the worker of ticket `tid` may not write besides: the skeleton of a new project built from stubs holds
-    no logic. None for every other ticket."""
+    no logic. For every ticket of the skeleton's story (an 8B's skeleton failed the run gate on its setup, and the
+    ticket for that wrote the whole calculator, so the story after it had no stub). None for every other ticket."""
     t = tickets.get(p, tid) if tid else None
-    skeleton = t is not None and t.get("key") == "skeleton" and on(p) and not existing_code(p)
+    skeleton = t is not None and t.get("feature") == ARCH_ID and on(p) and not existing_code(p)
     return no_logic if skeleton else None
 
 
