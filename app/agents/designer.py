@@ -44,24 +44,28 @@ class Designer(ToolAgent):
         self.system_name, self.story, self.extra, self.feature = system, story, extra, feature
         self.plan, self.needs = plan, list(needs)
         self.links: dict[str, list[str]] = {}  # entry point -> the requirements it serves (<story>/<name>)
-        self.before: dict[str, bool] | None = None  # the functions there were when the run began: name -> empty
+        self.before: dict[str, bool] | None = None  # the functions there were when the run began: name -> no logic
 
     def make_toolbox(self, **limits):
         tb = super().make_toolbox(**limits)
         if self.before is None:
-            self.before = {f.name: f.empty for f in stubs.read(self.workspace())}
+            self.before = {f.name: f.empty or self._lines(f) <= WIRING for f in stubs.read(self.workspace())}
         tb.finish_gate, tb.max_refusals = self.check_finish, FINISH_REFUSALS
         return tb
 
+    def _lines(self, f: stubs.Found) -> int:
+        body = stubs.body_of((self.workspace() / f.file).read_text(errors="replace"), f.symbol)
+        return len([ln for ln in body.splitlines() if ln.strip()])
+
     def bodies(self) -> dict[str, int]:
-        """The functions this run gave a body that is more than wiring, each with its lines: they were empty, or not
-        there, when the run began. A filled stub and code that was there keep their bodies."""
-        ws, before, out = self.workspace(), self.before or {}, {}
-        for f in stubs.read(ws):
+        """The functions this run gave a body that is more than wiring, each with its lines: when the run began they
+        were not there, empty, or wiring themselves (the skeleton's `main` that only passes: an 8B wrote the whole
+        calculator into it, and the story had no stub). A filled stub and code that was there keep their bodies."""
+        before, out = self.before or {}, {}
+        for f in stubs.read(self.workspace()):
             if f.empty or not before.get(f.name, True):
                 continue
-            body = stubs.body_of((ws / f.file).read_text(errors="replace"), f.symbol)
-            if (n := len([ln for ln in body.splitlines() if ln.strip()])) > WIRING:
+            if (n := self._lines(f)) > WIRING:
                 out[f.name] = n
         return out
 

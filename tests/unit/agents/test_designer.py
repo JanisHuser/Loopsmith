@@ -81,6 +81,15 @@ def test_a_body_that_was_there_before_the_run_stays(recipes):
     assert d2.bodies() == {}  # code that was there, changed: not a stub it left filled
 
 
+def test_a_body_written_into_what_was_only_wiring_is_refused(recipes):
+    ws = Designer(recipes, "recipe-api", "cook").workspace()
+    (ws / "recipes/units.py").write_text(BODY.split("    table")[0] + "    pass\n")  # a skeleton's function
+    d = Designer(recipes, "recipe-api", "cook")
+    assert d.toolbox and d.bodies() == {}
+    (ws / "recipes/units.py").write_text(BODY)
+    assert d.bodies() == {"recipes/units.py:convert": 7}
+
+
 SERVICE = ('def store_recipe(name: str) -> int:\n    """Store it."""\n'
            '    raise NotImplementedError("not implemented yet (F1)")\n\n\n'
            'def plan_week(day: str) -> int:\n    raise NotImplementedError("not implemented yet (F2)")\n')
