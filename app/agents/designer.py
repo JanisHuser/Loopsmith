@@ -9,6 +9,7 @@ added has a body, a requirement it was given has no entry point, a placeholder o
 point, a contract line is none, a refusal a requirement asks for is stated nowhere. Whether the stubs keep to the
 layers of their system is checked by the loop (workspace/layers.py).
 """
+import json
 import re
 from collections.abc import Iterable
 
@@ -22,6 +23,7 @@ from .briefs import docs, file_tree, user_notes
 _AGREED = re.compile(r"^status:\s*(agreed|done)\s*$", re.M)
 _REFUSED = re.compile(r"(?:→|->)\s*(?:.*\b)?refused\b", re.I)  # an example whose result is a refusal
 WIRING = 5  # the lines of body a designer may give a function it adds: an entry point that passes on to a stub
+LISTED = 12  # the functions a refusal lists as where a contract line can go
 FINISH_REFUSALS = 3  # finishes refused over a design that is no contract before the run ends
 
 
@@ -123,6 +125,24 @@ class Designer(ToolAgent):
                     break
         return out
 
+    def _how_to_link(self, requirement: str) -> str:
+        """The edit that links a requirement, spelled out with the functions there are. (An 8B was told "directly
+        above the function" in four runs and wrote the line at the top of the file each time.)"""
+        found = stubs.read(self.workspace())[:LISTED]
+        line = f"# @serves {requirement}"
+        if not found:
+            return ("There is no function yet: write the one a caller uses for this requirement (typed, with a "
+                    "docstring, its body `raise NotImplementedError`), with this line directly above it.")
+        if len(found) == 1:
+            f, first = found[0], stubs.head(found[0])
+            return (f"The only function there is: {f.name}. If it is what a caller uses for this requirement: "
+                    f"edit_file(path={json.dumps(f.file)}, old={json.dumps(first)}, "
+                    f"new={json.dumps(line + chr(10) + first)}). If it is not, write that function first.")
+        rows = "; ".join(f"{f.file}: `{stubs.head(f)}`" for f in found)
+        return (f"The functions there are, each by its first line: {rows}. For the one a caller uses for this "
+                f"requirement: edit_file with `old` that first line, and `new` the contract line, a line break and "
+                f"that first line again. If none of them is it, write that function first.")
+
     def check_finish(self) -> tuple[bool, str]:
         """The finish gate: (True, "") for a contract, else (False, what is no contract yet and what to do)."""
         ws = self.workspace()
@@ -136,7 +156,8 @@ class Designer(ToolAgent):
               f"docstring and make the body `raise NotImplementedError` (edit_file). A builder fills it, against "
               f"tests of what its docstring says" for name, n in self.bodies().items()),
             *(f"the requirement {r} has no entry point: write the contract line `# @serves {r}` directly above "
-              f"the function that serves it (above its decorators)" for r in self.needs if r not in linked),
+              f"the function that serves it (above its decorators). {self._how_to_link(r)}"
+              for r in self.needs if r not in linked),
             *(stub_plan.say_left_out(n, self.feature) for n in self.left_out())]
         if not found:
             return True, ""

@@ -1,5 +1,6 @@
 from app.agents import base
 from app.agents.designer import Designer
+from app.core import store
 
 
 def test_the_task_holds_the_system_the_story_and_its_requirements(recipes):
@@ -57,7 +58,9 @@ def test_finish_is_refused_while_the_design_is_no_contract(recipes):
     assert refused.startswith("error: finish refused, the design is not a contract yet")
     assert "recipes/units.py:convert has a body of 7 lines" in refused and "raise NotImplementedError" in refused
     assert "has no entry point: write the contract line `# @serves cook/scale-a-recipe` directly above" in refused
-    assert "api_scale" not in refused and d.bodies() == {"recipes/units.py:convert": 7}
+    assert "The functions there are, each by its first line:" in refused
+    assert "recipes/api.py: `def api_scale(grams: float, servings: int) -> float:`" in refused
+    assert d.bodies() == {"recipes/units.py:convert": 7}
     served = "# @serves cook/scale-a-recipe\n" + ROUTE
     (ws / "recipes/api.py").write_text("from recipes.scale import scale\n\n\n" + served)
     (ws / "recipes/units.py").write_text(BODY.split("    table")[0] + "    raise NotImplementedError\n")
@@ -153,3 +156,20 @@ def test_a_refusal_a_requirement_asks_for_is_stated(recipes):
         in refused and "`# @refuses <an exception\'s name or a status> when <the case>`" in refused
     (ws / "recipes/api.py").write_text("# @refuses ValueError when servings is below 1\n" + SERVED)
     assert tb.execute("finish", {"summary": "a contract"})[0] == "a contract"
+
+
+def test_the_refusal_of_a_program_with_one_function_spells_out_the_edit(monkeypatch, tmp_path):
+    """What an 8B needed for a calculator in one file: the call, with the line as it stands in the file."""
+    monkeypatch.setattr(store, "PROJECTS_DIR", tmp_path, raising=False)
+    pid = store.create_project("calc", "test")["id"]
+    ws = store.workspace(pid)
+    (ws / "calc.py").write_text("# @serves add/print-a-sum\nimport sys\n\n\ndef add(a: int, b: int) -> int:\n"
+                                "    \"\"\"The sum.\"\"\"\n    raise NotImplementedError\n")
+    d = Designer(pid, "calc", "add", needs=["add/print-a-sum"])
+    refused = d.toolbox.execute("finish", {"summary": "done"})[0]
+    assert "calc.py line 1: `# @serves add/print-a-sum` belongs to no function" in refused
+    assert "what follows it is `import sys`" in refused
+    assert ('edit_file(path="calc.py", old="def add(a: int, b: int) -> int:", '
+            'new="# @serves add/print-a-sum\\ndef add(a: int, b: int) -> int:")') in refused
+    (ws / "calc.py").write_text("x = 1\n")
+    assert "There is no function yet" in d.toolbox.execute("finish", {"summary": "done"})[0]

@@ -313,13 +313,21 @@ def contract_problems(ws: Path) -> list[str]:
         for symbol, node in nodes:
             out += [f"{rel}:{symbol}: {problem}" for problem in _contract(node, rows).problems]
         starts = {_first_line(node) for _, node in nodes}
-        out += [f"{rel} line {n}: `{row}` belongs to no function. " + (IN_A_BLOCK if _above_main(rows, n) else ABOVE)
+        out += [f"{rel} line {n}: `{row}` belongs to no function: what follows it is `{_next(rows, n)[:60]}`. "
+                + (IN_A_BLOCK if _MAIN.match(_next(rows, n)) else ABOVE)
                 for n, row in contracts.detached(rows, COMMENT, starts)]
     return out
 
 
-ABOVE = ("A contract line stands directly above the function it is for (above its decorators), with no empty line in "
-         "between: move it there, or delete it")
+def head(found: Found) -> str:
+    """The first line of a function as it stands in its file, under its contract lines: a decorator, or its `def`.
+    A contract line is written directly before it."""
+    rows = (r.strip() for r in found.signature.split("\n"))
+    return next((r for r in rows if r and not r.startswith(COMMENT)), "")
+
+
+ABOVE = ("A contract line is the line directly before the first line of its function (above its decorators), with "
+         "no empty line in between, and never the first line of a file: delete it here, and write it there")
 # An 8B put `# @serves` above `if __name__ == "__main__":` three times: that block is where its program starts.
 IN_A_BLOCK = ("It stands above the block that runs the program, and a block is no function: nobody can fill or test "
               "it. Put what the block does into a function of its own (typed, with a docstring and an empty body), "
@@ -327,10 +335,9 @@ IN_A_BLOCK = ("It stands above the block that runs the program, and a block is n
 _MAIN = re.compile(r"""^if\s+__name__\s*==\s*['"]__main__['"]\s*:""")
 
 
-def _above_main(rows: list[str], n: int) -> bool:
-    """Whether the comment block of line `n` (from 1) ends at the block that runs the module as a program."""
-    rest = (r for r in rows[n:] if not r.strip().startswith(COMMENT))
-    return bool(_MAIN.match(next(rest, "")))
+def _next(rows: list[str], n: int) -> str:
+    """What the comment block of line `n` (from 1) ends at: the next line that is no comment and not empty."""
+    return next((r.strip() for r in rows[n:] if r.strip() and not r.strip().startswith(COMMENT)), "")
 
 
 def blocked_on(output: str, own: str = "") -> list[str]:
