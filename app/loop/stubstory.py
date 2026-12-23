@@ -139,8 +139,21 @@ def no_logic(rel: str, text: str) -> str:
     for symbol, n in stubs.bodies(text, rel).items():
         if n > WIRING:
             what = "the block that runs the file has a body" if symbol == "__main__" else f"{symbol} has a body"
-            return NO_LOGIC.format(rel=rel, what=what, n=n)
+            return NO_LOGIC.format(rel=rel, what=what, n=n) + _as_a_stub(text, symbol)
     return ""
+
+
+AS_A_STUB = ("\nIn the skeleton {symbol} is exactly this, with the rest of the file as you sent it:\n{source}")
+
+
+def _as_a_stub(text: str, symbol: str) -> str:
+    """The function as the skeleton holds it, made from what the run sent: its signature and docstring, and no body.
+    '' for the block that runs the file. (An 8B was refused six times in a row: it took one line out of the body
+    each time.)"""
+    if symbol == "__main__":
+        return ""
+    empty = stubs.splice(text, symbol, 'raise NotImplementedError("not implemented yet")')
+    return AS_A_STUB.format(symbol=symbol, source=stubs.source(empty, symbol))
 
 
 def _calls(rel: str, text: str) -> str:

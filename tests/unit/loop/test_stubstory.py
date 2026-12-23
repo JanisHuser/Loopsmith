@@ -4,6 +4,7 @@ from app.agents import base
 from app.core import llm, store
 from app.loop import runner, stubfill, stubstory
 from app.project import feature_plan, stub_plan
+from app.workspace import stubs
 
 from .. import plans
 
@@ -166,6 +167,9 @@ def test_the_skeleton_is_refused_logic_where_it_is_written(pid, monkeypatch):
     assert stubstory.write_gate({**p, "repo": {"mode": "clone"}}, made[0]) is None  # code that existed keeps its bodies
     refused = gate("calc.py", WHOLE)
     assert refused.startswith("calc.py: main has a body of 7 lines. This ticket is the skeleton")
+    shown = refused.split("In the skeleton main is exactly this, with the rest of the file as you sent it:\n")[1]
+    assert shown.startswith("def main(") and shown.endswith('    raise NotImplementedError("not implemented yet")')
+    assert stubstory.no_logic("calc.py", WHOLE.replace(stubs.source(WHOLE, "main"), shown)) == ""  # it passes
     block = "import sys\n\nif __name__ == \"__main__\":\n" + "    print(sys.argv)\n" * 6 + "\nX = 1\n"
     assert "the block that runs the file has a body of 6 lines" in gate("calc.py", block)
     assert gate("calc.py", CALC + "\nif __name__ == \"__main__\":\n    raise SystemExit(main([]))\n") == ""
