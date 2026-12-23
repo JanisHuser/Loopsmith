@@ -82,6 +82,9 @@ def test_a_file_that_is_not_there_is_answered_with_what_to_do_next(ws):
     assert "is a directory. list_files" in tb.execute("read_file", {"path": "pkg"})[0]
     out = tb.execute("write_file", {"path": "pkg", "content": "pkg/\n"})[0]  # an 8B, told that `src/` is missing
     assert out.startswith("error: pkg is a directory, and write_file writes a file") and "Errno" not in out
+    out = tb.execute("write_file", {"path": "tests", "content": ""})[0]  # the same 8B, where the folder is missing
+    assert out.startswith("error: tests would be an empty file, not a folder") and not (ws / "tests").exists()
+    assert tb.execute("write_file", {"path": "pkg/py.typed", "content": ""})[0].startswith("wrote")
 
 
 def test_a_builder_may_rework_its_own_new_file_as_often_as_it_needs(ws):

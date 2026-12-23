@@ -703,6 +703,10 @@ class ToolBox:
             return (f"error: {path} is a directory, and write_file writes a file: give the path of a file inside it. "
                     f"A directory needs no file of its own: it is there with the first file in it.")
         new = not full.exists()
+        if new and not content.strip() and "." not in full.name:  # an 8B, told that `tests` is missing: an empty file
+            return (f"error: {path} would be an empty file, not a folder, and nothing could be written into "
+                    f"{path}/ after it. A folder needs no file of its own: write the first file inside it "
+                    f"(write_file(path=\"{path}/<name of the file>\", ...)), and the folder is there.")
         now = None if new else full.read_text(errors="replace")
         if (bare := edits.unnumbered(content)) is not None:  # copied out of read_file with its line numbers
             content = bare
