@@ -20,6 +20,10 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+from ..project import requirement_files, system_files
+
+# Loopsmith's own files in a project keep Loopsmith's format, whatever the project's rules say about names and places.
+OWN = (requirement_files.ROOT + "/", system_files.ROOT + "/")
 SKIP_DIRS = {".git", ".loopsmith", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".pytest_cache",
              ".mypy_cache", ".ruff_cache", "target", ".next", ".idea", ".vscode", "coverage", "htmlcov"}
 SOURCE_EXT = {".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".php", ".cs",
@@ -133,7 +137,7 @@ def is_test_file(path: str) -> bool:
 # --------------------------------------------------------------------------- checks on a list of paths
 def _check_paths(files: list[str], rules: Rules, exists_dir) -> list[dict]:
     out = []
-    files = [f for f in files if not any(match(f, g) for g in rules.ignore)]
+    files = [f for f in files if not f.startswith(OWN) and not any(match(f, g) for g in rules.ignore)]
     for req in rules.require:
         if req.endswith("/"):
             if not exists_dir(req.rstrip("/")):
@@ -281,7 +285,7 @@ def list_files(ws: Path) -> list[str]:
 
 
 def check(ws: Path, rules: Rules, files: list[str] | None = None) -> list[dict]:
-    files = files if files is not None else list_files(ws)
+    files = [f for f in (files if files is not None else list_files(ws)) if not f.startswith(OWN)]
     out = _check_paths(files, rules, lambda d: (ws / d).is_dir())
     per_dir = rules.max.get("files_per_dir")
     if per_dir:

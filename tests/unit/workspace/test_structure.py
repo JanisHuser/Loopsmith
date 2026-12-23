@@ -108,3 +108,15 @@ def test_new_code_outside_the_projects_source_tree_is_stray():
     assert why.startswith("recipes/import_service.py would start `recipes/`") and "src/app/" in why
     assert "second module named like src/models/recipe.py" in structure.misplaced(have, "recipes/recipe.py")  # first
     assert structure.misplaced(have, "src/app/api/d.py") == ""
+
+
+def test_loopsmiths_own_files_are_not_held_to_the_projects_rules(tmp_path):
+    """A story's folder is named after its title, with hyphens, in a project whose folders are snake_case."""
+    rules = structure.parse_rules("naming: files=snake_case dirs=snake_case\nmax: files_per_dir=1")
+    files = ["docs/requirements/add-in-the-shell/print-a-sum.md", "docs/requirements/add-in-the-shell/story.md",
+             "docs/architecture/recipe-api.md", "my-pkg/core.py"]
+    for f in files:
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("")
+    assert [x["file"] for x in structure.check(tmp_path, rules, files)] == ["my-pkg"]
+    assert structure.check_path("docs/requirements/add-in-the-shell/story.md", rules) == []

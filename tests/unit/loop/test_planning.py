@@ -78,14 +78,37 @@ def test_every_agreed_story_is_a_feature_of_its_own_after_the_skeleton(monkeypat
         ("F0", None, []), ("F1", "add-in-the-shell", ["REQ-1"]), ("F2", "subtract-in-the-shell", ["REQ-2"])]
 
 
-def test_a_file_the_requirements_run_is_in_the_layout_of_a_new_project():
-    req = {"description": "`python calc.py add A B` prints the sum.",
-           "acceptance_criteria": ["`python3 ./calc.py add 7 2` → prints 9", "`python -m calc` → exit code 2"]}
-    p = {"id": "x", "requirements": [req]}
+REQ = {"description": "`python calc.py add A B` prints the sum.",
+       "acceptance_criteria": ["`python3 ./calc.py add 7 2` → prints 9", "`python -m calc` → exit code 2"]}
+
+
+def test_a_file_the_requirements_run_is_put_into_the_layout_of_a_new_project():
+    p = {"id": "x", "requirements": [REQ]}
     assert planning.named_files(p) == ["calc.py"]
-    plan = {"structure": {"preset": "custom", "layout": ["src/pkg/core.py", "tests/"]}, "run": {}}
-    assert [v["file"] for v in planning.plan_violations(p, plan) if v["category"] == "plan"] == ["calc.py"]
-    plan["structure"]["layout"].append("calc.py")
-    assert not [v for v in planning.plan_violations(p, plan) if v["category"] == "plan"]
-    plan["structure"]["layout"].remove("calc.py")
-    assert not [v for v in planning.plan_violations(p, plan, ["src/", "tests/"]) if v["category"] == "plan"]
+    plan = _plan(["src/pkg/core.py", "tests/"])
+    assert planning.decided(p, plan) == "the requirements run calc.py: now in the layout"
+    assert plan["structure"]["layout"] == ["src/pkg/core.py", "tests/", "calc.py"]
+    assert planning.decided(p, plan) == "" and plan["structure"]["layout"].count("calc.py") == 1
+
+
+def test_a_preset_the_planner_picked_gives_way_to_a_file_the_requirements_name():
+    """What an 8B planned for a calculator in one file: the preset of a package, and nothing in its `src/`."""
+    p = {"id": "x", "requirements": [REQ]}
+    plan = _plan(["README.md", "pyproject.toml", "src/", "tests/"])
+    plan["structure"]["preset"] = "python-package"
+    said = planning.decided(p, plan)
+    assert "python-package requires src/, tests/" in said and "put calc.py elsewhere" in said
+    assert plan["structure"]["preset"] == "custom" and "calc.py" in plan["structure"]["layout"]
+    assert not planning.plan_violations(p, plan)
+    filled = _plan(["README.md", "pyproject.toml", "src/calc/cli.py", "tests/test_cli.py"])
+    filled["structure"]["preset"] = "python-package"
+    planning.decided(p, filled)
+    assert filled["structure"]["preset"] == "python-package"  # a package beside the file: the preset is kept
+
+
+def test_a_preset_the_user_picked_stays(monkeypatch):
+    p = {"id": "x", "requirements": [REQ], "guidance": {"STRUCTURE_PRESET": "python-package"}}
+    plan = _plan(["README.md", "pyproject.toml", "src/", "tests/"])
+    plan["structure"]["preset"] = "python-package"
+    assert planning.decided(p, plan) == "the requirements run calc.py: now in the layout"
+    assert plan["structure"]["preset"] == "python-package"

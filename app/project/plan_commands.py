@@ -63,9 +63,9 @@ def cleaned(command: str) -> str:
 
 def of_a_program(run: dict[str, str]) -> dict[str, str]:
     """The run commands without a start and a ready probe when `smoke` runs what `start` starts, with arguments: a
-    command line program is run, not started. (An 8B planned to start `python3 calc.py` and to probe localhost:8000
-    for a calculator.)"""
-    if run["start"] and run["smoke"].startswith(f"{run['start']} "):
+    command line program is run, not started. Without a start there is nothing to wait for either. (An 8B planned to
+    start `python3 calc.py` and to probe localhost:8000 for a calculator, and then to probe it and start nothing.)"""
+    if not run["start"] or run["smoke"].startswith(f"{run['start']} "):
         return {**run, "start": "", "ready": ""}
     return run
 

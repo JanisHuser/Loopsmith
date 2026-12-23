@@ -67,3 +67,5 @@ def test_a_command_line_program_is_not_started():
     assert pc.of_a_program(run) == {"start": "", "ready": "", "smoke": "python3 calc.py add 7 2"}
     server = {"start": "uvicorn app:app", "ready": "curl -sf localhost:8000/", "smoke": "curl -sf localhost:8000/items"}
     assert pc.of_a_program(server) == server
+    waits = {"start": "", "ready": "curl -sf http://localhost:8000/health", "smoke": "python3 calc.py add 7 2"}
+    assert pc.of_a_program(waits) == {"start": "", "ready": "", "smoke": "python3 calc.py add 7 2"}

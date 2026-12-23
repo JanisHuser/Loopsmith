@@ -4,7 +4,7 @@ from app.agents import access
 from app.agents.tools import ToolBox
 
 ALLOWED = {
-    "builder": ["src/app.py", "tests/test_app.py", "docs/requirements/a/b.md"],
+    "builder": ["src/app.py", "tests/test_app.py", "docs/notes/a.md"],
     "verifier": [".loopsmith/acceptance/test_scale.py"],
     "merger": ["anything.py"],
     "architect": ["docs/architecture/recipe-api.md"],
@@ -13,7 +13,8 @@ ALLOWED = {
     "designer": ["api/recipes.py", "web/src/scale.ts", "README.md"],
 }
 REFUSED = {
-    "builder": [(".loopsmith/acceptance/test_scale.py", "dispute_check"), (".loopsmith/quality.json", "run-commands")],
+    "builder": [(".loopsmith/acceptance/test_scale.py", "dispute_check"), (".loopsmith/quality.json", "run-commands"),
+                ("docs/requirements/a/b.md", "ask_clarification"), ("docs/architecture/api.md", "only with the user")],
     "verifier": [("src/app.py", "register_check"), (".loopsmith/acceptance", "register_check")],
     "reviewer": [("src/app.py", "read-only")],
     "architect": [("api/recipes.py", "docs/architecture/<system>.md"), ("docs/architecture/a/b.md", "one per system"),
@@ -60,7 +61,7 @@ def test_a_file_is_saved_only_in_the_format_of_its_kind(tmp_path):
     assert access.malformed("requirements", tmp_path, "docs/requirements/cook/story.md", story) == ""
     assert "one sentence" in access.malformed("requirements", tmp_path, "docs/requirements/cook/story.md",
                                              story + "They also want a shopping list.\n")
-    assert access.malformed("builder", tmp_path, "docs/requirements/cook/story.md", "anything") == ""
+    assert access.malformed("builder", tmp_path, "README.md", "anything") == ""
     system = "---\ntitle: Recipe API\nstatus: draft\n---\nStores recipes.\n\n## Stack\nPython, FastAPI\n"
     assert access.malformed("architect", tmp_path, "docs/architecture/recipe-api.md", system) == ""
     assert "only the user agrees a system" in access.malformed(

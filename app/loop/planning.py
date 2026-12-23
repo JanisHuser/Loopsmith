@@ -1,6 +1,7 @@
-"""Planning: the Architect writes the plan (stack, contract, commands, layout), the structure rules check its layout
-and, on code that existed, that it adds no new top-level directory. It is asked again with the findings, up to three
-times. The stories come from the requirement files (project/filed.py), not from the plan."""
+"""Planning: the Architect writes the plan (stack, contract, commands, layout), code puts the files the requirements
+name into its layout, the structure rules check it and, on code that existed, that it adds no new top-level directory.
+It is asked again with the findings, up to three times. The stories come from the requirement files
+(project/filed.py), not from the plan."""
 import re
 
 from ..agents.architect import Architect
@@ -30,6 +31,31 @@ def named_files(p: dict) -> list[str]:
     return list(dict.fromkeys(f.removeprefix("./") for t in texts for f in _RUNS.findall(t)))
 
 
+def decided(p: dict, plan: dict) -> str:
+    """Puts into the layout of a new project what the requirements decide, and says what it changed ('' when nothing).
+    The files they run are in it at the path they name them by. A preset the planner picked itself does not fit when
+    it requires a directory the layout has no file in while such a file lies outside it: the plan's own layout is
+    then the one the code is held to. (An 8B was told three times that `calc.py` is missing and never planned it, and
+    picked a preset with `src/` for a program of one file.)"""
+    st = plan["structure"]
+    have = {x.strip().removeprefix("./") for x in st["layout"]}
+    named = named_files(p)
+    added = [f for f in named if f not in have]
+    st["layout"] += added
+    said = [f"the requirements run {', '.join(added)}: now in the layout"] if added else []
+    if guidance.effective(p)["STRUCTURE_PRESET"] != "auto":
+        return "; ".join(said)
+    files = [x for x in st["layout"] if not x.endswith("/")]
+    empty = [d for d in guidance.rules({**p, "plan": plan}).require
+             if d.endswith("/") and not any(f.startswith(d) for f in files)]
+    outside = [f for f in named if not any(f.startswith(d) for d in empty)]
+    if empty and outside:
+        said.append(f"the preset {st['preset']} requires {', '.join(empty)}, where the plan has no file, and the "
+                    f"requirements put {', '.join(outside)} elsewhere: the plan's own layout counts")
+        st["preset"] = "custom"
+    return "; ".join(said)
+
+
 def plan_violations(p: dict, plan: dict, existing_top: list[str] | None = None) -> list[dict]:
     """Structure rules the planned layout breaks (gate 'off' = no check; layout missing = nothing to check), commands
     that cannot be right, and on an existing codebase (`existing_top`: its top level) new top-level directories."""
@@ -38,11 +64,6 @@ def plan_violations(p: dict, plan: dict, existing_top: list[str] | None = None) 
             "message": "a new top-level directory changes the project's layout: put new code into the existing "
                        "packages and directories (see docs/notes/codebase-analysis.md)"}
            for d in (new_top_level(layout, existing_top) if existing_top is not None else [])]
-    have = {x.strip().removeprefix("./") for x in layout}
-    out += [{"file": f, "category": "plan", "rule": "layout",
-             "message": f"the requirements run `{f}`, and the layout does not have it: plan every file they name, "
-                        f"at the path they name it by, and the others around it"}
-            for f in named_files(p) if layout and existing_top is None and f not in have]
     out += [{"file": "run.start", "category": "plan", "rule": "commands", "message": x}
             for x in plan_commands.problems(plan)]
     g = guidance.effective(p)
@@ -62,6 +83,8 @@ def make_plan(pid: str, stop_ev) -> None:
     feedback = ""
     for attempt in range(ATTEMPTS):
         plan = architect.write_plan(user + feedback)
+        if not existing and (said := decided(p, plan)):
+            store.emit(pid, "info", f"Plan: {said}")
         violations = plan_violations(p, plan, top)
         if not violations:
             break

@@ -695,6 +695,9 @@ class ToolBox:
     def t_write_file(self, path: str, content: str):
         full = self._path(path)
         self._check_write(full)
+        if full.is_dir():
+            return (f"error: {path} is a directory, and write_file writes a file: give the path of a file inside it. "
+                    f"A directory needs no file of its own: it is there with the first file in it.")
         new = not full.exists()
         now = None if new else full.read_text(errors="replace")
         if (bare := edits.unnumbered(content)) is not None:  # copied out of read_file with its line numbers
