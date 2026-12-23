@@ -163,12 +163,12 @@ def test_the_skeleton_is_refused_logic_where_it_is_written(pid, monkeypatch):
     made = stubstory.planned(pid, feature(pid, feature_plan.ARCH_ID), "F0")
     p = store.load(pid)
     gate = stubstory.write_gate(p, made[0])
-    assert gate is stubstory.no_logic and stubstory.write_gate(p, "") is None
+    assert gate is not None and stubstory.write_gate(p, "") is None
     assert stubstory.write_gate({**p, "repo": {"mode": "clone"}}, made[0]) is None  # code that existed keeps its bodies
     bug = store.mutate(pid, lambda q: tickets.add(q, feature_plan.ARCH_ID, "the run gate fails QA", "bug", "setup"))
     later = store.mutate(pid, lambda q: tickets.add(q, "F1", "REQ-1 fails QA", "bug", "it fails"))
     p = store.load(pid)
-    assert stubstory.write_gate(p, bug["id"]) is stubstory.no_logic  # every ticket of the skeleton's story
+    assert stubstory.write_gate(p, bug["id"]) is not None  # every ticket of the skeleton's story
     assert stubstory.write_gate(p, later["id"]) is None
     refused = gate("calc.py", WHOLE)
     assert refused.startswith("calc.py: main has a body of 7 lines. This ticket builds the skeleton")
@@ -419,3 +419,13 @@ def test_a_cloned_project_starts_with_the_check_that_it_works(pid):
     stubstory.planned(pid, feature(pid, feature_plan.ARCH_ID), "Feature F0")
     t = store.load(pid)["tickets"][0]
     assert t["title"] == "The project works as it is" and "Add nothing else" in t["description"].replace("\n", " ")
+
+
+def test_the_skeleton_puts_a_file_where_the_plan_has_it():
+    """Build 27 of the real 8B: src/calc.py where the plan had calc.py, and a test that could not import calc."""
+    layout = ["README.md", "src/", "tests/", "./calc.py", "pkg/__init__.py"]
+    said = stubstory.elsewhere(layout, "src/calc.py")
+    assert said.startswith("src/calc.py: the plan's layout has this file as calc.py") and 'path="calc.py"' in said
+    assert stubstory.elsewhere(layout, "calc.py") == stubstory.elsewhere(layout, "src/other.py") == ""
+    assert stubstory.elsewhere(layout, "tests/__init__.py") == ""  # a name every package has
+    assert stubstory.elsewhere([*layout, "tools/calc.py"], "src/calc.py") == ""  # two of that name: not decided here

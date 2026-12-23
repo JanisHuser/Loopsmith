@@ -178,7 +178,26 @@ def write_gate(p: dict, tid: str) -> Callable[[str, str], str] | None:
     ticket for that wrote the whole calculator, so the story after it had no stub). None for every other ticket."""
     t = tickets.get(p, tid) if tid else None
     skeleton = t is not None and t.get("feature") == ARCH_ID and on(p) and not existing_code(p)
-    return no_logic if skeleton else None
+    if not skeleton:
+        return None
+    layout = ((p.get("plan") or {}).get("structure") or {}).get("layout") or []
+    return lambda rel, text: elsewhere(layout, rel) or no_logic(rel, text)
+
+
+ELSEWHERE = ("{rel}: the plan's layout has this file as {planned}, and the commands of the plan run it there. Write it "
+             "there: write_file(path=\"{planned}\", ...) with the same content.")
+
+
+def elsewhere(layout: list[str], rel: str) -> str:
+    """Why the skeleton may not save `rel`, '' when it may: the plan's layout names a file of this name once, in
+    another folder. (An 8B wrote src/calc.py where the plan had calc.py; its test imported calc, and it ran that
+    test 43 times.)"""
+    files = [str(x).strip().removeprefix("./") for x in layout if not str(x).strip().endswith("/")]
+    name = rel.rsplit("/", 1)[-1]
+    same = [x for x in files if x.rsplit("/", 1)[-1] == name]
+    if rel in files or len(same) != 1 or name in ("__init__.py", "conftest.py"):
+        return ""
+    return ELSEWHERE.format(rel=rel, planned=same[0])
 
 
 def planned(pid: str, feature: dict, label: str) -> list[str]:
