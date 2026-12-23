@@ -57,6 +57,8 @@ def test_finish_is_refused_while_the_design_is_no_contract(recipes):
     refused = tb.execute("finish", {"summary": "done"})[0]
     assert refused.startswith("error: finish refused, the design is not a contract yet")
     assert "recipes/units.py:convert has a body of 7 line(s)" in refused and "raise NotImplementedError" in refused
+    assert ('As a stub it is exactly this:\ndef convert(grams: float, unit: str) -> float:\n'
+            '    """Convert grams to a unit."""\n    raise NotImplementedError\n') in refused
     assert "has no entry point: write the contract line `# @serves cook/scale-a-recipe` directly above" in refused
     assert "The functions there are, each by its first line:" in refused
     assert "recipes/api.py: `def api_scale(grams: float, servings: int) -> float:`" in refused
@@ -104,6 +106,9 @@ def test_a_stub_without_types_is_refused(recipes):
     assert "recipes/units.py:to has no type for the parameter grams." in refused
     typed = (ws / "recipes/cli.py").read_text().replace("def main():", "def main(argv: list[str]) -> int:")
     (ws / "recipes/cli.py").write_text(typed)
+    assert [x.split(" has no type")[0] for x in d.untyped()] == ["recipes/units.py:to"]
+    (ws / "recipes/units.py").write_text('def to(grams, unit: str) -> float:\n    """To."""\n    return grams * 2\n')
+    assert d.bodies() == {"recipes/units.py:to": 1}  # refused for its body, and for its types in the same refusal
     assert [x.split(" has no type")[0] for x in d.untyped()] == ["recipes/units.py:to"]
 
 

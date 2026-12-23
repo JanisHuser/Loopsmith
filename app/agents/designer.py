@@ -114,13 +114,21 @@ class Designer(ToolAgent):
         before = self.before or {}
         return [f for f in stubs.read(self.workspace()) if f.empty and f.name not in before]
 
+    def _as_a_stub(self, name: str) -> str:
+        """The function with its body taken out, made from what the run wrote. (An 8B needed two refusals to empty
+        a body, and the third refusal ended its run.)"""
+        file, symbol = name.split(":")
+        text = (self.workspace() / file).read_text(errors="replace")
+        return stubs.source(stubs.splice(text, symbol, "raise NotImplementedError"), symbol)
+
     def untyped(self) -> list[str]:
         """The stubs of this run whose signature leaves a type out, each with what to write: those it added, and
         the empty functions it made entry points of its requirements. (An 8B designed `def main():`
         for a calculator of the command line; the test of it called `main()` twice and expected two sums.)"""
         ws, out, before = self.workspace(), [], self.before or {}
-        mine = [f for f in stubs.read(ws) if f.empty and (  # also the skeleton's, when this run makes it an entry point
-            f.name not in before or any(r in self.needs for r in self.links.get(f.name, [])))]
+        coded = self.bodies()  # refused for their bodies: stubs after the next edit, so their types are asked for now
+        mine = [f for f in stubs.read(ws) if (f.empty or f.name in coded) and (  # the skeleton's too, as entry points
+            f.name not in before or f.name in coded or any(r in self.needs for r in self.links.get(f.name, [])))]
         for f in mine:
             if missing := stubs.untyped((ws / f.file).read_text(errors="replace"), f.symbol):
                 out.append(f"{f.name} has no type for {', '.join(missing)}. A stub says what it takes and what it "
@@ -181,7 +189,8 @@ class Designer(ToolAgent):
             *(f"{name} has a body of {n} line(s) that is code of its own. You write the contract, not the code: a "
               f"body of yours only passes on to another function of the project. Keep its signature and "
               f"docstring and make the body `raise NotImplementedError` (edit_file). A builder fills it, against "
-              f"tests of what its docstring says" for name, n in self.bodies().items()),
+              f"tests of what its docstring says. As a stub it is exactly this:\n{self._as_a_stub(name)}"
+              for name, n in self.bodies().items()),
             *(f"the requirement {r} has no entry point: write the contract line `# @serves {r}` directly above "
               f"the function that serves it (above its decorators). {self._how_to_link(r)}"
               for r in self.needs if r not in linked),
