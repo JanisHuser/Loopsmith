@@ -61,6 +61,15 @@ def cleaned(command: str) -> str:
     return "".join(out).strip()
 
 
+def of_a_program(run: dict[str, str]) -> dict[str, str]:
+    """The run commands without a start and a ready probe when `smoke` runs what `start` starts, with arguments: a
+    command line program is run, not started. (An 8B planned to start `python3 calc.py` and to probe localhost:8000
+    for a calculator.)"""
+    if run["start"] and run["smoke"].startswith(f"{run['start']} "):
+        return {**run, "start": "", "ready": ""}
+    return run
+
+
 def of(plan: dict | None) -> dict[str, str]:
     """The plan's commands by key, '' for those it does not have."""
     plan = plan or {}

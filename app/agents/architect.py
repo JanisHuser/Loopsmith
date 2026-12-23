@@ -9,6 +9,9 @@ from .base import OneShot
 from .briefs import all_reqs, existing_code, existing_note, file_tree, user_notes
 
 
+LOOPSMITHS = (".loopsmith", "docs/requirements", "docs/architecture")  # in every project; no part of a plan
+
+
 def validate_plan(d) -> None:
     assert isinstance(d, dict), "must be an object"
     assert d.get("contract"), "need 'contract'"
@@ -18,10 +21,11 @@ def validate_plan(d) -> None:
     d["setup_command"] = plan_commands.cleaned(str(d.get("setup_command") or ""))  # no stdlib module as a package
     d["test"] = {"command": str((d.get("test") or {}).get("command") or "")}
     run = d.get("run") or {}
-    d["run"] = {k: str(run.get(k) or "") for k in ("start", "ready", "smoke")}
+    d["run"] = plan_commands.of_a_program({k: str(run.get(k) or "").strip() for k in ("start", "ready", "smoke")})
     st = d.get("structure") or {}
     d["structure"] = {"preset": str(st.get("preset") or ""),
-                      "layout": [str(x) for x in (st.get("layout") or []) if isinstance(x, (str, int))]}
+                      "layout": [str(x) for x in (st.get("layout") or []) if isinstance(x, (str, int))
+                                 and not str(x).startswith(LOOPSMITHS)]}
 
 
 EXTEND = (

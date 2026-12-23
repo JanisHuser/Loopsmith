@@ -25,7 +25,7 @@ def project(monkeypatch, tmp_path):
     t = tickets.add(p, "F0", "the run gate fails QA", "bug", key="gate:run")
     store.save(p)
     monkeypatch.setattr(plancheck, "setup_error",
-                        lambda ws, cmd: "No matching distribution found for sqlite3" if "sqlite3" in cmd else "")
+                        lambda ws, cmd, new: "No matching distribution found for sqlite3" if "sqlite3" in cmd else "")
     return p["id"], t["id"]
 
 

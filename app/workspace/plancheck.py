@@ -1,5 +1,6 @@
 """Trying the plan's commands out (no LLM), to tell a wrong plan from wrong code: the setup command in a fresh prod
 sandbox, where the run gate runs it, and whether the test command runs tests at all."""
+import re
 from pathlib import Path
 
 from . import phases, sandbox
@@ -9,14 +10,20 @@ SETUP_TIMEOUT = 900
 TAIL = 2500
 NOT_RUN = {126: "cannot be executed", 127: "command not found"}
 PYTEST_USAGE = 4  # pytest's exit code for options or paths it does not know
+_NOT_WRITTEN = re.compile(r"neither 'setup\.py' nor 'pyproject\.toml' found|Could not open requirements file|"
+                          r"ENOENT[^\n]*package\.json|go\.mod file not found|could not find `?Cargo\.toml", re.I)
 
 
-def setup_error(ws: Path, command: str) -> str:
-    """'' when the setup command works, else how it failed."""
+def setup_error(ws: Path, command: str, new: bool = False) -> str:
+    """'' when the setup command works, else how it failed. new: the project has no code yet, so a setup that installs
+    the project itself, or from a list of its packages, cannot work before its skeleton is written: no fault of the
+    plan. (An 8B planned `pip install -e .`, as it should, and was asked to correct it.)"""
     if not command.strip():
         return ""
     with sandbox.fresh_prod(ws, "plan check"):
         code, out = run_shell(command, ws, SETUP_TIMEOUT)
+    if new and code and _NOT_WRITTEN.search(out):
+        return ""
     return "" if code == 0 else f"setup: FAIL (`{command}` exit {code})\n{out[-TAIL:]}"
 
 

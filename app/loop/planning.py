@@ -1,6 +1,8 @@
 """Planning: the Architect writes the plan (stack, contract, commands, layout), the structure rules check its layout
 and, on code that existed, that it adds no new top-level directory. It is asked again with the findings, up to three
 times. The stories come from the requirement files (project/filed.py), not from the plan."""
+import re
+
 from ..agents.architect import Architect
 from ..agents.briefs import existing_code
 from ..core import guidance, store
@@ -19,6 +21,15 @@ def new_top_level(layout: list[str], existing_top: list[str]) -> list[str]:
     return list(dict.fromkeys(t for t in tops if t and t not in have))
 
 
+_RUNS = re.compile(r"\b(?:python[\d.]*|node|ruby|php|bash|sh)\s+(?:-\w\s+)*([\w./-]+\.[a-z]\w*)")
+
+
+def named_files(p: dict) -> list[str]:
+    """The files the agreed requirements run: `python calc.py add 7 2` names calc.py."""
+    texts = [t for r in p.get("requirements") or [] for t in (r["description"], *r["acceptance_criteria"])]
+    return list(dict.fromkeys(f.removeprefix("./") for t in texts for f in _RUNS.findall(t)))
+
+
 def plan_violations(p: dict, plan: dict, existing_top: list[str] | None = None) -> list[dict]:
     """Structure rules the planned layout breaks (gate 'off' = no check; layout missing = nothing to check), commands
     that cannot be right, and on an existing codebase (`existing_top`: its top level) new top-level directories."""
@@ -27,6 +38,11 @@ def plan_violations(p: dict, plan: dict, existing_top: list[str] | None = None) 
             "message": "a new top-level directory changes the project's layout: put new code into the existing "
                        "packages and directories (see docs/notes/codebase-analysis.md)"}
            for d in (new_top_level(layout, existing_top) if existing_top is not None else [])]
+    have = {x.strip().removeprefix("./") for x in layout}
+    out += [{"file": f, "category": "plan", "rule": "layout",
+             "message": f"the requirements run `{f}`, and the layout does not have it: plan every file they name, "
+                        f"at the path they name it by, and the others around it"}
+            for f in named_files(p) if layout and existing_top is None and f not in have]
     out += [{"file": "run.start", "category": "plan", "rule": "commands", "message": x}
             for x in plan_commands.problems(plan)]
     g = guidance.effective(p)

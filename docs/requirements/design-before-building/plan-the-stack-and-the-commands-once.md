@@ -1,0 +1,11 @@
+---
+title: Plan the stack and the commands once
+status: draft
+---
+Before the first story of a new project is built, the Architect decides its stack, its files, its contract and its commands.
+
+## Examples
+- a build is started for the first time → one plan, then a skeleton that every story is built on
+- the requirements run `python calc.py add 7 2` and the plan has no `calc.py` → sent back, the file named
+- the plan would start `python calc.py` and try it with `python calc.py add 7 2` → a command line program: nothing to start
+- a story is agreed later → no new plan

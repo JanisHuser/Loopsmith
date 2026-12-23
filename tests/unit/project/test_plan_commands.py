@@ -61,3 +61,9 @@ def test_the_architects_plan_is_saved_without_them():
     validate_plan(plan)
     assert plan["setup_command"] == "pip install fastapi uvicorn"
 
+
+def test_a_command_line_program_is_not_started():
+    run = {"start": "python3 calc.py", "ready": "curl -sf localhost:8000/health", "smoke": "python3 calc.py add 7 2"}
+    assert pc.of_a_program(run) == {"start": "", "ready": "", "smoke": "python3 calc.py add 7 2"}
+    server = {"start": "uvicorn app:app", "ready": "curl -sf localhost:8000/", "smoke": "curl -sf localhost:8000/items"}
+    assert pc.of_a_program(server) == server

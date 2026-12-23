@@ -76,3 +76,16 @@ def test_every_agreed_story_is_a_feature_of_its_own_after_the_skeleton(monkeypat
     p = store.load(pid)
     assert [(f["id"], f.get("folder"), f["requirements"]) for f in p["plan"]["features"]] == [
         ("F0", None, []), ("F1", "add-in-the-shell", ["REQ-1"]), ("F2", "subtract-in-the-shell", ["REQ-2"])]
+
+
+def test_a_file_the_requirements_run_is_in_the_layout_of_a_new_project():
+    req = {"description": "`python calc.py add A B` prints the sum.",
+           "acceptance_criteria": ["`python3 ./calc.py add 7 2` → prints 9", "`python -m calc` → exit code 2"]}
+    p = {"id": "x", "requirements": [req]}
+    assert planning.named_files(p) == ["calc.py"]
+    plan = {"structure": {"preset": "custom", "layout": ["src/pkg/core.py", "tests/"]}, "run": {}}
+    assert [v["file"] for v in planning.plan_violations(p, plan) if v["category"] == "plan"] == ["calc.py"]
+    plan["structure"]["layout"].append("calc.py")
+    assert not [v for v in planning.plan_violations(p, plan) if v["category"] == "plan"]
+    plan["structure"]["layout"].remove("calc.py")
+    assert not [v for v in planning.plan_violations(p, plan, ["src/", "tests/"]) if v["category"] == "plan"]

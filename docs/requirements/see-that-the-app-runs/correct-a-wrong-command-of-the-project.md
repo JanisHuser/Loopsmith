@@ -8,3 +8,4 @@ A command for setup, test or start that cannot work is corrected and tried befor
 - the setup installs a package that does not exist → a corrected command is tried in a fresh sandbox and kept because it gets further
 - no correction gets further → the old command stays, the user is asked
 - a check asks for an address the app does not serve → the check is corrected, not the app
+- the setup of a new project installs the project itself, which is not written yet → no fault, it is tried again after the skeleton
