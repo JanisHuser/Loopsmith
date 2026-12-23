@@ -114,6 +114,15 @@ def run(ws: Path, name: str, check: str, typecheck: str = "", timeout: int = 300
     return Result(True, (), "", note)
 
 
+# An 8B tested the stub `add` by running `python3 calc.py add 7 2`: the designer's wiring passed the word "add" on
+# as a number, no body could pass, and the stub waited for the user after five disputes.
+AS_A_PROGRAM = ("error: not registered: the test of {name} starts the program (subprocess) and never calls {short}. "
+                "That tests everything around {short}, and a body cannot make it pass. The test of a stub imports the "
+                "function and calls it with values: `from {module} import {short}`, then assert what `{short}(...)` "
+                "returns for each example. Write the test like that (write_file), run it once and call "
+                "register_check again.")
+
+
 def proves_nothing(ws: Path, name: str, check: str, timeout: int = 300) -> str:
     """Why the locked tests `check` of the stub `name` cannot count ('' when they can): they expect what only the
     empty stub does (NotImplementedError, unless its docstring names that itself), or they pass while it is empty. A
@@ -124,6 +133,11 @@ def proves_nothing(ws: Path, name: str, check: str, timeout: int = 300) -> str:
     wanted = "NotImplementedError"
     if wanted not in found.signature and any(wanted in text for text in checkrules.sources(ws, check).values()):
         return EXPECTS.format(name=name)
+    texts = "\n".join(checkrules.sources(ws, check).values())
+    short = name.split(":")[1].split(".")[-1]
+    if "subprocess" in texts and not re.search(rf"\b{re.escape(short)}\s*\(", texts):
+        module = name.split(":")[0].removesuffix(".py").replace("/", ".")
+        return AS_A_PROGRAM.format(name=name, short=short, module=module)
     if not found.empty or run_shell(FRESH + check, ws, timeout)[0]:
         return ""
     return GREEN.format(cmd=check, name=name)
