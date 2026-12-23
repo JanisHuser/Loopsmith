@@ -213,6 +213,19 @@ def test_it_writes_locked_tests_only_and_registers_the_check(recipes, monkeypatc
     assert check == {"command": "pytest -q .loopsmith/acceptance/test_scale.py", "description": ""}
 
 
+def test_a_failing_run_of_its_own_test_is_told_to_register_it(recipes):
+    v = ContractVerifier(recipes, SCALE, "the file", "sigs")
+    tb = v.make_toolbox()
+    (tb.root / ".loopsmith/acceptance").mkdir(parents=True, exist_ok=True)
+    (tb.root / ".loopsmith/acceptance/test_scale.py").write_text("def test_four_to_six():\n    assert 1 == 2\n")
+    command = "python3 -m pytest -q .loopsmith/acceptance/test_scale.py"
+    assert "That is right as long as the code it tests is missing" in tb.execute("run_command", {"command": command})[0]
+    assert "register_check with this command now" in v.after_command(command, 1)
+    assert v.after_command(command, 0) == "" and v.after_command("ls .loopsmith/acceptance/", 2) == ""
+    v.registered = {"command": command}
+    assert v.after_command(command, 1) == ""  # registered: a later run is its own business
+
+
 def test_a_disputed_test_names_the_check_and_the_reason(recipes, monkeypatch):
     seen = []
     monkeypatch.setattr(base, "run_agent", lambda pid, role, system, task, tb, **kw: seen.append(task) or {

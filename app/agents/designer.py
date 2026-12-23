@@ -151,7 +151,7 @@ class Designer(ToolAgent):
         return (f"Project: {p['name']}\n\nTHE SYSTEM ({self.system_name}):\n"
                 f"{described}\n\nTHE STORY AND ITS REQUIREMENTS:\n"
                 f"{docs(ws, f'{access.REQUIREMENTS}/{self.story}')}\n\nCURRENT FILES:\n{file_tree(self.pid, 3)}"
-                f"{notes.context(self.pid)}{mockups.context(self.pid)}{user_notes(p)}{guidance.prompt(p, 'planner')}"
+                f"{notes.context(self.pid)}{mockups.context(self.pid)}{user_notes(p)}{guidance.prompt(p, 'designer')}"
                 f"{self.extra}")
 
     def design(self) -> dict:

@@ -46,5 +46,18 @@ def test_prompt_sections_depend_on_role():
     assert "## Structure" not in verifier and "## Run" not in verifier
 
 
+def test_a_designer_reads_where_files_belong_and_nothing_else():
+    picked = {"plan": {"structure": {"preset": "python-package"}}}
+    designer = guidance.prompt(picked, "designer")
+    assert "## Structure (preset: python-package" in designer and "require: README.md, pyproject.toml" in designer
+    assert "## Test" not in designer and "## Quality goals" not in designer and "## Run" not in designer
+
+
+def test_the_presets_are_listed_only_while_none_is_picked():
+    assert "Preset fastapi-service:" in guidance.prompt({}, "planner")
+    picked = guidance.prompt({"plan": {"structure": {"preset": "custom"}}}, "planner")
+    assert "Preset fastapi-service:" not in picked and "Pick the preset" not in picked
+
+
 def test_quality_section_disappears_when_gate_is_off():
     assert "## Quality goals" not in guidance.prompt({"guidance": {"QUALITY_GATE": "off"}}, "builder")

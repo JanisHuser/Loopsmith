@@ -10,6 +10,7 @@ from ..core import store
 from ..project import checkrules, filed, notes
 from ..workspace.shell import PROTECTED
 from .base import ToolAgent
+from .tools import TEST_RUN
 from .briefs import req_brief, user_notes
 
 ACCEPTANCE = checkrules.ACCEPTANCE
@@ -26,6 +27,13 @@ NO_CHECK = ("error: finish refused: no check is registered for {id}, so nothing 
             "names it and asserts what each example states, so it FAILS now. A failure on the import, on a refused "
             "connection or on an assertion is right; `assert True` is not. Write the test like that (write_file), "
             "run it once and call register_check with its command; then finish.")
+
+
+# An 8B ran its test of a calculator that was not written yet 13 times in 28 minutes, changed it back and forth to
+# make it pass, and never registered it.
+RED_IS_RIGHT = ("\n[Your test fails. That is right as long as the code it tests is missing or empty: never change a "
+                "test to make it pass now. Only a mistake in the test file itself (its syntax, an import of a test "
+                "tool) is yours to correct. Otherwise call register_check with this command now.]")
 
 
 def _last_output(req: dict) -> str:
@@ -85,7 +93,13 @@ class Verifier(ToolAgent):
     def make_toolbox(self, **limits):
         tb = super().make_toolbox(**limits)
         tb.finish_gate, tb.max_refusals = self.check_finish, FINISH_REFUSALS
+        tb.after_command = self.after_command
         return tb
+
+    def after_command(self, command: str, code: int) -> str:
+        """What a failing run of its own test is told, until a check is registered."""
+        own = TEST_RUN.search(command) and ACCEPTANCE in command
+        return RED_IS_RIGHT if own and code and not self.registered else ""
 
     def _flaws(self, command: str, strict: bool) -> list[str]:
         root = self.toolbox.root

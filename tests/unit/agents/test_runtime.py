@@ -46,6 +46,18 @@ def test_a_reply_cut_off_before_its_tool_call_is_not_asked_for_again(monkeypatch
     assert all("cut_off" not in m for m in sent[1])  # never sent back to the server
 
 
+def test_an_empty_reply_is_answered_with_the_tools_the_run_has(monkeypatch, tmp_path):
+    """What Ollama passes on when an 8B calls its skill as a tool: no text and no call."""
+    done = {"role": "assistant", "content": "", "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "finish", "arguments": '{"summary": "done"}'}}]}
+    sent = scripted(monkeypatch, [{"role": "assistant", "content": ""}, {"role": "assistant", "content": "Hm."}, done])
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "design it"}]
+    runtime.loop("p", "designer:x", messages, ToolBox(tmp_path, "designer", ["read_file", "finish"]), mode="task")
+    assert sent[1][-1]["content"] == runtime.EMPTY.format(tools="read_file, finish")
+    assert "A skill is the text you work by, not a tool" in sent[1][-1]["content"]
+    assert sent[2][-1]["content"] == runtime.NUDGE.format(term="finish")  # it said something: the usual reminder
+
+
 LLAMA_CPP_500 = llm.LLMError(
     'LLM HTTP 500: {"error":{"code":500,"message":"Failed to parse tool call arguments as JSON: '
     '[json.exception.parse_error.101] parse error at line 1, column 24001: syntax error while parsing value - '

@@ -157,3 +157,12 @@ def test_what_is_no_contract_line_is_named_with_its_place(tmp_path):
     assert tag.startswith("mod.py:f: `@returns` is no contract line") and "does not say when" in when
     (tmp_path / "mod.py").write_text(CONTRACTED)
     assert stubs.contract_problems(tmp_path) == []
+
+
+def test_a_contract_line_above_the_block_that_runs_the_program_is_told_to_make_a_function(tmp_path):
+    (tmp_path / "calc.py").write_text("import sys\n\n# @serves add/print-a-sum\n# @calls add\n"
+                                      "if __name__ == \"__main__\":\n    print(sys.argv)\n")
+    serves, calls = stubs.contract_problems(tmp_path)
+    assert serves.startswith("calc.py line 3: `# @serves add/print-a-sum` belongs to no function. It stands above "
+                             "the block that runs the program")
+    assert "into a function of its own" in serves and "one line that calls it" in calls

@@ -93,14 +93,17 @@ def quality_goals(g: dict) -> list[str]:
 
 
 def prompt(p: dict | None, role: str) -> str:
-    """The guidance block injected into agent prompts. role: planner | builder | reviewer | verifier."""
+    """The guidance block injected into agent prompts. role: planner | designer | builder | reviewer | verifier.
+    A designer gets where files belong and nothing else: it writes no test, no body and starts nothing. The presets
+    to pick from are shown while none is picked. (An 8B designer read five presets and "you write your own unit
+    tests" before its task.)"""
     g = effective(p)
     out = ["", "", "DEVELOPMENT GUIDANCE (configured by the user; always follow it):"]
     rt = rules_text(p, g)
     if role != "verifier":
         preset = preset_name(p, g)
         out += ["", f"## Structure (preset: {preset}; gate: {g['STRUCTURE_GATE']})"]
-        if role == "planner" and g["STRUCTURE_PRESET"] == "auto":
+        if role == "planner" and preset == "auto":
             choices = ", ".join(k for k in STRUCTURE_PRESETS if k not in ("auto", "custom"))
             out.append(f"Pick the preset that fits the stack ({choices}) or 'custom', and design the layout to "
                        f"follow it.")
@@ -109,6 +112,8 @@ def prompt(p: dict | None, role: str) -> str:
             out += ["Rules:", rt]
         if g["STRUCTURE_POLICY"].strip():
             out.append(g["STRUCTURE_POLICY"].strip())
+    if role == "designer":
+        return "\n".join(out)
     out += ["", "## Test", g["TEST_POLICY"].strip()]
     if role in ("builder", "planner"):
         if g["TEST_REQUIRE_UNIT"]:

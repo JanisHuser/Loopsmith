@@ -45,7 +45,8 @@ Rules:
 - You write no tests, no requirement and no system file. When a requirement or the system file does not fit, design
   what fits and say what does not in finish.
 - Every agreed requirement of the story needs an entry point (an endpoint, a command, a public function), and every
-  stub must be reached from one. Say which requirements an entry point serves in a `# @serves <story>/<name>` line
+  stub must be reached from one. An entry point is always a function: what a program does when it is run from the
+  shell is a function too, and the block that runs the file only calls it. Say which requirements an entry point serves in a `# @serves <story>/<name>` line
   above it, one line or one name per requirement.
 - Check your work with run_command: the files import, and the strict typecheck passes (mypy --strict or pyright for
   Python, tsc --strict for TypeScript).

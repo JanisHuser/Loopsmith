@@ -1,5 +1,6 @@
 import pytest
 
+from app.agents import architect
 from app.agents.architect import Architect
 from app.core import llm, store
 
@@ -40,3 +41,9 @@ def test_the_plan_holds_no_stories(project, monkeypatch):
     plan = Architect(project).write_plan("u")
     assert plan["stack"] == "Python" and plan["structure"]["layout"] == ["calc.py"]
     assert "features" not in plan and "tasks" not in plan  # they come from the requirement files
+
+
+def test_a_contract_given_as_a_list_is_kept_as_text():
+    plan = {"contract": ["calc.py: the entry point", "calc.py add A B: prints the sum"]}
+    architect.validate_plan(plan)
+    assert plan["contract"] == "calc.py: the entry point\ncalc.py add A B: prints the sum"

@@ -19,6 +19,10 @@ from .tools import ToolBox
 
 NUDGE = ("You did not call a tool. Continue working by calling a tool. "
          "When the task is fully done and verified, call `{term}`.")
+# An 8B called its skill (`design-stubs`) as a tool. Ollama drops a call of a tool that was not offered, so the reply
+# arrived empty, four times, and the run ended without a word of why.
+EMPTY = ("Your last reply was empty: it called a tool you do not have, or nothing at all. A skill is the text you work "
+         "by, not a tool. Your tools are: {tools}. Call one of them now.")
 CUT_OFF = ("Your last reply was cut off at the output limit before it called a tool: it was too long. Do not send it "
            "again. Call one tool now, with a short reply. A long file does not fit in one reply: create it with "
            "write_file holding its first part, then add the rest with edit_file, one part per step.")
@@ -622,7 +626,8 @@ def _round(pid: str, role: str, messages: list[dict], tools: ToolBox, *, mode: s
             state.nudges += 1
             if state.nudges > 3:
                 return state.silent(reply["content"])
-            messages.append({"role": "user", "content": CUT_OFF if cut else NUDGE.format(term=terminal)})
+            said = NUDGE.format(term=terminal) if reply["content"] else EMPTY.format(tools=", ".join(tools.names))
+            messages.append({"role": "user", "content": CUT_OFF if cut else said})
             continue
         state.nudges = 0
         done = _run_calls(pid, role, tag, reply, calls, tools, messages, state.seen, on_step, meter, state.progress)

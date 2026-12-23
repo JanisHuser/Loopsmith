@@ -406,6 +406,8 @@ class ToolBox:
         self._originals: dict[str, str | None] = {}  # rel path -> its text at the start of the run, None: not there
         # builder on a ticket: QA's deterministic checks, run when it calls finish -> (passed, refusal or what passed)
         self.finish_gate: Callable[[], tuple[bool, str]] | None = None
+        # what the run is told besides after a shell command of its own: (command, exit code) -> text
+        self.after_command: Callable[[str, int], str] | None = None
         self.hand_installed: list[str] = []  # pip packages installed by name in this run (deps.pip_packages)
         self.verdict_gate: Callable[[dict], str] | None = None  # why a judge's verdict is not taken as it is
         self.refused = ""  # the gate's last refusal of finish (what still failed)
@@ -962,6 +964,8 @@ class ToolBox:
                 note += INSTALLED_HERE
         # a test run says what failed, as run_tests does, instead of its first and its last characters
         shown = phases.digest(out, int(config.TOOL_OUTPUT_LIMIT)) if TEST_RUN.search(command) else _truncate(out)
+        if self.after_command is not None:
+            note += self.after_command(command, code)
         return f"exit code: {code}\n{shown}{note}{self._undo_forbidden(before)}"
 
     def t_finish(self, summary: str, tests_run=None, test_results: str = "", known_limitations=None,

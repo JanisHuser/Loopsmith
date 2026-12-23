@@ -313,10 +313,24 @@ def contract_problems(ws: Path) -> list[str]:
         for symbol, node in nodes:
             out += [f"{rel}:{symbol}: {problem}" for problem in _contract(node, rows).problems]
         starts = {_first_line(node) for _, node in nodes}
-        out += [f"{rel} line {n}: `{row}` belongs to no function. A contract line stands directly above the "
-                f"function it is for (above its decorators), with no empty line in between: move it there, or "
-                f"delete it" for n, row in contracts.detached(rows, COMMENT, starts)]
+        out += [f"{rel} line {n}: `{row}` belongs to no function. " + (IN_A_BLOCK if _above_main(rows, n) else ABOVE)
+                for n, row in contracts.detached(rows, COMMENT, starts)]
     return out
+
+
+ABOVE = ("A contract line stands directly above the function it is for (above its decorators), with no empty line in "
+         "between: move it there, or delete it")
+# An 8B put `# @serves` above `if __name__ == "__main__":` three times: that block is where its program starts.
+IN_A_BLOCK = ("It stands above the block that runs the program, and a block is no function: nobody can fill or test "
+              "it. Put what the block does into a function of its own (typed, with a docstring and an empty body), "
+              "write the contract line directly above that function, and leave the block one line that calls it")
+_MAIN = re.compile(r"""^if\s+__name__\s*==\s*['"]__main__['"]\s*:""")
+
+
+def _above_main(rows: list[str], n: int) -> bool:
+    """Whether the comment block of line `n` (from 1) ends at the block that runs the module as a program."""
+    rest = (r for r in rows[n:] if not r.strip().startswith(COMMENT))
+    return bool(_MAIN.match(next(rest, "")))
 
 
 def blocked_on(output: str, own: str = "") -> list[str]:

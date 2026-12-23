@@ -15,6 +15,8 @@ LOOPSMITHS = (".loopsmith", "docs/requirements", "docs/architecture")  # in ever
 def validate_plan(d) -> None:
     assert isinstance(d, dict), "must be an object"
     assert d.get("contract"), "need 'contract'"
+    if isinstance(d["contract"], list):  # an 8B: one string per line. Every reader gets text
+        d["contract"] = "\n".join(str(x) for x in d["contract"])
     for extra in ("tasks", "features"):  # the stories are the plan's features, from their files
         d.pop(extra, None)
     d.setdefault("stack", "")
