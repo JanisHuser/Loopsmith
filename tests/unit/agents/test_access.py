@@ -14,7 +14,8 @@ ALLOWED = {
 }
 REFUSED = {
     "builder": [(".loopsmith/acceptance/test_scale.py", "dispute_check"), (".loopsmith/quality.json", "run-commands"),
-                ("docs/requirements/a/b.md", "ask_clarification"), ("docs/architecture/api.md", "only with the user")],
+                ("docs/requirements/a/b.md", "ask_clarification"), ("docs/architecture/api.md", "only with the user"),
+                ("docs/requirements/a/story.md", "goes into a file of its own outside docs/requirements/")],
     "verifier": [("src/app.py", "register_check"), (".loopsmith/acceptance", "register_check")],
     "reviewer": [("src/app.py", "read-only")],
     "architect": [("api/recipes.py", "docs/architecture/<system>.md"), ("docs/architecture/a/b.md", "one per system"),

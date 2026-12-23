@@ -39,8 +39,10 @@ def _builder(rel: str) -> str:
         return f"{rel} is only Loopsmith's copy: changing it changes nothing.{PLAN_HINT}"
     if under(rel, REQUIREMENTS) or under(rel, ARCHITECTURE):
         return (f"not allowed: {rel}. Requirements and system files change only with the user: build what they say. "
-                f"If one cannot be built as it is written, say which and why: with ask_clarification on a ticket, in "
-                f"your answer in a chat.")
+                f"What you write yourself (code, tests, a README) goes into a file of its own outside "
+                f"{REQUIREMENTS}/ and {ARCHITECTURE}/: send the same content with that path. Only if a requirement "
+                f"cannot be built as it is written, say which and why: with ask_clarification on a ticket, in your "
+                f"answer in a chat.")
     return ""
 
 
