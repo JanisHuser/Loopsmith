@@ -70,6 +70,17 @@ def of_a_program(run: dict[str, str]) -> dict[str, str]:
     return run
 
 
+_BARE_PYTEST = re.compile(r"^(\s*)pytest\b")
+
+
+def from_the_root(test: str) -> str:
+    """The test command with pytest run as a module of Python: the project's folder is then where imports are looked
+    for. Run bare, pytest looks in the tests' own folder, and a test in tests/ cannot import a file beside it. (An
+    8B's skeleton test imported the calc.py it had written and kept getting "No module named 'calc'".)"""
+    parts = _PARTS.split(test)
+    return "".join(p if n % 2 else _BARE_PYTEST.sub(r"\1python3 -m pytest", p) for n, p in enumerate(parts)).strip()
+
+
 def of(plan: dict | None) -> dict[str, str]:
     """The plan's commands by key, '' for those it does not have."""
     plan = plan or {}

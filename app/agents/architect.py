@@ -21,7 +21,7 @@ def validate_plan(d) -> None:
         d.pop(extra, None)
     d.setdefault("stack", "")
     d["setup_command"] = plan_commands.cleaned(str(d.get("setup_command") or ""))  # no stdlib module as a package
-    d["test"] = {"command": str((d.get("test") or {}).get("command") or "")}
+    d["test"] = {"command": plan_commands.from_the_root(str((d.get("test") or {}).get("command") or ""))}
     run = d.get("run") or {}
     d["run"] = plan_commands.of_a_program({k: str(run.get(k) or "").strip() for k in ("start", "ready", "smoke")})
     st = d.get("structure") or {}

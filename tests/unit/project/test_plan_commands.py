@@ -69,3 +69,18 @@ def test_a_command_line_program_is_not_started():
     assert pc.of_a_program(server) == server
     waits = {"start": "", "ready": "curl -sf http://localhost:8000/health", "smoke": "python3 calc.py add 7 2"}
     assert pc.of_a_program(waits) == {"start": "", "ready": "", "smoke": "python3 calc.py add 7 2"}
+
+
+@pytest.mark.parametrize("given, saved", [
+    ("pytest -q tests", "python3 -m pytest -q tests"),
+    ("cd app && pytest", "cd app && python3 -m pytest"),
+    ("python -m pytest -q", "python -m pytest -q"),
+    ("npm test", "npm test"),
+    ("", ""),
+])
+def test_pytest_runs_from_the_projects_folder(given, saved):
+    from app.agents.architect import validate_plan
+    assert pc.from_the_root(given) == saved
+    plan = {"contract": "c", "test": {"command": given}}
+    validate_plan(plan)
+    assert plan["test"]["command"] == saved
