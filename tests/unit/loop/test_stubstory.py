@@ -2,7 +2,7 @@ import pytest
 
 from app.agents import base
 from app.core import llm, store
-from app.loop import runner, stubstory
+from app.loop import runner, stubfill, stubstory
 from app.project import feature_plan, stub_plan
 
 from .. import plans
@@ -328,6 +328,16 @@ def test_without_an_agreed_system_the_story_is_designed_from_the_plan(pid, monke
     stubstory.design(pid, Go(), feature(pid), "Feature F1")
     assert runs == ["designer:" + pid, "verifier:calc.py:add"]
     assert store.load(pid)["stub_plan"]["links"] == {"calc.py:main": ["add-in-the-shell/add-two-numbers"]}
+
+
+def test_the_verifier_of_an_entry_point_reads_the_requirement_it_serves(pid, monkeypatch):
+    team(monkeypatch)
+    stubstory.design(pid, Go(), feature(pid), "Feature F1")
+    ws = store.workspace(pid)
+    told = stubfill.subject(pid, ws, "calc.py:main", "def main(): ...")
+    assert told.startswith("def main(): ...") and "This stub is an entry point" in told
+    assert "docs/requirements/add-in-the-shell/add-two-numbers.md:" in told and "`add 2 3` → prints 5" in told
+    assert stubfill.subject(pid, ws, "calc.py:add", "def add(): ...") == "def add(): ..."  # no entry point
 
 
 def test_what_the_designer_implemented_itself_is_a_stub_again(pid, monkeypatch):

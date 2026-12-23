@@ -23,7 +23,7 @@ from ..agents.designer import Designer
 from ..agents.stubs import LeafBuilder, Stub, StubWorker
 from ..agents.verifier import ContractVerifier
 from ..core import config, store
-from ..project import filed, stub_plan
+from ..project import filed, requirement_files, stub_plan
 from ..workspace import clones, stubgate, stubs
 from ..workspace.shell import PROTECTED
 
@@ -127,6 +127,21 @@ def set_apart(pid: str) -> None:
     def change(p: dict) -> None:
         _plan(p).setdefault("apart", sorted(f.name for f in found if f.empty))
     store.mutate(pid, change)
+
+
+SERVES = ("\n\nThis stub is an entry point: a caller reaches what these requirements ask for through it. Its tests "
+          "call it and assert what their examples state, and nothing they do not state.\n\n")
+
+
+def subject(pid: str, ws: Path, name: str, source: str) -> str:
+    """What the Verifier of the stub `name` writes its tests of: the stub, and for an entry point the requirements it
+    serves, as their files say them. (An 8B designed `def main():` for a calculator; its Verifier saw that line and a
+    docstring, and tested five usage errors no requirement asks for.)"""
+    links = (store.load(pid).get("stub_plan") or {}).get("links") or {}
+    files = [(r, ws / requirement_files.ROOT / f"{r}.md") for r in links.get(name, [])]
+    told = [f"{requirement_files.ROOT}/{r}.md:\n{path.read_text(errors='replace').strip()}"
+            for r, path in files if path.is_file()]
+    return source + (SERVES + "\n\n".join(told) if told else "")
 
 
 def _brief(ws: Path, name: str, check: str) -> Stub:
@@ -233,7 +248,8 @@ def _disputes(pid: str, ws: Path, stub: Stub, before: list[str]) -> dict[str, Ca
     def test(reason: str) -> str:
         s, check = open_("test"), None
         try:
-            check, said = ContractVerifier(pid, name, stub.source, stub.signatures, check={"command": s["check"]},
+            check, said = ContractVerifier(pid, name, subject(pid, ws, name, stub.source), stub.signatures,
+                                           check={"command": s["check"]},
                                            unbuilt=asked(ws, name)).review_dispute(reason)
             check = counts(pid, ws, name, check)
         finally:
@@ -464,7 +480,8 @@ def worker_disputes(pid: str,
         except (OSError, ValueError):
             return f"error: {name} is not in {file} any more. Put it back first (undo_changes), then dispute its test."
         clones.sync_checks(pid)
-        check, said = ContractVerifier(pid, name, source, stubs.signatures(stubs.read(ws), name),
+        check, said = ContractVerifier(pid, name, subject(pid, ws, name, source),
+                                       stubs.signatures(stubs.read(ws), name),
                                        check={"command": s["check"]}, unbuilt=asked(ws, name),
                                        should_stop=should_stop).review_dispute(reason)
         check = counts(pid, ws, name, check)
